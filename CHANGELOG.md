@@ -15,6 +15,8 @@ Pre-1.0: breaking changes may occur in any minor release.
 
 Contributors: add a line here with your change.
 
+- The app cache removes an old version's lock file along with its entry, so `.locks/` no longer piles up one file per version.
+
 ## [0.6.2] - 2026-11-26
 
 - Krate in Claude Desktop: one file to open, one Install click, then Claude makes an app and it opens in its own window on your computer (krate.tech/claude).

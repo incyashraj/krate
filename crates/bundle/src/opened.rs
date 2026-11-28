@@ -163,17 +163,59 @@ fn open_cached_here(bundle_path: &Path, root: &Path) -> Result<OpenBundle> {
     Ok(keep(root, &digest, unpacked))
 }
 
-/// The lock for the entry `digest`, opened (and made) beside the entries.
-fn open_lock(root: &Path, digest: &str) -> Option<File> {
+/// How often the lock for an entry is taken again when a sweep removed its
+/// lock file while this run waited for it.
+const LOCK_TRIES: usize = 8;
+
+/// The lock for the entry `digest`, opened (and made) beside the entries and
+/// taken: shared, or exclusive for a sweep that means to remove the entry.
+///
+/// A sweep removes the lock file while it holds the lock, so a handle opened
+/// before that may name a file the path no longer does. A taken lock is kept
+/// only while the path still names the same file; otherwise the path is
+/// opened again, so two runs never hold "the" lock of one digest apart.
+fn open_lock(root: &Path, digest: &str, exclusive: bool) -> Option<File> {
     let dir = root.join(LOCKS);
     fs::create_dir_all(&dir).ok()?;
-    File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(dir.join(format!("{digest}.lock")))
-        .ok()
+    let path = dir.join(format!("{digest}.lock"));
+    for _ in 0..LOCK_TRIES {
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .ok()?;
+        let taken = if exclusive {
+            file.try_lock().is_ok()
+        } else {
+            file.lock_shared().is_ok()
+        };
+        if !taken {
+            return None;
+        }
+        if same_file(&file, &path) {
+            return Some(file);
+        }
+    }
+    None
+}
+
+/// Whether `path` still names the file `file` is.
+#[cfg(unix)]
+fn same_file(file: &File, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (file.metadata(), fs::metadata(path)) {
+        (Ok(held), Ok(named)) => held.dev() == named.dev() && held.ino() == named.ino(),
+        _ => false,
+    }
+}
+
+/// On Windows an open file cannot be deleted, so a held lock file always
+/// still is the file at its path.
+#[cfg(not(unix))]
+fn same_file(_file: &File, _path: &Path) -> bool {
+    true
 }
 
 /// The entry for `digest`, if it is finished, made by these rules, and
@@ -183,10 +225,7 @@ fn reuse(root: &Path, digest: &str) -> Option<OpenBundle> {
     if !entry.exists() {
         return None;
     }
-    let lock = open_lock(root, digest);
-    if let Some(lock) = &lock {
-        let _ = lock.lock_shared();
-    }
+    let lock = open_lock(root, digest, false);
     let marker = fs::read(entry.join(MARKER))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Marker>(&bytes).ok())
@@ -284,10 +323,7 @@ fn keep(root: &Path, digest: &str, unpacked: OpenBundle) -> OpenBundle {
         Ok(rest) => entry.join(rest),
         Err(_) => path,
     };
-    let lock = open_lock(root, digest);
-    if let Some(lock) = &lock {
-        let _ = lock.lock_shared();
-    }
+    let lock = open_lock(root, digest, false);
     let kept = OpenBundle {
         _dir: BundleDir::Kept {
             path: entry.clone(),
@@ -327,17 +363,23 @@ fn sweep_app(root: &Path, app_id: &str, keep: &str) {
         if !same_app {
             continue;
         }
-        let Some(lock) = open_lock(root, name) else {
+        // Exclusive, or in use: a running copy of the older version keeps its
+        // files, and is skipped here.
+        let Some(lock) = open_lock(root, name, true) else {
             continue;
         };
-        // In use: a running copy of the older version keeps its files.
-        if lock.try_lock().is_err() {
-            continue;
-        }
         // Held through the removal, so no open can take the entry meanwhile;
         // the lock is not in the entry, so holding it does not pin it.
         remove_entry(&path);
+        // Its lock file goes too, while still held. On Windows an open file
+        // cannot be deleted, so this attempt fails; the lock is let go first
+        // and the file removed then. Not a second attempt on Unix: by then
+        // another run may have made a new lock file at the path.
+        let lock_path = root.join(LOCKS).join(format!("{name}.lock"));
+        let _ = fs::remove_file(&lock_path);
         drop(lock);
+        #[cfg(windows)]
+        let _ = fs::remove_file(&lock_path);
     }
 }
 

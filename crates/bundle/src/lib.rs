@@ -9970,6 +9970,29 @@ required = true
         assert_ne!(now, old, "a new entry for the new bytes");
     }
 
+    /// A swept entry takes its lock file with it: `.locks/` keeps nothing for
+    /// the digest the sweep removed.
+    #[test]
+    fn a_swept_entrys_lock_file_is_removed_with_it() {
+        let dir = TempDir::new().expect("tempdir");
+        let root = dir.path().join("opened");
+        let bundle = cached_fixture(dir.path(), b"version one");
+        let first = open_cached(&bundle, &root).expect("first");
+        let old = opened_cache_entries(&root);
+        drop(first);
+        assert_eq!(old.len(), 1, "one entry: {old:?}");
+        let old_lock = root.join(".locks").join(format!("{}.lock", old[0]));
+        assert!(old_lock.is_file(), "the lock exists before the sweep");
+
+        let bundle = cached_fixture(dir.path(), b"version two, longer");
+        let _second = open_cached(&bundle, &root).expect("second");
+        assert!(
+            !old_lock.exists(),
+            "the swept entry still has its lock file: {}",
+            old_lock.display()
+        );
+    }
+
     /// An entry a running app holds is not swept from under it; once it is
     /// let go, the next open removes it.
     #[test]
