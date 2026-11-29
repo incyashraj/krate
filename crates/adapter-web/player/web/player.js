@@ -22,6 +22,8 @@ import { TeamData } from './org-data.js';
 import { SharedStore, SharedFail } from './shared-store.js';
 import { SecretStore, SecretFail } from './secret-store.js';
 import { pageSenses, primeSpeech } from './senses.js';
+import { pageDevices, pagePrint, browserHas } from './devices.js';
+import { pageVideo } from './media.js';
 // The browser as an organisation's device (window.KrateSigning): the same
 // file the console uses on krate.tech, served here beside the Player.
 import './org-device.js';
@@ -43,6 +45,21 @@ const FILE = RUN[5] === 'file';
 const FROM = ORG_APP ? `player:org/${ORG_APP.slug}/${ORG_APP.app}` : `player:${HASH || LINE}`;
 // The post a link came from (`?via=reddit`), carried to the open's count.
 const VIA = ((params.get('via') || '').toLowerCase().match(/^[a-z0-9][a-z0-9_-]{0,31}$/) || [''])[0];
+// Run from Studio in this same tab (a phone's Run, 2026-11-23): the way
+// back is one press, to the session it came from. Back in history when
+// Studio is the page before this one, so its state comes back as it was;
+// Studio's own address otherwise.
+if (VIA === 'studio') {
+  const back = document.getElementById('backStudio');
+  if (back) {
+    back.hidden = false;
+    back.onclick = (e) => {
+      let fromStudio = false;
+      try { fromStudio = new URL(document.referrer).origin === SITE; } catch (_) { /* no referrer */ }
+      if (fromStudio && history.length > 1) { e.preventDefault(); history.back(); }
+    };
+  }
+}
 // A phone or a tablet: nothing here may tell it to use "your computer".
 const PHONE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
 // A chat or social app's own browser (Instagram, Facebook, LinkedIn,
@@ -129,7 +146,6 @@ const WHAT = {
   'krate:gfx/canvas2d': 'drawing its own screen',
   'krate:gfx/canvas-images': 'drawing pictures',
   'krate:gfx/scene3d': '3D drawing',
-  'krate:gfx/video': 'video',
   'krate:gpu/gpu': 'your graphics card',
   'krate:speech/transcription': 'speech',
   'krate:fs/files': 'your files',
@@ -144,7 +160,6 @@ const WHAT = {
   'krate:resources/assets': 'its own pictures and files',
   'krate:ui/dialog': 'choosing a folder',
   'krate:ui/reminders': 'reminders',
-  'krate:ui/print': 'printing',
   'krate:ui/menu': 'its own menus',
   'krate:ui/bluetooth': 'Bluetooth',
   'krate:ui/photos': 'your photos',
@@ -427,6 +442,16 @@ $('signinMail').onsubmit = async (e) => {
 // ------------------------------------------------------------------ the app
 const hex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
 const sha256 = async (bytes) => hex(await crypto.subtle.digest('SHA-256', bytes));
+
+/// Who signed an app, in words, from its signature's namespace (IC-983):
+/// `krate.tech/<account>/<id>` was made on krate.tech (the account's login
+/// follows, from the hub); `<org>/<id>` is an organisation's; a bare app id
+/// is the key on the computer it was made on.
+function signedLine(namespace) {
+  if (/^krate\.tech\//.test(namespace)) return 'Made on krate.tech';
+  if (namespace.includes('/')) return `Signed by ${namespace.split('/')[0]}`;
+  return 'Signed by its maker';
+}
 
 /// [u32 bundle length][bundle][u32 header length][header JSON][files...]
 function unpack(buf) {
@@ -905,7 +930,15 @@ async function openChecked(buf, { told, validatorModule, playerModule, me }) {
   document.title = `${name} - Krate`;
   $('whoName').textContent = name;
   const release = sig === 'valid' && j.release;
-  $('whoSig').textContent = (release ? `Signed by ${release.namespace.split('/')[0]}` : 'Not signed') + (FILE ? ', from a file' : '');
+  const from = FILE ? ', from a file' : '';
+  $('whoSig').textContent = (release ? signedLine(release.namespace) : 'Not signed') + from;
+  // A krate.tech build names its account by id; the hub knows its login.
+  const account = release && /^krate\.tech\/([0-9a-f-]{36})\//.exec(release.namespace);
+  if (account) {
+    fetch(`/made-for/${account[1]}`).then((r) => (r.ok ? r.json() : null)).then((who) => {
+      if (who && who.login) $('whoSig').textContent = `Made on krate.tech for ${who.login}${from}`;
+    }).catch(() => {});
+  }
   $('who').hidden = false;
   report.app = { id: app.id, name, world: app.world, signature: sig };
   madeWith(report.private || Boolean(sig === 'valid' && j.org_mark));
@@ -919,6 +952,10 @@ async function openChecked(buf, { told, validatorModule, playerModule, me }) {
   // a member; a file has no one to ask, so it opens without it.
   const TEAM_LINK = 'opens from your team’s link, not from a file';
   if (FILE) for (const r of rows) if (r.cap === 'store.org' && r.in_tab) { r.in_tab = false; r.away = TEAM_LINK; }
+  // A serial or USB device needs the browser's Web Serial or WebUSB, which
+  // Chrome and Edge have and Safari and Firefox do not (IC-992).
+  const ELSEWHERE = 'works in Chrome or Edge, or in Krate on a computer';
+  for (const r of rows) if (r.in_tab && r.needs && !browserHas(r.needs)) { r.in_tab = false; r.away = ELSEWHERE; }
   const blocked = rows.filter((r) => r.required && !r.in_tab);
   const granted = rows.filter((r) => r.in_tab).map((r) => r.cap);
   // Storage belongs to the publisher the hub vouched for (x-krate-store, a
@@ -934,7 +971,26 @@ async function openChecked(buf, { told, validatorModule, playerModule, me }) {
   const storeKey = FILE ? `${app.id}~f${HASH.slice(0, 16)}`
     : release ? `${app.id}@${release.authority.slice(0, 16)}` : `${app.id}~${owner}`;
   report.storeKey = storeKey;
-  if (rows.length) {
+  // A yes is remembered for this app in this browser (K-1316, founder
+  // 2026-11-21): a daily app on a phone asked "save its own settings and
+  // data" on every open. Kept under the same key its data is (one publisher's
+  // app, never another's that claims the id), and asked again the moment the
+  // app wants anything the person has not said yes to, or cannot have here.
+  // A yes counts only when one was given, for at least what is asked now,
+  // with the same things greyed out here: an app whose asks this browser
+  // cannot give at all still shows the card that says so, and the first
+  // open always asks.
+  const consentKey = `krate.consent.${storeKey}`;
+  const awayCaps = rows.filter((r) => !r.in_tab).map((r) => r.cap);
+  const yesBefore = (() => {
+    try { return JSON.parse(localStorage.getItem(consentKey) || 'null'); } catch { return null; }
+  })();
+  const alreadyAllowed = !blocked.length && yesBefore !== null && typeof yesBefore === 'object'
+    && Array.isArray(yesBefore.granted) && Array.isArray(yesBefore.away)
+    && granted.every((cap) => yesBefore.granted.includes(cap))
+    && awayCaps.length === yesBefore.away.length && awayCaps.every((cap) => yesBefore.away.includes(cap));
+  report.consentRemembered = rows.length > 0 && alreadyAllowed;
+  if (rows.length && !alreadyAllowed) {
     $('consentTitle').textContent = `“${name}” wants to:`;
     const list = $('consentRows');
     list.textContent = '';
@@ -947,10 +1003,13 @@ async function openChecked(buf, { told, validatorModule, playerModule, me }) {
       list.appendChild(li);
     }
     const teamOnly = (list) => list.length > 0 && list.every((r) => r.away === TEAM_LINK);
+    const elsewhereOnly = (list) => list.length > 0 && list.every((r) => r.away === ELSEWHERE);
     if (blocked.length) {
       $('consentNote').textContent = teamOnly(blocked)
         ? `${name} needs your team’s shared data, which ${TEAM_LINK}.`
-        : `${name} needs ${blocked.map((r) => r.plain).join(', ')}, which works in Krate on a computer, not in a tab yet.`;
+        : elsewhereOnly(blocked)
+          ? `${name} needs to ${blocked.map((r) => r.plain).join(' and ')}. This browser cannot reach one: open the app in Chrome or Edge, or in Krate on a computer.`
+          : `${name} needs ${blocked.map((r) => r.plain).join(', ')}, which works in Krate on a computer, not in a tab yet.`;
       if (FILE && PHONE) {
         $('consentAllow').textContent = 'Choose another file';
         $('consentAllow').onclick = () => { location.href = '/run/file'; };
@@ -962,7 +1021,8 @@ async function openChecked(buf, { told, validatorModule, playerModule, me }) {
       const away = rows.filter((r) => !r.in_tab);
       $('consentNote').textContent = !away.length ? ''
         : teamOnly(away) ? 'Greyed out: it opens from your team’s link. The app opens here without it.'
-          : 'Greyed out: works in Krate on a computer. The app opens here without it.';
+          : elsewhereOnly(away) ? 'Greyed out: works in Chrome or Edge, or in Krate on a computer. The app opens here without it.'
+            : 'Greyed out: works in Krate on a computer. The app opens here without it.';
       $('consentAllow').textContent = 'Allow and open';
     }
     if (FILE) {
@@ -973,6 +1033,7 @@ async function openChecked(buf, { told, validatorModule, playerModule, me }) {
     mark('consent');
     if (blocked.length) return;
     await new Promise((resolve) => { $('consentAllow').onclick = resolve; });
+    try { localStorage.setItem(consentKey, JSON.stringify({ granted, away: awayCaps })); } catch {}
     mark('allowed');
   } else {
     mark('allowed');
@@ -983,7 +1044,7 @@ async function openChecked(buf, { told, validatorModule, playerModule, me }) {
   // An organisation's app, signed and marked for it, opened by a signed-in
   // member: its team data, as on a computer (store.org).
   const org = { slug: (!FILE && sig === 'valid' && j.org_mark) || null, appId: app.id, digest: HASH, session: me, validatorModule };
-  await start({ meta, modules, glue: new TextDecoder().decode(glue), granted, storeKey, playerModule, world: app.world, name, org });
+  await start({ meta, modules, glue: new TextDecoder().decode(glue), granted, storeKey, playerModule, world: app.world, name, org, bundle });
 }
 
 // ------------------------------------------------------------- team data
@@ -1081,7 +1142,7 @@ async function loadKv(d, store) {
 }
 
 // ------------------------------------------------------------- running
-async function start({ meta, modules, glue, granted, storeKey, playerModule, world, name, org }) {
+async function start({ meta, modules, glue, granted, storeKey, playerModule, world, name, org, bundle }) {
   const gui = /\/gui@/.test(world || '');
   const keeps = ['store.kv', 'store.sql', 'store.shared', 'store.secret'].some((c) => granted.includes(c));
   const d = gui || keeps ? await db().catch(() => null) : null;
@@ -1353,9 +1414,17 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   // The device's senses (IC-974): notifications, location, share, speech,
   // the camera and the microphone (senses.js).
   const devices = pageSenses({ name, report, probe: params.get('probe') === '1', phone: PHONE, sheet, withTap });
+  // Serial and USB devices the person picks (IC-992, devices.js).
+  const picked = pageDevices({ name, report, granted, sheet, withTap });
+  // Video and sound files the app plays (krate:gfx/video, K-1348, media.js).
+  const media = pageVideo({ bundle, report });
 
   const bridge = pageBridge(bridgeMem, {
     ...devices.handlers,
+    ...picked.handlers,
+    ...media.handlers,
+    // Printing what the window shows (krate:ui/print, IC-992).
+    ...pagePrint({ name, report }),
     'http.fetch': doFetch,
     'http.begin': (args) => {
       const id = nextFetch++;
@@ -1641,6 +1710,8 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     worker.terminate();
     audio.close();
     devices.close();
+    picked.close();
+    media.close();
   }
 
   // ---- input, in logical pixels, to the app's ring
@@ -1684,6 +1755,20 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   canvas.addEventListener('pointerup', (e) => {
     if (e.pointerType === 'touch') return touch(e);
     ring.push({ type: 'up', window: win(), x: e.offsetX, y: e.offsetY, button: e.button, mods: mods(e), at: at(e) });
+    // A click on a text field on a computer takes the same route a tap
+    // does: the hidden field, where dictation, the emoji picker and an
+    // input method put their text. The canvas only hears keys, so text
+    // that arrives as an insert reached no field (K-1299).
+    if (e.button === 0) {
+      const r = textRects.get(win()) || [];
+      for (let i = 0; i + 3 < r.length; i += 4) {
+        if (e.offsetX >= r[i] && e.offsetX < r[i] + r[i + 2] && e.offsetY >= r[i + 1] && e.offsetY < r[i + 1] + r[i + 3]) {
+          resetIme();
+          ime.focus({ preventScroll: true });
+          break;
+        }
+      }
+    }
   });
   canvas.addEventListener('pointercancel', (e) => { if (e.pointerType === 'touch') touch(e); });
   canvas.addEventListener('pointermove', (e) => {
@@ -1757,14 +1842,20 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     else typed(ime.value.replace(HOLD, ''), e);
     resetIme();
   });
-  // Keys a phone keyboard sends as keys: Enter, Tab, arrows, Escape.
+  // Keys sent as keys rather than text: Enter, Tab, arrows, Escape, the
+  // keys that move in a line, and a computer's shortcuts (Cmd or Ctrl with a
+  // key: select all, copy, cut), so an app's own text field still answers
+  // them while the hidden field holds the focus. Typing itself arrives as
+  // text, through input.
+  const asKey = (e) => /^(Enter|Tab|Escape|Arrow\w+|Home|End|PageUp|PageDown|Delete)$/.test(e.key)
+    || ((e.metaKey || e.ctrlKey) && e.key.length === 1 && !/^[vV]$/.test(e.key));
   ime.addEventListener('keydown', (e) => {
-    if (composing || !/^(Enter|Tab|Escape|Arrow\w+)$/.test(e.key)) return;
+    if (composing || e.isComposing || !asKey(e)) return;
     ring.push({ type: 'key', window: win(), key: e.key, pressed: true, mods: mods(e), at: at(e) });
-    e.preventDefault();
+    if (!browserKeepsKey(e)) e.preventDefault();
   });
   ime.addEventListener('keyup', (e) => {
-    if (composing || !/^(Enter|Tab|Escape|Arrow\w+)$/.test(e.key)) return;
+    if (composing || e.isComposing || !asKey(e)) return;
     ring.push({ type: 'key', window: win(), key: e.key, pressed: false, mods: mods(e), at: at(e) });
   });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
@@ -1807,6 +1898,7 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     storeKey,
     org: team.mode,
     senses: devices.facts,
+    devices: picked.facts,
     args: params.getAll('arg').join('\n'),
     scale: Math.min(4, Math.max(1, window.devicePixelRatio || 1)),
     dark: dark(),

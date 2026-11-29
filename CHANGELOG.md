@@ -13,11 +13,65 @@ Pre-1.0: breaking changes may occur in any minor release.
 
 ## [Unreleased]
 
-### Fixed
-- The CLI doctor integration test now uses an isolated home and PATH, so it does not launch locally installed AI agents or depend on their presence.
-Changes merged since 0.5.5-rc9. Contributors: add a line here with your change.
+Contributors: add a line here with your change.
+
+- The CLI doctor test runs with an empty home and PATH, so it never starts the AI agents installed on the machine and does not depend on them.
+
+## [0.6.2] - 2026-11-26
+
+- Krate in Claude Desktop: one file to open, one Install click, then Claude makes an app and it opens in its own window on your computer (krate.tech/claude).
+- Apps start faster the first time: a quick build runs at once and the optimized one is kept for the next start.
+- An app left alone uses almost no processor: only what changed is drawn, and Krate rests while it waits.
+- Studio updates itself in place on every system, with no disk image window or wizard.
+- Studio has an inbox under the bell, with replies to the reports you send.
+- Studio's IDE starts from a real starter: a game, a dashboard, a 3D scene or a focus timer.
+- On a phone, Studio's App side works, the box stays above Safari's bar, and Run opens the app.
+- Apps can have real menus, a tray icon, more than one window, the computer's spell checker, and send a file to the Trash.
+- Apps can show PDF pages and their text, draw turned text, and play video and sound from anywhere they can read, faster or slower, at any volume, in a floating window.
+- Wrap an existing web app: `krate port --web` and krate:ui/app-view.
+- Check tasks can right-click, drag, double-click, hold Alt and act on a second window.
+
+## [0.6.1] - 2026-11-22
+
+- Krate asks when a newer version is ready: install and restart, or later. Later asks again the next day, never sooner.
+- Updating no longer freezes Studio: a bar shows the download, then "Installing Krate", and on a Mac Krate replaces itself and opens again on its own instead of opening the installer for a drag. The next start says it worked.
+- Studio's menus: a hovered row is quieter than the current one, so the two never read as two selections, and the sidebar's text is a little larger.
+- Sign in to one Krate account with GitHub, Google, Apple or email, and manage them in Studio's Profile settings or on the account page. Whichever one you use, the apps you published are yours.
+- See and end the AI apps connected to your account.
+- Studio's screens can be updated between releases from a bundle Krate signs; Studio checks the signature before it uses one.
+- Studio's IDE opens the project in VS Code, Cursor or Zed.
+- No "Fill code" menu over Studio's prompt box.
+- An app's listing names only the permissions a person is asked for.
+- Apps can be built for a Bluetooth device, a game controller, or a USB camera or microphone.
+- In the Web Player, dictation, the emoji picker and input methods reach a text field on a computer.
+
+## [0.6.0] - 2026-11-22
+
+The first stable release since 0.5.4: everything in the 0.5.5 pre-releases below, and these since rc9.
+
+### Added
+- Make an app in a Claude chat: add Krate as a connector in Claude (`https://hub.krate.tech/mcp`) and ask in plain words. Claude writes the app, Krate builds and checks it and publishes it unlisted to your account, and you get a link that opens on any phone or computer. A failed build gives Claude Krate's own words to fix it. Building asks you to sign in to Krate once.
+- The Krate plugin for Claude Code (`incyashraj/krate-claude-plugin`) carries the same connector and a skill that builds on your own machine.
+- Apps know the person's local time: `utc-offset` in `krate:locale/info`, and `krate::locale::today()`, `local_now()` and `day_number()` in the Rust SDK, daylight saving included, on desktop and in a browser tab.
+- Serial ports (`device.serial`), printers the person picks once (`device.printer`, raw ZPL, EPL or ESC/POS) and serving on this computer or the local network (`net.listen:<port>`).
+- USB devices the person picks, of a model the app names (`krate:usb`), and serial, USB and printing from a link in Chrome and Edge.
+- Spreadsheets: `krate::sheets` opens and writes `.xlsx`, `.ods` and `.csv` files the person chooses.
+- An app serving the local network can announce itself by name, so other devices find it the way they find a printer.
+- The Krate connector also answers ChatGPT's `search` and `fetch` tools, and connectors can sign in with a published identity.
+- Krate Studio's IDE becomes a workbench: the app on a phone, a tablet and a desktop side by side; every permission as a switch that opens the app again without it; check-app's stages as cards; and a pretend Zebra label printer that draws each label it is sent (ZPL, Code 128, QR) and, on Mac and Linux, a pretend bench scale on a real serial port.
+
+### Changed
+- The guide an AI reads opens with the first-build failures and their one-line fixes, and a failed build names the import a missing float method needs (`use krate::prelude::*;`).
 
 ### Fixed
+- "Open with Krate" starts every permission the app asks for ticked and names each in plain words ("Save a file where you choose"); an optional one that started unticked left the app's export failing with nothing asking again.
+- A link opened in a browser remembers your yes for that app, and asks again only when the app wants something new.
+- A `krate-check.toml` task's `pick` step now answers a save dialog as well as an open one, so `check-app` can prove an export.
+- Studio's Ask AI and Fix with AI land: where the cursor is goes to the AI as a note, not as words the change is judged by, and a request to fix a build error is judged by the build.
+- An app an AI changed no longer carries the model app Krate put beside the AI while it worked.
+- Studio's IDE: Krate's bookkeeping files stay out of the file tree and the change review, the manifest checker no longer marks rationales, and line numbers stay readable when code scrolls sideways.
+- Studio's smallest window keeps the full layout.
+- Every system email uses the site's layout and mark, and Studio's buttons and rail share one hover and one pressed look.
 - Web Player: in a browser tab, the haptics, motion and unlock interfaces now answer `available() = false` (and the calls answer as a phone without the feature does) instead of showing a "works in Krate on a computer" notice, which a tab cannot promise.
 
 ## [0.5.5] pre-releases (rc2 to rc9) - latest rc9 2026-11-04

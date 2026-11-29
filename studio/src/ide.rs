@@ -53,6 +53,16 @@ const SKIP: [&str; 5] = [
     ".DS_Store",
     ".last-full-check",
 ];
+
+/// Krate's own bookkeeping in a project, left off the file tree (K-1321): the
+/// AI session that wrote it, the starter it began from, the AI's transcript.
+/// Still carried and written back with a change -- the next ask continues
+/// that session -- just not the person's to open or edit.
+const TREE_HIDES: [&str; 3] = [
+    ".agent-session-id",
+    ".starter-mode",
+    ".agent-transcript.txt",
+];
 /// What a bundle's source carries where this machine's SDK path goes
 /// (krate_bundle::SDK_PLACEHOLDER).
 const SDK_PLACEHOLDER: &str = "{KRATE_SDK}";
@@ -307,7 +317,7 @@ fn tree_of(project: &Path) -> Vec<TreeEntry> {
         let mut items: Vec<(bool, String, PathBuf, u64)> = Vec::new();
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if SKIP.contains(&name.as_str()) {
+            if SKIP.contains(&name.as_str()) || TREE_HIDES.contains(&name.as_str()) {
                 continue;
             }
             let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
@@ -809,7 +819,14 @@ fn check(
     if no_run {
         cmd.arg("--no-run");
     }
-    let ran = run_streamed(cmd, project, sink)?;
+    // The verdict comes back as JSON lines for Studio to read; the terminal
+    // shows the words around them, not the machine's objects.
+    let words = |line: &str| {
+        if !line.trim_start().starts_with('{') {
+            sink(line);
+        }
+    };
+    let ran = run_streamed(cmd, project, &words)?;
     let json = ran
         .out
         .iter()
@@ -1071,6 +1088,7 @@ fn ask(
     engine: &Path,
     project: &Path,
     request: &str,
+    context: &str,
     agent: &str,
     sink: Sink,
 ) -> Result<Vec<Proposed>, String> {
@@ -1095,10 +1113,17 @@ fn ask(
         crate::studio_build(&mut cmd);
         cmd.arg("revise")
             .args(["--agent", agent, "--output"])
-            .arg(&after)
-            .arg("--")
-            .arg(project)
-            .arg(request);
+            .arg(&after);
+        // Where the person is looking, as a file the AI reads beside the
+        // request. Inside the request it was judged as something asked for,
+        // and a change that did exactly what was asked "may be missing:
+        // around, 205" (K-1319).
+        if !context.trim().is_empty() {
+            let note = work.join("where-the-person-is-looking.txt");
+            std::fs::write(&note, context).map_err(|e| e.to_string())?;
+            cmd.arg("--attach").arg(&note);
+        }
+        cmd.arg("--").arg(project).arg(request);
         let ran = run_streamed(cmd, project, sink)?;
         // Exit 6: the AI's change did not do what was asked (see
         // is_off_request); the project is untouched either way.
@@ -1430,6 +1455,514 @@ fn build(engine: &Path, project: &Path, sink: Sink) -> Result<BuildResult, Strin
     })
 }
 
+/* ---- the workbench (IC-995): devices, permissions, checks ------------ */
+
+/// One screen the workbench shows the app on.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub(crate) struct DeviceSize {
+    name: String,
+    width: u32,
+    height: u32,
+}
+
+/// The app's first frame on one screen, or why it did not open there.
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct DeviceShot {
+    name: String,
+    width: u32,
+    height: u32,
+    shot: Option<String>,
+    error: Option<String>,
+}
+
+/// The app, built, opened headless at each size at once (`KRATE_SCREEN`
+/// makes the window that screen, as check-app's screens stage does), with
+/// exactly the permissions given -- so a switch turned off on the
+/// Permissions tab shows how the app reacts without it. `None` grants all
+/// the app declares.
+#[tauri::command]
+pub(crate) async fn ide_devices(
+    path: String,
+    devices: Vec<DeviceSize>,
+    grants: Option<Vec<String>>,
+) -> Result<Vec<DeviceShot>, String> {
+    blocking(move || {
+        let project = project_dir(&path)?;
+        let wasm = wasm_path(&project);
+        if !wasm.is_file() {
+            return Err("Build it first: there is no app to show yet.".to_string());
+        }
+        let engine = engine()?;
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let shots = std::thread::scope(|scope| {
+            let runs: Vec<_> = devices
+                .iter()
+                .take(6)
+                .map(|device| {
+                    let (engine, project, wasm, grants) = (&engine, &project, &wasm, &grants);
+                    scope.spawn(move || {
+                        shoot_on(
+                            engine,
+                            project,
+                            wasm,
+                            device,
+                            grants.as_deref(),
+                            SEQ.fetch_add(1, Ordering::SeqCst),
+                        )
+                    })
+                })
+                .collect();
+            runs.into_iter()
+                .map(|run| {
+                    run.join()
+                        .unwrap_or_else(|_| Err("the run stopped".to_string()))
+                })
+                .zip(devices.iter())
+                .map(|(result, device)| {
+                    let (shot, error) = match result {
+                        Ok(shot) => (Some(shot), None),
+                        Err(why) => (None, Some(why)),
+                    };
+                    DeviceShot {
+                        name: device.name.clone(),
+                        width: device.width,
+                        height: device.height,
+                        shot,
+                        error,
+                    }
+                })
+                .collect::<Vec<_>>()
+        });
+        Ok(shots)
+    })
+    .await
+}
+
+fn shoot_on(
+    engine: &Path,
+    project: &Path,
+    wasm: &Path,
+    device: &DeviceSize,
+    grants: Option<&[String]>,
+    seq: u64,
+) -> Result<String, String> {
+    let width = device.width.clamp(200, 4000);
+    let height = device.height.clamp(200, 4000);
+    let png =
+        std::env::temp_dir().join(format!("krate-ide-device-{}-{seq}.png", std::process::id()));
+    let _ = std::fs::remove_file(&png);
+    let mut cmd = engine_cmd(engine, false);
+    cmd.current_dir(project)
+        .env("KRATE_SCREEN", format!("{width}x{height}"))
+        .arg("run")
+        .arg(wasm)
+        .arg("--manifest")
+        .arg(project.join("manifest.toml"))
+        .arg("--headless")
+        .arg("--shoot")
+        .arg(&png);
+    match grants {
+        Some(grants) => {
+            for grant in grants {
+                cmd.arg("--grant").arg(grant);
+            }
+        }
+        None => {
+            cmd.arg("--auto-grant");
+        }
+    }
+    let out = cmd
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("could not run the Krate engine: {e}"))?;
+    let bytes = std::fs::read(&png).ok();
+    let _ = std::fs::remove_file(&png);
+    match bytes {
+        Some(bytes) => Ok(format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        )),
+        None => {
+            let said = String::from_utf8_lossy(&out.stderr);
+            let said = said
+                .lines()
+                .filter(|l| !l.trim().is_empty() && !l.starts_with("krate: canvas"))
+                .take(8)
+                .collect::<Vec<_>>()
+                .join("\n");
+            Err(if said.is_empty() {
+                "It did not open on this screen.".to_string()
+            } else {
+                said
+            })
+        }
+    }
+}
+
+/// What the app asks for, as a person reads it: each permission in plain
+/// words, the author's reason, and whether the app cannot open without it.
+#[tauri::command]
+pub(crate) async fn ide_asks(path: String) -> Result<serde_json::Value, String> {
+    blocking(move || {
+        let project = project_dir(&path)?;
+        let wasm = wasm_path(&project);
+        if !wasm.is_file() {
+            return Err("Build it first: there is no app to read yet.".to_string());
+        }
+        let engine = engine()?;
+        let out = engine_cmd(&engine, false)
+            .current_dir(&project)
+            .arg("run")
+            .arg(&wasm)
+            .arg("--manifest")
+            .arg(project.join("manifest.toml"))
+            .args(["--dump-caps", "--dump-caps-format", "json"])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("could not run the Krate engine: {e}"))?;
+        let dump: serde_json::Value = serde_json::from_slice(&out.stdout)
+            .map_err(|_| "The engine did not say what the app asks for.".to_string())?;
+        Ok(dump.get("asks").cloned().unwrap_or(serde_json::json!([])))
+    })
+    .await
+}
+
+/// check-app in full, as data: every stage it passed or the one it stopped
+/// at, with the fix, the notes, and the app's own task -- for the Checks
+/// tab's cards. Its lines still stream to the terminal as a build does.
+#[tauri::command]
+pub(crate) async fn ide_checks(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<serde_json::Value, String> {
+    blocking(move || {
+        let project = project_dir(&path)?;
+        let _job = claim(&project)?;
+        let engine = engine()?;
+        let mut cmd = engine_cmd(&engine, false);
+        cmd.arg("check-app").arg(&project).arg("--json");
+        // The verdict is one JSON line for the cards; the terminal shows the
+        // words around it, not the machine's object.
+        let terminal = line_sink(app, &project);
+        let words = |line: &str| {
+            if !line.trim_start().starts_with('{') {
+                terminal(line);
+            }
+        };
+        let ran = run_streamed(cmd, &project, &words)?;
+        ran.out
+            .iter()
+            .rev()
+            .filter(|l| l.trim_start().starts_with('{'))
+            .find_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .filter(|v| v.get("ok").is_some())
+            .ok_or_else(|| tail_of(&ran, "the engine stopped without a verdict"))
+    })
+    .await
+}
+
+/* ---- the workbench's simulated hardware (IC-995) ---------------------- */
+
+/// The pretend label printer the workbench offers: a folder Krate prints
+/// into (`KRATE_PRINTER_SPOOL`), picked for the app as a person would pick
+/// it (`KRATE_PRINTER_PICK`). Its name is the queue's, with spaces.
+const PRETEND_PRINTER: &str = "Zebra_ZD421";
+
+/// Each project's app running against simulated hardware, and its folder.
+struct HardwareRun {
+    child: std::process::Child,
+    /// The pretend serial instrument, when one was attached; dropping it
+    /// closes it.
+    serial: Option<Serial>,
+}
+
+#[cfg(unix)]
+type Serial = crate::pretend_serial::PretendSerial;
+/// Windows has no pseudo-terminal a serial API opens, so no instrument.
+#[cfg(not(unix))]
+struct Serial;
+
+fn hardware_runs() -> &'static Mutex<HashMap<PathBuf, HardwareRun>> {
+    static RUNS: OnceLock<Mutex<HashMap<PathBuf, HardwareRun>>> = OnceLock::new();
+    RUNS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn spool_for(project: &Path) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    project.hash(&mut h);
+    std::env::temp_dir()
+        .join("krate-ide-hardware")
+        .join(format!("{:016x}", h.finish()))
+}
+
+/// Open the app in its own window with a pretend label printer: whatever it
+/// prints lands in a folder the workbench reads, instead of on paper. A
+/// run already going for this project is closed first.
+#[tauri::command]
+pub(crate) async fn ide_hw_run(path: String, scale: bool) -> Result<serde_json::Value, String> {
+    blocking(move || {
+        let project = project_dir(&path)?;
+        let wasm = wasm_path(&project);
+        if !wasm.is_file() {
+            return Err("Build it first: there is no app to run yet.".to_string());
+        }
+        stop_hardware(&project);
+        let engine = engine()?;
+        let spool = spool_for(&project);
+        let _ = std::fs::remove_dir_all(&spool);
+        std::fs::create_dir_all(spool.join(PRETEND_PRINTER))
+            .map_err(|e| format!("could not make the pretend printer: {e}"))?;
+        #[cfg(unix)]
+        let serial = Some(crate::pretend_serial::PretendSerial::open(scale)?);
+        #[cfg(not(unix))]
+        let serial: Option<Serial> = {
+            let _ = scale;
+            None
+        };
+        let mut cmd = engine_cmd(&engine, false);
+        #[cfg(unix)]
+        if let Some(serial) = &serial {
+            cmd.env("KRATE_SERIAL_PICK", serial.path());
+        }
+        let child = cmd
+            .current_dir(&project)
+            .env("KRATE_PRINTER_SPOOL", &spool)
+            .env("KRATE_PRINTER_PICK", PRETEND_PRINTER)
+            .arg("run")
+            .arg(&wasm)
+            .arg("--manifest")
+            .arg(project.join("manifest.toml"))
+            .arg("--auto-grant")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("could not run the Krate engine: {e}"))?;
+        let instrument = serial.is_some();
+        hardware_runs()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(project, HardwareRun { child, serial });
+        Ok(serde_json::json!({
+            "printer": PRETEND_PRINTER.replace('_', " "),
+            "serial": instrument,
+        }))
+    })
+    .await
+}
+
+fn stop_hardware(project: &Path) {
+    let run = hardware_runs()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(project);
+    if let Some(mut run) = run {
+        let _ = run.child.kill();
+        let _ = run.child.wait();
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn ide_hw_stop(path: String) -> Result<(), String> {
+    blocking(move || {
+        stop_hardware(&project_dir(&path)?);
+        Ok(())
+    })
+    .await
+}
+
+#[cfg(unix)]
+fn serial_snapshot(serial: Option<&Serial>) -> serde_json::Value {
+    match serial {
+        Some(serial) => {
+            let (from_app, to_app) = serial.snapshot();
+            serde_json::json!({ "path": serial.path(), "from_app": from_app, "to_app": to_app })
+        }
+        None => serde_json::Value::Null,
+    }
+}
+
+#[cfg(not(unix))]
+fn serial_snapshot(_serial: Option<&Serial>) -> serde_json::Value {
+    serde_json::Value::Null
+}
+
+/// Send one line to the app from the pretend serial instrument.
+#[tauri::command]
+pub(crate) async fn ide_serial_send(path: String, line: String) -> Result<(), String> {
+    blocking(move || {
+        let project = project_dir(&path)?;
+        let runs = hardware_runs().lock().unwrap_or_else(|e| e.into_inner());
+        let Some(run) = runs.get(&project) else {
+            return Err("Run the app with the hardware first.".to_string());
+        };
+        #[cfg(unix)]
+        if let Some(serial) = &run.serial {
+            return serial.send(&line);
+        }
+        let _ = (run, line);
+        Err("There is no pretend serial instrument on this computer.".to_string())
+    })
+    .await
+}
+
+/// One job the app sent to the pretend printer.
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct PrintedJob {
+    n: u32,
+    kind: String,
+    title: String,
+    copies: u32,
+    bytes: u64,
+    /// The job's bytes, base64, up to 2 MiB: ZPL and ESC/POS are read as
+    /// text by the workbench, a PNG shown, a PDF offered as a file.
+    data: Option<String>,
+}
+
+/// The jobs in one pretend printer's folder, in the order they were sent,
+/// as the engine's spool writes them: `job-N.json` beside `job-N.<kind>`.
+fn printed_jobs(dir: &Path) -> Vec<PrintedJob> {
+    let mut jobs = Vec::new();
+    for n in 1..=500u32 {
+        let note = dir.join(format!("job-{n}.json"));
+        let Ok(text) = std::fs::read_to_string(&note) else {
+            break;
+        };
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        let kind = v["kind"].as_str().unwrap_or("raw").to_string();
+        let body = dir.join(format!("job-{n}.{kind}"));
+        let data = std::fs::read(&body)
+            .ok()
+            .filter(|b| b.len() <= 2 * 1024 * 1024)
+            .map(|b| base64::engine::general_purpose::STANDARD.encode(b));
+        jobs.push(PrintedJob {
+            n,
+            kind,
+            title: v["title"].as_str().unwrap_or("").to_string(),
+            copies: v["copies"].as_u64().unwrap_or(1) as u32,
+            bytes: v["bytes"].as_u64().unwrap_or(0),
+            data,
+        });
+    }
+    jobs
+}
+
+/// What the app has printed so far, oldest first, and whether it is still
+/// running.
+#[tauri::command]
+pub(crate) async fn ide_hw_jobs(path: String) -> Result<serde_json::Value, String> {
+    blocking(move || {
+        let project = project_dir(&path)?;
+        let (running, serial) = {
+            let mut runs = hardware_runs().lock().unwrap_or_else(|e| e.into_inner());
+            match runs.get_mut(&project) {
+                Some(run) => (
+                    matches!(run.child.try_wait(), Ok(None)),
+                    serial_snapshot(run.serial.as_ref()),
+                ),
+                None => (false, serde_json::Value::Null),
+            }
+        };
+        let jobs = printed_jobs(&spool_for(&project).join(PRETEND_PRINTER));
+        Ok(serde_json::json!({ "running": running, "jobs": jobs, "serial": serial }))
+    })
+    .await
+}
+
+/* ---- the person's own editor (IC-995 part 4) --------------------------- */
+
+/// The code editors this Studio can hand a project to: VS Code, Cursor and
+/// Zed. On a Mac each is an app; elsewhere each is a command on the PATH.
+const EDITORS: [(&str, &str, &str, &str); 3] = [
+    // (id, name shown, macOS app, command)
+    ("vscode", "VS Code", "Visual Studio Code", "code"),
+    ("cursor", "Cursor", "Cursor", "cursor"),
+    ("zed", "Zed", "Zed", "zed"),
+];
+
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct EditorChoice {
+    id: String,
+    name: String,
+}
+
+fn editor_installed(app: &str, command: &str) -> bool {
+    if cfg!(target_os = "macos") {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        [PathBuf::from("/Applications"), home.join("Applications")]
+            .iter()
+            .any(|dir| dir.join(format!("{app}.app")).is_dir())
+    } else {
+        on_path(command).is_some()
+    }
+}
+
+/// A command on the PATH, with Windows' launcher extensions tried.
+fn on_path(command: &str) -> Option<PathBuf> {
+    let exts: &[&str] = if cfg!(windows) {
+        &["cmd", "exe", "bat"]
+    } else {
+        &[""]
+    };
+    std::env::split_paths(&std::env::var_os("PATH")?).find_map(|dir| {
+        exts.iter().find_map(|ext| {
+            let file = if ext.is_empty() {
+                dir.join(command)
+            } else {
+                dir.join(format!("{command}.{ext}"))
+            };
+            file.is_file().then_some(file)
+        })
+    })
+}
+
+/// The editors installed here, in a fixed order.
+#[tauri::command]
+pub(crate) async fn ide_editors() -> Result<Vec<EditorChoice>, String> {
+    blocking(|| {
+        Ok(EDITORS
+            .iter()
+            .filter(|(_, _, app, command)| editor_installed(app, command))
+            .map(|(id, name, _, _)| EditorChoice {
+                id: id.to_string(),
+                name: name.to_string(),
+            })
+            .collect())
+    })
+    .await
+}
+
+/// Open the project's folder in the editor the person picked.
+#[tauri::command]
+pub(crate) async fn ide_open_in(path: String, editor: String) -> Result<(), String> {
+    blocking(move || {
+        let project = project_dir(&path)?;
+        let Some((_, name, app, command)) = EDITORS.iter().find(|(id, ..)| *id == editor) else {
+            return Err(format!("{editor} is not an editor Studio knows"));
+        };
+        let status = if cfg!(target_os = "macos") {
+            Command::new("open")
+                .arg("-a")
+                .arg(app)
+                .arg(&project)
+                .status()
+        } else {
+            let Some(launcher) = on_path(command) else {
+                return Err(format!("{name} is not installed on this computer"));
+            };
+            Command::new(launcher).arg(&project).status()
+        };
+        match status {
+            Ok(done) if done.success() => Ok(()),
+            _ => Err(format!("{name} did not open the project")),
+        }
+    })
+    .await
+}
+
 #[tauri::command]
 pub(crate) async fn ide_pack(app: tauri::AppHandle, path: String) -> Result<PackResult, String> {
     blocking(move || {
@@ -1573,6 +2106,7 @@ pub(crate) async fn ide_ask(
     app: tauri::AppHandle,
     path: String,
     request: String,
+    context: Option<String>,
     agent: Option<String>,
 ) -> Result<AskPreview, String> {
     blocking(move || {
@@ -1591,6 +2125,7 @@ pub(crate) async fn ide_ask(
             &engine,
             &project,
             &request,
+            context.as_deref().unwrap_or(""),
             &agent,
             &line_sink(app, &project),
         )?;
@@ -1684,6 +2219,39 @@ pub(crate) fn ide_stop(path: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+
+    /// The workbench reads a pretend printer's folder as the engine's spool
+    /// writes it (printer_host.rs SpoolFolder): in order, with the note's
+    /// title and copies, the bytes as base64, and stops at the first gap.
+    #[test]
+    fn the_workbench_reads_what_the_pretend_printer_got() {
+        let dir = tempfile::tempdir().expect("dir");
+        let zpl = b"^XA^FO50,50^A0N,30,30^FDWO-1042^FS^XZ";
+        std::fs::write(dir.path().join("job-1.raw"), zpl).unwrap();
+        std::fs::write(
+            dir.path().join("job-1.json"),
+            r#"{"kind":"raw","copies":2,"paper":"printer-default","title":"WO-1042","bytes":36}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("job-2.png"), b"\x89PNG").unwrap();
+        std::fs::write(
+            dir.path().join("job-2.json"),
+            r#"{"kind":"png","copies":1,"title":"photo","bytes":4}"#,
+        )
+        .unwrap();
+        // A job after a gap is not read: the spool numbers without gaps.
+        std::fs::write(dir.path().join("job-4.json"), r#"{"kind":"raw"}"#).unwrap();
+        let jobs = printed_jobs(dir.path());
+        assert_eq!(jobs.len(), 2);
+        assert_eq!((jobs[0].n, jobs[0].copies), (1, 2));
+        assert_eq!(jobs[0].title, "WO-1042");
+        let back = base64::engine::general_purpose::STANDARD
+            .decode(jobs[0].data.as_deref().unwrap())
+            .unwrap();
+        assert_eq!(back, zpl);
+        assert_eq!(jobs[1].kind, "png");
+        assert!(printed_jobs(&dir.path().join("none")).is_empty());
+    }
     use super::*;
     use std::io::Write as _;
 
@@ -2390,7 +2958,7 @@ fi"#,
                 ],
             );
             t.engine(&revise_engine(&bundle, 0, "echo done"));
-            let files = ask(&engine().unwrap(), &p, "-make it blue", "codex", &quiet).unwrap();
+            let files = ask(&engine().unwrap(), &p, "-make it blue", "", "codex", &quiet).unwrap();
             let rels: Vec<&str> = files.iter().map(|f| f.rel.as_str()).collect();
             assert_eq!(rels, vec!["assets/icon.bin", "src/lib.rs"]);
             let lib = &files[1];
@@ -2431,12 +2999,12 @@ fi"#,
             t.engine("exit 0");
             let e = engine().unwrap();
             assert_eq!(
-                ask(&e, &p, "   ", "claude", &quiet).unwrap_err(),
+                ask(&e, &p, "   ", "", "claude", &quiet).unwrap_err(),
                 "Say what to change."
             );
             for agent in ["--yolo", "a b", "", "claude;rm"] {
                 assert_eq!(
-                    ask(&e, &p, "blue", agent, &quiet).unwrap_err(),
+                    ask(&e, &p, "blue", "", agent, &quiet).unwrap_err(),
                     format!("{agent} is not an AI Krate knows")
                 );
             }
@@ -2456,22 +3024,22 @@ fi"#,
             ));
             let e = engine().unwrap();
             assert_eq!(
-                ask(&e, &p, "blue", "claude", &quiet).unwrap_err(),
+                ask(&e, &p, "blue", "", "claude", &quiet).unwrap_err(),
                 "The change did not do what you asked.\nasked for: blue\nbut it is red"
             );
             t.engine(&revise_engine(&bundle, 6, "true"));
             assert_eq!(
-                ask(&e, &p, "blue", "claude", &quiet).unwrap_err(),
+                ask(&e, &p, "blue", "", "claude", &quiet).unwrap_err(),
                 "The change did not do what you asked, so your project was left as it was."
             );
             t.engine("if [ \"$1\" = revise ]; then echo 'error: the AI is not signed in' >&2; exit 1; fi");
             assert_eq!(
-                ask(&e, &p, "blue", "claude", &quiet).unwrap_err(),
+                ask(&e, &p, "blue", "", "claude", &quiet).unwrap_err(),
                 "error: the AI is not signed in"
             );
             t.engine("exit 0");
             assert_eq!(
-                ask(&e, &p, "blue", "claude", &quiet).unwrap_err(),
+                ask(&e, &p, "blue", "", "claude", &quiet).unwrap_err(),
                 "the AI finished but no changed app was written"
             );
             assert_eq!(

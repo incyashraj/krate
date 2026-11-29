@@ -40,6 +40,40 @@ mod gpu_host;
 /// How long `events.wait` sleeps between polls.
 const WAIT_POLL_INTERVAL_MILLIS: u64 = 10;
 
+/// A video floating in a window of its own (K-1358).
+struct VideoFloat {
+    window: WindowId,
+    /// The canvas that fills the window.
+    canvas: u64,
+    /// The frame painted last, so an unchanged one is not painted again.
+    /// Held, not remembered by address: a freed frame's address is the
+    /// next one's, and comparing addresses skipped most new frames.
+    painted: Option<Arc<ImagePixels>>,
+    /// Frames painted so far.
+    frames: u32,
+}
+
+/// A floating window's size for a picture `width` x `height`: 360 points
+/// wide, the picture's shape, 16:9 before the size is known.
+fn float_size(width: u32, height: u32) -> (u32, u32) {
+    if width == 0 || height == 0 {
+        return (360, 203);
+    }
+    let h = (360.0 * height as f32 / width as f32).round() as u32;
+    (360, h.clamp(120, 640))
+}
+
+/// The largest rect of the picture's shape inside a `cw` x `ch` canvas,
+/// centred: the rest is black bars.
+fn letterbox(cw: f32, ch: f32, pw: f32, ph: f32) -> (f32, f32, f32, f32) {
+    if pw <= 0.0 || ph <= 0.0 || cw <= 0.0 || ch <= 0.0 {
+        return (0.0, 0.0, cw.max(0.0), ch.max(0.0));
+    }
+    let scale = (cw / pw).min(ch / ph);
+    let (w, h) = (pw * scale, ph * scale);
+    ((cw - w) / 2.0, (ch - h) / 2.0, w, h)
+}
+
 /// How many idle `events.wait` calls a headless run tolerates before the host
 /// reports the window closed. Small enough that `krate run` on a GUI app
 /// finishes in about a second instead of spinning out the app's wait budget,
@@ -92,13 +126,17 @@ type HeldPointer = (bool, (f32, f32));
 /// Host state for the Phase 3 `gui` world imports.
 pub struct Phase3GuiHost {
     runtime: Phase3UiRuntime,
-    windows: Vec<WindowId>,
+    pub(crate) windows: Vec<WindowId>,
     /// Files the person chose in a dialog this run.
     ///
     /// The picker writes here and `fs.open-chosen` reads, so the two halves of
-    /// one grant share a store that lives and dies with the run. An app cannot
-    /// carry a token across runs because this is gone when the run ends.
-    chosen_files: std::rc::Rc<std::cell::RefCell<crate::chosen_files::ChosenFiles>>,
+    /// one grant share a store that lives with the run. A FILE token dies
+    /// with the run; a picked FOLDER is kept for the app when the run has a
+    /// folder memory (K-1336, chosen_files.rs), and nothing else is.
+    pub(crate) chosen_files: std::rc::Rc<std::cell::RefCell<crate::chosen_files::ChosenFiles>>,
+    /// The requests the Phase 2 host sent for the app this run, shared:
+    /// what an `expect_requested` step reads (IC-743, test 1504).
+    net_log: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
     /// Host-side vertical scroll offsets per (window, Scroll widget).
     /// Scrolling never involves the guest: wheel input adjusts these and
     /// re-lowers placements, matching native platform feel.
@@ -142,6 +180,15 @@ pub struct Phase3GuiHost {
     interrupts: std::cell::Cell<u32>,
     /// See [`Config::app_name`](crate::Config::app_name).
     app_name: Option<String>,
+    /// See [`Config::app_identity`](crate::Config::app_identity).
+    app_identity: Option<String>,
+    /// What a headless run's `notifications.post` would show, by id: the
+    /// stand-in check-app and tests read, since nothing is on screen.
+    pub(crate) notices: std::cell::RefCell<std::collections::BTreeMap<String, (String, String)>>,
+    /// Every notification a headless run was asked to show, in order: kept
+    /// instead of shown, so a check run never puts one on the person's
+    /// screen, and what an `expect_notified` step reads (IC-743, 1504).
+    pub(crate) notified: std::cell::RefCell<Vec<(String, String)>>,
     /// How many times the person has asked to close the window.
     ///
     /// The first request goes to the guest untouched. A second means the guest
@@ -156,7 +203,7 @@ pub struct Phase3GuiHost {
     /// frame swallowed the window's close request before its own `poll` could
     /// see it, so clicking the close button did nothing. Pumped events wait
     /// here and are handed over by the next `poll` or `wait`.
-    pending_events: std::cell::RefCell<std::collections::VecDeque<ui::types::Event>>,
+    pub(crate) pending_events: std::cell::RefCell<std::collections::VecDeque<ui::types::Event>>,
     /// An event the check driver took while looking whether the app had
     /// taken its input (K-1192); handed over before anything else.
     peeked_event: std::cell::RefCell<Option<ui::types::Event>>,
@@ -187,6 +234,10 @@ pub struct Phase3GuiHost {
     /// that record's type and stop every GUI app already built from
     /// instantiating at all.
     images: std::cell::RefCell<std::collections::BTreeMap<(WindowId, WidgetId), Arc<ImagePixels>>>,
+    /// Whether the adapter parked in its own event loop the last time a
+    /// wait asked it to: then input wakes a wait at once, and a bounded wait
+    /// need not wake on its own every 10 ms to look (K-1373).
+    adapter_parks: std::cell::Cell<bool>,
     /// Bound 2D canvases, keyed by the id handed to the guest. Each remembers
     /// which widget it publishes to; the pixels land in [`Self::images`] and
     /// travel the image widget's proven path to all three systems.
@@ -196,6 +247,9 @@ pub struct Phase3GuiHost {
     /// and the next handle. One Arc per picture, so every frame that draws
     /// it hands the adapters the same picture and they upload it once.
     kept_images: std::cell::RefCell<std::collections::BTreeMap<(u64, u64), Arc<ImagePixels>>>,
+    /// PDFs the app opened (krate:gfx/pdf, K-1342).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) pdfs: std::cell::RefCell<crate::pdf_pages::PdfDocs>,
     /// The videos this run opened (krate:gfx/video, IC-922) and the frame
     /// each last showed, so a draw between new frames hands the adapters the
     /// same picture and they upload it once.
@@ -205,14 +259,28 @@ pub struct Phase3GuiHost {
     pub(crate) video_states: std::cell::RefCell<
         std::collections::BTreeMap<u64, (std::time::Instant, crate::video::State)>,
     >,
+    /// Videos floating in a window of their own (K-1358), by video.
+    video_floats: std::cell::RefCell<std::collections::BTreeMap<u64, VideoFloat>>,
+    /// Floating windows the person closed, let go of on the next pump.
+    float_closes: std::cell::RefCell<Vec<WindowId>>,
     /// Where the app's bundled assets are, for a video named by path.
     pub(crate) asset_root: Option<std::path::PathBuf>,
+    /// The app's own folder (the sandbox), for a video or sound file the app
+    /// may read there (K-1346).
+    pub(crate) sandbox_root: Option<std::path::PathBuf>,
     /// The web pages this run opened (IC-927): their windows, and headless,
     /// what each shows.
     pub(crate) web_pages: std::cell::RefCell<
         std::collections::BTreeMap<u64, (u64, krate_adapter_common::ui::WebPageState)>,
     >,
     next_web_page: std::cell::Cell<u64>,
+    /// The menus this run set (IC-1002) and its tray icons (IC-1003).
+    pub(crate) shell: std::cell::RefCell<crate::menus_host::Shell>,
+    /// The web apps this run shows (IC-1004).
+    pub(crate) views: std::cell::RefCell<crate::app_view_host::Views>,
+    /// The person chose Quit in one of the app's menus: the next look for
+    /// input ends the app.
+    pub(crate) quit_asked: std::cell::Cell<bool>,
     /// What each window last told the screen reader (IC-926), for
     /// check-app and `KRATE_ACCESS_DUMP`.
     pub(crate) described: std::cell::RefCell<
@@ -323,6 +391,8 @@ pub struct Phase3GuiHost {
     /// the first drawn frame is the one captured.
     screenshot: Option<(std::path::PathBuf, f32)>,
     screenshot_taken: std::cell::Cell<bool>,
+    /// Whether any canvas or scene has presented a frame yet (K-1360).
+    drawn_present: std::cell::Cell<bool>,
     /// `KRATE_SHOOT_AFTER_MS` holds the capture back this long, so the shot is
     /// the app after it has lived a while rather than its first frame. A
     /// camera feed, a fetched image, an animation -- none of them exist in
@@ -617,6 +687,7 @@ impl Phase3GuiHost {
         Ok(Self {
             runtime,
             chosen_files: Default::default(),
+            net_log: Default::default(),
             windows: Vec::new(),
             scroll_offsets: std::cell::RefCell::new(std::collections::BTreeMap::new()),
             native_text: std::cell::RefCell::new(std::collections::BTreeMap::new()),
@@ -637,6 +708,9 @@ impl Phase3GuiHost {
             last_pump: std::cell::Cell::new(None),
             interrupts: std::cell::Cell::new(0),
             app_name: None,
+            app_identity: None,
+            notices: std::cell::RefCell::new(std::collections::BTreeMap::new()),
+            notified: std::cell::RefCell::new(Vec::new()),
             close_requests: std::cell::Cell::new(0),
             pending_events: std::cell::RefCell::new(std::collections::VecDeque::new()),
             peeked_event: std::cell::RefCell::new(None),
@@ -645,16 +719,25 @@ impl Phase3GuiHost {
             headless_started: std::cell::Cell::new(None),
             headless_close_told: std::cell::Cell::new(None),
             images: std::cell::RefCell::new(std::collections::BTreeMap::new()),
+            adapter_parks: std::cell::Cell::new(false),
             canvases: std::cell::RefCell::new(std::collections::BTreeMap::new()),
             kept_images: std::cell::RefCell::new(std::collections::BTreeMap::new()),
+            #[cfg(not(target_arch = "wasm32"))]
+            pdfs: Default::default(),
             videos: std::cell::RefCell::new(crate::video::Videos::default()),
             video_frames: std::cell::RefCell::new(std::collections::BTreeMap::new()),
+            video_floats: std::cell::RefCell::new(std::collections::BTreeMap::new()),
+            float_closes: std::cell::RefCell::new(Vec::new()),
             video_states: std::cell::RefCell::new(std::collections::BTreeMap::new()),
             asset_root: None,
+            sandbox_root: None,
             appearance_cache: std::cell::Cell::new(None),
             described: std::cell::RefCell::new(std::collections::BTreeMap::new()),
             web_pages: std::cell::RefCell::new(std::collections::BTreeMap::new()),
             next_web_page: std::cell::Cell::new(1),
+            shell: std::cell::RefCell::new(Default::default()),
+            views: std::cell::RefCell::new(Default::default()),
+            quit_asked: std::cell::Cell::new(false),
             requested_sizes: std::cell::RefCell::new(std::collections::BTreeMap::new()),
             canvases_that_asked: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             screen_windows: std::cell::RefCell::new(Vec::new()),
@@ -719,6 +802,7 @@ impl Phase3GuiHost {
             print_pages: Vec::new(),
             screenshot: None,
             screenshot_taken: std::cell::Cell::new(false),
+            drawn_present: std::cell::Cell::new(false),
             shoot_after: std::env::var("KRATE_SHOOT_AFTER_MS")
                 .ok()
                 .and_then(|value| value.trim().parse::<u64>().ok())
@@ -751,6 +835,30 @@ impl Phase3GuiHost {
         self
     }
 
+    /// The app's lineage, for what the OS keeps per app (IC-278). Set after
+    /// the name: on Windows a windowed run takes it as the process's own
+    /// AppUserModelID here, before any window exists, so the taskbar shows
+    /// the app under its own name instead of every app under Krate's.
+    pub fn with_app_identity(mut self, identity: Option<String>) -> Self {
+        #[cfg(target_os = "windows")]
+        if !self.headless {
+            if let Some(identity) = identity.as_deref() {
+                let _ = krate_adapter_windows::identity::adopt(identity, &self.attribution());
+            }
+        }
+        self.app_identity = identity;
+        self
+    }
+
+    /// Who the app is to the OS: its lineage, or its name when the runtime
+    /// was given none (tests and tools with no manifest).
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    fn os_identity(&self) -> String {
+        self.app_identity
+            .clone()
+            .unwrap_or_else(|| self.attribution())
+    }
+
     /// What the OS shows as the sender of a notification.
     ///
     /// Never the notification's own title. The first version passed the
@@ -761,6 +869,43 @@ impl Phase3GuiHost {
     /// sender line per call, a to-do app could post as "1Password".
     fn attribution(&self) -> String {
         crate::desktop_host::attribution_for(self.app_name.as_deref())
+    }
+
+    /// The app's own folder, where `fs.read` grants reach (K-1346).
+    pub fn with_sandbox_root(mut self, root: Option<std::path::PathBuf>) -> Self {
+        self.sandbox_root = root;
+        self
+    }
+
+    /// Whether the app may read `path` in its own folder.
+    pub(crate) fn may_read(&self, path: &str) -> bool {
+        self.runtime
+            .guard()
+            .check(&UapiCall::Fs(crate::uapi::FsCall::Read {
+                path: path.to_string(),
+            }))
+            .is_ok()
+    }
+
+    /// Whether the app may show a tray icon (`ui.tray`, IC-1003).
+    pub(crate) fn tray_allowed(&self) -> bool {
+        self.runtime
+            .guard()
+            .check(&UapiCall::Ui(UiCall::Tray))
+            .is_ok()
+    }
+
+    /// The app's name as the standard menu items say it ("Quit Notes"), or
+    /// empty when the run was not told it.
+    pub(crate) fn app_display_name(&self) -> String {
+        self.app_name.clone().unwrap_or_default()
+    }
+
+    /// Whether the person chose Quit, or Krate's own Close ended the app
+    /// (IC-1002, IC-934): the error the next look for input returns.
+    fn ended_by_person(&self) -> Option<wasmtime::Error> {
+        (self.quit_asked.get() || krate_adapter_common::ui::app_ending())
+            .then(|| wasmtime::Error::new(crate::menus_host::PersonQuit))
     }
 
     pub fn with_asset_root(mut self, root: Option<std::path::PathBuf>) -> Self {
@@ -781,6 +926,12 @@ impl Phase3GuiHost {
         chosen: std::rc::Rc<std::cell::RefCell<crate::chosen_files::ChosenFiles>>,
     ) -> Self {
         self.chosen_files = chosen;
+        self
+    }
+
+    /// Share the run's record of requests the Phase 2 host sent.
+    pub fn with_net_log(mut self, log: std::rc::Rc<std::cell::RefCell<Vec<String>>>) -> Self {
+        self.net_log = log;
         self
     }
 
@@ -876,6 +1027,20 @@ impl Phase3GuiHost {
         if !self.shoot_delay_elapsed() {
             return;
         }
+        // A window that draws on a canvas is not "drawn" until the canvas
+        // has presented: shooting at the first wait before that captured a
+        // blank sheet -- a video app that presents only once its clip plays
+        // (K-1360). The shot waits for the first present; closing the window
+        // still takes it if the app never draws.
+        if !self.drawn_present.get()
+            && self
+                .canvases
+                .borrow()
+                .values()
+                .any(|(w, _, _)| *w == window)
+        {
+            return;
+        }
         self.maybe_take_screenshot_for(window);
     }
 
@@ -941,7 +1106,7 @@ impl Phase3GuiHost {
         }
     }
 
-    fn dispatcher(&self) -> Phase3UiDispatcher<'_> {
+    pub(crate) fn dispatcher(&self) -> Phase3UiDispatcher<'_> {
         self.runtime.dispatcher()
     }
 
@@ -955,7 +1120,7 @@ impl Phase3GuiHost {
     /// paste puts what they pasted into the field (K-1109), and their copy
     /// or cut lets the app answer it on the clipboard (K-1190). One place,
     /// for a real keyboard and a check task's key step alike.
-    fn persons_keystroke(
+    pub(crate) fn persons_keystroke(
         &self,
         dispatcher: &Phase3UiDispatcher<'_>,
         window: WindowId,
@@ -967,6 +1132,69 @@ impl Phase3GuiHost {
         if crate::phase3_ui::is_copy_chord(key, modifiers) {
             self.copy_keystroke.set(Some(std::time::Instant::now()));
         }
+    }
+
+    /// Show a notification under the app's own id (IC-271), behind
+    /// `ui.notify`: replaced by the next under that id where the system
+    /// can, attributed like `notify.show`, and never answered with whether
+    /// anyone saw it (F-323). The id is checked: it becomes part of the
+    /// system's identifier.
+    pub(crate) fn notice_post(
+        &self,
+        id: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<(), crate::desktop_host::NotifyError> {
+        use crate::desktop_host::NotifyError;
+        let granted = self
+            .runtime
+            .guard()
+            .check(&UapiCall::Ui(UiCall::Notify))
+            .is_ok();
+        if !granted {
+            return Err(NotifyError::Denied);
+        }
+        if !valid_reminder_id(id) {
+            return Err(NotifyError::InvalidContent(
+                "a notification id is letters, digits, - and _, up to 64".to_string(),
+            ));
+        }
+        crate::desktop_host::check_notification(title, body)?;
+        if self.headless {
+            self.notices
+                .borrow_mut()
+                .insert(id.to_string(), (title.to_string(), body.to_string()));
+            self.notified
+                .borrow_mut()
+                .push((title.to_string(), body.to_string()));
+            return Ok(());
+        }
+        crate::desktop_host::notify_as(
+            title,
+            body,
+            &self.attribution(),
+            &self.os_identity(),
+            Some(id),
+            true,
+        )
+    }
+
+    /// Take back the app's notification under `id` (IC-271). Unknown ids,
+    /// bad ids and an app without `ui.notify` are all quietly nothing.
+    pub(crate) fn notice_withdraw(&self, id: &str) {
+        let granted = self
+            .runtime
+            .guard()
+            .check(&UapiCall::Ui(UiCall::Notify))
+            .is_ok();
+        if !granted || !valid_reminder_id(id) {
+            return;
+        }
+        if self.headless {
+            self.notices.borrow_mut().remove(id);
+            return;
+        }
+        crate::desktop_host::withdraw(&self.os_identity(), id);
     }
 
     /// Schedule a reminder (IC-921), behind `ui.notify`: the id checked
@@ -1011,6 +1239,7 @@ impl Phase3GuiHost {
         #[cfg(target_os = "windows")]
         {
             return krate_adapter_windows::toast::schedule(
+                &self.os_identity(),
                 &sender,
                 id,
                 title,
@@ -1036,7 +1265,7 @@ impl Phase3GuiHost {
         if granted && valid_reminder_id(id) && !self.headless {
             #[cfg(target_os = "windows")]
             {
-                krate_adapter_windows::toast::cancel(&self.attribution(), id);
+                krate_adapter_windows::toast::cancel(&self.os_identity(), id);
                 return;
             }
             #[allow(unreachable_code)]
@@ -1055,7 +1284,7 @@ impl Phase3GuiHost {
         }
         #[cfg(target_os = "windows")]
         {
-            return krate_adapter_windows::toast::pending(&self.attribution());
+            return krate_adapter_windows::toast::pending(&self.os_identity());
         }
         #[allow(unreachable_code)]
         self.dispatcher().reminders().reminder_pending()
@@ -1230,7 +1459,7 @@ impl Phase3GuiHost {
 
     /// The hosts a web page may go to (IC-927): each `net.connect` (or
     /// `net.fetch`) grant's host and port.
-    fn web_page_hosts(&self) -> Vec<(String, String)> {
+    pub(crate) fn web_page_hosts(&self) -> Vec<(String, String)> {
         self.runtime
             .guard()
             .policy()
@@ -1398,7 +1627,12 @@ impl Phase3GuiHost {
                 .collect();
             let _ = std::fs::write(path, serde_json::Value::Array(dump).to_string());
         }
-        let result = if self.headless {
+        // The same description as last time is not news: an app describes
+        // every frame it draws, and a Mac made a new accessibility element
+        // per line on screen each time -- objects the system kept, frame
+        // after frame, while nothing on screen had changed (K-1374).
+        let unchanged = self.described.borrow().get(&window) == Some(&elements);
+        let result = if self.headless || unchanged {
             Ok(())
         } else {
             self.dispatcher()
@@ -1496,6 +1730,13 @@ impl Phase3GuiHost {
         self.dispatcher()
             .sign_in(id, authorize_url, scheme)
             .map_err(|why| (true, why))
+    }
+
+    /// Whether this run has no window and nobody at it: a pick (a serial
+    /// device, IC-985; a printer, IC-986) then answers cancelled instead of
+    /// waiting on a list.
+    pub(crate) fn is_headless(&self) -> bool {
+        self.headless
     }
 
     /// Whether `bluetooth.connect` was granted (IC-917).
@@ -1805,6 +2046,10 @@ impl Phase3GuiHost {
             if let Err(error) = self.dispatcher().pump_event_loop_once(*id) {
                 tracing::debug!(?error, window = id.get(), "native event pump failed");
             }
+        }
+        // A tray app between its windows still hears its icon (IC-1003).
+        if self.windows.is_empty() && self.has_tray() {
+            self.dispatcher().bluetooth().pump_app();
         }
     }
 
@@ -2589,6 +2834,28 @@ impl Phase3GuiHost {
             return;
         };
         let number = index + 1;
+        // `window = n` acts on and reads the n-th window the app opened (a
+        // pop-out), K-1353; the first by default.
+        let window = match step.window {
+            None => window,
+            Some(n) => match self.windows.get(n.saturating_sub(1) as usize).copied() {
+                Some(chosen) => chosen,
+                None => {
+                    let open = self.windows.len();
+                    if let Some(driver) = self.usability.as_mut() {
+                        driver.report.task = Some(crate::usability::Observation::Broke {
+                            detail: format!(
+                                "step {number}: there is no window {n}; {open} are open"
+                            ),
+                        });
+                        driver.report.task_name = Some(name.clone());
+                        driver.report.task_steps_done = index;
+                        driver.task_dispatched_at = None;
+                    }
+                    return;
+                }
+            },
+        };
         // An action is settling: give the app its frame before the next
         // step, the same grace the click and keyboard steps get.
         if let Some(at) = dispatched_at {
@@ -2715,6 +2982,71 @@ impl Phase3GuiHost {
             }
             return;
         }
+        // Host-observed (IC-743, test 1504): the app's store on disk and the
+        // notifications handed to the host -- never the app's own words for
+        // them, which a label on screen is.
+        if let Some(text) = &step.expect_stored {
+            let stores = self
+                .usability
+                .as_ref()
+                .map(|d| d.plan.stores.clone())
+                .unwrap_or_default();
+            if stores_contain(&stores, text) {
+                if let Some(driver) = self.usability.as_mut() {
+                    driver.task_index += 1;
+                    driver.report.task_steps_done = number;
+                }
+            } else {
+                let why = if stores.is_empty() {
+                    format!("{text:?} cannot be looked for: this run gives the app no store")
+                } else {
+                    format!("{text:?} is not in the app's store on disk")
+                };
+                broke(self, why);
+            }
+            return;
+        }
+        if let Some(text) = &step.expect_requested {
+            let sent = self.net_log.borrow().clone();
+            if sent.iter().any(|line| line.contains(text.trim())) {
+                if let Some(driver) = self.usability.as_mut() {
+                    driver.task_index += 1;
+                    driver.report.task_steps_done = number;
+                }
+            } else {
+                broke(
+                    self,
+                    format!(
+                        "the host sent no request to {text:?}; it sent [{}]",
+                        sent.join(", ")
+                    ),
+                );
+            }
+            return;
+        }
+        if let Some(text) = &step.expect_notified {
+            let wanted = text.trim().to_lowercase();
+            let shown = self.notified.borrow().clone();
+            if shown.iter().any(|(t, b)| {
+                t.to_lowercase().contains(&wanted) || b.to_lowercase().contains(&wanted)
+            }) {
+                if let Some(driver) = self.usability.as_mut() {
+                    driver.task_index += 1;
+                    driver.report.task_steps_done = number;
+                }
+            } else {
+                let seen: Vec<String> =
+                    shown.iter().map(|(t, b)| format!("{t:?}: {b:?}")).collect();
+                broke(
+                    self,
+                    format!(
+                        "no notification saying {text:?} was handed to the host; it was asked to show [{}]",
+                        seen.join(", ")
+                    ),
+                );
+            }
+            return;
+        }
         if let Some(path) = &step.shoot {
             let scale = self.screenshot.as_ref().map(|(_, s)| *s).unwrap_or(1.0);
             match self.render_window_png(window, scale, std::path::Path::new(path)) {
@@ -2752,6 +3084,11 @@ impl Phase3GuiHost {
             return;
         }
         let dispatcher = self.dispatcher();
+        // A right click (`button = "secondary"`) reaches a context menu
+        // the way a person's does; validate() already refused a bad name.
+        let press_button = step
+            .pointer_button()
+            .unwrap_or(krate_adapter_common::ui::PointerButton::Primary);
         let delivered = if let Some(label) = &step.click {
             let target = on_screen
                 .iter()
@@ -2797,7 +3134,7 @@ impl Phase3GuiHost {
                         viewport,
                         x,
                         y,
-                        button: Some(krate_adapter_common::ui::PointerButton::Primary),
+                        button: Some(press_button),
                         pressed,
                         modifiers: Default::default(),
                     })
@@ -2822,12 +3159,75 @@ impl Phase3GuiHost {
                         viewport,
                         x,
                         y,
-                        button: Some(krate_adapter_common::ui::PointerButton::Primary),
+                        button: Some(press_button),
                         pressed,
                         modifiers: Default::default(),
                     })
                     .is_ok()
             })
+        } else if let Some(Ok((fx, fy))) = step.double_point() {
+            // Two presses at one point with nothing between them: as fast
+            // as a person's double click (K-1362).
+            let Ok(Some(record)) = dispatcher.window(window) else {
+                return;
+            };
+            let (w, h) = (record.size.width as f32, record.size.height as f32);
+            let Ok(viewport) = LayoutViewport::new(w, h) else {
+                return;
+            };
+            let (x, y) = (fx * w, fy * h);
+            if trace {
+                eprintln!("krate-check: task {name:?} step {number}: double-pressing the window at {x:.1},{y:.1}");
+            }
+            [true, false, true, false].iter().all(|&pressed| {
+                dispatcher
+                    .route_pointer_event(crate::phase3_ui::PointerRouteRequest {
+                        window,
+                        viewport,
+                        x,
+                        y,
+                        button: Some(press_button),
+                        pressed,
+                        modifiers: Default::default(),
+                    })
+                    .is_ok()
+            })
+        } else if let Some(Ok(((ax, ay), (bx, by)))) = step.drag_points() {
+            // Press, move in steps with the button held, let go (K-1362).
+            let Ok(Some(record)) = dispatcher.window(window) else {
+                return;
+            };
+            let (w, h) = (record.size.width as f32, record.size.height as f32);
+            let Ok(viewport) = LayoutViewport::new(w, h) else {
+                return;
+            };
+            let (x0, y0, x1, y1) = (ax * w, ay * h, bx * w, by * h);
+            if trace {
+                eprintln!("krate-check: task {name:?} step {number}: dragging from {x0:.1},{y0:.1} to {x1:.1},{y1:.1}");
+            }
+            const STEPS: usize = 12;
+            let route = |x: f32,
+                         y: f32,
+                         button: Option<krate_adapter_common::ui::PointerButton>,
+                         pressed: bool| {
+                dispatcher
+                    .route_pointer_event(crate::phase3_ui::PointerRouteRequest {
+                        window,
+                        viewport,
+                        x,
+                        y,
+                        button,
+                        pressed,
+                        modifiers: Default::default(),
+                    })
+                    .is_ok()
+            };
+            route(x0, y0, Some(press_button), true)
+                && (1..=STEPS).all(|i| {
+                    let f = i as f32 / STEPS as f32;
+                    route(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, None, false)
+                })
+                && route(x1, y1, Some(press_button), false)
         } else if let Some(Ok((key, _))) = step.held_key() {
             // Pressed now; released when the step has settled (above).
             dispatcher
@@ -2838,8 +3238,8 @@ impl Phase3GuiHost {
                     modifiers: Default::default(),
                 })
                 .is_ok()
-        } else if let Some((key, shift, primary)) = step.key_chord() {
-            let modifiers = chord_modifiers(shift, primary);
+        } else if let Some((key, chord)) = step.key_chord() {
+            let modifiers = chord_modifiers(chord.shift, chord.primary, chord.alt);
             [true, false].iter().all(|&pressed| {
                 let routed = dispatcher
                     .route_key_event(crate::phase3_ui::KeyRouteRequest {
@@ -2859,7 +3259,7 @@ impl Phase3GuiHost {
             // The run's own clipboard: a check run is headless, so this is
             // Krate's in-process one, never the person's.
             dispatcher.put_on_run_clipboard(text);
-            let modifiers = chord_modifiers(false, true);
+            let modifiers = chord_modifiers(false, true, false);
             let focused = dispatcher.focused_widget(window).ok().flatten();
             [true, false].iter().all(|&pressed| {
                 dispatcher
@@ -3514,6 +3914,173 @@ impl Phase3GuiHost {
         }
     }
 
+    fn is_float_window(&self, window: WindowId) -> bool {
+        self.video_floats
+            .borrow()
+            .values()
+            .any(|float| float.window == window)
+    }
+
+    /// True while `video` floats in a window of its own (K-1358).
+    pub(crate) fn is_floating(&self, video: u64) -> bool {
+        self.video_floats.borrow().contains_key(&video)
+    }
+
+    /// Float `video` in a small window kept above every other window,
+    /// showing only the picture, `width` x `height` being the picture's own
+    /// size (0 when not known yet). The window is Krate's: the app never
+    /// sees its events, and closing it brings the video back (K-1358).
+    pub(crate) fn start_floating(
+        &mut self,
+        video: u64,
+        width: u32,
+        height: u32,
+    ) -> Result<(), gfx::types::GfxError> {
+        use gfx::types::GfxError;
+        if self.is_floating(video) {
+            return Ok(());
+        }
+        let (w, h) = float_size(width, height);
+        let platform = |error: String| GfxError::Platform(error);
+        let size = WindowSize::new(w, h).map_err(|e| platform(e.to_string()))?;
+        let options = WindowOptions::new("Video", size)
+            .map_err(|e| platform(e.to_string()))?
+            .on_top();
+        let id = self
+            .dispatcher()
+            .create_window(options)
+            .map_err(|e| platform(e.to_string()))?;
+        self.windows.push(id);
+        self.requested_sizes
+            .borrow_mut()
+            .insert(id, (w as f32, h as f32));
+        let canvas = (|| {
+            let root = WidgetId::new(1).map_err(|e| platform(e.to_string()))?;
+            self.set_root_widget(id.get(), WidgetNode::new(root, WidgetKind::Canvas))
+                .map_err(|_| GfxError::InvalidTarget)?;
+            match <Self as gfx::canvas2d::Host>::bind(self, id.get(), 1) {
+                Ok(bound) => bound,
+                Err(error) => Err(platform(error.to_string())),
+            }
+        })();
+        let canvas = match canvas {
+            Ok(canvas) => canvas,
+            Err(error) => {
+                let _ = self.dispatcher().close_window(id);
+                self.windows.retain(|w| *w != id);
+                return Err(error);
+            }
+        };
+        let _ = self.dispatcher().show_window(id);
+        self.video_floats.borrow_mut().insert(
+            video,
+            VideoFloat {
+                window: id,
+                canvas,
+                painted: None,
+                frames: 0,
+            },
+        );
+        self.pump_video_floats();
+        Ok(())
+    }
+
+    /// Bring `video` back from floating: its window closes.
+    pub(crate) fn stop_floating(&mut self, video: u64) {
+        let Some(float) = self.video_floats.borrow_mut().remove(&video) else {
+            return;
+        };
+        tracing::debug!(video, frames = float.frames, "a floating video came back");
+        self.canvases.borrow_mut().remove(&float.canvas);
+        let _ = self.dispatcher().close_window(float.window);
+        self.windows.retain(|w| *w != float.window);
+        self.requested_sizes.borrow_mut().remove(&float.window);
+    }
+
+    /// Paint every floating video's newest frame, and let go of the ones
+    /// whose window the person closed: the app is sent a redraw so a wait
+    /// returns and it sees `floating` turn false.
+    pub(crate) fn pump_video_floats(&mut self) {
+        let closed = std::mem::take(&mut *self.float_closes.borrow_mut());
+        let mut told = false;
+        for window in closed {
+            let video = self
+                .video_floats
+                .borrow()
+                .iter()
+                .find(|(_, float)| float.window == window)
+                .map(|(video, _)| *video);
+            if let Some(video) = video {
+                self.stop_floating(video);
+                if !told {
+                    if let Some(main) = self.windows.first() {
+                        self.pending_events
+                            .borrow_mut()
+                            .push_back(ui::types::Event::RedrawRequested(main.get()));
+                    }
+                    told = true;
+                }
+            }
+        }
+        let floats: Vec<(u64, u64, Option<Arc<ImagePixels>>)> = self
+            .video_floats
+            .borrow()
+            .iter()
+            .map(|(video, float)| (*video, float.canvas, float.painted.clone()))
+            .collect();
+        for (video, canvas, painted) in floats {
+            // A video the app closed stops floating with it.
+            if !self.videos.borrow().owns(video) {
+                self.stop_floating(video);
+                continue;
+            }
+            if let Ok(Some(frame)) = crate::video::frame(video) {
+                self.video_frames
+                    .borrow_mut()
+                    .insert(video, Arc::new(frame));
+            }
+            let Some(frame) = self.video_frames.borrow().get(&video).cloned() else {
+                continue;
+            };
+            if painted
+                .as_ref()
+                .is_some_and(|painted| Arc::ptr_eq(painted, &frame))
+            {
+                continue;
+            }
+            drop(painted);
+            self.fit_unasked_canvas(canvas);
+            let Ok(Ok(size)) = <Self as gfx::canvas2d::Host>::canvas_size(self, canvas) else {
+                continue;
+            };
+            let black = gfx::types::Color {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 1.0,
+            };
+            let _ = <Self as gfx::canvas2d::Host>::clear(self, canvas, black);
+            let (x, y, w, h) = letterbox(
+                size.width,
+                size.height,
+                frame.width as f32,
+                frame.height as f32,
+            );
+            let area = gfx::types::Rect {
+                x,
+                y,
+                width: w,
+                height: h,
+            };
+            let _ = self.draw_image(canvas, frame.clone(), area, None);
+            let _ = self.present_frame(canvas);
+            if let Some(float) = self.video_floats.borrow_mut().get_mut(&video) {
+                float.painted = Some(frame);
+                float.frames += 1;
+            }
+        }
+    }
+
     fn poll_one_event(&self) -> Result<Option<ui::types::Event>, UiDispatchError> {
         if let Some(event) = self.peeked_event.borrow_mut().take() {
             return Ok(Some(event));
@@ -3533,6 +4100,11 @@ impl Phase3GuiHost {
         // idle game paid ~6ms a frame to ask four times whether anything had
         // happened. pump_native_windows collapses those into one per frame.
         self.pump_native_windows();
+        // What the person chose in a menu (IC-1002), as `action` events.
+        self.drain_menu_signals();
+        if let Some(event) = self.pending_events.borrow_mut().pop_front() {
+            return Ok(Some(event));
+        }
         let dispatcher = self.dispatcher();
         for window in &self.windows {
             self.sync_native_text(*window, &dispatcher);
@@ -3599,6 +4171,12 @@ impl Phase3GuiHost {
                 } else {
                     held.remove(&sample.key);
                 }
+            }
+            // A shortcut of the app's menu bar chooses its item instead of
+            // reaching the app as a key (IC-1002), where the system's own
+            // menus do not take shortcuts themselves.
+            if sample.pressed && self.menu_shortcut(sample.window, &sample.key, sample.modifiers) {
+                continue;
             }
             let focused = dispatcher.focused_widget(sample.window).ok().flatten();
             if let Ok(event) = krate_adapter_common::ui::KeyEvent::new(
@@ -3684,6 +4262,15 @@ impl Phase3GuiHost {
 
         // Skip host-side bookkeeping events that have no portable WIT shape.
         while let Some(event) = dispatcher.poll_event()? {
+            // A floating video's window is Krate's, not the app's (K-1358):
+            // nothing in it reaches the app. Its close button lets the video
+            // go back; the next pump closes the window and tells the app.
+            if let Some(window) = event.window().filter(|w| self.is_float_window(*w)) {
+                if matches!(event, UiEvent::WindowCloseRequested(_)) {
+                    self.float_closes.borrow_mut().push(window);
+                }
+                continue;
+            }
             // A window losing focus means every release from now on goes
             // somewhere else. Forget what was held, or an app polling
             // `key-held` sees a key that will never come back up -- the player
@@ -4161,18 +4748,21 @@ impl Phase3GuiHost {
         let stats = std::env::var("KRATE_FRAME_STATS").as_deref() == Ok("1");
         let copy_started = std::time::Instant::now();
         let (window, widget, image) = {
-            let canvases = self.canvases.borrow();
-            let Some((window, widget, surface)) = canvases.get(&canvas) else {
+            let mut canvases = self.canvases.borrow_mut();
+            let Some((window, widget, surface)) = canvases.get_mut(&canvas) else {
                 return Err(gfx::types::GfxError::InvalidTarget);
             };
-            let image = surface
-                .to_image()
+            // Let go of the picture shown last, so the surface can rewrite
+            // only what changed in place instead of copying all of it
+            // (K-1373), and tell the screen which part that is.
+            self.images.borrow_mut().remove(&(*window, *widget));
+            let (image, change) = surface
+                .present_image()
                 .map_err(|error| gfx::types::GfxError::Platform(error.to_string()))?;
+            krate_adapter_common::canvas_damage::note(window.get(), widget.get(), change);
             (*window, *widget, image)
         };
-        self.images
-            .borrow_mut()
-            .insert((window, widget), Arc::new(image));
+        self.images.borrow_mut().insert((window, widget), image);
         let copy_ms = copy_started.elapsed().as_secs_f32() * 1000.0;
         let sync_started = std::time::Instant::now();
         let result = self
@@ -4279,7 +4869,7 @@ impl Phase3GuiHost {
         &mut self.print_pages
     }
 
-    fn window_id(&self, raw: u64) -> Result<WindowId, ui::types::UiError> {
+    pub(crate) fn window_id(&self, raw: u64) -> Result<WindowId, ui::types::UiError> {
         self.windows
             .iter()
             .copied()
@@ -4786,7 +5376,7 @@ impl Phase3GuiHost {
         if interrupted() {
             self.interrupts.set(self.interrupts.get() + 1);
             if self.interrupts.get() > 1 {
-                std::process::exit(130);
+                crate::end_process_now(130);
             }
         }
         // Same for the close button: a game loop may never call poll or wait,
@@ -4898,6 +5488,7 @@ impl Phase3GuiHost {
         // A presented canvas is a real drawn frame -- the right moment to
         // capture a 2D game or drawing, which may never call wait.
         if result.is_ok() {
+            self.drawn_present.set(true);
             self.maybe_take_screenshot();
         }
         // The measured frame is done with; the next draw op begins another.
@@ -5520,6 +6111,17 @@ impl ui::window::Host for Phase3GuiHost {
             .close_window(id)
             .map_err(dispatch_error_to_ui_error);
         self.windows.retain(|tracked| *tracked != id);
+        // Closing the window IS the answer to the close button: the
+        // two-press rule (K-121) is for an app that ignores it. Without this
+        // a tray app that closed its window, opened it again from the icon
+        // and closed it again was ended as unresponsive (IC-1003).
+        self.close_requests.set(0);
+        // A tray app runs on with no window because the person can see its
+        // icon (IC-1003). A headless run shows nobody an icon, so closing its
+        // last window ends it, as a check closing the window expects.
+        if self.headless && self.windows.is_empty() && self.has_tray() {
+            self.quit_asked.set(true);
+        }
         Ok(result)
     }
 
@@ -5645,9 +6247,26 @@ impl Phase3GuiHost {
         }
         // Headless -- --shoot, check-app, CI -- answers as cancelled, the rule
         // `open_file` already follows: no dialog exists for anyone to click,
-        // and cancelling is an outcome every app handles.
+        // and cancelling is an outcome every app handles -- unless a check
+        // task's `pick` step named the file for the person, as it does for
+        // an open dialog. Without this a task could never test an export:
+        // every save in check-app read as cancelled, while the guide told
+        // authors `pick` answers it (K-1314).
         if self.headless {
-            return Ok(None);
+            let Some(file) = self.take_pick() else {
+                return Ok(None);
+            };
+            let folder_made = file
+                .parent()
+                .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok());
+            if !folder_made {
+                return Ok(None);
+            }
+            let name = crate::chosen_files::ChosenFiles::display_name(&file);
+            let Some(token) = self.chosen_files.borrow_mut().remember(file) else {
+                return Ok(None);
+            };
+            return Ok(Some((name, token)));
         }
         // A phone: the app writes into a file of Krate's, and once it lets
         // go the file goes to the system's save sheet (iOS) or its "save
@@ -5832,6 +6451,10 @@ impl ui::events::Host for Phase3GuiHost {
         self.sync_changed_trees();
         self.follow_widget_look();
         self.pump_native_windows();
+        if let Some(ended) = self.ended_by_person() {
+            return Err(ended);
+        }
+        self.pump_video_floats();
         // A game never calls `wait` -- it polls at the top of every frame and
         // draws regardless. Driving only from `wait` means such an app is never
         // stepped and never released, so the run hangs until the outer
@@ -5850,7 +6473,7 @@ impl ui::events::Host for Phase3GuiHost {
             // otherwise Ctrl-C is a suggestion the app can decline.
             self.interrupts.set(self.interrupts.get() + 1);
             if self.interrupts.get() > 1 {
-                std::process::exit(130);
+                crate::end_process_now(130);
             }
             if let Some(window) = self.windows.first().copied() {
                 return Ok(Some(ui::types::Event::CloseRequested(window.get())));
@@ -5870,6 +6493,9 @@ impl ui::events::Host for Phase3GuiHost {
         let event = self
             .poll_one_event()
             .map_err(|err| wasmtime::Error::msg(err.to_string()))?;
+        if let Some(ended) = self.ended_by_person() {
+            return Err(ended);
+        }
         if self.close_ignored_by_guest() {
             // The person clicked close twice and the app kept looping. The
             // doc on close_ignored_by_guest promises the runtime honours the
@@ -5970,16 +6596,20 @@ impl ui::events::Host for Phase3GuiHost {
             if interrupted() {
                 self.interrupts.set(self.interrupts.get() + 1);
                 if self.interrupts.get() > 1 {
-                    std::process::exit(130);
+                    crate::end_process_now(130);
                 }
                 if let Some(window) = self.windows.first().copied() {
                     return Ok(Some(ui::types::Event::CloseRequested(window.get())));
                 }
             }
             self.pump_native_windows();
+            self.pump_video_floats();
             let event = self
                 .poll_one_event()
                 .map_err(|err| wasmtime::Error::msg(err.to_string()))?;
+            if let Some(ended) = self.ended_by_person() {
+                return Err(ended);
+            }
             if event.is_some() {
                 if self.close_ignored_by_guest() {
                     // Second unanswered close click; see poll (K-121).
@@ -6011,7 +6641,13 @@ impl ui::events::Host for Phase3GuiHost {
                     // loop cannot outrun.
                     return Ok(None);
                 }
-            } else if self.usability.is_some() {
+            }
+            // A driven run steps its script from inside every wait, bounded or
+            // not (K-1354): an app that waits with a timeout -- a notes app
+            // polling its folder each second, an animation -- otherwise saw
+            // each scripted click only when its own timeout ran out, and a
+            // task of a few clicks took seconds a step and ran out of budget.
+            if self.usability.is_some() {
                 // A driven run on an unbounded wait: the driver is paced by
                 // wall clock and only advances when the app calls in, but an
                 // app blocked in `wait(None)` with an empty queue never calls
@@ -6026,7 +6662,12 @@ impl ui::events::Host for Phase3GuiHost {
                     self.idle_waits.set(0);
                     return Ok(Some(event));
                 }
-            } else if let Some(close) = self.headless_close_request() {
+            } else if let Some(close) = deadline
+                .is_none()
+                .then(|| self.headless_close_request())
+                .flatten()
+            {
+                // (A bounded wait returns at its deadline above.)
                 // An unbounded wait on a headless host can never return on its
                 // own: nothing exists that could deliver an event. Reporting
                 // the close is the only honest way out, and every GUI app
@@ -6044,9 +6685,18 @@ impl ui::events::Host for Phase3GuiHost {
             // 16ms timeout used to overshoot to ~20ms, and a game pacing
             // itself with wait(16) ran at 41fps on an idle machine -- the
             // slice must never be the thing that misses the frame.
+            // A floating video is painted between the app's own turns, so
+            // a wait keeps to short slices while one floats (K-1358).
+            //
+            // A bounded wait parks long too when the adapter parks: waking
+            // every 10 ms for a wait of a second was 100 wake-ups a second
+            // for an app sitting still (K-1373). Only a blind sleep, which
+            // input cannot cut short, keeps to short slices.
+            let parks = self.adapter_parks.get();
             let slice = std::time::Duration::from_millis(match deadline {
-                Some(_) => WAIT_POLL_INTERVAL_MILLIS,
-                None => 250,
+                _ if !self.video_floats.borrow().is_empty() => WAIT_POLL_INTERVAL_MILLIS,
+                Some(_) if !parks => WAIT_POLL_INTERVAL_MILLIS,
+                _ => 250,
             });
             let park = match deadline {
                 Some(deadline) => {
@@ -6073,7 +6723,9 @@ impl ui::events::Host for Phase3GuiHost {
                 std::thread::sleep(std::time::Duration::from_millis(1));
                 continue;
             }
-            if !self.dispatcher().park_for_events(park) {
+            let parked = self.dispatcher().park_for_events(park);
+            self.adapter_parks.set(parked);
+            if !parked {
                 std::thread::sleep(park);
             }
         }
@@ -6103,6 +6755,46 @@ impl ui::launcher::Host for Phase3GuiHost {
     }
 }
 
+/// Whether the app's own store files hold `text`: a key or a value of its
+/// key-value store (decoded from the file), or bytes of its database and its
+/// write-ahead log. Read from disk, so a write the app only claimed is not
+/// found (IC-743, test 1504).
+pub(crate) fn stores_contain(stores: &[std::path::PathBuf], text: &str) -> bool {
+    let wanted = text.trim();
+    if wanted.is_empty() {
+        return false;
+    }
+    let needle = wanted.as_bytes();
+    let holds = |bytes: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+    stores.iter().any(|path| {
+        if let Ok(Some(entries)) = crate::store_host::load_entries(path) {
+            if entries
+                .iter()
+                .any(|(key, value)| key.contains(wanted) || holds(value))
+            {
+                return true;
+            }
+        }
+        let wal = path.with_extension(
+            path.extension()
+                .map(|e| format!("{}-wal", e.to_string_lossy()))
+                .unwrap_or_else(|| "wal".to_string()),
+        );
+        [path.clone(), wal]
+            .iter()
+            .filter_map(|p| std::fs::read(p).ok())
+            .any(|bytes| is_database(&bytes) && holds(&bytes))
+    })
+}
+
+/// SQLite's own header, or a write-ahead log's: the raw search is only for
+/// a database, so a key-value file is read only through its decoder.
+fn is_database(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"SQLite format 3\0")
+        || bytes.starts_with(&[0x37, 0x7f, 0x06, 0x82])
+        || bytes.starts_with(&[0x37, 0x7f, 0x06, 0x83])
+}
+
 impl ui::notify::Host for Phase3GuiHost {
     fn show(
         &mut self,
@@ -6117,16 +6809,39 @@ impl ui::notify::Host for Phase3GuiHost {
         // Attribution is the APP's name, fixed at consent, never the guest's
         // per-call title (IC-271, see `attribution`).
         let sender = self.attribution();
+        let identity = self.os_identity();
+        // A headless run -- check-app, a test, a picture -- keeps what it was
+        // asked to show and shows nothing: a check of someone's app must
+        // never put a notification on their screen (K-1279).
+        if self.headless && granted {
+            return Ok(crate::desktop_host::check_notification(&title, &body)
+                .map(|()| {
+                    self.notified
+                        .borrow_mut()
+                        .push((title.clone(), body.clone()))
+                })
+                .map_err(|err| match err {
+                    crate::desktop_host::NotifyError::Denied => ui::notify::NotifyError::Denied,
+                    crate::desktop_host::NotifyError::InvalidContent(m) => {
+                        ui::notify::NotifyError::InvalidContent(m)
+                    }
+                    crate::desktop_host::NotifyError::Unavailable(m) => {
+                        ui::notify::NotifyError::Unavailable(m)
+                    }
+                }));
+        }
         Ok(
-            crate::desktop_host::notify(&title, &body, &sender, granted).map_err(|err| match err {
-                crate::desktop_host::NotifyError::Denied => ui::notify::NotifyError::Denied,
-                crate::desktop_host::NotifyError::InvalidContent(m) => {
-                    ui::notify::NotifyError::InvalidContent(m)
-                }
-                crate::desktop_host::NotifyError::Unavailable(m) => {
-                    ui::notify::NotifyError::Unavailable(m)
-                }
-            }),
+            crate::desktop_host::notify(&title, &body, &sender, &identity, granted).map_err(
+                |err| match err {
+                    crate::desktop_host::NotifyError::Denied => ui::notify::NotifyError::Denied,
+                    crate::desktop_host::NotifyError::InvalidContent(m) => {
+                        ui::notify::NotifyError::InvalidContent(m)
+                    }
+                    crate::desktop_host::NotifyError::Unavailable(m) => {
+                        ui::notify::NotifyError::Unavailable(m)
+                    }
+                },
+            ),
         )
     }
 }
@@ -6228,8 +6943,9 @@ impl ui::dialog::Host for Phase3GuiHost {
     /// are reached through `picked/<token>/...` paths on the ordinary fs
     /// calls -- the resolver mounts the token for this run and containment
     /// is enforced against the picked folder exactly as it is against the
-    /// sandbox. Nothing about the folder's location reaches the app, and
-    /// the grant dies with the run.
+    /// sandbox. Nothing about the folder's location reaches the app. The
+    /// token is kept for this app's later runs when the run has a folder
+    /// memory (K-1336), so "reopen my vault" needs no dialog.
     fn open_folder(
         &mut self,
         window: u64,
@@ -6272,7 +6988,7 @@ impl ui::dialog::Host for Phase3GuiHost {
                 return Ok(Ok(None));
             };
             let name = crate::chosen_files::ChosenFiles::display_name(&folder);
-            let Some(token) = self.chosen_files.borrow_mut().remember_folder(folder) else {
+            let Some(token) = self.chosen_files.borrow_mut().keep_folder(folder) else {
                 return Ok(Err(ui::types::UiError::Unsupported(
                     "too many files or folders chosen in one run".to_string(),
                 )));
@@ -6290,7 +7006,7 @@ impl ui::dialog::Host for Phase3GuiHost {
                 return Ok(Ok(None));
             };
             let name = crate::chosen_files::ChosenFiles::display_name(&folder);
-            let Some(token) = self.chosen_files.borrow_mut().remember_folder(folder) else {
+            let Some(token) = self.chosen_files.borrow_mut().keep_folder(folder) else {
                 return Ok(Err(ui::types::UiError::Unsupported(
                     "too many files or folders chosen in one run".to_string(),
                 )));
@@ -6509,12 +7225,12 @@ impl Drop for PickRoot {
 /// An app reads its keys once a frame; a slow frame is well under this.
 const COPY_KEYSTROKE_LASTS: std::time::Duration = std::time::Duration::from_secs(1);
 
-fn chord_modifiers(shift: bool, primary: bool) -> krate_adapter_common::ui::Modifiers {
+fn chord_modifiers(shift: bool, primary: bool, alt: bool) -> krate_adapter_common::ui::Modifiers {
     let mac = cfg!(target_os = "macos");
     krate_adapter_common::ui::Modifiers {
         shift,
         control: primary && !mac,
-        alt: false,
+        alt,
         meta: primary && mac,
     }
 }
@@ -6547,14 +7263,14 @@ impl ui::clipboard::Host for Phase3GuiHost {
 }
 
 impl ui::menu::Host for Phase3GuiHost {
+    /// The flat menu of Phase 3: one menu of the app's commands in the bar,
+    /// served by the same code as `krate:ui/menus` (IC-1002).
     fn set_items(
         &mut self,
-        _window: u64,
-        _items: Vec<ui::types::MenuItem>,
+        window: u64,
+        items: Vec<ui::types::MenuItem>,
     ) -> wasmtime::Result<Result<(), ui::types::UiError>> {
-        Ok(Err(ui::types::UiError::Unsupported(
-            "menus are not implemented yet".to_string(),
-        )))
+        Ok(self.set_menu_bar(window, crate::menus_host::items_from_phase3(items)))
     }
 }
 
@@ -6574,6 +7290,60 @@ fn canvas_style(
             gfx::types::FontFamily::Serif => CanvasFontFamily::Serif,
             gfx::types::FontFamily::Mono => CanvasFontFamily::Mono,
         },
+    }
+}
+
+/// Text turned by quarters (krate:gfx/canvas-text, K-1341): set at the
+/// canvas's own scale and turned pixel for pixel by
+/// `canvas_raster::turned_text_image` (shared with the web Player), then
+/// drawn through `draw-pixels`, so the display list and the CPU painter
+/// draw it as any picture.
+impl crate::phase4_gui_bindings::krate::gfx::canvas_text::Host for Phase3GuiHost {
+    fn draw_turned(
+        &mut self,
+        canvas: u64,
+        text: String,
+        at: gfx::types::Point,
+        font_size: f32,
+        ink: gfx::types::Color,
+        style: gfx::types::TextStyle,
+        quarter_turns: u8,
+    ) -> wasmtime::Result<Result<(), gfx::types::GfxError>> {
+        if text.is_empty() {
+            return Ok(Ok(()));
+        }
+        let scale = {
+            let canvases = self.canvases.borrow();
+            let Some((_, _, surface)) = canvases.get(&canvas) else {
+                return Ok(Err(gfx::types::GfxError::InvalidTarget));
+            };
+            surface.scale()
+        };
+        let turned = krate_lowering::canvas_raster::turned_text_image(
+            scale,
+            &text,
+            font_size,
+            (ink.r, ink.g, ink.b, ink.a),
+            canvas_style(&style),
+            quarter_turns,
+        );
+        let (image, width, height) = match turned {
+            Ok(turned) => turned,
+            Err(err) => return Ok(Err(gfx::types::GfxError::Unsupported(err.to_string()))),
+        };
+        gfx::canvas2d::Host::draw_pixels(
+            self,
+            canvas,
+            gfx::types::Rect {
+                x: at.x,
+                y: at.y,
+                width,
+                height,
+            },
+            image.width,
+            image.height,
+            image.rgba,
+        )
     }
 }
 
@@ -7809,6 +8579,7 @@ impl gfx::scene3d::Host for Phase3GuiHost {
         // that steers with key-held and never calls wait still gets shot with
         // its scene on screen, not the blank frame before the first present.
         if result.is_ok() {
+            self.drawn_present.set(true);
             self.maybe_take_screenshot();
         }
         // The measured frame is done with; the next draw op begins another.
@@ -8712,6 +9483,31 @@ pub(crate) fn choose_file_on_host(
 
 #[cfg(test)]
 mod tests {
+    /// K-1358: a floating video's window takes the picture's shape, and the
+    /// picture fills it without stretching.
+    #[test]
+    fn a_floating_window_keeps_the_pictures_shape() {
+        assert_eq!(super::float_size(1920, 1080), (360, 203));
+        assert_eq!(
+            super::float_size(1080, 1920),
+            (360, 640),
+            "a tall one is capped"
+        );
+        assert_eq!(
+            super::float_size(0, 0),
+            (360, 203),
+            "16:9 before the size is known"
+        );
+        let (x, y, w, h) = super::letterbox(400.0, 400.0, 1920.0, 1080.0);
+        assert_eq!((x, w), (0.0, 400.0));
+        assert!(
+            (h - 225.0).abs() < 0.01 && (y - 87.5).abs() < 0.01,
+            "{y} {h}"
+        );
+        let (x, _, w, h) = super::letterbox(400.0, 200.0, 100.0, 100.0);
+        assert_eq!((x, w, h), (100.0, 200.0, 200.0), "bars at the sides");
+    }
+
     use super::*;
 
     #[test]
@@ -8947,6 +9743,7 @@ mod tests {
             check_keyboard: false,
             check_stay_open: false,
             task: Some(task),
+            stores: Vec::new(),
         }
     }
 
@@ -8955,6 +9752,8 @@ mod tests {
         match field {
             "click" => s.click = Some(value.to_string()),
             "click_at" => s.click_at = Some(value.to_string()),
+            "double_click_at" => s.double_click_at = Some(value.to_string()),
+            "drag" => s.drag = Some(value.to_string()),
             "paste" => s.paste = Some(value.to_string()),
             "hold" => s.hold = Some(value.to_string()),
             "pad" => s.pad = Some(value.to_string()),
@@ -8965,6 +9764,9 @@ mod tests {
             "type" => s.type_text = Some(value.to_string()),
             "expect_text" => s.expect_text = Some(value.to_string()),
             "expect_no_text" => s.expect_no_text = Some(value.to_string()),
+            "expect_stored" => s.expect_stored = Some(value.to_string()),
+            "expect_notified" => s.expect_notified = Some(value.to_string()),
+            "expect_requested" => s.expect_requested = Some(value.to_string()),
             _ => s.wait_ms = value.parse().ok(),
         }
         s
@@ -8996,6 +9798,91 @@ mod tests {
             .expect("set_root call")
             .expect("root");
         host
+    }
+
+    /// Host-observed oracles (IC-743, test 1504): an app's own words on
+    /// screen cannot stand in for what the host saw. "Saved" on a button
+    /// does not satisfy `expect_stored`; the store file on disk does. A
+    /// "Notified" label does not satisfy `expect_notified`; a notification
+    /// handed to the host does.
+    #[test]
+    fn an_apps_own_success_words_cannot_satisfy_a_host_observed_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let kv = dir.path().join("app.kv");
+        let stored = |plan_stores: Vec<std::path::PathBuf>, label: &str, wanted: &str| {
+            let mut plan = task_plan(crate::usability::Task {
+                name: "save".to_string(),
+                steps: vec![step("expect_stored", wanted)],
+            });
+            plan.stores = plan_stores;
+            let mut host = host_with_labelled_button(label, plan);
+            drive_until_task_reports(&mut host).task
+        };
+        // The app says "Saved: milk" and wrote nothing.
+        let said = stored(vec![kv.clone()], "Saved: milk", "milk");
+        assert!(
+            matches!(said, Some(crate::usability::Observation::Broke { ref detail }) if detail.contains("not in the app's store")),
+            "{said:?}"
+        );
+        // It wrote it: the host finds it in the file.
+        let mut store = crate::store_host::AppStore::open(kv.clone(), true);
+        store.set("item-1", b"buy milk".to_vec()).unwrap();
+        assert_eq!(
+            stored(vec![kv.clone()], "anything", "milk"),
+            Some(crate::usability::Observation::Held)
+        );
+        assert_eq!(
+            stored(vec![kv.clone()], "anything", "item-1"),
+            Some(crate::usability::Observation::Held)
+        );
+        // A run that gives the app no store says so rather than passing.
+        let none = stored(Vec::new(), "Saved: milk", "milk");
+        assert!(
+            matches!(none, Some(crate::usability::Observation::Broke { ref detail }) if detail.contains("no store")),
+            "{none:?}"
+        );
+
+        let notified = |shown: &[(&str, &str)], label: &str| {
+            let plan = task_plan(crate::usability::Task {
+                name: "remind".to_string(),
+                steps: vec![step("expect_notified", "lunch")],
+            });
+            let mut host = host_with_labelled_button(label, plan);
+            for (t, b) in shown {
+                host.notified
+                    .borrow_mut()
+                    .push((t.to_string(), b.to_string()));
+            }
+            drive_until_task_reports(&mut host).task
+        };
+        let requested = |sent: &[&str], label: &str| {
+            let plan = task_plan(crate::usability::Task {
+                name: "fetch rates".to_string(),
+                steps: vec![step("expect_requested", "api.rates.test")],
+            });
+            let mut host = host_with_labelled_button(label, plan);
+            for line in sent {
+                host.net_log.borrow_mut().push(line.to_string());
+            }
+            drive_until_task_reports(&mut host).task
+        };
+        assert!(matches!(
+            requested(&[], "Fetched from api.rates.test"),
+            Some(crate::usability::Observation::Broke { .. })
+        ));
+        assert_eq!(
+            requested(&["GET https://api.rates.test/latest"], "anything"),
+            Some(crate::usability::Observation::Held)
+        );
+
+        assert!(matches!(
+            notified(&[], "Notified: lunch"),
+            Some(crate::usability::Observation::Broke { .. })
+        ));
+        assert_eq!(
+            notified(&[("Reminder", "Lunch at one")], "anything"),
+            Some(crate::usability::Observation::Held)
+        );
     }
 
     /// The task oracle (IC-743, test 1506): a task whose expectation is on
@@ -9123,6 +10010,59 @@ mod tests {
     }
 
     /// An app that draws its own interface (a game) is driven by point and
+    /// K-1362: a task can drag (press, move with the button held, let go
+    /// where it says) and double-click (two presses at once at a point).
+    #[test]
+    fn a_task_drags_and_double_clicks() {
+        let task = crate::usability::Task {
+            name: "carry and open".to_string(),
+            steps: vec![
+                step("drag", "0.1,0.5 0.9,0.5"),
+                step("double_click_at", "0.5,0.25"),
+                step("expect_no_text", "a crash dialog"),
+            ],
+        };
+        let mut host = host_with_labelled_button("Play", task_plan(task));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut events = Vec::new();
+        let report = loop {
+            if let Some(ui::types::Event::Pointer(p)) =
+                ui::events::Host::wait(&mut host, Some(50)).expect("wait call")
+            {
+                events.push((p.button.is_some(), p.pressed, p.x, p.y));
+            }
+            let report = host.usability_report().expect("a plan");
+            if report.task.is_some() || std::time::Instant::now() > deadline {
+                break report;
+            }
+        };
+        assert_eq!(report.task_steps_done, 3, "{report:?}");
+        // The drag: a press at 30, moves with no button, the release at 270
+        // (the window is 300 wide).
+        let first = events.first().expect("events");
+        assert_eq!((first.0, first.1), (true, true), "{events:?}");
+        assert!((first.2 - 30.0).abs() < 1.0, "{events:?}");
+        let moves: Vec<_> = events.iter().filter(|e| !e.0).collect();
+        assert!(moves.len() >= 10, "moves between: {events:?}");
+        assert!(
+            moves.windows(2).all(|w| w[1].2 >= w[0].2),
+            "moving one way: {moves:?}"
+        );
+        let release = events.iter().find(|e| e.0 && !e.1).expect("a release");
+        assert!(
+            (release.2 - 270.0).abs() < 1.0,
+            "let go where it says: {events:?}"
+        );
+        // The double click: two presses and two releases at one point.
+        let tail: Vec<_> = events.iter().filter(|e| e.0).skip(2).collect();
+        assert_eq!(
+            tail.iter().map(|e| e.1).collect::<Vec<_>>(),
+            vec![true, false, true, false],
+            "{events:?}"
+        );
+        assert!(tail.iter().all(|e| (e.2 - 150.0).abs() < 1.0));
+    }
+
     /// by held key: `click_at` presses the window where it is told, and
     /// `hold` keeps a key down for its time before letting it go.
     #[test]
@@ -9431,6 +10371,58 @@ mod tests {
             matches!(refused, Err(ui::types::UiError::PermissionDenied)),
             "an app without ui.dialog:file-save must be refused, not shown a \
              dialog: {refused:?}"
+        );
+    }
+
+    /// K-1314: a check task's `pick` answers the next SAVE dialog too, as it
+    /// answers an open one. Headless, a save used to answer cancelled even
+    /// after `pick = "day.xlsx"`, so no task could ever prove an export --
+    /// and the guide told every author that it could. With no `pick` the
+    /// answer is still cancelled, and the pick is used once.
+    #[test]
+    fn a_tasks_pick_answers_the_next_save_dialog() {
+        let policy = krate_policy::SessionPolicy::from_cli_grants(&[
+            "ui.window:create".into(),
+            "ui.dialog:file-save".into(),
+        ])
+        .expect("policy");
+        let mut host = Phase3GuiHost::new(UapiGuard::new(policy), Phase3HostUiMode::HeadlessDraft)
+            .expect("headless host")
+            .with_usability(Some(task_plan(crate::usability::Task {
+                name: "export the day".into(),
+                steps: vec![step("expect_text", "Saved")],
+            })));
+
+        let unasked = host.ask_where_to_save("Save", "day.xlsx", "xlsx");
+        assert!(
+            matches!(unasked, Ok(None)),
+            "with no pick a headless save is cancelled: {unasked:?}"
+        );
+
+        let root = PickRoot::new();
+        let file = root.0.join("out").join("day.xlsx");
+        if let Some(driver) = host.usability.as_mut() {
+            driver.pending_pick = Some(file.clone());
+            driver.picks = Some(root);
+        }
+        let Ok(Some((name, token))) = host.ask_where_to_save("Save", "day.xlsx", "xlsx") else {
+            panic!("a pick must answer the save dialog");
+        };
+        assert_eq!(name, "day.xlsx");
+        assert!(
+            file.parent().is_some_and(std::path::Path::is_dir),
+            "the folder the pick names exists, so the app's write lands"
+        );
+        assert_eq!(
+            host.chosen_files.borrow().resolve(&token),
+            Some(file.as_path()),
+            "the token the app gets is the file the task named"
+        );
+
+        let again = host.ask_where_to_save("Save", "day.xlsx", "xlsx");
+        assert!(
+            matches!(again, Ok(None)),
+            "a pick answers one dialog, not every one after it: {again:?}"
         );
     }
 
@@ -10457,14 +11449,148 @@ mod notification_attribution_tests {
         let show_at = source
             .find("impl ui::notify::Host for Phase3GuiHost")
             .expect("notify impl");
-        let show = &source[show_at..show_at + 1500];
+        // To the end of the impl, not a fixed slice: a fixed window stops
+        // covering the call the moment the method above it grows.
+        let show_end = source[show_at..]
+            .find("\n}\n")
+            .map(|end| show_at + end)
+            .expect("the impl ends");
+        let show = &source[show_at..show_end];
         assert!(
-            show.contains("desktop_host::notify(&title, &body, &sender, granted)"),
+            show.contains("desktop_host::notify(&title, &body, &sender, &identity, granted)"),
             "show must pass the attribution as the sender"
         );
         assert!(
             !show.contains("notify(&title, &body, &title,"),
             "the guest's title must never be the sender line"
         );
+    }
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::*;
+    use crate::desktop_host::NotifyError;
+
+    fn host(grants: &[&str]) -> Phase3GuiHost {
+        let grants: Vec<String> = grants.iter().map(|g| g.to_string()).collect();
+        let policy = krate_policy::SessionPolicy::from_cli_grants(&grants).expect("policy");
+        Phase3GuiHost::new(UapiGuard::new(policy), Phase3HostUiMode::HeadlessDraft)
+            .expect("headless host")
+    }
+
+    /// An app that answers the close button by closing its window has
+    /// answered: a later window's close is a first press, not a second
+    /// (IC-1003, a tray app reopening its window).
+    #[test]
+    fn closing_the_window_answers_the_close_presses() {
+        let mut host = host(&["ui.window:create"]);
+        let size = ui::types::WindowSize {
+            width: 300,
+            height: 200,
+        };
+        let w = ui::window::Host::create(&mut host, "A".into(), size)
+            .unwrap()
+            .unwrap();
+        host.close_requests.set(1);
+        ui::window::Host::close(&mut host, w).unwrap().unwrap();
+        let _again = ui::window::Host::create(&mut host, "A".into(), size)
+            .unwrap()
+            .unwrap();
+        host.close_requests.set(host.close_requests.get() + 1);
+        assert!(
+            !host.close_ignored_by_guest(),
+            "one press on the new window"
+        );
+    }
+
+    /// Posting again under an id replaces it, withdrawing takes it back,
+    /// and each id is its own (IC-271). Headless, the stand-in holds what a
+    /// screen would show.
+    #[test]
+    fn an_id_is_replaced_by_the_next_and_taken_back_by_withdraw() {
+        let host = host(&["ui.notify"]);
+        host.notice_post("upload", "Uploading", "3 of 10").unwrap();
+        host.notice_post("chat", "2 new messages", "").unwrap();
+        host.notice_post("upload", "Uploading", "7 of 10").unwrap();
+        let shown = host.notices.borrow().clone();
+        assert_eq!(shown.len(), 2, "one per id: {shown:?}");
+        assert_eq!(shown["upload"].1, "7 of 10", "the later one replaced it");
+        host.notice_withdraw("upload");
+        host.notice_withdraw("never-posted");
+        let shown = host.notices.borrow().clone();
+        assert_eq!(shown.keys().collect::<Vec<_>>(), ["chat"]);
+    }
+
+    /// A headless run keeps what it was asked to show and shows nothing:
+    /// a check of someone's app must never put a notification on their
+    /// screen (K-1279). Denied stays denied; bad text stays refused.
+    #[test]
+    fn a_headless_run_keeps_notifications_instead_of_showing_them() {
+        let mut host = host(&["ui.notify"]);
+        let answer = ui::notify::Host::show(&mut host, "Saved".into(), "3 photos".into()).unwrap();
+        assert!(answer.is_ok(), "{answer:?}");
+        host.notice_post("upload", "Uploading", "1 of 3").unwrap();
+        assert_eq!(
+            host.notified.borrow().clone(),
+            vec![
+                ("Saved".to_string(), "3 photos".to_string()),
+                ("Uploading".to_string(), "1 of 3".to_string())
+            ]
+        );
+        let mut denied = self::host(&[]);
+        assert!(matches!(
+            ui::notify::Host::show(&mut denied, "x".into(), "".into()).unwrap(),
+            Err(ui::notify::NotifyError::Denied)
+        ));
+        assert!(matches!(
+            ui::notify::Host::show(&mut host, "".into(), "".into()).unwrap(),
+            Err(ui::notify::NotifyError::InvalidContent(_))
+        ));
+        assert!(denied.notified.borrow().is_empty());
+        assert_eq!(host.notified.borrow().len(), 2, "a refused one is not kept");
+    }
+
+    /// Without `ui.notify` nothing is posted and nothing is taken back; an
+    /// id that could reach outside the app's own identifiers is refused;
+    /// the text is held to notify's rules.
+    #[test]
+    fn the_grant_the_id_and_the_text_are_checked() {
+        let denied = host(&[]);
+        assert!(matches!(
+            denied.notice_post("upload", "Uploading", ""),
+            Err(NotifyError::Denied)
+        ));
+        assert!(denied.notices.borrow().is_empty());
+
+        let host = host(&["ui.notify"]);
+        for id in ["", "a.b", "../x", "a b", "naïve", &"x".repeat(65)] {
+            assert!(
+                matches!(
+                    host.notice_post(id, "Title", "Body"),
+                    Err(NotifyError::InvalidContent(_))
+                ),
+                "id {id:?} must be refused"
+            );
+        }
+        assert!(matches!(
+            host.notice_post("ok", "", "Body"),
+            Err(NotifyError::InvalidContent(_))
+        ));
+        assert!(matches!(
+            host.notice_post("ok", "Title\nInjected", "Body"),
+            Err(NotifyError::InvalidContent(_))
+        ));
+        assert!(
+            host.notices.borrow().is_empty(),
+            "nothing refused was shown"
+        );
+
+        // A withdraw from an app without the grant does not reach another
+        // run's stand-in either.
+        host.notice_post("keep", "Kept", "").unwrap();
+        let other = super::notice_tests::host(&[]);
+        other.notice_withdraw("keep");
+        assert_eq!(host.notices.borrow().len(), 1);
     }
 }

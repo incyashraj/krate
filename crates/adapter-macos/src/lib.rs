@@ -6,6 +6,8 @@
 #[cfg(target_os = "macos")]
 mod accessibility;
 #[cfg(target_os = "macos")]
+mod app_view;
+#[cfg(target_os = "macos")]
 mod appearance;
 mod appkit;
 #[cfg(target_os = "macos")]
@@ -14,11 +16,15 @@ mod clipboard;
 mod consent;
 #[cfg(target_os = "macos")]
 mod location;
+#[cfg(target_os = "macos")]
+mod menus;
 mod open_document;
 #[cfg(target_os = "macos")]
 mod reminders;
 #[cfg(target_os = "macos")]
-pub use reminders::notify_now;
+mod tray;
+#[cfg(target_os = "macos")]
+pub use reminders::{notify_now, withdraw_notice};
 #[cfg(target_os = "macos")]
 mod share_photos;
 #[cfg(target_os = "macos")]
@@ -238,9 +244,11 @@ impl MacosAppKitPrototypeUiAdapter {
     }
 
     fn remove_session(&self, id: WindowId) {
-        APPKIT_PROTOTYPE_SESSIONS.with(|sessions| {
-            sessions.borrow_mut().remove(&id);
-        });
+        let session = APPKIT_PROTOTYPE_SESSIONS.with(|sessions| sessions.borrow_mut().remove(&id));
+        // The app closed it: off the screen, not only out of Krate's map.
+        if let Some(session) = session {
+            session.window().order_out();
+        }
     }
 }
 
@@ -943,6 +951,142 @@ impl UiAdapter for MacosAppKitPrototypeUiAdapter {
         web_page::close(page);
     }
 
+    /// A web app filling the window (IC-1004).
+    #[cfg(target_os = "macos")]
+    fn open_app_view(
+        &self,
+        window: WindowId,
+        view: u64,
+        folder: std::path::PathBuf,
+        start: &str,
+        preload: &str,
+        granted: &[(String, String)],
+    ) -> Result<(), String> {
+        let handle = self
+            .native_window(window)
+            .ok()
+            .flatten()
+            .ok_or("the app's window is not on screen")?;
+        app_view::open(handle.raw_handle, view, folder, start, preload, granted)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn app_view_post(&self, view: u64, message: &str) -> Result<(), String> {
+        app_view::post(view, message)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn close_app_view(&self, view: u64) {
+        app_view::close(view)
+    }
+
+    /// The app's menus in the Mac's own menu bar (IC-1002).
+    #[cfg(target_os = "macos")]
+    fn set_menu_bar(
+        &self,
+        _window: WindowId,
+        bar: &krate_adapter_common::menus::MenuTree,
+        app: &str,
+    ) -> Result<(), String> {
+        menus::install_bar(Some(bar), app)
+    }
+
+    /// A right-click menu at the pointer (IC-1002).
+    #[cfg(target_os = "macos")]
+    fn popup_menu(
+        &self,
+        window: WindowId,
+        x: f32,
+        y: f32,
+        menu: &krate_adapter_common::menus::MenuTree,
+        _app: &str,
+    ) -> Result<(), String> {
+        let handle = self
+            .native_window(window)
+            .ok()
+            .flatten()
+            .ok_or("the app's window is not on screen")?;
+        menus::popup(handle.raw_handle, x, y, menu)
+    }
+
+    /// The menu a right-click opens in the window (IC-1002).
+    #[cfg(target_os = "macos")]
+    fn set_context_menu(
+        &self,
+        window: WindowId,
+        menu: Option<&krate_adapter_common::menus::MenuTree>,
+        _app: &str,
+    ) -> Result<(), String> {
+        let handle = self
+            .native_window(window)
+            .ok()
+            .flatten()
+            .ok_or("the app's window is not on screen")?;
+        menus::set_context(handle.raw_handle, window.get(), menu)
+    }
+
+    /// An icon in the Mac's menu bar (IC-1003).
+    #[cfg(target_os = "macos")]
+    fn tray_show(
+        &self,
+        icon: &krate_adapter_common::menus::TrayIcon,
+        tooltip: &str,
+    ) -> Result<u64, String> {
+        tray::show(icon, tooltip)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn tray_set_icon(
+        &self,
+        id: u64,
+        icon: &krate_adapter_common::menus::TrayIcon,
+    ) -> Result<(), String> {
+        tray::set_icon(id, icon)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn tray_set_tooltip(&self, id: u64, tooltip: &str) -> Result<(), String> {
+        tray::set_tooltip(id, tooltip)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn tray_set_title(&self, id: u64, title: &str) -> Result<(), String> {
+        tray::set_title(id, title)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn tray_set_menu(
+        &self,
+        id: u64,
+        menu: Option<&krate_adapter_common::menus::MenuTree>,
+        _app: &str,
+    ) -> Result<(), String> {
+        tray::set_menu(id, menu)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn tray_remove(&self, id: u64) {
+        tray::remove(id)
+    }
+
+    /// Wait in AppKit's run loop, not a blind sleep (IC-1004).
+    #[cfg(target_os = "macos")]
+    fn park_for_events(&self, max: std::time::Duration) -> bool {
+        tray::park(max)
+    }
+
+    /// The Mac's events with no window open (a tray app).
+    #[cfg(target_os = "macos")]
+    fn pump_app(&self) {
+        tray::pump()
+    }
+
+    /// A Mac's menu items take their own key equivalents.
+    #[cfg(target_os = "macos")]
+    fn menu_shortcuts_native(&self) -> bool {
+        true
+    }
+
     #[cfg(target_os = "macos")]
     fn describe_accessibility(
         &self,
@@ -1036,6 +1180,8 @@ impl UiAdapter for MacosAppKitPrototypeUiAdapter {
 /// Krate mark.
 #[cfg(target_os = "macos")]
 pub fn set_process_identity(name: &str, icon_png: Option<&[u8]>) {
+    // The standard menu items name the app: "About Notes", "Quit Notes".
+    menus::set_app_name(name);
     appkit::set_process_identity(name, icon_png);
 }
 

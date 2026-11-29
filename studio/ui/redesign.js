@@ -142,6 +142,27 @@
     const car = document.createElement("span"); car.className = "car";
     rw.append(tw, tq, car);
     rw.dataset.i = "0";
+    // The title is centred, so a word changing length slid "What are we"
+    // back and forth as it was typed (2026-11-23). The word gets a slot as
+    // wide as the widest word with its "?" and caret, typed from the slot's
+    // left edge: the line's width never changes and only the word moves, the
+    // way typing looks. Kept in em so it follows the title's size.
+    const fitSlot = () => {
+      const probe = document.createElement("span");
+      probe.style.cssText = "position:absolute;visibility:hidden;white-space:nowrap;left:-9999px";
+      rw.appendChild(probe);
+      let widest = 0;
+      for (const w of words) { probe.textContent = w + mark; widest = Math.max(widest, probe.getBoundingClientRect().width); }
+      const caretW = car.getBoundingClientRect().width + parseFloat(getComputedStyle(car).marginLeft || "0");
+      probe.remove();
+      const em = parseFloat(getComputedStyle(rw).fontSize) || 16;
+      if (widest > 0) rw.style.width = `${((widest + caretW) / em + 0.02).toFixed(3)}em`;
+    };
+    fitSlot();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitSlot);
+    // Measured again whenever Home is shown or resized: a hidden title
+    // measures zero, and Studio often starts on another view.
+    if (typeof ResizeObserver === "function" && $("viewHome")) new ResizeObserver(() => fitSlot()).observe($("viewHome"));
     if (!reduce && words.length > 1) {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       // Only animate while Home is on screen; otherwise check back shortly.
@@ -164,6 +185,26 @@
       })();
     }
   }
+
+  /* ---- Home: + is the one door for files, a spreadsheet included -------- */
+  // "Start from a spreadsheet" used to be a line of its own under the box,
+  // on show to everyone and used by few (founder, 2026-11-23). It is a way
+  // to Create, so it lives behind the box's +, beside adding a file. Where
+  // the spreadsheet start is not offered (the desktop; app.js only wires it
+  // in a tab), + keeps opening the file picker straight away.
+  (function plusMenu() {
+    const plus = $("homeAttachBtn");
+    if (!plus) return;
+    const sheetOn = () => { const line = $("homeSheetLine"); return !!line && !line.hasAttribute("hidden") && !!$("homeSheet"); };
+    plus.addEventListener("click", (e) => {
+      if (bypass || !sheetOn()) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      openPop(plus, [
+        { icon: "file", label: "Add a file or picture", sub: "the AI reads it with your request", run: () => press(plus) },
+        { icon: "grid", label: "Start from a spreadsheet", sub: "a .csv or .xlsx becomes an app around its rows", run: () => press($("homeSheet")) },
+      ], { big: true });
+    }, true);
+  })();
 
   /* ---- Home: one example in the box, written there and still ---------- */
   // It used to type ideas out and erase them, which the founder called a
@@ -219,8 +260,10 @@
     if (sheetLine) sheetLine.classList.toggle("kr-offmode", mode !== "create");
     const kb = $("homeKb");
     if (kb) {
-      kb.hidden = mode === "port";
-      kb.innerHTML = mode === "ide" ? `<kbd>${mod}I</kbd> asks your AI` : mode === "port" ? "Electron · Tauri · web" : "<kbd>↵</kbd> to make";
+      // ⌘I belongs to the workbench, where there is code to ask about; on
+      // Home it named a key that did nothing.
+      kb.hidden = mode === "port" || mode === "ide";
+      kb.innerHTML = mode === "port" ? "Electron · Tauri · web" : "<kbd>↵</kbd> to make";
     }
     placeInd();
     // The question changes with the door: building, porting, working on.
@@ -246,7 +289,11 @@
       sub.classList.remove("kr-swap"); void sub.offsetWidth; sub.classList.add("kr-swap");
     }
     document.dispatchEvent(new CustomEvent("kr-home-mode", { detail: mode }));
-    if (mode === "ide") { const f = $("homeIdeFind"); if (f) setTimeout(() => f.focus({ preventScroll: true }), 120); }
+    // The IDE door leads with things to click, not a box to type in: no
+    // field takes the focus, and its three parts stand in for the sentence.
+    const promise = $("homeIdePromise");
+    if (promise) promise.hidden = mode !== "ide";
+    if (sub) sub.hidden = mode === "ide";
     // The sidebar lights the door that is open.
     const ideRow = $("sideIde"), homeRow = q('#side .side-row[data-side="home"]'), portRow = $("sidePort");
     if (homeRow && !$("viewHome").classList.contains("hidden")) {
@@ -566,6 +613,9 @@
     const rail = wide() && side.dataset.open !== "true";
     document.body.classList.toggle("kr-rail", rail);
     if (rail && side.inert) side.inert = false;
+    // The rail's rows are smaller squares than the open list's rows: the
+    // indicator follows at once, and again once the width has settled.
+    requestAnimationFrame(placeNav);
     setTimeout(placeNav, 520);
   }
   watch(side, { attributes: true, attributeFilter: ["data-open"] }, railSync);
@@ -842,6 +892,39 @@
     const bs = st.buildingSession;
     return !!plan || !!(bs && st.session && bs.id === st.session.id && !st.buildSettled);
   };
+  /* The mark sits on its turn's first line, by measurement (2026-11-23).
+   *
+   * It was placed at a fixed 2-4px from the top, which is right for one
+   * line height only: beside "Thinking >" (13px in a taller row) the mark
+   * sat about 2px above the words on an iPhone. Now its painted middle
+   * (the iso's drawing spans 6..90 of its 100-unit box, so 48% down) is put
+   * on the middle of the first line's lowercase letters: 58% down the
+   * glyph box, where the eye reads a line's centre. Any font, any size,
+   * any row height. Written only when it moves, so the 400ms repaint costs
+   * nothing once it has settled. */
+  function firstTextRect(el) {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => (!n.textContent.trim() || (n.parentElement && n.parentElement.closest(".kr-tav, .kr-kdots")))
+        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    });
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const r = document.createRange();
+      r.selectNodeContents(n);
+      const box = r.getClientRects()[0];
+      if (box && box.height > 0) return box;
+    }
+    return null;
+  }
+  function alignAvatar(av, el) {
+    const line = firstTextRect(el);
+    if (!line) { av.style.top = ""; return; }
+    const host = av.offsetParent || el;
+    const hostTop = host.getBoundingClientRect().top + (host.clientTop || 0);
+    const size = av.getBoundingClientRect().height || 16;
+    const top = line.top - hostTop + line.height * 0.58 - size * 0.48;
+    const now = parseFloat(av.style.top);
+    if (!(Math.abs(now - top) < 0.25)) av.style.top = top.toFixed(2) + "px";
+  }
   function paintAvatars() {
     if (!thread) return;
     let afterYou = true, last = null;
@@ -851,6 +934,7 @@
         afterYou = false;
         let av = q(":scope > .kr-tav", el);
         if (!av) { av = document.createElement("span"); av.className = "kr-tav"; av.setAttribute("aria-hidden", "true"); av.innerHTML = window.krIso ? window.krIso(16) : ""; el.prepend(av); }
+        alignAvatar(av, el);
         last = av;
       }
     }
@@ -1199,6 +1283,8 @@
   }
   // Built: the change's size on the receipt, and one closing line, as the
   // design ends a build. The words are true of what just happened.
+  // A phone or tablet in a browser tab, where Run opens the app in the tab.
+  const phoneish = () => !window.__TAURI__ && (/Android|iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
   function settledOk(msg, r) {
     const chip = q(".vchip", msg); const st = app(); const res = st && st.session && st.session.result;
     const d = r.revise ? diffOf(buildText.first, buildText.last) : null;
@@ -1207,10 +1293,14 @@
       sp.innerHTML = `<span class="kr-add">+${d.add}</span> <span class="kr-del">−${d.del}</span>`;
       (vm || chip.lastChild).before(sp);
     }
-    if (!res || res.verdict === "off-request") return;
+    // A built app closes like any built app; only a change the engine
+    // refused to apply has nothing new to announce (app.js says so).
+    if (!res || (typeof changeNotApplied === "function" && changeNotApplied(res))) return;
     const name = appName(), size = res.size || "";
     const words = r.revise
       ? "Done. The change is in, and I opened it again to check it still works."
+      : phoneish()
+      ? `It is ready. Press Run to open ${name} right here on this phone, or Share to send it to someone.`
       : `It is ready. ${name} is one ${size ? size + " " : ""}file that opens on macOS, Windows and Linux. Press Run to try it, or Share to send it to someone.`;
     const el = document.createElement("div"); el.className = "msg krate kr-close";
     el.innerHTML = '<span class="body"></span>'; q(".body", el).textContent = words;
@@ -2548,7 +2638,17 @@
     function paintLog() {
       lgQ = 0;
       const text = (lgLog && lgLog.textContent) || "";
-      const lines = text.replace(/\n+$/, "").split("\n").filter((l) => l.trim()).slice(-80);
+      let lines = text.replace(/\n+$/, "").split("\n").filter((l) => l.trim());
+      // A failed build's own words -- on the web, the compiler's output
+      // arrives with the failure, not as log lines -- so "Press Details for
+      // the compiler output" finds it here (2026-11-23: Details showed only
+      // "compiling").
+      const failCard = $("stateFailed"), raw = $("failRaw");
+      if (failCard && !failCard.classList.contains("hidden") && raw && raw.textContent.trim()) {
+        const seen = new Set(lines.map((l) => l.trim()));
+        lines = lines.concat(raw.textContent.split("\n").filter((l) => l.trim() && !seen.has(l.trim())));
+      }
+      lines = lines.slice(-80);
       const key = lines.length + "|" + (lines[lines.length - 1] || "");
       if (key === lgKey) return;
       const atEnd = lg.scrollHeight - lg.scrollTop - lg.clientHeight < 24;
@@ -3521,4 +3621,45 @@
     if (el) mo.observe(el, { attributes: true, attributeFilter: ["class"] });
   }
   sync();
+})();
+
+/* The visible screen, for a phone's fixed views (2026-11-23).
+ *
+ * Safari keeps the layout viewport the same size when the keyboard comes
+ * up and pans a smaller VISUAL viewport over it, so a view fixed to the
+ * layout viewport had its composer under the keyboard. This sets the
+ * view's top and bottom (redesign.css: --vv-top, --vv-bottom) to the
+ * visual viewport's own edges, on every resize and scroll of it. With
+ * nothing on screen but the page both are 0, and the fixed box ends where
+ * Safari's own bottom bar begins. body.kr-kb says the keyboard is up.
+ *
+ * window.krFitViewport(fake) runs it against a stand-in viewport, so the
+ * layout math can be measured in a browser that has no keyboard. */
+(function fitViewport() {
+  const root = document.documentElement;
+  let last = "";
+  function fit(fake) {
+    const vv = fake || window.visualViewport;
+    if (!vv) return;
+    const layoutH = (fake && fake.layoutHeight) || window.innerHeight;
+    const top = Math.max(0, Math.round(vv.offsetTop || 0));
+    const bottom = Math.max(0, Math.round(layoutH - (vv.offsetTop || 0) - vv.height));
+    const key = top + "/" + bottom;
+    if (key === last) return;
+    last = key;
+    root.style.setProperty("--vv-top", top + "px");
+    root.style.setProperty("--vv-bottom", bottom + "px");
+    // A keyboard, not a sliver of rounding: anything over 120px is one.
+    const kb = bottom > 120, was = document.body.classList.contains("kr-kb");
+    document.body.classList.toggle("kr-kb", kb);
+    // The moment it comes up, the thread keeps its newest line in view.
+    const thread = document.getElementById("thread");
+    if (thread && kb && !was) thread.scrollTop = thread.scrollHeight;
+  }
+  window.krFitViewport = (fake) => { last = ""; fit(fake); };
+  if (!window.visualViewport) return;
+  window.visualViewport.addEventListener("resize", () => fit());
+  window.visualViewport.addEventListener("scroll", () => fit());
+  window.addEventListener("orientationchange", () => setTimeout(() => fit(), 250));
+  fit();
 })();

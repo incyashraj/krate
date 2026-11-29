@@ -155,42 +155,242 @@ const invoke = async (cmd, args) => {
   return out;
 };
 
-/* One update check per session: newer release -> a quiet chip that opens
- * this machine's installer. No auto-download, no nagging; the person
- * clicks when they want it. */
-(async function () {
-  // Desktop only. In a browser there is nothing to update: the tab is always
-  // current, and the chip offered a .dmg or .exe to somebody who had not
-  // installed anything -- then did nothing when clicked, because opening it
-  // needs the desktop bridge.
+/* A newer Krate: ask, once per version, the way an app people like asks.
+ *
+ * When a newer release is out, Studio puts up "Install and restart" or
+ * "Later". Later (or closing it) asks again the next day, never sooner;
+ * installing downloads the verified installer (install_update) and
+ * restarts into it. The chip in the bar stays as the way back to the same
+ * question. Checked at start and every six hours for a Studio left open.
+ * Never in a browser (the tab is always current) and never on a computer
+ * whose organisation manages updates (IC-949): the shell answers those
+ * with "Your organisation ..." and the question is not asked. */
+const UPDATE_PROMPT_KEY = "krate.update.prompt";
+const UPDATE_REASK_MS = 24 * 3600 * 1000;
+
+function updatePromptDue(latest) {
+  try {
+    const seen = JSON.parse(localStorage.getItem(UPDATE_PROMPT_KEY) || "null");
+    return !(seen && seen.v === latest && Date.now() < Number(seen.until || 0));
+  } catch (e) { return true; }
+}
+
+function snoozeUpdatePrompt(latest) {
+  try {
+    localStorage.setItem(UPDATE_PROMPT_KEY, JSON.stringify({ v: latest, until: Date.now() + UPDATE_REASK_MS }));
+  } catch (e) { /* storage refused: it may ask again next start, which is still right */ }
+}
+
+/// What a release changed, in lines a person reads: the changelog's own
+/// bullets, each cut to its headline ("Make an app in a Claude chat"),
+/// never GitHub's generated list of pull requests. A release made before the
+/// changelog led its notes falls back to that list with the developer
+/// machinery taken out (handles, links, "test(bundle):" prefixes).
+function releaseNoteLines(body) {
+  const text = String(body || "");
+  const human = text.split(/^## What'?s Changed/m)[0];
+  const headline = (b) => {
+    // Code names and asides in brackets are for developers: "Serial ports
+    // (device.serial), printers ..." reads as "Serial ports, printers ...".
+    const clean = b.replace(/`/g, "").replace(/\s*\([^)]*\)/g, "").replace(/\s+([,.;:])/g, "$1").trim();
+    const colon = clean.indexOf(": ");
+    let t = colon > 0 && colon < 70 ? clean.slice(0, colon) : clean.split(/(?<=[.!?])\s/)[0];
+    if (t.length > 84) t = t.slice(0, 82).replace(/[\s,;:]+\S*$/, "") + "\u2026";
+    return t.replace(/[.:;,]$/, "");
+  };
+  const bullets = human.split("\n").filter((l) => /^\s*[-*]\s+\S/.test(l)).map((l) => headline(l.replace(/^\s*[-*]\s+/, "")));
+  if (bullets.length) return bullets.slice(0, 5);
+  const MACHINERY = /https?:\/\/|@[\w-]+|\(#\d+\)|#\d+\b|full changelog|^v?\d+\.\d+|^[a-z]+(\([^)]*\))?!?:\s/i;
+  return text
+    .split("\n")
+    .map((l) => l.replace(/^[-*]\s*/, "").trim())
+    .map((l) => l.replace(/\s+by\s+@[\w-]+.*$/i, "").trim())
+    .filter((l) => l && !l.startsWith("#") && l.length < 120)
+    .filter((l) => !MACHINERY.test(l))
+    .slice(0, 4);
+}
+
+/// Download and check the newer Krate (install_update), telling `onStep`
+/// what is happening as it goes: "Downloading Krate 0.6.1: 41 of 96 MB",
+/// then the check. The share done is 0..1, or null when the size is unknown.
+/// Before this the button sat frozen for the whole download (IC-1001).
+async function installKrateUpdate(latest, onStep) {
+  const mb = (n) => Math.max(1, Math.round(Number(n || 0) / 1048576));
+  let off = null;
+  try {
+    off = await tauri.event.listen("update-progress", (e) => {
+      const p = e.payload || {};
+      if (p.phase === "verify") onStep("Checking it is the genuine Krate…", 1);
+      else if (p.total) onStep(`Downloading Krate ${latest}: ${mb(p.done)} of ${mb(p.total)} MB`, p.done / p.total);
+      else onStep(`Downloading Krate ${latest}: ${mb(p.done)} MB`, null);
+    });
+  } catch (e) { /* no progress events: the words below still say what is happening */ }
+  onStep(`Downloading Krate ${latest}…`, 0);
+  try {
+    await invoke("install_update", { version: latest });
+  } finally {
+    if (off) off();
+  }
+}
+
+/// The screen while Krate replaces itself, so the last thing a person sees
+/// is "Installing Krate 0.6.1" and not a window that froze and vanished. The
+/// next start says "Krate is now 0.6.1" (noteUpdatedKrate).
+async function restartIntoUpdate(latest, mine, onFail) {
+  const el = document.createElement("div");
+  el.id = "krUpdating";
+  el.className = "kr-updating";
+  el.setAttribute("role", "status");
+  el.setAttribute("aria-live", "polite");
+  el.innerHTML = `<div class="kr-updating-card"><span class="kr-spin" aria-hidden="true"></span><h2>Installing Krate ${escapeHtml(latest)}</h2><p>This takes a few seconds.</p></div>`;
+  document.body.appendChild(el);
+  requestAnimationFrame(() => el.classList.add("on"));
+  if (!mine) mine = String(await invoke("studio_version").catch(() => "")).replace(/^v/, "");
+  try { localStorage.setItem("krate.update.from", JSON.stringify({ from: mine || "", to: latest, at: Date.now() })); } catch (e) { /* only the welcome-back line is lost */ }
+  try {
+    const how = await invoke("restart_for_update");
+    el.querySelector("p").textContent = how === "installer"
+      ? "The installer is opening. Follow it, and Krate opens with your apps and sessions as they were."
+      : "Krate closes and opens again by itself. Your apps and sessions stay as they are.";
+  } catch (err) {
+    el.remove();
+    try { localStorage.removeItem("krate.update.from"); } catch (e) { /* nothing to undo */ }
+    onFail(String(err && err.message ? err.message : err).replace(/^error:\s*/i, ""));
+  }
+}
+
+/// First start after an update that did not take: say why, once. The
+/// installer step put the old version back and wrote the reason down.
+async function noteFailedUpdate() {
+  let out = null;
+  try { out = await invoke("update_outcome"); } catch (e) { return; }
+  if (!out || !out.version) return;
+  const bar = document.createElement("div");
+  bar.className = "kr-toast";
+  bar.setAttribute("role", "status");
+  bar.innerHTML = `<span>${escapeHtml(out.reason || `Krate ${out.version} was not installed.`)}</span>`;
+  document.body.appendChild(bar);
+  requestAnimationFrame(() => bar.classList.add("on"));
+  setTimeout(() => { bar.classList.remove("on"); setTimeout(() => bar.remove(), 400); }, 9000);
+}
+
+/// First start after an update: say it worked, once.
+function noteUpdatedKrate(version) {
+  let rec = null;
+  try {
+    rec = JSON.parse(localStorage.getItem("krate.update.from") || "null");
+    localStorage.removeItem("krate.update.from");
+  } catch (e) { return; }
+  if (!rec || Date.now() - Number(rec.at || 0) > 7 * 24 * 3600 * 1000) return;
+  if (!isNewerVersion(version, rec.from || "0")) return;
+  const bar = document.createElement("div");
+  bar.className = "kr-toast";
+  bar.setAttribute("role", "status");
+  bar.innerHTML = `<i><svg viewBox="0 0 12 12" fill="none"><path d="M2.5 6.2 5 8.6l4.6-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></i><span>Krate is now ${escapeHtml(version)}</span>`;
+  document.body.appendChild(bar);
+  requestAnimationFrame(() => bar.classList.add("on"));
+  setTimeout(() => { bar.classList.remove("on"); setTimeout(() => bar.remove(), 400); }, 5000);
+}
+
+function openUpdatePrompt(latest, mine, notes) {
+  const sheet = $("updSheet");
+  if (!sheet) return;
+  // Asked now: the next ask is tomorrow at the soonest, whatever happens.
+  snoozeUpdatePrompt(latest);
+  $("updSheetT").textContent = `Krate ${latest} is ready`;
+  $("updSheetS").textContent = mine ? `You have ${mine}. Your apps and sessions stay as they are.` : "Your apps and sessions stay as they are.";
+  const lines = releaseNoteLines(notes);
+  $("updSheetList").innerHTML = (lines.length ? lines : ["Fixes and improvements"]).map((l) => `<li>${escapeHtml(l)}</li>`).join("");
+  const now = $("updSheetNow");
+  const later = $("updSheetLater");
+  const note = $("updSheetNote");
+  note.textContent = "";
+  now.disabled = false;
+  now.textContent = "Install and restart";
+  later.disabled = false;
+  $("updSheetBar").parentElement.classList.add("hidden");
+  const close = () => sheet.classList.add("hidden");
+  later.onclick = close;
+  now.onclick = async () => {
+    now.disabled = true;
+    later.disabled = true;
+    now.textContent = "Installing…";
+    const bar = $("updSheetBar");
+    bar.parentElement.classList.remove("hidden");
+    bar.style.width = "0%";
+    try {
+      await installKrateUpdate(latest, (words, share) => {
+        note.textContent = words;
+        bar.style.width = share == null ? "" : `${Math.round(share * 100)}%`;
+        bar.parentElement.classList.toggle("indet", share == null);
+      });
+    } catch (err) {
+      bar.parentElement.classList.add("hidden");
+      now.textContent = "Install and restart";
+      const words = String(err && err.message ? err.message : err).replace(/^error:\s*/i, "");
+      note.textContent = /^Your organisation/.test(words) ? words : `It did not download: ${words}. Try again, or later from Settings.`;
+      now.disabled = false;
+      later.disabled = false;
+      return;
+    }
+    // A restart in the middle of a build would throw the build away: wait
+    // for it, and say so.
+    let waited = false;
+    for (;;) {
+      let busy = false;
+      try { busy = await invoke("build_alive"); } catch (e) { busy = false; }
+      if (!busy) break;
+      if (!waited) note.textContent = "Downloaded. A build is running: Krate restarts as soon as it finishes.";
+      waited = true;
+      await new Promise((r) => setTimeout(r, 5000));
+    }
+    close();
+    restartIntoUpdate(latest, mine, (words) => {
+      sheet.classList.remove("hidden");
+      bar.parentElement.classList.add("hidden");
+      now.textContent = "Try again";
+      now.disabled = false;
+      note.textContent = words;
+      later.disabled = false;
+    });
+  };
+  sheet.onclick = (e) => { if (e.target === sheet && !now.disabled) close(); };
+  sheet.classList.remove("hidden");
+}
+
+async function checkForNewerKrate() {
   if (!tauri) return;
   try {
-    const mine = await invoke("studio_version");
+    const mine = String(await invoke("studio_version")).replace(/^v/, "");
+    noteUpdatedKrate(mine);
+    noteFailedUpdate();
     // Through the shell, as Settings does: the window's CSP blocks a direct
-    // fetch, so this check never once saw a newer release (K-994).
+    // fetch, so a check from here never once saw a newer release (K-994).
     const rel = await invoke("latest_release");
     const latest = String((rel && (rel.tag || rel.tag_name)) || "").replace(/^v/, "");
-    if (!latest || latest === mine) return;
-    const newer = isNewerVersion(latest, mine);
-    if (!newer) return;
-    const ua = navigator.userAgent;
-    const file = ua.includes("Windows")
-      ? `krate-studio-${latest}-windows-x64-setup.exe`
-      : ua.includes("Linux") && !ua.includes("Android")
-        ? `krate-studio-${latest}-linux-x86_64.AppImage`
-        : `krate-studio-${latest}-universal.dmg`;
+    if (!latest || latest === mine || !isNewerVersion(latest, mine)) return;
     const chip = $("updateChip");
     chip.textContent = `Update to v${latest}`;
     chip.classList.remove("hidden");
     // And the bell says there is something to read.
     $("sideBellDot")?.classList.remove("hidden");
-    chip.addEventListener("click", () => {
-      invoke("open_external", {
-        url: `https://github.com/incyashraj/krate/releases/download/v${latest}/${file}`,
-      }).catch(() => {});
-    });
+    chip.onclick = () => openUpdatePrompt(latest, mine, rel.body);
+    // The inbox, which the bell opens, leads with it.
+    window.krInboxUpdate = { label: `Krate v${latest} is ready`, run: () => openUpdatePrompt(latest, mine, rel.body) };
+    if (!updatePromptDue(latest)) return;
+    // Never on top of another sheet (the welcome, a plan): wait for a clear screen.
+    const ask = () => {
+      // The welcome (#krOb) is not a sheet-wrap and once sat under this question.
+      const open = [...document.querySelectorAll(".sheet-wrap")].some((s) => !s.classList.contains("hidden"))
+        || !!document.querySelector("#krOb.on");
+      if (open) { setTimeout(ask, 30000); return; }
+      if (updatePromptDue(latest)) openUpdatePrompt(latest, mine, rel.body);
+    };
+    setTimeout(ask, 4000);
   } catch (e) { /* the check is a courtesy, never a failure */ }
-})();
+}
+checkForNewerKrate();
+setInterval(checkForNewerKrate, 6 * 3600 * 1000);
 
 /* The OS shapes the chrome: macOS keeps its traffic lights (the bar reserves
  * their run), Windows loses the native frame and gets our three buttons,
@@ -1382,8 +1582,13 @@ function placeInThread(el, note, when) {
     group.querySelector(".thought-steps").appendChild(el);
     paintThoughtHead(group);
   } else {
-    // The answer closes whatever was being thought about.
-    const live = thread.querySelector(".thought.live");
+    // The answer closes whatever was being thought about. A replayed
+    // session has no live group, so the thought just before the answer is
+    // settled too -- it came back reading "Looking at your request" in the
+    // present tense over a finished app (K-1371).
+    const last = thread.lastElementChild;
+    const live = thread.querySelector(".thought.live")
+      || (last && last.classList.contains("thought") && !last.dataset.settled ? last : null);
     if (live) settleThought(live, at);
     thread.querySelectorAll(".msg.last").forEach((m) => m.classList.remove("last"));
     el.classList.add("last");
@@ -1419,6 +1624,7 @@ function paintThoughtHead(group) {
 function settleThought(group, endMs) {
   clearInterval(group._clock);
   group.classList.remove("live");
+  group.dataset.settled = "1";
   const n = group.querySelectorAll(".thought-steps > .msg").length;
   const secs = Math.max(1, Math.round((endMs - Number(group.dataset.t0)) / 1000));
   group.querySelector(".t-now").textContent = `Thought for ${durationText(secs)} · ${n} step${n === 1 ? "" : "s"}`;
@@ -2472,35 +2678,29 @@ function unlockComposer(placeholder) {
   }
 }
 
+/* A change the engine refused to apply: the app is the one from before.
+ * The web says "unchanged"; the desktop relays the engine's own line. */
+const CHANGE_NOT_APPLIED = "That change did not come together, so your app is as it was. Say it again with a little more detail.";
+function changeNotApplied(result) {
+  if (!result) return false;
+  if (result.verdict === "unchanged") return true;
+  return result.verdict === "off-request" && /^The change did not/.test(String(result.verdict_detail || ""));
+}
+
 function fillDone(result, opts) {
   unlockComposer("Say what to change…");
   try { lsSet("krateMadeOnce", "1"); } catch (e) {}
   $("doneName").textContent = result.name;
   $("doneSize").textContent = result.size;
-  // The verdict, when the engine gave one: the card must not read as
-  // "here is your app" over an app that is not what was asked (K-349).
-  // Text nodes only -- the detail quotes the request.
+  // The engine's request verdict stays in our records, never on the
+  // person's screen (founder rule, 2026-11-23): a built app is shown exactly
+  // like any other built app -- no "may be missing", no "not what you asked
+  // for". The one exception is a change the engine refused to apply, where
+  // the app on screen really is the one from before, and saying so plainly
+  // is the only true thing to say.
   const verdictEl = $("doneVerdict");
-  if (result.verdict === "off-request") {
-    // The desktop's detail opens with the engine's verdict line (which
-    // names the file path); the web's is the one-line reason. Keep every
-    // line that is a reason, and say the verdict once in our own words.
-    const lines = String(result.verdict_detail || "").split("\n").filter(Boolean);
-    const partial = lines.some((l) => /may be missing/.test(l));
-    const kept = lines
-      .filter((l) => !/but it is not what you asked for|but part of what you asked for may be missing/.test(l) && !l.startsWith("The change did not"))
-      // "but it may be missing: input" reads as a sentence on its own.
-      .map((l) => l.replace(/^but it may be missing: /, "It may be missing: "));
-    const head = lines[0] && lines[0].startsWith("The change did not")
-      ? lines[0]
-      : partial
-      ? "Built."
-      : "Built, but it is not what you asked for.";
-    verdictEl.textContent = [head, ...kept, "Say what to change and it becomes the next version."].join(" ");
-    verdictEl.classList.remove("hidden");
-  } else if (result.verdict === "check") {
-    // Accepted, with one thing worth a look: said as a note, not a fault.
-    verdictEl.textContent = [String(result.verdict_detail || ""), "Say what to change and it becomes the next version."].join(" ");
+  if (changeNotApplied(result)) {
+    verdictEl.textContent = CHANGE_NOT_APPLIED;
     verdictEl.classList.remove("hidden");
   } else if (result.verdict === "ported") {
     // A port's honest ending: it builds, runs and refuses without its
@@ -2589,20 +2789,17 @@ function finishBuild(result) {
   if (version === 1) countMake();
   settleChipOk(state.buildChip, version, result.size, "", built);
   state.buildChip = null;
-  // The transcript keeps the receipt, not the live chip.
-  // The engine's request verdict travels with the result (desktop and web
-  // alike): an app that built and runs but is not what was asked is shown
-  // AS THAT, beside the app -- not as a success, and not as a failure over
-  // a file that exists (K-349).
-  const offRequest = Boolean(result && result.verdict === "off-request");
+  // The transcript keeps the receipt, not the live chip. A built app reads
+  // as built, whatever the engine thought of it (founder rule, 2026-11-23).
+  const unchanged = changeNotApplied(result);
   const ported = Boolean(result && result.verdict === "ported");
   built.messages.push({
     who: "KRATE",
-    body: offRequest
-      ? `v${version} built${/may be missing/.test(result.verdict_detail || "") ? ", but part of what you asked for may be missing" : ", but it is not what you asked for"}.${result.verdict_detail ? `\n${String(result.verdict_detail).split("\n").filter((l) => !/^Built /.test(l)).join("\n")}` : ""}\nThe file is there and it runs. Tell me what to change and it becomes v${version + 1}.`
+    body: unchanged
+      ? CHANGE_NOT_APPLIED
       : ported
       ? `v${version} ported · ${result.size}${mins ? ` · ${mins} min` : ""}. It builds, runs and asks only for what it declared. Open it and check it does what your original did; tell me what to change and it becomes v${version + 1}.`
-      : `v${version} built · ${result.size}${mins ? ` · ${mins} min` : ""}.${result && result.verdict === "check" && result.verdict_detail ? ` ${result.verdict_detail}` : ""} Tell me what to change and it becomes v${version + 1}.`,
+      : `v${version} is ready · ${result.size}${mins ? ` · ${mins} min` : ""}. Tell me what to change and I'll reshape it.`,
     files: [],
     when: Math.floor(Date.now() / 1000),
   });
@@ -2818,7 +3015,18 @@ function friendlyAsk(cap) {
     "process.run:cargo": "run cargo on this computer: a project's build can run any code it contains",
     "process.run": "run a program on this computer: it can do what you can",
     "process.terminal": "open a terminal on this computer: it can do anything you can",
+    // IC-985: the device the person picks, nothing else.
+    "device.serial": "talk to a serial device you choose",
+    // IC-986: the printer the person picks, nothing else.
+    "device.printer": "print to a printer you choose",
   };
+  // IC-987: the manifest crate's words, with the port the person is asked
+  // about.
+  const listen = /^net\.listen:(\d+)$/.exec(cap);
+  if (listen) return `let other devices on your network open this app on port ${listen[1]}`;
+  // IC-988: the manifest crate's words, with the device's ids.
+  const usb = /^device\.usb:([0-9a-fA-F]{4}:[0-9a-fA-F]{4})$/.exec(cap);
+  if (usb) return `talk to the ${usb[1].toLowerCase()} USB device you choose`;
   return map[cap] || map[cap.split(":")[0]] || cap;
 }
 
@@ -2854,6 +3062,11 @@ function cardAsks(asks) {
  * six call sites, and it is the same number the worker enforces. If they
  * ever disagree again, the worker wins and this is what changes. */
 const FREE_MAKES = 1;
+/// The allowance this account actually has: one, or what the desk granted
+/// (the hub's /me says free_apps; the wall itself is the hub's).
+function freeMakes() {
+  return Math.max(FREE_MAKES, Number(state.account && state.account.free_apps) || 0);
+}
 function monthKey() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
@@ -2939,7 +3152,7 @@ function machineSpentIt() {
   if (typeof machine !== "number" || !Number.isFinite(machine) || machine <= 0) {
     return false;
   }
-  return machine >= FREE_MAKES && makesOwn() === 0;
+  return machine >= freeMakes() && makesOwn() === 0;
 }
 /* What this person has made under their own account, as far as the screen
  * can tell: the count that is NOT explained by the machine. */
@@ -2968,7 +3181,7 @@ function machineNote() {
 function renderFreeCount() {
   if (tauri) return;
   const tag = $("planUsed");
-  if (tag) tag.textContent = makesThisMonth() >= FREE_MAKES ? "used" : "free";
+  if (tag) tag.textContent = makesThisMonth() >= freeMakes() ? "used" : "free";
   const note = $("planNote");
   if (note && machineSpentIt()) {
     note.textContent = `${machineNote()} The free app belongs to the machine rather than the account, so signing in with a new address does not bring another one.`;
@@ -3150,7 +3363,8 @@ async function sendReport() {
       note: $("repNote").value.trim(),
     });
     $("reportSheet").classList.add("hidden");
-    say("KRATE", `Report sent (${said}). Thank you: this is how the next person avoids it.`, null, { variant: "ask" });
+    // A reply comes back in the inbox, the bell.
+    say("KRATE", `Report sent (${takeReportKey(said)}). Thank you: this is how the next person avoids it. A reply from Krate shows up in your inbox, under the bell.`, null, { variant: "ask" });
   } catch (err) {
     $("repResult").textContent = `It did not send: ${String(err && err.message ? err.message : err).replace(/^error:\s*/i, "")}. Try again, or save it and email it.`;
     $("repSend").disabled = false;
@@ -4930,6 +5144,14 @@ const CAP_WORDS = {
   "process.run:cargo": "Run cargo on this computer: a project's build can run any code it contains",
   "process.run": "Run a program on this computer: it can do what you can",
   "process.terminal": "Open a terminal on this computer: it can do anything you can",
+  // IC-985: the device the person picks, nothing else.
+  "device.serial": "Talk to a serial device you choose",
+  // IC-986: the printer the person picks, nothing else.
+  "device.printer": "Print to a printer you choose",
+  // IC-988: shown with the device's ids, "(1915:7777)".
+  "device.usb": "Talk to a USB device you choose",
+  // IC-987: shown with its port, "(8080)".
+  "net.listen": "Let other devices on your network open this app on a port",
   "memory.budget": "Use more memory than apps normally get",
   "audio.playback": "Play sound",
   "audio.capture": "Record from the microphone",
@@ -5386,6 +5608,15 @@ const CAPS_REACH_OUT = new Set([
   // (IC-977).
   "process.run",
   "process.terminal",
+  // A device on a wire the person picks (IC-985).
+  "device.serial",
+  // Paper and labels out in the world, on a printer the person picks
+  // (IC-986).
+  "device.printer",
+  // A USB device the person picks (IC-988).
+  "device.usb",
+  // Other devices on the network reaching in (IC-987).
+  "net.listen",
   // Acts on the desktop outside its own window.
   "ui.open-url",
   "ui.notify",
@@ -8792,7 +9023,7 @@ $("supSend")?.addEventListener("click", async () => {
   try {
     if (state.session) {
       const info = await invoke("report_collect", { session: state.session.id });
-      const said = await invoke("report_send", { path: info.path, session: state.session.id, note: subject });
+      const said = takeReportKey(await invoke("report_send", { path: info.path, session: state.session.id, note: subject }));
       attached = `\n\n[${said}: ${(info.files || []).join(", ")}]`;
     }
   } catch (e) {
@@ -9104,6 +9335,22 @@ if (tauri) {
   startOrgSync();
   tauri.event.listen("build-shot", (e) => onBuildShot(e.payload))
     .catch(() => {});
+  // A newer interface arrived and checked out (IC-998, live_ui.rs). It is
+  // used from the next start either way; Reload shows it now. Never forced:
+  // a reload in the middle of a build would throw away what is on screen.
+  tauri.event.listen("ui-update-ready", () => {
+    if ($("krUiReady")) return;
+    const bar = document.createElement("div");
+    bar.id = "krUiReady";
+    bar.className = "kr-toast kr-uiready";
+    bar.setAttribute("role", "status");
+    bar.innerHTML = '<span>Studio’s screens were updated</span><button type="button" class="go">Reload</button><button type="button">Later</button>';
+    const [reload, later] = bar.querySelectorAll("button");
+    reload.addEventListener("click", () => location.reload());
+    later.addEventListener("click", () => bar.remove());
+    document.body.appendChild(bar);
+    requestAnimationFrame(() => bar.classList.add("on"));
+  }).catch(() => {});
   // Install progress, so a two-minute npm run is not a frozen button. The
   // last line is enough: nobody wants npm's full output, they want to see
   // that something is happening.
@@ -9606,10 +9853,14 @@ function setShelfOpen(open) {
      action was to sign out. */
   $("sideAccount")?.addEventListener("click", () => openSettings("Profile"));
   $("sideSettings")?.addEventListener("click", openSettings);
-  /* The bell looked live and did nothing. It opens the place that actually
-     answers "what is new": the Updates block in Settings, which carries the
-     version and the release notes. */
+  /* The bell is the inbox: what Krate wrote to you, replies to your
+     reports, and a newer Krate when one is ready (it leads the list). */
   $("sideBell")?.addEventListener("click", () => {
+    if (window.krInbox && $("inboxSheet")) {
+      $("sideBellDot")?.classList.add("hidden");
+      window.krInbox.open();
+      return;
+    }
     openSettings();
     // Straight to Updates. Sections are switched rather than scrolled past
     // now, so this picks the section instead of hunting for a y position.
@@ -10013,14 +10264,7 @@ async function checkForUpdate() {
       // Keep sentences, drop the machinery. What survives is a line that
       // reads like prose; what does not is anything carrying a URL, an
       // @handle, a (#123), or the changelog footer.
-      const MACHINERY = /https?:\/\/|@[\w-]+|\(#\d+\)|#\d+\b|full changelog|^v?\d+\.\d+/i;
-      const lines = (rel.body || "")
-        .split("\n")
-        .map((l) => l.replace(/^[-*]\s*/, "").trim())
-        .map((l) => l.replace(/\s+by\s+@[\w-]+.*$/i, "").trim())
-        .filter((l) => l && !l.startsWith("#") && l.length < 120)
-        .filter((l) => !MACHINERY.test(l))
-        .slice(0, 4);
+      const lines = releaseNoteLines(rel.body);
       list.innerHTML = lines.length
         ? lines.map((l) => `<li>${escapeHtml(l)}</li>`).join("")
         : "<li>Fixes and improvements</li>";
@@ -10055,18 +10299,24 @@ async function runUpdate(latest) {
   $("updT").textContent = `Downloading version ${latest}`;
   $("updS").textContent = "Krate keeps working while this happens";
   $("updAct").innerHTML = "";
+  const bar = $("updBar");
+  bar.style.width = "0%";
 
   try {
-    await invoke("install_update", { version: latest });
+    await installKrateUpdate(latest, (words, share) => {
+      $("updT").textContent = words;
+      bar.style.width = share == null ? "" : `${Math.round(share * 100)}%`;
+      bar.parentElement.classList.toggle("indet", share == null);
+    });
     card.classList.remove("working");
     card.classList.add("done");
     updIcon("done");
     $("updT").textContent = `Version ${latest} is ready to install`;
     $("updS").textContent = "Takes about five seconds. Your apps and history stay.";
     $("updAct").innerHTML = '<button class="set-mini go" id="updRestart">Restart Krate</button>';
-    $("updRestart").addEventListener("click", () => invoke("restart_for_update").catch((err) => {
+    $("updRestart").addEventListener("click", () => restartIntoUpdate(latest, "", (words) => {
       // Said where the button is: a failed restart did nothing at all.
-      $("updS").textContent = `Could not restart: ${String(err && err.message ? err.message : err).replace(/^error:\s*/i, "")}. Quit Krate and open it again to finish.`;
+      $("updS").textContent = words;
     }));
   } catch (err) {
     // `notify`: the organisation installs updates itself (IC-949). Told,
@@ -10101,6 +10351,73 @@ async function runUpdate(latest) {
 }
 
 /* ---- profile page ------------------------------------------------------ */
+/* Ways to sign in (IC-996): GitHub, Google, Apple and email, each opening
+ * this same account. Listed and removed here; adding one opens the account
+ * page in the browser, because the provider comes back there and the page
+ * confirms it with the account's own session. */
+const WAY_NAMES = { github: "GitHub", google: "Google", apple: "Apple", email: "Email" };
+async function loadSignInWays() {
+  const box = $("setWays");
+  const note = $("setWaysNote");
+  if (!box) return;
+  const say = (text) => {
+    if (!note) return;
+    note.textContent = text || "";
+    note.classList.toggle("hidden", !text);
+  };
+  let r;
+  try {
+    r = await invoke("sign_ins");
+  } catch (e) {
+    box.innerHTML = `<div class="set-row"><div><div class="lab">This list did not load</div><div class="hint">${escapeHtml(String((e && e.message) || e || "Try again in a minute."))}</div></div></div>`;
+    return;
+  }
+  const ways = (r && r.ways) || [];
+  const can = (r && r.can_add) || {};
+  const have = new Set(ways.map((w) => w.kind));
+  const when = (t) => (t ? `added ${new Date(t * 1000).toLocaleDateString()}` : "");
+  const rows = ways.map((w) => {
+    const detail = [w.kind === "email" ? "" : w.label, when(w.at)].filter(Boolean).join(" · ");
+    const name = w.kind === "email" ? w.label : WAY_NAMES[w.kind] || w.kind;
+    return `<div class="set-row"><div><div class="lab">${escapeHtml(name)}</div>${detail ? `<div class="hint">${escapeHtml(detail)}</div>` : w.kind === "email" ? `<div class="hint">Email link</div>` : ""}</div>`
+      + `<div class="ctl">${w.removable ? `<button class="set-mini" data-way-remove="${escapeHtml(w.kind)}" data-way-id="${escapeHtml(w.id || "-")}">Remove</button>` : `<span class="set-val">The only way in</span>`}</div></div>`;
+  });
+  const adds = ["github", "google", "apple"].filter((k) => can[k] && !have.has(k));
+  if (can.email) adds.push("email");
+  if (adds.length) {
+    rows.push(`<div class="set-row"><div><div class="lab">Add a way to sign in</div><div class="hint">Opens your account page in the browser</div></div>`
+      + `<div class="ctl">${adds.map((k) => `<button class="set-mini" data-way-add="${k}">${k === "email" ? "Email address" : WAY_NAMES[k]}</button>`).join("")}</div></div>`);
+  }
+  box.innerHTML = rows.join("");
+  box.querySelectorAll("[data-way-add]").forEach((b) => {
+    b.addEventListener("click", () => {
+      invoke("open_external", { url: `https://krate.tech/account/#add=${b.dataset.wayAdd}` }).catch(() => {});
+      say("Finish in your browser, then come back: this list updates when you do.");
+    });
+  });
+  box.querySelectorAll("[data-way-remove]").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const kind = b.dataset.wayRemove;
+      const also = kind === "github" ? " Apps you published with it stay published." : "";
+      if (!confirm(`Remove ${WAY_NAMES[kind] || kind} as a way to sign in? Places signed in with it are signed out.${also}`)) return;
+      b.disabled = true;
+      try {
+        await invoke("sign_in_remove", { kind, id: b.dataset.wayId });
+        say("Removed.");
+        loadSignInWays();
+      } catch (e) {
+        b.disabled = false;
+        say(String((e && e.message) || e || "That did not remove it. Try again."));
+      }
+    });
+  });
+}
+// Back from the browser: the list may have a new way in it.
+window.addEventListener("focus", () => {
+  const group = $("setWaysGroup");
+  if (group && !group.classList.contains("hidden") && !$("setSheet")?.classList.contains("hidden")) loadSignInWays();
+});
+
 async function loadProfilePage() {
   wireAccountOptions();
   // The folder, shown and openable from the account section too. Read from
@@ -10132,6 +10449,8 @@ async function loadProfilePage() {
   $("profStats")?.classList.toggle("hidden", !signedIn);
   $("profSignOutRow")?.classList.toggle("hidden", !signedIn);
   $("profSignInRow")?.classList.toggle("hidden", signedIn);
+  $("setWaysGroup")?.classList.toggle("hidden", !signedIn);
+  if (signedIn) loadSignInWays();
   if (!signedIn) {
     $("profName").textContent = "Not signed in";
     $("profMail").textContent = "";
@@ -10941,7 +11260,9 @@ $("aiRefresh")?.addEventListener("click", async () => {
   const label = $("sideSessLabel");
   if (!list) return;
 
-  const MAX_ROWS = 14;
+  // Eight, not fourteen: fourteen long titles read as a wall of text under
+  // the menu (2026-11-23). The rest stay one click away.
+  const MAX_ROWS = 8;
   let showAll = false;
 
   function clean(title) {
@@ -10959,8 +11280,8 @@ $("aiRefresh")?.addEventListener("click", async () => {
     }
     if (label) label.classList.remove("hidden");
     list.innerHTML = "";
-    // Fourteen at a glance; the rest one click away (a draft past the
-    // fourteenth could not be reached at all).
+    // A handful at a glance; the rest one click away (a draft past the
+    // last row shown could not be reached at all before "Show all").
     const rows = showAll ? sessions : sessions.slice(0, MAX_ROWS);
     if (sessions.length > MAX_ROWS) {
       queueMicrotask(() => {
@@ -11218,3 +11539,269 @@ $("aiRefresh")?.addEventListener("click", async () => {
 
 
 
+
+/* ---- the inbox: what Krate says to you ---------------------------------
+ *
+ * The founder can write to everyone, to one person, or reply to a report
+ * someone sent; it shows up here, on the web and on the desktop, however
+ * the person signed in, or with no account at all (a report sent signed out
+ * hands back a secret, kept below, that reads its replies). The bell holds
+ * it, with the count of what is unread; the drawer's toggle carries a dot
+ * when the drawer is shut.
+ *
+ * Asked for gently: at launch, when the window comes back, and every five
+ * minutes while it is in front. Never in the way: a failure, offline or an
+ * older shell without the command, is silent and the next try is the same.
+ *
+ * Every message is set as text, never HTML. */
+const INBOX_POLL_MS = 5 * 60 * 1000;
+const INBOX_KEYS = "krate-report-keys";
+const INBOX_READ = "krate-inbox-read";
+const inbox = { data: null, known: null, at: 0, busy: false, open: null };
+
+function inboxKeys() {
+  try { return JSON.parse(lsGet(INBOX_KEYS) || "[]").filter((k) => k && k.id && k.key); } catch (e) { return []; }
+}
+
+/* A report send answers "sent -- reference <id>" and, from a hub that
+ * keeps replies, "reply key <secret>" on its own line. The secret is kept
+ * here and never shown; the rest is what the person reads. */
+function takeReportKey(said) {
+  const text = String(said || "");
+  const key = /reply key ([0-9a-f]{32})/.exec(text);
+  const id = /\b([0-9a-f]{16})\b/.exec(text.replace(/reply key [0-9a-f]{32}/, ""));
+  if (key && id) {
+    const keep = [{ id: id[1], key: key[1] }, ...inboxKeys().filter((k) => k.id !== id[1])].slice(0, 20);
+    lsSet(INBOX_KEYS, JSON.stringify(keep));
+    // Just sent: look again soon, so a reply on the same day shows promptly.
+    setTimeout(() => inboxPoll(true), 1500);
+  }
+  return text.replace(/\s*reply key [0-9a-f]{32}\s*/, " ").trim();
+}
+
+function inboxLocalRead() {
+  const n = Number(lsGet(INBOX_READ));
+  return Number.isFinite(n) ? n : 0;
+}
+
+function inboxWhen(ms) {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  if (s < 7 * 86400) return `${Math.round(s / 86400)} d ago`;
+  return new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
+function inboxBadge() {
+  const n = (inbox.data && inbox.data.unread) || 0;
+  const count = $("inboxCount");
+  if (count) {
+    count.textContent = n > 9 ? "9+" : String(n);
+    count.classList.toggle("hidden", n === 0);
+  }
+  const bell = $("sideBell");
+  if (bell) bell.title = n ? `Inbox, ${n} unread` : "Inbox";
+  // The drawer is shut on a phone and on a narrow window: its toggles
+  // say there is something inside.
+  document.querySelectorAll(".side-toggle").forEach((b) => {
+    if (b.id !== "sideCloseToggle") b.classList.toggle("has-unread", n > 0);
+  });
+}
+
+async function inboxPoll(force) {
+  if (inbox.busy) return;
+  if (!force && (document.hidden || Date.now() - inbox.at < 60 * 1000)) return;
+  inbox.busy = true;
+  inbox.at = Date.now();
+  try {
+    const data = await invoke("inbox_list", { reports: inboxKeys(), read: inboxLocalRead() });
+    if (!data || !Array.isArray(data.messages)) return;
+    // Signed out, this browser keeps the read mark. Its first visit counts
+    // what is already there as read: what was sent to everyone before shows
+    // in the list, without a dot. The mark is the hub's own time on the
+    // newest message, never this computer's clock, which can be off.
+    // Signed in, the account's mark rules.
+    if (!data.signed_in && !lsGet(INBOX_READ)) {
+      const mark = Math.max(1, ...data.messages.map((m) => m.at || 0));
+      lsSet(INBOX_READ, String(mark));
+      data.read = Math.max(data.read || 0, mark);
+      data.unread = data.messages.filter((m) => m.at > data.read).length;
+    }
+    const before = inbox.known;
+    inbox.data = data;
+    inbox.known = new Set(data.messages.map((m) => m.id));
+    inboxBadge();
+    // Something arrived while Studio was open: say so once, quietly.
+    const fresh = before ? data.messages.filter((m) => !before.has(m.id) && m.at > data.read) : [];
+    if (fresh.length && window.krToast && $("inboxSheet")?.classList.contains("hidden")) {
+      window.krToast(fresh[0].kind === "report" ? "Krate replied to your report. It is in your inbox." : "New message from Krate. It is in your inbox.");
+    }
+    if (!$("inboxSheet")?.classList.contains("hidden")) inboxRender();
+  } catch (e) {
+    // Offline, signed out of an old shell, or a hub without the inbox:
+    // nothing to show, and nothing to say about it.
+  } finally {
+    inbox.busy = false;
+  }
+}
+
+function inboxReport(id) {
+  return ((inbox.data && inbox.data.reports) || []).find((r) => r.id === id) || null;
+}
+
+function inboxOpen() {
+  const sheet = $("inboxSheet");
+  if (!sheet) return;
+  inbox.open = null;
+  sheet.classList.remove("hidden");
+  // The read mark this sheet opened with: what is newer than it gets a dot.
+  inbox.shownRead = inbox.data ? inbox.data.read : inboxLocalRead();
+  inboxRender();
+  inboxPoll(true).then(() => inboxMarkRead());
+  inboxMarkRead();
+}
+
+async function inboxMarkRead() {
+  const d = inbox.data;
+  if (!d || !d.messages.length) return;
+  const newest = Math.max(...d.messages.map((m) => m.at || 0));
+  if (newest <= d.read) return;
+  lsSet(INBOX_READ, String(Math.max(newest, inboxLocalRead())));
+  d.read = newest;
+  d.unread = 0;
+  inboxBadge();
+  try { await invoke("inbox_read", { at: newest }); } catch (e) { /* the browser remembers it */ }
+}
+
+function inboxRender() {
+  const list = $("inboxList");
+  const thread = $("inboxThread");
+  if (!list || !thread) return;
+  const update = $("inboxUpdate");
+  if (update) {
+    update.hidden = !window.krInboxUpdate;
+    if (window.krInboxUpdate) {
+      update.querySelector("b").textContent = window.krInboxUpdate.label;
+      update.querySelector("button").onclick = () => { $("inboxSheet").classList.add("hidden"); window.krInboxUpdate.run(); };
+    }
+  }
+  // In a conversation the heading names it; the way back says where it goes.
+  $("inboxTitle").textContent = inbox.open ? "Your report" : "Inbox";
+  if (inbox.open) {
+    list.classList.add("hidden");
+    thread.classList.remove("hidden");
+    inboxRenderThread(inbox.open);
+    return;
+  }
+  thread.classList.add("hidden");
+  list.classList.remove("hidden");
+  list.textContent = "";
+  const messages = (inbox.data && inbox.data.messages) || [];
+  if (!messages.length) {
+    const p = document.createElement("p");
+    p.className = "inbox-empty";
+    p.textContent = inbox.data
+      ? "Nothing here yet. When Krate writes to you, or answers a report you sent, it shows up here."
+      : "Your messages from Krate show up here. Connect to the internet to see them.";
+    list.appendChild(p);
+    return;
+  }
+  // A report's replies are one conversation: one row for it, at its newest.
+  const rows = [];
+  const seenReports = new Set();
+  for (const m of messages) {
+    if (m.kind === "report") {
+      if (seenReports.has(m.report)) continue;
+      seenReports.add(m.report);
+    }
+    rows.push(m);
+  }
+  for (const m of rows) {
+    const row = document.createElement(m.kind === "report" ? "button" : "div");
+    row.className = "inbox-row" + (m.at > (inbox.shownRead || 0) ? " unread" : "") + (m.kind === "report" ? " is-report" : "");
+    const head = document.createElement("div");
+    head.className = "inbox-row-head";
+    const who = document.createElement("b");
+    who.textContent = m.kind === "report" ? "Reply to your report" : m.kind === "everyone" ? "Krate, to everyone" : "Krate, to you";
+    const when = document.createElement("span");
+    when.className = "inbox-when";
+    when.textContent = inboxWhen(m.at);
+    head.append(who, when);
+    const body = document.createElement("p");
+    body.className = "inbox-text";
+    body.textContent = m.text;
+    row.append(head, body);
+    if (m.kind === "report") {
+      row.type = "button";
+      const more = document.createElement("span");
+      more.className = "inbox-more";
+      more.textContent = inboxReport(m.report) ? "Open the conversation" : "";
+      row.appendChild(more);
+      row.addEventListener("click", () => { if (inboxReport(m.report)) { inbox.open = m.report; inboxRender(); } });
+    }
+    list.appendChild(row);
+  }
+}
+
+function inboxRenderThread(id) {
+  const r = inboxReport(id);
+  const box = $("inboxThreadMsgs");
+  box.textContent = "";
+  $("inboxThreadNote").textContent = "";
+  if (!r) { inbox.open = null; inboxRender(); return; }
+  $("inboxThreadWhen").textContent = `Sent ${inboxWhen((r.received || 0) * 1000)}. Krate reads every answer.`;
+  const bubble = (who, text, at) => {
+    const b = document.createElement("div");
+    b.className = "inbox-bubble " + (who === "krate" ? "from-krate" : "from-you");
+    const t = document.createElement("p");
+    t.textContent = text;
+    const meta = document.createElement("span");
+    meta.className = "inbox-when";
+    meta.textContent = (who === "krate" ? "Krate" : "You") + " · " + inboxWhen(at);
+    b.append(t, meta);
+    box.appendChild(b);
+  };
+  bubble("you", r.note ? `Sent a report: ${r.note}` : "Sent a report with this session.", (r.received || 0) * 1000);
+  for (const m of r.thread) bubble(m.who, m.text, m.at);
+  box.scrollTop = box.scrollHeight;
+}
+
+async function inboxAnswer() {
+  const id = inbox.open;
+  const field = $("inboxReply");
+  const text = field.value.trim();
+  const send = $("inboxReplySend");
+  // Cmd+Enter reaches here while a send is still going; the button's
+  // disabled state alone stopped only the click, so an answer could go twice.
+  if (!id || !text || send.disabled) return;
+  send.disabled = true;
+  $("inboxThreadNote").textContent = "";
+  try {
+    const ref = inboxKeys().find((k) => k.id === id);
+    const out = await invoke("inbox_answer", { report: id, key: ref ? ref.key : "", text });
+    const r = inboxReport(id);
+    if (r && out && out.report) r.thread = out.report.thread;
+    field.value = "";
+    inboxRenderThread(id);
+    $("inboxThreadNote").textContent = "Sent. Krate gets it now, and the answer comes back here.";
+  } catch (e) {
+    $("inboxThreadNote").textContent = `It did not send: ${String((e && e.message) || e).replace(/^error:\s*/i, "")}. Try again in a moment.`;
+  } finally {
+    send.disabled = false;
+  }
+}
+
+(function inboxStart() {
+  if (!$("inboxSheet")) return;
+  $("inboxBack")?.addEventListener("click", () => { inbox.open = null; inboxRender(); });
+  $("inboxReplySend")?.addEventListener("click", inboxAnswer);
+  $("inboxReply")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); inboxAnswer(); }
+  });
+  setTimeout(() => inboxPoll(true), 2500);
+  setInterval(() => inboxPoll(false), INBOX_POLL_MS);
+  window.addEventListener("focus", () => inboxPoll(false));
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) inboxPoll(false); });
+  window.krInbox = { open: inboxOpen, poll: inboxPoll };
+})();

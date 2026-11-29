@@ -1264,9 +1264,8 @@ mod platform {
     use objc2_app_kit::{
         NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSBitmapImageRep,
         NSButton, NSColor, NSControl, NSCursor, NSEvent, NSEventMask, NSEventModifierFlags,
-        NSEventType, NSFont, NSImage, NSImageScaling, NSImageView, NSMenu, NSMenuItem, NSText,
-        NSTextField, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
-        NSWindowTitleVisibility,
+        NSEventType, NSFont, NSImage, NSImageScaling, NSImageView, NSText, NSTextField, NSView,
+        NSWindow, NSWindowDelegate, NSWindowStyleMask, NSWindowTitleVisibility,
     };
     use objc2_foundation::{
         NSDefaultRunLoopMode, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize,
@@ -1550,6 +1549,13 @@ mod platform {
         /// Return the stable Krate window id.
         pub fn id(&self) -> WindowId {
             self.id
+        }
+
+        /// Take the window off the screen. Dropping Krate's reference does
+        /// not: AppKit keeps an on-screen window alive, so a window an app
+        /// closed while it ran on (a tray app, IC-1003) stayed up, frozen.
+        pub fn order_out(&self) {
+            self.window.orderOut(None);
         }
 
         /// Return the opaque AppKit handle attached to the shared window registry.
@@ -2036,10 +2042,16 @@ mod platform {
                                     let (w, h) = (texture.width().max(1), texture.height().max(1));
                                     presenter.present_texture(&texture, w, h)
                                 }
-                                (None, Some(pixels)) => presenter.present_pixels(
+                                // Only the part the app drew since the
+                                // last frame is uploaded (K-1373).
+                                (None, Some(pixels)) => presenter.present_pixels_changed(
                                     &pixels.rgba,
                                     pixels.width,
                                     pixels.height,
+                                    krate_adapter_common::canvas_damage::take(
+                                        self.id.get(),
+                                        placement.widget().get(),
+                                    ),
                                 ),
                                 // Nothing to show this frame: leave the view
                                 // as it was rather than clearing it, which
@@ -2538,6 +2550,30 @@ mod platform {
     /// (Cmd-Option-H, Cmd-Control-F, Cmd-Control-Q). Cmd-S, Cmd-C, Cmd-X,
     /// Cmd-V, Cmd-A, Cmd-Z are the app's: in a window it draws there is
     /// nothing else to answer them.
+    /// Whether a responder is a web view or a view inside one.
+    fn inside_web_view(responder: &objc2_app_kit::NSResponder) -> bool {
+        let Some(web) = objc2::runtime::AnyClass::get(c"WKWebView") else {
+            return false;
+        };
+        if responder.isKindOfClass(web) {
+            return true;
+        }
+        let Some(view) = responder.downcast_ref::<NSView>() else {
+            return false;
+        };
+        // SAFETY: an NSView's superview, on the main thread the pump runs on.
+        let mut at = unsafe { view.superview() };
+        for _ in 0..16 {
+            match at {
+                Some(v) if v.isKindOfClass(web) => return true,
+                // SAFETY: as above.
+                Some(v) => at = unsafe { v.superview() },
+                None => return false,
+            }
+        }
+        false
+    }
+
     fn command_chord_is_the_apps(characters: Option<&str>, control: bool, option: bool) -> bool {
         if control || option {
             return false;
@@ -2750,6 +2786,16 @@ mod platform {
             // Every button and every movement feeds the window's pointer
             // tracker (IC-909); the primary press and release also go on as
             // the raw samples widget hit-testing has always used.
+            // A right-click opens the window's own menu (IC-1002): every view
+            // in it must carry the menu before AppKit asks for it.
+            if matches!(event.r#type(), NSEventType::RightMouseDown)
+                || (event.r#type() == NSEventType::LeftMouseDown
+                    && event
+                        .modifierFlags()
+                        .contains(NSEventModifierFlags::Control))
+            {
+                crate::menus::refresh_context(&self.window);
+            }
             let (button, pressed, moved) = match event.r#type() {
                 NSEventType::LeftMouseDown => (Some(PointerButton::Primary), true, false),
                 NSEventType::LeftMouseUp => (Some(PointerButton::Primary), false, false),
@@ -2897,11 +2943,19 @@ mod platform {
                 _ => return false,
             };
 
-            let editing_text = self
-                .window
-                .firstResponder()
+            let responder = self.window.firstResponder();
+            let editing_text = responder
+                .as_ref()
                 .is_some_and(|responder| responder.isKindOfClass(NSText::class()));
             if editing_text {
+                return false;
+            }
+            // A web page in the window (IC-927, IC-1004) has the keyboard:
+            // its text fields, its shortcuts and its own key handling are the
+            // page's, as in any browser. Kept here, every key a person typed
+            // into a wrapped web app went to Krate's game-key samples and
+            // the page's field stayed empty.
+            if responder.as_deref().is_some_and(inside_web_view) {
                 return false;
             }
 
@@ -2930,6 +2984,22 @@ mod platform {
                 // sample -- there is no portable name an app could ask for.
                 return true;
             };
+            // A shortcut of the app's own menu bar chooses its item, as a
+            // click does (IC-1002): the menu takes it, the item flashes, and
+            // the app is not handed the key as well.
+            if pressed {
+                let chord = krate_adapter_common::ui::Modifiers {
+                    shift: flags.contains(NSEventModifierFlags::Shift),
+                    control: flags.contains(NSEventModifierFlags::Control),
+                    alt: flags.contains(NSEventModifierFlags::Option),
+                    meta: flags.contains(NSEventModifierFlags::Command),
+                };
+                if crate::menus::bar_has_shortcut(&key, chord)
+                    && crate::menus::perform_key_equivalent(event)
+                {
+                    return true;
+                }
+            }
             // Escape always gives a held pointer back, whatever the app does
             // with the key (IC-909). The app still gets the key.
             if key == "Escape" && pressed {
@@ -3025,73 +3095,27 @@ mod platform {
     /// each item down the responder chain, where the focused NSTextField
     /// already implements `cut:`, `copy:`, `paste:`, and `selectAll:`. Idempotent:
     /// the menu is installed only once per process.
-    fn install_edit_menu(app: &NSApplication, mtm: MainThreadMarker) {
+    fn install_edit_menu(app: &NSApplication, _mtm: MainThreadMarker) {
         if app.mainMenu().is_some() {
             return;
         }
+        // The FIRST item of a main menu is the application menu, whatever it
+        // is called. With Edit first, Edit became the app menu and nothing
+        // anywhere offered Quit: Cmd+Q and Cmd+W did nothing in every Krate
+        // app on a Mac, and the app's own menu held Undo and Paste (K-918).
+        // The standard App, Edit and Window menus are built in one place now
+        // (menus.rs), the same ones an app's own bar is put between
+        // (IC-1002).
+        if let Err(error) = crate::menus::install_bar(None, "") {
+            tracing_free_note(&error);
+        }
+    }
 
-        // SAFETY: all AppKit menu construction runs on the main thread, proven
-        // by `mtm`, and every selector below is implemented by NSResponder.
-        unsafe {
-            let main_menu = NSMenu::new(mtm);
-
-            // The FIRST item of a main menu is the application menu, whatever
-            // it is called. With Edit first, Edit became the app menu and
-            // nothing anywhere offered Quit: Cmd+Q and Cmd+W did nothing in
-            // every Krate app on a Mac, and the app's own menu held Undo and
-            // Paste (K-918). The app menu comes first now, with Close Window
-            // and Quit where a Mac person reaches for them.
-            let app_item = NSMenuItem::new(mtm);
-            let app_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("App"));
-            app_menu.addItemWithTitle_action_keyEquivalent(
-                &NSString::from_str("Close Window"),
-                Some(sel!(performClose:)),
-                &NSString::from_str("w"),
-            );
-            app_menu.addItem(&NSMenuItem::separatorItem(mtm));
-            app_menu.addItemWithTitle_action_keyEquivalent(
-                &NSString::from_str("Quit"),
-                Some(sel!(terminate:)),
-                &NSString::from_str("q"),
-            );
-            main_menu.addItem(&app_item);
-            main_menu.setSubmenu_forItem(Some(&app_menu), &app_item);
-
-            let edit_item = NSMenuItem::new(mtm);
-            let edit_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("Edit"));
-
-            let add = |title: &str, selector, key: &str| {
-                edit_menu.addItemWithTitle_action_keyEquivalent(
-                    &NSString::from_str(title),
-                    Some(selector),
-                    &NSString::from_str(key),
-                )
-            };
-            // Undo/Redo route through the responder chain to the focused text
-            // field's field editor, which keeps its own undo stack. Without
-            // these menu items the Cmd+Z / Cmd+Shift+Z keystrokes reach nothing.
-            add("Undo", sel!(undo:), "z");
-            // Redo is Cmd+Shift+Z: same key equivalent, plus the Shift mask.
-            let redo_item = add("Redo", sel!(redo:), "z");
-            redo_item.setKeyEquivalentModifierMask(
-                NSEventModifierFlags::Command | NSEventModifierFlags::Shift,
-            );
-            edit_menu.addItem(&NSMenuItem::separatorItem(mtm));
-            // Where the organisation blocks the clipboard for this app, a
-            // native text field may not reach it on its own either (G17).
-            let (read_blocked, write_blocked) = krate_adapter_common::ui::clipboard_kept();
-            if !write_blocked {
-                add("Cut", sel!(cut:), "x");
-                add("Copy", sel!(copy:), "c");
-            }
-            if !read_blocked {
-                add("Paste", sel!(paste:), "v");
-            }
-            add("Select All", sel!(selectAll:), "a");
-
-            main_menu.addItem(&edit_item);
-            main_menu.setSubmenu_forItem(Some(&edit_menu), &edit_item);
-            app.setMainMenu(Some(&main_menu));
+    /// Nothing here may fail a window: a bar that could not be built leaves
+    /// the window without one, which the person can still close.
+    fn tracing_free_note(error: &str) {
+        if std::env::var_os("KRATE_MENU_TRACE").is_some() {
+            eprintln!("menus: {error}");
         }
     }
 
@@ -3128,6 +3152,10 @@ mod platform {
         // Without this AppKit sends no movement at all, only presses: an app
         // could never know where the pointer is until it clicked (IC-909).
         window.setAcceptsMouseMovedEvents(true);
+        // A floating video stays above every other window (K-1358).
+        if options.on_top {
+            window.setLevel(3); // NSFloatingWindowLevel
+        }
         window
     }
 
@@ -3407,6 +3435,9 @@ mod platform {
     }
 
     impl AppKitWindowPrototype {
+        /// Nothing is on screen in a build that is not for a Mac.
+        pub fn order_out(&self) {}
+
         /// Full-bleed windows are only available in macOS builds; the stub
         /// reports no size change so callers queue nothing (K-117).
         pub fn set_full_bleed(&self, _enabled: bool) -> Option<WindowSize> {

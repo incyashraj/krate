@@ -89,6 +89,8 @@ mod real {
         krate: WindowId,
         title: String,
         size: WindowSize,
+        /// Above every other window (K-1358).
+        on_top: bool,
     }
 
     struct TrackedWindow {
@@ -157,6 +159,20 @@ mod real {
             input_at: Option<std::time::Instant>,
             overlay_sprite: Option<(&[u8], u32, u32)>,
         ) -> Result<(), String> {
+            self.render_window(window, placements, interaction, input_at, overlay_sprite, 0)
+        }
+
+        /// `render` for Krate's window `krate_window`, whose canvas uploads
+        /// only what the host noted changed since its last frame (K-1373).
+        pub fn render_window(
+            &mut self,
+            window: &Window,
+            placements: &[WidgetPlacement],
+            interaction: krate_adapter_common::painter::PaintInteraction,
+            input_at: Option<std::time::Instant>,
+            overlay_sprite: Option<(&[u8], u32, u32)>,
+            krate_window: u64,
+        ) -> Result<(), String> {
             let size = window.inner_size();
             window.pre_present_notify();
             // The game case first: one canvas covering the window. The full
@@ -178,13 +194,20 @@ mod real {
                         let aspect_ok =
                             (canvas_aspect - window_aspect).abs() / window_aspect < 0.02;
                         if covers && aspect_ok {
-                            return self.inner.present_pixels_into(
+                            // Only the part the app drew since the last
+                            // frame is uploaded (K-1373).
+                            let change = krate_adapter_common::canvas_damage::take(
+                                krate_window,
+                                only.widget.get(),
+                            );
+                            return self.inner.present_pixels_into_changed(
                                 &pixels.rgba,
                                 pixels.width,
                                 pixels.height,
                                 size.width,
                                 size.height,
                                 overlay_sprite,
+                                change,
                             );
                         }
                     }
@@ -263,7 +286,7 @@ mod real {
         fn drain_pending_creates(&mut self, event_loop: &ActiveEventLoop) {
             for pending in self.pending_creates.drain(..) {
                 let attributes = WindowAttributes::default()
-                    .with_title(pending.title)
+                    .with_title(pending.title.clone())
                     // Out of screenshots and screen sharing when the
                     // organisation says so for this app (G17); Windows
                     // honours it, X11 cannot.
@@ -300,7 +323,13 @@ mod real {
                     // `show` still works and is still the way to reveal a
                     // window deliberately; it is simply no longer required to
                     // see anything at all.
-                    .with_visible(true);
+                    .with_visible(true)
+                    // A floating video stays above every other window (K-1358).
+                    .with_window_level(if pending.on_top {
+                        winit::window::WindowLevel::AlwaysOnTop
+                    } else {
+                        winit::window::WindowLevel::Normal
+                    });
                 if let Ok(window) = event_loop.create_window(attributes) {
                     // Windows will happily create a window BIGGER THAN THE
                     // SCREEN. A chess app asked for 1280x840 logical on a
@@ -873,12 +902,13 @@ mod real {
                 };
                 let gpu = tracked.gpu.as_mut().expect("checked above");
                 let overlay_ref = overlay.as_ref().map(|(rgba, w, h)| (&rgba[..], *w, *h));
-                match gpu.render(
+                match gpu.render_window(
                     &tracked.window,
                     &tracked.placements,
                     interaction,
                     input_at,
                     overlay_ref,
+                    tracked.krate.get(),
                 ) {
                     Ok(()) => return,
                     Err(why) => {
@@ -1063,12 +1093,14 @@ mod real {
         krate: WindowId,
         title: &str,
         size: WindowSize,
+        on_top: bool,
     ) -> Result<(u64, WinitWindowSnapshot), UiAdapterError> {
         with_host(|host| {
             host.app.pending_creates.push(PendingCreate {
                 krate,
                 title: title.to_string(),
                 size,
+                on_top,
             });
             pump(host);
 
@@ -1185,6 +1217,21 @@ mod real {
         with_tracked(krate, |tracked| tracked.window.scale_factor() as f32)
             .ok()
             .flatten()
+    }
+
+    /// The Win32 window handle under a Krate window, for the menus and
+    /// the web view Krate attaches to it (IC-1002, IC-1004).
+    pub fn native_hwnd(krate: WindowId) -> Option<isize> {
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        with_tracked(krate, |tracked| {
+            match tracked.window.window_handle().ok()?.as_raw() {
+                RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+                _ => None,
+            }
+        })
+        .ok()
+        .flatten()
+        .flatten()
     }
 
     /// Ask the native window for a redraw.
@@ -1377,6 +1424,7 @@ mod stub {
         _krate: WindowId,
         _title: &str,
         _size: WindowSize,
+        _on_top: bool,
     ) -> Result<(u64, WinitWindowSnapshot), UiAdapterError> {
         unsupported()
     }
@@ -1414,6 +1462,10 @@ mod stub {
     }
 
     /// No native window, no scale to report.
+    pub fn native_hwnd(_krate: WindowId) -> Option<isize> {
+        None
+    }
+
     pub fn native_window_scale(_krate: WindowId) -> Option<f32> {
         None
     }

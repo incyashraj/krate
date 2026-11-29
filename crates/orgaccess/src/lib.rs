@@ -60,8 +60,10 @@ pub trait Device {
     /// private storage, which no other app reads, on a phone.
     fn home(&self) -> PathBuf;
     /// This device's machine key: it seals the organisation key at rest, so
-    /// a copied file does not carry it to another device.
-    fn machine_key(&self) -> Vec<u8>;
+    /// a copied file does not carry it to another device. `Err` is words for
+    /// the person when the key cannot be had (a locked keychain): never a
+    /// stand-in key, which would seal a second organisation key.
+    fn machine_key(&self) -> Result<Vec<u8>, String>;
     /// Who is signed in here, if anyone.
     fn signed_in(&self) -> Option<SignedIn>;
     /// The hub this device uses when neither a link nor an earlier open
@@ -476,7 +478,12 @@ fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let staged = path.with_extension(format!("json.{}", std::process::id()));
+    // Unique per write, not per process: two threads of one app can keep the
+    // same file at once (the device key on first open), and a shared staged
+    // name lets the first rename take the second's file away (K-1384).
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let staged = path.with_extension(format!("json.{}.{n}", std::process::id()));
     std::fs::write(&staged, text)?;
     #[cfg(unix)]
     {
@@ -825,7 +832,7 @@ pub fn org_device_key<D: Device + ?Sized>(device: &D) -> Result<krate_orgkeys::K
     const CONTEXT: &str = "krate org device key v1";
     let kind = device.kind();
     let path = org_device_key_path(device);
-    let machine = device.machine_key();
+    let machine = device.machine_key()?;
     if let Ok(text) = std::fs::read_to_string(&path) {
         let stored: Value = serde_json::from_str(&text).unwrap_or_default();
         if let Some(sealed) = stored["sealed"].as_str() {
@@ -1273,6 +1280,27 @@ pub fn key_standing<D: Device + ?Sized>(device: &D, opened: &Opened) -> KeyStand
 
 #[cfg(test)]
 mod tests {
+    /// K-1384: threads of one app keeping one file at once all succeed.
+    #[test]
+    fn writes_of_one_file_at_once_never_take_each_others_file() {
+        let dir = std::env::temp_dir().join(format!("krate-orgaccess-race-{}", std::process::id()));
+        let path = dir.join("org-key.json");
+        let threads: Vec<_> = (0..8)
+            .map(|i| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    (0..200).all(|_| super::write_private(&path, &format!("{{\"t\":{i}}}")).is_ok())
+                })
+            })
+            .collect();
+        let all = threads.into_iter().all(|t| t.join().unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            all,
+            "a write lost its staged file to another thread's rename"
+        );
+    }
+
     use super::*;
 
     #[test]
@@ -1293,8 +1321,8 @@ mod tests {
         fn home(&self) -> PathBuf {
             std::env::temp_dir()
         }
-        fn machine_key(&self) -> Vec<u8> {
-            Vec::new()
+        fn machine_key(&self) -> Result<Vec<u8>, String> {
+            Ok(Vec::new())
         }
         fn signed_in(&self) -> Option<SignedIn> {
             None

@@ -6,13 +6,15 @@
 //                                          plays three seconds headless,
 //                                          then one line and exit:
 //                                          `video:ready=yes duration=8000
-//                                          size=960x540 moved=yes frames=N`
+//                                          size=960x540 moved=yes frames=N
+//                                          volume=ok rate=ok float=ok`
 //                                          or `video:problem=<why>`
 #![no_std]
 extern crate alloc;
 
 use alloc::format;
 use alloc::string::String;
+use krate::bindings::krate::time::clock;
 use krate::gfx::{canvas2d, types as gfx, video};
 use krate::layout::{Rect, Said, Screen};
 use krate::{
@@ -207,9 +209,18 @@ fn quick(canvas: u64, source: &str) -> i32 {
         }
     };
     let _ = video::set_muted(v, true);
+    // K-1351: a volume is taken, and one that is not a number is refused.
+    let volume = video::set_volume(v, 0.5).is_ok() && video::set_volume(v, f32::NAN).is_err();
+    // K-1358: it floats in a window of its own while it plays.
+    let floated = video::start_floating(v);
     let _ = video::play(v);
     let mut frames = 0u32;
     let mut first = None;
+    // (position, clock) pairs: the rate is judged against real time, not
+    // the loop's turns, which run long on a busy machine.
+    let mut fast: Option<(u64, u64)> = None;
+    let mut rate_ok = false;
+    let mut fast_last: Option<(u64, u64)> = None;
     let mut last = video::state(v);
     // About three seconds, drawing as an app would. Nothing is presented
     // until the video plays, so `--shoot` captures a real frame of it.
@@ -227,18 +238,51 @@ fn quick(canvas: u64, source: &str) -> i32 {
             if s.ready && first.is_none() {
                 first = Some(s.position_millis);
             }
+            // K-1357: from the first second on, twice as fast.
+            if s.position_millis >= 1000 && fast.is_none() {
+                rate_ok = video::set_rate(v, 2.0).is_ok() && video::set_rate(v, f32::NAN).is_err();
+                fast = Some((s.position_millis, clock::monotonic_nanos()));
+            }
+            // The last moment it was still playing: a short clip ends at
+            // 2x, and the clock stands still after that.
+            if fast.is_some() && s.playing && !s.ended {
+                fast_last = Some((s.position_millis, clock::monotonic_nanos()));
+            }
         }
         let _ = events::wait(Some(33));
     }
+    // ... and comes back.
+    let float = match floated {
+        Ok(()) if video::floating(v) => {
+            video::stop_floating(v);
+            if video::floating(v) { "stuck" } else { "ok" }
+        }
+        Ok(()) => "no",
+        Err(gfx::GfxError::Unsupported(_)) => "unsupported",
+        Err(_) => "error",
+    };
     match last {
         Ok(s) if !s.problem.is_empty() => say(&format!("video:problem={}", s.problem)),
         Ok(s) => say(&format!(
-            "video:ready={} duration={} size={}x{} moved={} frames={frames}",
+            "video:ready={} duration={} size={}x{} moved={} frames={frames} volume={} rate={} float={float}",
             if s.ready { "yes" } else { "no" },
             s.duration_millis,
             s.width,
             s.height,
             if first.is_some_and(|f| s.position_millis > f + 1000) { "yes" } else { "no" },
+            if volume { "ok" } else { "no" },
+            // At 2x the video's clock moves about twice as far as real
+            // time. At 1x it never runs ahead of real time, so clearly more
+            // -- over 1.2x -- is the rate working; a starved CI runner
+            // stretches the sound slower than 2x (K-1384).
+            match (fast, fast_last) {
+                (Some((at, from)), Some((to, until))) if rate_ok && until > from + 300_000_000 => {
+                    let real = (until - from) / 1_000_000;
+                    let moved = to.saturating_sub(at);
+                    if moved * 10 > real * 12 { "ok" } else { "slow" }
+                }
+                _ => "no",
+            },
         )),
         Err(e) => say(&format!("video:problem={e:?}")),
     }

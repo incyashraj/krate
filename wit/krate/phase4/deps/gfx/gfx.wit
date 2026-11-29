@@ -358,6 +358,73 @@ interface canvas-images {
   forget: func(canvas: u64, image: u64);
 }
 
+/// Text turned a quarter, a half or three quarters: a tab's title up its
+/// spine, an axis label, a vertical sign (K-1341). Phase 4 only.
+interface canvas-text {
+  use types.{point, color, text-style, gfx-error};
+
+  /// Draw `text` turned by `quarter-turns` (1: a quarter clockwise, reading
+  /// top to bottom; 2: upside down; 3: a quarter anticlockwise, reading
+  /// bottom to top; 0: as `draw-text-styled`). `at` is the top-left corner
+  /// of the turned run's box, which is the run's measured box with width
+  /// and height swapped for 1 and 3. Drawn as sharp as level text: the
+  /// host sets the run at the window's own scale and turns the pixels.
+  draw-turned: func(canvas: u64, text: string, at: point, font-size: f32, ink: color, style: text-style, quarter-turns: u8) -> result<_, gfx-error>;
+}
+
+/// PDF pages as pictures (K-1342): a vault's PDF in a tab, an invoice
+/// preview, a manual. The app reads the file's bytes the ordinary way
+/// (`fs.files`, a picked file, its assets, a download) and hands them here;
+/// the host lays out each page it is asked for and gives back its pixels to
+/// draw with `draw-pixels` or `canvas-images`. Rendered by the same code on
+/// every system, with no reader installed. Phase 4 only.
+interface pdf {
+  use types.{gfx-error};
+
+  /// One rendered page: `width*height*4` straight-alpha RGBA bytes.
+  record page-pixels {
+    /// Pixels across.
+    width: u32,
+    /// Pixels down.
+    height: u32,
+    /// The pixels, row by row.
+    rgba: list<u8>,
+  }
+
+  /// Read a PDF from its bytes and keep it open under the handle returned.
+  /// Fails on a file that is not a PDF or is locked with a password.
+  open: func(bytes: list<u8>) -> result<u64, gfx-error>;
+  /// How many pages it has.
+  page-count: func(doc: u64) -> result<u32, gfx-error>;
+  /// A page's size in points (1/72 inch), as it is shown (turned pages
+  /// already turned). Pages count from 0.
+  page-size: func(doc: u64, page: u32) -> result<tuple<f32, f32>, gfx-error>;
+  /// Draw page `page` at `scale` pixels per point on white: 2.0 is sharp on
+  /// a Retina screen. The longest side is held to 8192 pixels.
+  render: func(doc: u64, page: u32, scale: f32) -> result<page-pixels, gfx-error>;
+  /// One word on a page and its box, in points from the page's top-left
+  /// corner (the space `page-size` measures).
+  record text-span {
+    /// The word.
+    text: string,
+    /// Its left edge.
+    x: f32,
+    /// Its top edge.
+    y: f32,
+    /// How wide it is.
+    width: f32,
+    /// How tall it is (about the font size).
+    height: f32,
+  }
+
+  /// The words on page `page` in reading order, with their boxes: what an
+  /// app needs to select, copy and search a PDF's text. Empty for a page
+  /// that is a picture of text (a scan).
+  page-text: func(doc: u64, page: u32) -> result<list<text-span>, gfx-error>;
+  /// Let the PDF go.
+  close: func(doc: u64);
+}
+
 interface scene3d {
   use types.{color, gfx-error};
 
@@ -619,9 +686,16 @@ interface video {
   }
 
   /// Open a video, paused at the start. `source` is a path inside the app's
-  /// bundled assets ("clips/intro.mp4") or an `https://` address the app
-  /// was granted `net.connect` to. Loading continues after this returns:
-  /// read `state` for `ready`.
+  /// bundled assets ("clips/intro.mp4"), a file in a folder the person
+  /// picked ("picked/<token>/talks/day1.mp4" -- their pick is the grant), a
+  /// file in the app's own folder it may read ("vault/clip.mp4" with
+  /// `fs.read:./vault/**`), or
+  /// an `https://` address the app was granted `net.connect` to. A sound
+  /// file (mp3, m4a, wav, flac, ogg) plays the same way, with no picture:
+  /// its width and height stay 0. Every system plays H.264 video in MP4,
+  /// MOV or M4V and those sounds; a Mac, a phone and a browser tab also
+  /// play what their own player does (HEVC, VP9 in WebM). Loading
+  /// continues after this returns: read `state` for `ready`.
   open: func(source: string) -> result<u64, gfx-error>;
   /// Start or carry on playing.
   play: func(video: u64) -> result<_, gfx-error>;
@@ -633,6 +707,32 @@ interface video {
   set-looping: func(video: u64, looping: bool) -> result<_, gfx-error>;
   /// Silence it, or let it be heard.
   set-muted: func(video: u64, muted: bool) -> result<_, gfx-error>;
+  /// How loud it plays, from 0.0 (silent) to 1.0 (as recorded, the
+  /// default); outside that it is clamped. Muting silences it whatever the
+  /// volume, and unmuting brings this volume back.
+  set-volume: func(video: u64, volume: f32) -> result<_, gfx-error>;
+  /// How fast it plays: 1.0 as recorded (the default), 0.5 half speed, 2.0
+  /// twice as fast, from 0.25 to 4.0; outside that it is clamped. The sound
+  /// keeps its pitch on every system. `position-millis` moves at this rate,
+  /// and a paused video keeps the rate for when it plays.
+  set-rate: func(video: u64, rate: f32) -> result<_, gfx-error>;
+  /// Float it in a small window of its own, kept above every other window
+  /// (picture in picture), so it keeps playing while the person works in
+  /// another app. It plays on as it was; the app's own `draw` still works.
+  /// A Mac, Windows and Linux open a Krate window that shows only the
+  /// picture, at the picture's shape, which the person moves, resizes and
+  /// closes like any window. A browser tab uses the browser's own picture
+  /// in picture, which most browsers allow only from a tap or a click. An
+  /// iPhone and an Android phone answer `unsupported` for now. Call it from
+  /// a button the person pressed.
+  start-floating: func(video: u64) -> result<_, gfx-error>;
+  /// Bring a floating video back: its window closes.
+  stop-floating: func(video: u64);
+  /// True while it floats. When the person closes the floating window it
+  /// turns false -- on a computer the app is also sent `redraw-requested`,
+  /// so a waiting app wakes -- and the app shows the video in its own
+  /// layout again.
+  floating: func(video: u64) -> bool;
   /// Where it is and what it is doing.
   state: func(video: u64) -> result<video-state, gfx-error>;
   /// Draw the current frame into `area` of a canvas, stretched to fill it.

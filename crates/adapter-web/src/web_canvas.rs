@@ -340,6 +340,35 @@ impl WebUi {
         Ok(())
     }
 
+    /// Text turned by quarters (krate:gfx/canvas-text, K-1341): the same
+    /// picture the computer draws (`turned_text_image`), at this canvas's
+    /// scale, with its top-left at `(x, y)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn canvas_text_turned(
+        &mut self,
+        canvas: u64,
+        text: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        c: Rgba,
+        style: Option<CanvasTextStyle>,
+        quarter_turns: u8,
+    ) -> Result<(), Value> {
+        let surface = self.surface(canvas)?;
+        let (image, w, h) = krate_lowering::canvas_raster::turned_text_image(
+            surface.scale(),
+            text,
+            size,
+            (c.0, c.1, c.2, c.3),
+            style.unwrap_or_default(),
+            quarter_turns,
+        )
+        .map_err(|e| unsupported(e.to_string()))?;
+        surface.draw_pixels_owned(x, y, w, h, image);
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn canvas_sprite(
         &mut self,
@@ -413,18 +442,27 @@ impl WebUi {
     /// in the size it asked for and the host fits it (as on desktop).
     pub fn canvas_present(&mut self, canvas: u64) -> Result<(), Value> {
         self.fit_unasked(canvas);
-        let (window, widget, image) = {
-            let (window, widget, surface) = self
+        let (window, widget) = {
+            let (window, widget, _) = self
                 .canvas
                 .surfaces
                 .get(&canvas)
                 .ok_or_else(invalid_target)?;
-            let image = surface
-                .to_image()
-                .map_err(|e| json!({ "tag": "platform", "val": e.to_string() }))?;
-            (*window, *widget, image)
+            (*window, *widget)
         };
-        self.publish_image(window, widget, Arc::new(image));
+        // Let go of the picture shown last so the surface rewrites only
+        // what changed, in place, instead of a new copy of the whole canvas
+        // each frame (K-1373). The tab's painter still paints all of it.
+        self.forget_image(window, widget);
+        let (_, _, surface) = self
+            .canvas
+            .surfaces
+            .get_mut(&canvas)
+            .ok_or_else(invalid_target)?;
+        let (image, _) = surface
+            .present_image()
+            .map_err(|e| json!({ "tag": "platform", "val": e.to_string() }))?;
+        self.publish_image(window, widget, image);
         Ok(())
     }
 

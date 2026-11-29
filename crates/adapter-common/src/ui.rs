@@ -292,6 +292,9 @@ pub struct WindowOptions {
     pub title: String,
     pub size: WindowSize,
     pub state: WindowState,
+    /// Kept above every other window, as a floating video is (K-1358).
+    /// Systems without window levels (phones, a tab) ignore it.
+    pub on_top: bool,
 }
 
 impl WindowOptions {
@@ -304,7 +307,14 @@ impl WindowOptions {
             title,
             size,
             state: WindowState::Normal,
+            on_top: false,
         })
+    }
+
+    /// The same request, kept above every other window.
+    pub fn on_top(mut self) -> Self {
+        self.on_top = true;
+        self
     }
 }
 
@@ -1002,6 +1012,37 @@ pub enum UiEvent {
         window: WindowId,
         over: bool,
     },
+}
+
+impl UiEvent {
+    /// The window this event is about, when it is about one.
+    pub fn window(&self) -> Option<WindowId> {
+        match self {
+            Self::WindowCreated(id)
+            | Self::WindowShown(id)
+            | Self::WindowClosed(id)
+            | Self::WindowCloseRequested(id)
+            | Self::RedrawRequested(id) => Some(*id),
+            Self::NativeWindowAttached { id, .. }
+            | Self::NativeWindowDetached { id, .. }
+            | Self::WindowFocused { id, .. }
+            | Self::ScaleChanged { id, .. }
+            | Self::Resized { id, .. }
+            | Self::TitleChanged { id, .. } => Some(*id),
+            Self::WidgetRootSet { window, .. }
+            | Self::WidgetUpdated { window, .. }
+            | Self::WidgetRemoved { window, .. }
+            | Self::FocusChanged { window, .. }
+            | Self::FileDropped { window, .. }
+            | Self::FileHovering { window, .. } => Some(*window),
+            Self::Pointer(event) => Some(event.window),
+            Self::Wheel(event) => Some(event.window),
+            Self::Key(event) => Some(event.window),
+            Self::TextInput(event) => Some(event.window),
+            Self::TextChanged(event) => Some(event.window),
+            Self::ThemeChanged { .. } => None,
+        }
+    }
 }
 
 /// Summary from one non-blocking host event-loop tick.
@@ -2302,6 +2343,110 @@ pub trait UiAdapter: WindowAdapter {
 
     /// Take a web page away.
     fn close_web_page(&self, _page: u64) {}
+
+    /// Fill a window with the app's own web files (IC-1004), served from
+    /// `folder` through the private scheme with the granted hosts' policy;
+    /// `view` is the id the runtime chose. What the page posts is pushed to
+    /// [`crate::appview::push_message`].
+    fn open_app_view(
+        &self,
+        _window: WindowId,
+        _view: u64,
+        _folder: std::path::PathBuf,
+        _start: &str,
+        _preload: &str,
+        _granted: &[(String, String)],
+    ) -> Result<(), String> {
+        Err("this device cannot show a web app inside Krate yet".to_string())
+    }
+
+    /// Hand a page a message from the app.
+    fn app_view_post(&self, _view: u64, _message: &str) -> Result<(), String> {
+        Err("no such view".to_string())
+    }
+
+    /// Take a web app's view away.
+    fn close_app_view(&self, _view: u64) {}
+
+    /// Set a window's menu bar (IC-1002): a Mac's top bar, a bar in the
+    /// window elsewhere. `app` names the app in the standard items. What
+    /// the person chooses is pushed as a [`crate::menus::MenuSignal`].
+    fn set_menu_bar(
+        &self,
+        _window: WindowId,
+        _bar: &crate::menus::MenuTree,
+        _app: &str,
+    ) -> Result<(), String> {
+        Err("this device has no menu bar Krate can fill yet".to_string())
+    }
+
+    /// Open a menu at a point of a window (points from its top-left) and
+    /// return when it closes; the choice is pushed as a signal.
+    fn popup_menu(
+        &self,
+        _window: WindowId,
+        _x: f32,
+        _y: f32,
+        _menu: &crate::menus::MenuTree,
+        _app: &str,
+    ) -> Result<(), String> {
+        Err("this device cannot open a menu at the pointer yet".to_string())
+    }
+
+    /// The menu a right-click opens in a window, or none (IC-1002).
+    fn set_context_menu(
+        &self,
+        _window: WindowId,
+        _menu: Option<&crate::menus::MenuTree>,
+        _app: &str,
+    ) -> Result<(), String> {
+        Err("this device cannot open a menu on a right-click yet".to_string())
+    }
+
+    /// Whether this host's menus take their own shortcuts (a Mac's key
+    /// equivalents). Where they do not, the runtime matches key presses
+    /// against the bar itself.
+    fn menu_shortcuts_native(&self) -> bool {
+        false
+    }
+
+    /// Show an icon in the tray (IC-1003): a Mac's menu bar, Windows'
+    /// notification area, Linux's StatusNotifier. Its handle.
+    fn tray_show(&self, _icon: &crate::menus::TrayIcon, _tooltip: &str) -> Result<u64, String> {
+        Err("this device has no tray Krate can put an icon in".to_string())
+    }
+
+    /// Draw a tray icon anew.
+    fn tray_set_icon(&self, _tray: u64, _icon: &crate::menus::TrayIcon) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// A tray icon's tooltip.
+    fn tray_set_tooltip(&self, _tray: u64, _tooltip: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// The text beside a tray icon (a Mac); nothing elsewhere.
+    fn tray_set_title(&self, _tray: u64, _title: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// The menu a tray icon opens, or none.
+    fn tray_set_menu(
+        &self,
+        _tray: u64,
+        _menu: Option<&crate::menus::MenuTree>,
+        _app: &str,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Take a tray icon away.
+    fn tray_remove(&self, _tray: u64) {}
+
+    /// Turn the system's input into signals while no window is open (a
+    /// tray app between its windows).
+    fn pump_app(&self) {}
 
     /// Tell the platform's screen reader what the window shows (IC-926).
     fn describe_accessibility(

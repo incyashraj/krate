@@ -7,7 +7,7 @@
 
 #![allow(clippy::too_many_arguments)]
 
-/// `krate:ui`: accessibility, appearance, bluetooth, clipboard, dialog, events, haptics, image, launcher, location, menu, motion, notify, photos, pointer, print, reminders, screen, share, sign_in, text_entry, touch, tree, unlock, web_page, window.
+/// `krate:ui`: accessibility, app_view, appearance, bluetooth, clipboard, dialog, events, haptics, image, launcher, location, menu, menus, motion, notifications, notify, photos, pointer, print, reminders, screen, share, sign_in, spelling, text_entry, touch, trash, tray, tree, unlock, web_page, window.
 pub mod ui {
     /// `krate:ui/accessibility`.
     pub mod accessibility {
@@ -25,6 +25,36 @@ pub mod ui {
         /// only matters to one (it must still describe its screen either way).
         pub fn screen_reader_on() -> bool {
             crate::bindings::krate::ui::accessibility::screen_reader_on()
+        }
+    }
+    /// `krate:ui/app_view`.
+    pub mod app_view {
+        pub use crate::bindings::krate::ui::app_view::UiError;
+
+        /// Show the web app whose files are under `folder` in the app's assets
+        /// (`web` for `assets/web/`), starting at `start` in it (`index.html`),
+        /// filling the window and following its size. `preload` is JSON the page
+        /// can read as `window.krate.preload` before its own scripts run -- or
+        /// empty; a `localStorage` object in it becomes the page's localStorage,
+        /// each change sent back as a message. The view's id; its messages arrive
+        /// as `action` events with that id.
+        pub fn open(window: u64, folder: &str, start: &str, preload: &str) -> Result<u64, UiError> {
+            crate::bindings::krate::ui::app_view::open(window, folder, start, preload)
+        }
+
+        /// Send the page a message.
+        pub fn post(view: u64, message: &str) -> Result<(), UiError> {
+            crate::bindings::krate::ui::app_view::post(view, message)
+        }
+
+        /// The messages the page sent since the last call, oldest first.
+        pub fn receive(view: u64) -> alloc::vec::Vec<alloc::string::String> {
+            crate::bindings::krate::ui::app_view::receive(view)
+        }
+
+        /// Take the view away.
+        pub fn close(view: u64) {
+            crate::bindings::krate::ui::app_view::close(view)
         }
     }
     /// `krate:ui/appearance`.
@@ -199,10 +229,16 @@ pub mod ui {
         /// This is how an app reaches a real folder of theirs: not by naming a
         /// path (no path can be named), and not by asking for everything, but by
         /// the person picking one -- and the pick IS the grant. The app can then
-        /// use every fs call under `picked/<token>/...` for this run: list what
-        /// is there, read files, write results, make subfolders. The grant ends
-        /// with the run; nothing about the folder's location is learnable; and a
-        /// tidy-my-folder app needs exactly this and no fs capability at all.
+        /// use every fs call under `picked/<token>/...`: list what is there,
+        /// read files, write results, make subfolders. On a computer the grant is
+        /// kept for this app: the same token works on its later runs until the
+        /// folder is gone or the person takes it back (in a browser tab or on a
+        /// phone it lasts for the run), so an app that reopens its folder (a
+        /// notes vault, a photo library) saves the token and lists
+        /// `picked/<token>` at start, asking again only when that fails. Nothing
+        /// about the folder's location is learnable, no other app can use the
+        /// token, and a tidy-my-folder app needs exactly this and no fs
+        /// capability at all.
         ///
         /// `none` means they cancelled, which is a normal outcome and not an
         /// error. Requires the `ui.dialog:open-folder` capability.
@@ -345,6 +381,50 @@ pub mod ui {
             crate::bindings::krate::ui::menu::set_items(window, items)
         }
     }
+    /// `krate:ui/menus`.
+    pub mod menus {
+        pub use crate::bindings::krate::ui::menus::{Item, ItemKind, Role, UiError};
+
+        /// Set the window's menu bar: its top-level items are the menus. An
+        /// empty list takes the app's menus away (a Mac keeps its standard ones).
+        /// Refused, with the item named, when the list is not a valid menu.
+        pub fn set_bar(window: u64, items: &[Item]) -> Result<(), UiError> {
+            crate::bindings::krate::ui::menus::set_bar(window, items)
+        }
+
+        /// The menu a right-click opens anywhere in the window (a Control-click
+        /// too, on a Mac), at the pointer. What the person chose arrives as an
+        /// `action` event, and `pointer.position` still says where they clicked,
+        /// so "Delete this note" knows which note. An empty list for none.
+        pub fn set_context(window: u64, items: &[Item]) -> Result<(), UiError> {
+            crate::bindings::krate::ui::menus::set_context(window, items)
+        }
+
+        /// Open a menu at a point of the window yourself (in points from its
+        /// top-left): a "..." button's menu. Returns when the menu closes; what
+        /// the person chose arrives as an `action` event.
+        pub fn popup(window: u64, x: f32, y: f32, items: &[Item]) -> Result<(), UiError> {
+            crate::bindings::krate::ui::menus::popup(window, x, y, items)
+        }
+
+        /// Turn an item of the bar or a tray menu on or off without setting the
+        /// whole menu again.
+        pub fn set_enabled(id: u64, enabled: bool) {
+            crate::bindings::krate::ui::menus::set_enabled(id, enabled)
+        }
+
+        /// Mark or unmark a check or radio item of the bar or a tray menu
+        /// (marking a radio item clears the rest of its group).
+        pub fn set_checked(id: u64, checked: bool) {
+            crate::bindings::krate::ui::menus::set_checked(id, checked)
+        }
+
+        /// Whether a check or radio item of the bar or a tray menu is marked now
+        /// -- the person's last choice included.
+        pub fn checked(id: u64) -> bool {
+            crate::bindings::krate::ui::menus::checked(id)
+        }
+    }
     /// `krate:ui/motion`.
     pub mod motion {
         pub use crate::bindings::krate::ui::motion::{Reading, Vector};
@@ -358,6 +438,24 @@ pub mod ui {
         /// sensors, and for the first moment after the first ask.
         pub fn read() -> Option<Reading> {
             crate::bindings::krate::ui::motion::read()
+        }
+    }
+    /// `krate:ui/notifications`.
+    pub mod notifications {
+        pub use crate::bindings::krate::ui::notifications::NotifyError;
+
+        /// Show a notification under `id` (letters, digits, `-` and `_`, up to
+        /// 64), replacing the one this app last showed under the same id. Where
+        /// the system cannot replace one, the new one shows and the old one
+        /// stays until the person clears it.
+        pub fn post(id: &str, title: &str, body: &str) -> Result<(), NotifyError> {
+            crate::bindings::krate::ui::notifications::post(id, title, body)
+        }
+
+        /// Take back this app's notification under `id` if it still shows.
+        /// Unknown ids are ignored.
+        pub fn withdraw(id: &str) {
+            crate::bindings::krate::ui::notifications::withdraw(id)
         }
     }
     /// `krate:ui/notify`.
@@ -536,6 +634,31 @@ pub mod ui {
             crate::bindings::krate::ui::sign_in::start(window, authorize_url, callback_scheme)
         }
     }
+    /// `krate:ui/spelling`.
+    pub mod spelling {
+        pub use crate::bindings::krate::ui::spelling::Misspelling;
+
+        /// Whether a spell checker is here at all.
+        pub fn available() -> bool {
+            crate::bindings::krate::ui::spelling::available()
+        }
+
+        /// The words in `text` the checker does not know.
+        pub fn check(text: &str) -> alloc::vec::Vec<Misspelling> {
+            crate::bindings::krate::ui::spelling::check(text)
+        }
+
+        /// Corrections for one word, best first.
+        pub fn suggest(word: &str) -> alloc::vec::Vec<alloc::string::String> {
+            crate::bindings::krate::ui::spelling::suggest(word)
+        }
+
+        /// Teach the checker a word ("Add to dictionary"): it is no longer marked,
+        /// here and in the person's other apps that share the checker.
+        pub fn learn(word: &str) {
+            crate::bindings::krate::ui::spelling::learn(word)
+        }
+    }
     /// `krate:ui/text_entry`.
     pub mod text_entry {
 
@@ -559,6 +682,66 @@ pub mod ui {
         /// screen, and after the window loses focus, so a finger never sticks.
         pub fn touches(window: u64) -> alloc::vec::Vec<TouchPoint> {
             crate::bindings::krate::ui::touch::touches(window)
+        }
+    }
+    /// `krate:ui/trash`.
+    pub mod trash {
+        pub use crate::bindings::krate::ui::trash::TrashError;
+
+        /// Move the file or folder at `path` to the Trash. A folder goes with
+        /// everything in it, as one item the person can put back.
+        pub fn move_to_trash(path: &str) -> Result<(), TrashError> {
+            crate::bindings::krate::ui::trash::move_to_trash(path)
+        }
+    }
+    /// `krate:ui/tray`.
+    pub mod tray {
+        pub use crate::bindings::krate::ui::tray::{Icon, Item, UiError};
+
+        /// Whether this device has a tray at all.
+        pub fn available() -> bool {
+            crate::bindings::krate::ui::tray::available()
+        }
+
+        /// Show an icon with a tooltip; its handle. Needs `ui.tray`.
+        pub fn show(icon: &Icon, tooltip: &str) -> Result<u64, UiError> {
+            crate::bindings::krate::ui::tray::show(icon, tooltip)
+        }
+
+        /// Draw the icon anew (a badge, a state).
+        pub fn set_icon(tray: u64, icon: &Icon) -> Result<(), UiError> {
+            crate::bindings::krate::ui::tray::set_icon(tray, icon)
+        }
+
+        /// What the icon says when the pointer rests on it.
+        pub fn set_tooltip(tray: u64, tooltip: &str) -> Result<(), UiError> {
+            crate::bindings::krate::ui::tray::set_tooltip(tray, tooltip)
+        }
+
+        /// Short text beside the icon in a Mac's menu bar ("3", "12:40");
+        /// nothing elsewhere. Empty for none.
+        pub fn set_title(tray: u64, title: &str) -> Result<(), UiError> {
+            crate::bindings::krate::ui::tray::set_title(tray, title)
+        }
+
+        /// The menu the icon opens: the same items as `menus`, chosen as an
+        /// `action` event. Add a `quit` item so the person can always end the
+        /// app from here. An empty list for none.
+        pub fn set_menu(tray: u64, items: &[Item]) -> Result<(), UiError> {
+            crate::bindings::krate::ui::tray::set_menu(tray, items)
+        }
+
+        /// The `action` ids a click on the icon sends, left and right button (0
+        /// sends nothing). With a menu, a Mac opens the menu on any click and
+        /// Windows and Linux open it on the right button.
+        pub fn on_click(tray: u64, left: u64, right: u64) -> Result<(), UiError> {
+            crate::bindings::krate::ui::tray::on_click(tray, left, right)
+        }
+
+        /// Take the icon away. With no window open and no other icon, the app
+        /// ends.
+        pub fn remove(tray: u64) {
+            crate::bindings::krate::ui::tray::remove(tray)
         }
     }
     /// `krate:ui/tree`.
@@ -703,7 +886,7 @@ pub mod ui {
     }
 }
 
-/// `krate:gfx`: canvas2d, canvas_images, scene3d, video.
+/// `krate:gfx`: canvas2d, canvas_images, canvas_text, pdf, scene3d, video.
 pub mod gfx {
     /// `krate:gfx/canvas2d`.
     pub mod canvas2d {
@@ -1098,6 +1281,75 @@ pub mod gfx {
             crate::bindings::krate::gfx::canvas_images::forget(canvas, image)
         }
     }
+    /// `krate:gfx/canvas_text`.
+    pub mod canvas_text {
+        pub use crate::bindings::krate::gfx::canvas_text::{Color, GfxError, Point, TextStyle};
+
+        /// Draw `text` turned by `quarter-turns` (1: a quarter clockwise, reading
+        /// top to bottom; 2: upside down; 3: a quarter anticlockwise, reading
+        /// bottom to top; 0: as `draw-text-styled`). `at` is the top-left corner
+        /// of the turned run's box, which is the run's measured box with width
+        /// and height swapped for 1 and 3. Drawn as sharp as level text: the
+        /// host sets the run at the window's own scale and turns the pixels.
+        pub fn draw_turned(
+            canvas: u64,
+            text: &str,
+            at: Point,
+            font_size: f32,
+            ink: Color,
+            style: TextStyle,
+            quarter_turns: u8,
+        ) -> Result<(), GfxError> {
+            crate::bindings::krate::gfx::canvas_text::draw_turned(
+                canvas,
+                text,
+                at,
+                font_size,
+                ink,
+                style,
+                quarter_turns,
+            )
+        }
+    }
+    /// `krate:gfx/pdf`.
+    pub mod pdf {
+        pub use crate::bindings::krate::gfx::pdf::{GfxError, PagePixels, TextSpan};
+
+        /// Read a PDF from its bytes and keep it open under the handle returned.
+        /// Fails on a file that is not a PDF or is locked with a password.
+        pub fn open(bytes: &[u8]) -> Result<u64, GfxError> {
+            crate::bindings::krate::gfx::pdf::open(bytes)
+        }
+
+        /// How many pages it has.
+        pub fn page_count(doc: u64) -> Result<u32, GfxError> {
+            crate::bindings::krate::gfx::pdf::page_count(doc)
+        }
+
+        /// A page's size in points (1/72 inch), as it is shown (turned pages
+        /// already turned). Pages count from 0.
+        pub fn page_size(doc: u64, page: u32) -> Result<(f32, f32), GfxError> {
+            crate::bindings::krate::gfx::pdf::page_size(doc, page)
+        }
+
+        /// Draw page `page` at `scale` pixels per point on white: 2.0 is sharp on
+        /// a Retina screen. The longest side is held to 8192 pixels.
+        pub fn render(doc: u64, page: u32, scale: f32) -> Result<PagePixels, GfxError> {
+            crate::bindings::krate::gfx::pdf::render(doc, page, scale)
+        }
+
+        /// The words on page `page` in reading order, with their boxes: what an
+        /// app needs to select, copy and search a PDF's text. Empty for a page
+        /// that is a picture of text (a scan).
+        pub fn page_text(doc: u64, page: u32) -> Result<alloc::vec::Vec<TextSpan>, GfxError> {
+            crate::bindings::krate::gfx::pdf::page_text(doc, page)
+        }
+
+        /// Let the PDF go.
+        pub fn close(doc: u64) {
+            crate::bindings::krate::gfx::pdf::close(doc)
+        }
+    }
     /// `krate:gfx/scene3d`.
     pub mod scene3d {
         pub use crate::bindings::krate::gfx::scene3d::{Color, GfxError, Lighting};
@@ -1332,9 +1584,16 @@ pub mod gfx {
         pub use crate::bindings::krate::gfx::video::{CornerRadii, GfxError, Rect, VideoState};
 
         /// Open a video, paused at the start. `source` is a path inside the app's
-        /// bundled assets ("clips/intro.mp4") or an `https://` address the app
-        /// was granted `net.connect` to. Loading continues after this returns:
-        /// read `state` for `ready`.
+        /// bundled assets ("clips/intro.mp4"), a file in a folder the person
+        /// picked ("picked/<token>/talks/day1.mp4" -- their pick is the grant), a
+        /// file in the app's own folder it may read ("vault/clip.mp4" with
+        /// `fs.read:./vault/**`), or
+        /// an `https://` address the app was granted `net.connect` to. A sound
+        /// file (mp3, m4a, wav, flac, ogg) plays the same way, with no picture:
+        /// its width and height stay 0. Every system plays H.264 video in MP4,
+        /// MOV or M4V and those sounds; a Mac, a phone and a browser tab also
+        /// play what their own player does (HEVC, VP9 in WebM). Loading
+        /// continues after this returns: read `state` for `ready`.
         pub fn open(source: &str) -> Result<u64, GfxError> {
             crate::bindings::krate::gfx::video::open(source)
         }
@@ -1362,6 +1621,47 @@ pub mod gfx {
         /// Silence it, or let it be heard.
         pub fn set_muted(video: u64, muted: bool) -> Result<(), GfxError> {
             crate::bindings::krate::gfx::video::set_muted(video, muted)
+        }
+
+        /// How loud it plays, from 0.0 (silent) to 1.0 (as recorded, the
+        /// default); outside that it is clamped. Muting silences it whatever the
+        /// volume, and unmuting brings this volume back.
+        pub fn set_volume(video: u64, volume: f32) -> Result<(), GfxError> {
+            crate::bindings::krate::gfx::video::set_volume(video, volume)
+        }
+
+        /// How fast it plays: 1.0 as recorded (the default), 0.5 half speed, 2.0
+        /// twice as fast, from 0.25 to 4.0; outside that it is clamped. The sound
+        /// keeps its pitch on every system. `position-millis` moves at this rate,
+        /// and a paused video keeps the rate for when it plays.
+        pub fn set_rate(video: u64, rate: f32) -> Result<(), GfxError> {
+            crate::bindings::krate::gfx::video::set_rate(video, rate)
+        }
+
+        /// Float it in a small window of its own, kept above every other window
+        /// (picture in picture), so it keeps playing while the person works in
+        /// another app. It plays on as it was; the app's own `draw` still works.
+        /// A Mac, Windows and Linux open a Krate window that shows only the
+        /// picture, at the picture's shape, which the person moves, resizes and
+        /// closes like any window. A browser tab uses the browser's own picture
+        /// in picture, which most browsers allow only from a tap or a click. An
+        /// iPhone and an Android phone answer `unsupported` for now. Call it from
+        /// a button the person pressed.
+        pub fn start_floating(video: u64) -> Result<(), GfxError> {
+            crate::bindings::krate::gfx::video::start_floating(video)
+        }
+
+        /// Bring a floating video back: its window closes.
+        pub fn stop_floating(video: u64) {
+            crate::bindings::krate::gfx::video::stop_floating(video)
+        }
+
+        /// True while it floats. When the person closes the floating window it
+        /// turns false -- on a computer the app is also sent `redraw-requested`,
+        /// so a waiting app wakes -- and the app shows the video in its own
+        /// layout again.
+        pub fn floating(video: u64) -> bool {
+            crate::bindings::krate::gfx::video::floating(video)
         }
 
         /// Where it is and what it is doing.

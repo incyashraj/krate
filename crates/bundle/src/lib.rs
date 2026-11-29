@@ -3155,7 +3155,12 @@ pub struct Judgement {
     pub validator: u32,
     pub wit: String,
     pub manifest: Manifest,
-    /// Plain SHA-256 of the bytes: the hub's store key.
+    /// Plain SHA-256 of the bytes: the hub's store key and every URL's.
+    pub sha256: String,
+    /// The archive identity ([`provenance::digest_archive_bytes`]): the
+    /// same number `krate run --json`, `krate inspect` and a fork's
+    /// derived-from record call `archive`. It held the plain SHA-256 under
+    /// this name until K-1284, so one name meant two numbers.
     pub archive: String,
     /// The execution identity (what runs).
     pub execution: String,
@@ -3681,7 +3686,8 @@ fn judge_all(
         validator: imports::VALIDATOR_VERSION,
         wit: imports::WIT_DIGEST.to_string(),
         manifest,
-        archive: archive_sha256,
+        sha256: archive_sha256,
+        archive: provenance::digest_archive_bytes(bytes).digest,
         execution: execution.digest,
         project: (project.entries.len() > execution.entries.len()).then_some(project.digest),
         signature,
@@ -4162,6 +4168,12 @@ fn collect_source(root: &Path) -> Result<Vec<(String, PathBuf)>> {
                 | ".git"
                 | ".agent-transcript.txt"
                 | "KRATE_AUTHORING.md"
+                // The model app the engine puts beside the AI while it
+                // works, with the guide above: reference, never the app.
+                // Packed, every app an AI changed carried 30 KB of another
+                // app's source back into the person's project (K-1322).
+                | "EXAMPLE.rs"
+                | "EXAMPLE.manifest.toml"
                 // The attachment inbox: files the person handed the AI to
                 // read. Packing them shipped a founder's benchmark
                 // screenshots inside the app -- 1.4MB of a "210KB" bundle
@@ -5009,21 +5021,44 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 #[cfg(feature = "fetch")]
-fn check_address(final_url: &str, bytes: &[u8]) -> Result<Option<String>> {
-    check_address_digest(final_url, &sha256_hex(bytes))
+fn check_address(final_url: &str, bytes: &[u8], named: Option<&str>) -> Result<Option<String>> {
+    check_address_digest(final_url, &sha256_hex(bytes), named)
 }
 
 /// [`check_address`] against a digest already taken -- a big download is
 /// hashed as it streams to disk and never held whole (IC-945).
+///
+/// `named` is the hub's `x-krate-sha256`: the exact file it says it sent.
+/// An app's own link (`/a/v...`) moves with each publish, so its path names
+/// no file; the bytes are held to the header instead (IC-389).
 #[cfg(feature = "fetch")]
-fn check_address_digest(final_url: &str, actual: &str) -> Result<Option<String>> {
+fn check_address_digest(
+    final_url: &str,
+    actual: &str,
+    named: Option<&str>,
+) -> Result<Option<String>> {
     let path = final_url.split(['?', '#']).next().unwrap_or(final_url);
     let segment = path.rsplit('/').next().unwrap_or("");
-    let is_address = (8..=64).contains(&segment.len())
-        && segment
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    let is_hex = |s: &str| {
+        s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    let is_address = (8..=64).contains(&segment.len()) && is_hex(segment);
     if !is_address {
+        if let Some(named) = named.filter(|n| n.len() == 64 && is_hex(n)) {
+            if named != actual {
+                return Err(BundleError::Fetch {
+                    url: final_url.to_string(),
+                    message: format!(
+                        "the bytes served at this link are not the file the hub says it sent: \
+                         it says {}..., the file is {}...; nothing ran. Something between you \
+                         and the publisher changed the file, or the download was mixed up",
+                        &named[..12],
+                        &actual[..12]
+                    ),
+                });
+            }
+        }
         return Ok(None);
     }
     if !actual.starts_with(segment) {
@@ -5212,6 +5247,7 @@ fn fetch_big(
     use sha2::{Digest, Sha256};
     let final_url = response.get_url().to_string();
     let store_tag = response.header("x-krate-store").map(str::to_string);
+    let named = response.header("x-krate-sha256").map(str::to_string);
     let total: Option<u64> = response
         .header("content-length")
         .and_then(|n| n.parse().ok());
@@ -5288,7 +5324,7 @@ fn fetch_big(
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    let address = match check_address_digest(&final_url, &actual) {
+    let address = match check_address_digest(&final_url, &actual, named.as_deref()) {
         Ok(address) => address,
         Err(err) => {
             let _ = fs::remove_file(&partial);
@@ -5312,6 +5348,7 @@ fn fetch_small(url: &str, response: ureq::Response) -> Result<Fetched> {
     // bytes are held to.
     let final_url = response.get_url().to_string();
     let store_tag = response.header("x-krate-store").map(str::to_string);
+    let named = response.header("x-krate-sha256").map(str::to_string);
     let mut bytes = Vec::new();
     response
         .into_reader()
@@ -5321,7 +5358,7 @@ fn fetch_small(url: &str, response: ureq::Response) -> Result<Fetched> {
             url: url.to_string(),
             message: err.to_string(),
         })?;
-    let address = check_address(&final_url, &bytes)?;
+    let address = check_address(&final_url, &bytes, named.as_deref())?;
     let sha256 = sha256_hex(&bytes);
 
     // A download that did not finish is not a damaged app (K-274).
@@ -5361,6 +5398,35 @@ fn fetch_small(url: &str, response: ureq::Response) -> Result<Fetched> {
 
 #[cfg(test)]
 mod tests {
+
+    /// What the engine leaves beside the AI while it works is not the app:
+    /// the guide, the model app and its manifest stay out of the source a
+    /// bundle carries, and the app's own files go in (K-1322).
+    #[test]
+    fn the_ais_reference_files_are_never_packed_as_the_app() {
+        let dir = tempfile::tempdir().expect("dir");
+        let root = dir.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/lib.rs"), "// the app").unwrap();
+        fs::write(root.join("Cargo.toml"), "[package]").unwrap();
+        for reference in ["EXAMPLE.rs", "EXAMPLE.manifest.toml", "KRATE_AUTHORING.md"] {
+            fs::write(root.join(reference), "reference").unwrap();
+        }
+        let names: Vec<String> = collect_source(root)
+            .unwrap()
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        assert!(names.iter().any(|n| n.ends_with("src/lib.rs")), "{names:?}");
+        assert!(names.iter().any(|n| n.ends_with("Cargo.toml")), "{names:?}");
+        for reference in ["EXAMPLE.rs", "EXAMPLE.manifest.toml", "KRATE_AUTHORING.md"] {
+            assert!(
+                !names.iter().any(|n| n.ends_with(reference)),
+                "{reference} was packed: {names:?}"
+            );
+        }
+    }
+
     /// A change to an app must see the app's own files (K-851).
     ///
     /// `revise` edits the tree `open` writes from `source/`. Assets used to
@@ -6862,7 +6928,7 @@ required = true
         let port = listener.local_addr().expect("addr").port();
         let served = bundle.clone();
         let server = std::thread::spawn(move || {
-            for _ in 0..8 {
+            for _ in 0..10 {
                 let Ok((mut stream, _)) = listener.accept() else {
                     return;
                 };
@@ -6878,8 +6944,14 @@ required = true
                     )
                     .into_bytes()
                 } else {
+                    // An app's own link names the file it sent in a header.
+                    let named = target
+                        .split("named=")
+                        .nth(1)
+                        .map(|n| format!("x-krate-sha256: {n}\r\n"))
+                        .unwrap_or_default();
                     let mut r = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        "HTTP/1.1 200 OK\r\n{named}Content-Length: {}\r\nConnection: close\r\n\r\n",
                         served.len()
                     )
                     .into_bytes();
@@ -6919,6 +6991,20 @@ required = true
         );
         let plain = at("/app.krate".to_string()).expect("a plain file link names no address");
         assert_eq!(plain.address, None);
+        // An app's own link moves, so its path names nothing; the hub's
+        // header names the file, and the bytes are held to it (IC-389).
+        let line = at(format!("/a/v0123456789a?dl=1&named={address}"))
+            .expect("an app link whose header names its bytes opens");
+        assert_eq!(line.address, None);
+        let swapped = at(format!("/a/v0123456789a?dl=1&named={wrong}"))
+            .err()
+            .expect("an app link whose bytes are not the file named must refuse");
+        assert!(
+            swapped
+                .to_string()
+                .contains("not the file the hub says it sent"),
+            "{swapped}"
+        );
         let _ = server.join();
     }
 

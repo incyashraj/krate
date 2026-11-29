@@ -35,6 +35,10 @@ pub mod winit_native;
 
 mod clipboard;
 
+/// Who a running app is to Windows: its own taskbar group (IC-278).
+pub mod identity;
+/// Start menu entries for installed apps, carrying their identity (IC-278).
+pub mod shortcut;
 /// Toasts attributed to the app (IC-271).
 pub mod toast;
 
@@ -43,6 +47,18 @@ pub mod unlock;
 
 /// Where the computer is, for `krate:ui/location` (IC-982).
 pub mod location;
+
+/// Menus in the window, on a right-click and from the app (IC-1002).
+#[cfg(windows)]
+mod menus;
+
+/// A tray icon in the notification area (IC-1003).
+#[cfg(windows)]
+mod tray;
+
+/// A web app filling the window, in WebView2 (IC-1004).
+#[cfg(windows)]
+mod app_view;
 
 #[derive(Debug, Default)]
 pub struct WindowsUiAdapter {
@@ -413,7 +429,7 @@ impl WindowAdapter for WindowsWinitPrototypeUiAdapter {
     fn create_window(&self, options: WindowOptions) -> Result<WindowId, UiAdapterError> {
         let id = WindowAdapter::create_window(&self.headless, options.clone())?;
         let (raw_handle, snapshot) =
-            winit_native::create_native_window(id, &options.title, options.size)?;
+            winit_native::create_native_window(id, &options.title, options.size, options.on_top)?;
         self.attach_winit_session(id, raw_handle, snapshot)?;
         Ok(id)
     }
@@ -529,6 +545,117 @@ impl WindowAdapter for WindowsWinitPrototypeUiAdapter {
 }
 
 impl UiAdapter for WindowsWinitPrototypeUiAdapter {
+    /// A real menu bar in the window (IC-1002).
+    #[cfg(windows)]
+    fn set_menu_bar(
+        &self,
+        window: WindowId,
+        bar: &krate_adapter_common::menus::MenuTree,
+        _app: &str,
+    ) -> Result<(), String> {
+        let hwnd = winit_native::native_hwnd(window).ok_or("the app's window is not on screen")?;
+        menus::set_bar(hwnd, bar)
+    }
+
+    /// A web app filling the window, in WebView2 (IC-1004).
+    #[cfg(windows)]
+    fn open_app_view(
+        &self,
+        window: WindowId,
+        view: u64,
+        folder: std::path::PathBuf,
+        start: &str,
+        preload: &str,
+        granted: &[(String, String)],
+    ) -> Result<(), String> {
+        let hwnd = winit_native::native_hwnd(window).ok_or("the app's window is not on screen")?;
+        app_view::open(hwnd, view, folder, start, preload, granted)
+    }
+
+    #[cfg(windows)]
+    fn app_view_post(&self, view: u64, message: &str) -> Result<(), String> {
+        app_view::post(view, message)
+    }
+
+    #[cfg(windows)]
+    fn close_app_view(&self, view: u64) {
+        app_view::close(view)
+    }
+
+    /// An icon in the notification area (IC-1003).
+    #[cfg(windows)]
+    fn tray_show(
+        &self,
+        icon: &krate_adapter_common::menus::TrayIcon,
+        tooltip: &str,
+    ) -> Result<u64, String> {
+        tray::show(icon, tooltip)
+    }
+
+    #[cfg(windows)]
+    fn tray_set_icon(
+        &self,
+        id: u64,
+        icon: &krate_adapter_common::menus::TrayIcon,
+    ) -> Result<(), String> {
+        tray::set_icon(id, icon)
+    }
+
+    #[cfg(windows)]
+    fn tray_set_tooltip(&self, id: u64, tooltip: &str) -> Result<(), String> {
+        tray::set_tooltip(id, tooltip)
+    }
+
+    #[cfg(windows)]
+    fn tray_set_menu(
+        &self,
+        id: u64,
+        menu: Option<&krate_adapter_common::menus::MenuTree>,
+        _app: &str,
+    ) -> Result<(), String> {
+        tray::set_menu(id, menu)
+    }
+
+    #[cfg(windows)]
+    fn tray_remove(&self, id: u64) {
+        tray::remove(id)
+    }
+
+    /// This thread's messages with no window open (a tray app).
+    #[cfg(windows)]
+    fn pump_app(&self) {
+        tray::pump()
+    }
+
+    /// The menu a right-click opens (IC-1002).
+    #[cfg(windows)]
+    fn set_context_menu(
+        &self,
+        window: WindowId,
+        menu: Option<&krate_adapter_common::menus::MenuTree>,
+        _app: &str,
+    ) -> Result<(), String> {
+        let hwnd = winit_native::native_hwnd(window).ok_or("the app's window is not on screen")?;
+        menus::set_context(hwnd, menu);
+        Ok(())
+    }
+
+    /// A menu the app opens at a point of its window (IC-1002).
+    #[cfg(windows)]
+    fn popup_menu(
+        &self,
+        window: WindowId,
+        x: f32,
+        y: f32,
+        menu: &krate_adapter_common::menus::MenuTree,
+        _app: &str,
+    ) -> Result<(), String> {
+        let hwnd = winit_native::native_hwnd(window).ok_or("the app's window is not on screen")?;
+        let scale = winit_native::native_window_scale(window).unwrap_or(1.0);
+        menus::popup(hwnd, x, y, scale, menu);
+        Ok(())
+    }
+
     #[cfg(windows)]
     /// Where the computer is: Windows' Geolocator (IC-982).
     fn location_available(&self) -> bool {

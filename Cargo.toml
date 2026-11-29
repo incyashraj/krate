@@ -36,6 +36,7 @@ members = [
     "crates/tools",
     "crates/author",
     "crates/port",
+    "crates/apksig",
 ]
 exclude = [
     "crates/c-runtime",
@@ -72,7 +73,7 @@ exclude = [
 
 [workspace.package]
 edition = "2021"
-version = "0.5.5"
+version = "0.6.2"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/incyashraj/krate"
 rust-version = "1.94"
@@ -89,7 +90,7 @@ libc = "0.2.177"
 # happens to have. That keeps the same database engine on all three operating
 # systems and keeps cross-compiling to aarch64 Linux working, which a system
 # library would not.
-rusqlite = { version = "0.32", features = ["bundled", "hooks"] }
+rusqlite = { version = "0.41", features = ["bundled", "hooks"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.145"
 thiserror = "2.0.18"
@@ -109,7 +110,7 @@ tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
 # pulley: the portable interpreter backend, selected at engine init on
 # iOS where executable pages are forbidden. Compiled in everywhere, used
 # only where JIT cannot be.
-wasmtime = { version = "48.0.8", features = ["component-model", "pulley"] }
+wasmtime = { version = "48.0.9", features = ["component-model", "pulley"] }
 wasmparser = "0.244.0"
 wit-parser = "0.244.0"
 

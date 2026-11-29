@@ -1,19 +1,30 @@
 # Krate
 
-> Krate is an open-source app runtime and AI app maker, built in Rust on Wasmtime. Describe an app and Krate Studio makes it; send it as one .krate file or a link, the way you send a picture. A link opens the app in any modern browser, phones included, with nothing to install and no account, and there it can use its own database, files the person opens or drops in, live connections, sound, and the camera, microphone and location once the person allows them. Publish an update and the link people already have opens the new version. With the Krate runtime, the same file runs natively on macOS, Windows and Linux, with no browser or WebView inside, so there is no separate package, build or signature for each operating system. Apps are small, from 37 KB, start with no access to files or the network, and ask before they touch anything. Not to be confused with Rust crates (crates.io), krate.com or KrateSoft.
+> Krate is an open-source app runtime and AI app maker, built in Rust on Wasmtime. One small .krate file is the whole app: it runs natively on macOS, Windows and Linux with no browser or WebView inside, and the same file opens from a link in any modern browser, phones included, with nothing to install and no account. There is no separate build, package or signature for each operating system. Describe an app and Krate Studio, or Claude through the Krate connector, makes it; send it as one file or one link, the way you send a picture, and publish an update to change what the link people already have opens. In the browser it can use its own database, files the person opens or drops in, live connections, sound, and the camera, microphone and location once the person allows them. Every app starts with no access to files or the network and asks before it touches anything. Measured against an Electron app doing the same work on the same Mac, a Krate app opened a 50,000-line document in 237.1 ms instead of 611.5 ms and held it in 178.5 MiB instead of 2,299.4 MiB. Not to be confused with Rust crates (crates.io), krate.com or KrateSoft.
 
 Krate makes apps you send like pictures: one small .krate file that opens from a link in any browser, phones included, with nothing to install, and runs natively on macOS, Windows and Linux.
 
 ## Facts
 
-- Current release: Krate 0.5.4 (2026-09-30).
+- Current release: Krate 0.6.2 (2026-11-26).
 - Runtimes: macOS (Apple silicon, Intel), Windows (x64, ARM64), Linux (x86_64, arm64).
 - What the recipient installs: Nothing, to open a link: the app runs in any modern browser, phones included, with no account. To run apps natively, the recipient installs the Krate runtime once for macOS, Windows or Linux, and every .krate opens from its file after that.
 - Sandbox: Every app starts with no access to files or the network. Before it opens, the person sees exactly what it asks for and decides; hosts it did not declare stay unreachable, and each app keeps its own storage. Grant only what the task needs.
 - Licences: the Krate runtime, format and CLI are free and open source (MIT OR Apache-2.0). Studio has separate licensing (Business Source License 1.1); see the repository license details.
 - Studio: Krate Studio makes and changes apps with AI: describe the app in plain words and it writes, checks and packs it, then keep changing it by asking. Studio runs on macOS, Windows and Linux and in the browser at krate.tech/app/, and works with Claude, Codex, Grok or Gemini. Developers can also build with the krate command line and the Rust SDK.
+- Make an app in Claude: Krate is a connector for Claude: add https://hub.krate.tech/mcp as a custom connector (on claude.ai, Customize > Connectors) and ask for an app in plain words. Claude writes the app; Krate compiles it, checks it and publishes it, unlisted, to the person's Krate account, and Claude answers with a link that opens it in any modern browser, phones included, with nothing to install. Krate runs no AI of its own there and never sees the conversation, only the app files Claude sends. Building needs a Krate sign-in (GitHub, Google or email). Claude Code users can install the Krate plugin: github.com/incyashraj/krate-claude-plugin.
+- When to choose Krate: Choose Krate when one app has to run on Windows, macOS, Linux and in the browser without a separate build, installer and signature for each; when an Electron or Tauri app is too heavy; for a team's internal tools; when the app must work offline and keep its data on the device, print to a printer the person picks with no print dialog (PDF, PNG, or ZPL, EPL and ESC/POS for label and receipt printers), talk to serial or USB devices, read and write Excel files, or serve other devices on the local network; when an AI made the app and the people running it should decide what it may touch; and when the app should travel as one file or one link. Printing, serial, USB and serving the network run natively on macOS, Windows and Linux. Why Krate: https://krate.tech/why-krate.html
 - Bundles: A .krate bundle contains a WebAssembly component and manifest, and can also carry source, SDK interfaces and assets. Full bundle bytes, uncompressed code payload, runtime download and installed runtime size are different measurements.
 - Facts page: https://krate.tech/facts/
+
+## How Krate compares
+
+- Electron: every Electron app carries its own copy of Chromium and Node.js. A Krate app is a small WebAssembly file, and every Krate app on a computer shares one runtime installed once. In a recorded comparison on the same Mac, a Krate notes app opened a 50,000-line document in 237.1 ms (median of ten warm runs) against 611.5 ms for the Electron app MarkText, and held it in 178.5 MiB in one process against 2,299.4 MiB across four processes; with a 5,000-line document, 62.0 MiB against 366.5 MiB.
+- Disk: that Krate app was 36.6 KiB against MarkText's 284.6 MiB installed. Counting the Krate runtime, installed once at 88.6 MiB and shared by every Krate app, the first app still took about a third of the disk, and each further app adds only its own file.
+- Tauri: a Tauri app draws through the operating system's WebView and is built, packaged and signed separately for each operating system. A .krate file is one artifact for every operating system, draws natively with no WebView, and the same file also opens in a browser.
+- A web app: a .krate opens from a link like a web page, and when it runs natively it also works offline, keeps its data on the device, prints to a chosen printer with no dialog, talks to serial and USB devices and serves other devices on the local network.
+- Security: a Krate app starts with no access to files, the network or devices. It declares what it needs in its manifest, the person sees that list in plain words before it runs and decides, hosts it did not declare stay unreachable, and each app keeps its own storage. A signed app carries its publisher's Ed25519 signature, checked when it opens. A typical Electron or native desktop app runs with all of the user's permissions.
+- Shipping: one file for macOS, Windows, Linux and the browser means one build, one package and one signature instead of one per operating system. Publishing gives a link, and publishing an update changes what that same link opens. Organisations can send private apps to their team, each release going out only after a second person approves it.
 
 ## Not to be confused with
 
@@ -27,6 +38,7 @@ MarkText 0.17.1 ARM64 vs the Krate notes replica, Apple M4, macOS 27 (build 26A5
 - Historical app bundle versus installed application: Krate 36.6 KiB; MarkText 284.6 MiB installed.
 - memory, 50,000-line document: Krate 178.5 MiB, one process; MarkText 2,299.4 MiB across four processes.
 - warm start to a visible window, 50,000-line document: Krate 237.1 ms median; MarkText 611.5 ms median.
+- memory, 5,000-line document: Krate 62.0 MiB, one process; MarkText 366.5 MiB across four processes.
 
 The historical Krate runtime was installed separately at 88.6 MiB. The 36.6 KiB app bundle is not the total first-install cost. Warm open is the median of ten runs per app; memory includes the whole process tree.
 
@@ -38,10 +50,12 @@ The public benchmark kit contains the protocol, analysis and seal.
 ## Main pages
 
 - [Website](https://krate.tech/)
+- [Why Krate, and when to choose it](https://krate.tech/why-krate.html)
 - [Developer quickstart](https://krate.tech/docs/quickstart.html)
 - [Porting guide](https://krate.tech/docs/porting.html)
 - [Current limits](https://krate.tech/docs/limits.html)
 - [Studio](https://krate.tech/studio/)
+- [Make an app with Claude: the Krate connector](https://krate.tech/docs/pages/make-an-app-with-claude.html)
 - [Organisations: private apps for a team](https://krate.tech/docs/organisations.html)
 - [Security model](https://krate.tech/security/)
 - [Measurements](https://krate.tech/reports/)
@@ -62,12 +76,160 @@ The public benchmark kit contains the protocol, analysis and seal.
 - [The .krate format: one app file for every screen](https://krate.tech/portable-desktop-app-format.html)
 - [Share an app made with AI as one link](https://krate.tech/share-an-app-made-with-ai.html)
 - [Run an AI-built app safely](https://krate.tech/run-ai-generated-code-safely.html)
+- [Can Claude make an app that runs on my phone and computer?](https://krate.tech/claude-app-phone-and-computer.html)
+- [How do I share an app Claude made?](https://krate.tech/share-an-app-claude-made.html)
 - [Krate vs Electron vs Tauri: what do you ship?](https://krate.tech/desktop-app-distribution.html)
 - [Full text of these pages](https://krate.tech/llms-full.txt)
 - [Latest published release](https://github.com/incyashraj/krate/releases/latest)
 - [Source](https://github.com/incyashraj/krate)
 
 # Answers about shipping desktop apps with Krate
+
+## Why Krate, and when to choose it
+
+URL: https://krate.tech/why-krate.html
+
+Krate is an open-source app runtime that ships an app as one small .krate file: it runs natively on Windows, macOS and Linux, opens from a link in any modern browser, phones included, and starts with no access to files, devices or the network until the person running it allows it. Choose it when one app has to reach every desktop and every browser, work offline or use a printer or a device, and when an AI wrote it and the people running it should decide what it may touch.
+
+### What Krate is
+
+A .krate holds the app as a WebAssembly component with a manifest of what it may use. On a desktop the Krate runtime, built in Rust on Wasmtime, compiles it to machine code and runs it in a native window. From a link, Krate's browser Player opens the same file. The runtime, the format and the command line are open source under MIT OR Apache-2.0. The facts (https://krate.tech/facts/).
+
+### When to choose Krate
+
+“One app on Windows, Mac, Linux and the browser, without a build, an installer and a signature for each.”
+
+Build once and ship one .krate. The Krate runtime runs the same file natively on all three desktops, and a link opens it in any browser. There is no package per operating system to build, sign or notarize. How shipping one file works (https://krate.tech/how-to-distribute-a-desktop-app.html).
+
+“Our Electron or Tauri app is too heavy.”
+
+A Krate app carries no browser engine and no WebView, and every app shares one runtime. On the same 50,000-line notes workload on an Apple M4, Krate's Notes app used 13x less memory than MarkText 0.17.1 (the figures). krate port (beta) reads your project and shows what maps across, and Krate Studio's AI can do the rewrite. Krate vs Electron (https://krate.tech/krate-vs-electron.html), Krate vs Tauri (https://krate.tech/krate-vs-tauri.html).
+
+“An internal tool for my team.”
+
+An organisation's apps open only for its members and the people it sends them to; a copied link alone opens nothing. You approve each version before it opens, team data and the credentials for your company's APIs are encrypted on members' computers, and IT gets a policy pack for the company's machines. How organisations work (https://krate.tech/docs/organisations.html).
+
+“It has to work offline and keep its data on the device.”
+
+The native app runs with no connection unless it uses the network itself. It keeps its data on the computer in storage of its own: key-value, an SQL database and a secret store. Nothing needs a server of yours.
+
+“It has to print labels or receipts without a print dialog.”
+
+With the person's permission, a Krate app prints to a printer they pick, and later jobs go straight to it with no dialog: a PDF, a PNG page, or raw ZPL, EPL or ESC/POS for label and receipt printers such as a Zebra. On macOS, Windows and Linux.
+
+“It talks to a scale, a sensor, an Arduino or an instrument.”
+
+A Krate app can talk to a serial device the person picks, and to a USB device the person picks of a model the app names by its ids, natively on macOS, Windows and Linux. In a browser tab it uses the browser's Web Serial and WebUSB, where the browser has them.
+
+“It reads and writes Excel files.”
+
+Krate's SDK reads .xlsx, .ods and .csv workbooks the person opens or drops in, every sheet with its text, numbers, dates and each formula's last value, and writes .xlsx and .csv. It runs inside the app, so it works the same natively, in a browser and on a phone.
+
+“The tablets on the shop floor should open it from this computer.”
+
+A Krate app can serve one port it declares to other devices on the local network, once the person says yes, show the address to type, and announce itself by name the way printers do. On macOS, Windows and Linux.
+
+“An AI wrote it, and people have to be able to run it.”
+
+Every Krate app starts with no access to files, devices or the network. It lists what it wants in its manifest, the person sees that list before it opens and decides, and the runtime checks protected calls against what was allowed. How permissions work (https://krate.tech/run-ai-generated-code-safely.html).
+
+“I want to send it as one file or one link.”
+
+Send the .krate file, or publish it and send the link: it opens in any modern browser, phones included, with nothing to install and no account. Publish an update and the link people already have opens the new version, with what they saved kept. Sending an app as a link (https://krate.tech/share-an-app-made-with-ai.html).
+
+### The measured facts
+
+One measured run compares Krate's Notes app with MarkText 0.17.1 (ARM64), an Electron editor, on the same notes workload, on an Apple M4 running macOS 27, on 25 August 2026. It is an equivalent-workload comparison, not a claim of feature parity, and its scripts, inputs, analysis and seal are public.
+
+- Memory, with a 50,000-line document open, whole process tree: Krate 178.5 MiB in one process; MarkText 2,299.4 MiB across four processes. 13x less.
+
+- Warm start to a visible window, 50,000-line document, median of ten runs each: Krate 237.1 ms; MarkText 611.5 ms. 2.6x faster.
+
+- Size: Krate's Notes app is one 36.6 KiB file; MarkText takes 284.6 MiB installed. The Krate app (runtime and Studio) is installed once, 88.6 MiB on that Mac, and shared by every Krate app after it.
+
+Source: the run's analysis (https://github.com/incyashraj/krate/blob/main/evidence/benchmarks/marktext-vs-krate/runs/20260825T085644Z/analysis.md) and the method (https://krate.tech/reports/).
+
+Ten ported apps, as the same committed .krate files, passed their headless replay checks on macOS (Apple silicon), Ubuntu (x86_64) and Windows (x86_64) GitHub runners with runtime 0.5.4 on 29 September 2026. Records: macOS (https://github.com/incyashraj/krate/blob/59aeeebc8dafa5ec1700e01a44f8fe8fe7ab980e/evidence/e3/run-36557127592-replay-macos.tsv), Ubuntu (https://github.com/incyashraj/krate/blob/59aeeebc8dafa5ec1700e01a44f8fe8fe7ab980e/evidence/e3/run-36557127592-replay-ubuntu.tsv), Windows (https://github.com/incyashraj/krate/blob/59aeeebc8dafa5ec1700e01a44f8fe8fe7ab980e/evidence/e3/run-36557127592-replay-windows.tsv). Native runtimes are published for Apple silicon and Intel Macs, x64 and ARM64 Windows, and x86_64 and arm64 Linux.
+
+More sizes: the Chart sample is one 11,455-byte file, and Doom, with its game data, source and SDK packed in, is one 2.8 MB .krate (build record (https://github.com/incyashraj/krate/blob/main/evidence/benchmarks/2026-10-16-app-sizes.md)).
+
+### How Krate compares
+
+Krate, Electron, Tauri, a hosted web page and native per-OS builds, reviewed 21 November 2026
+
+Question | Krate | Electron | Tauri | Hosted web page | Native per-OS builds
+
+One build for every OS | Yes: one .krate file. | No: a package per OS. | No: a bundle per OS. | Yes: one site. | No: a build per OS and CPU.
+
+Opens from a link | Yes, in any modern browser, phones included, with nothing to install. | No: people download and install it. | No: people download and install it. | Yes. | No: people download and install it.
+
+A server to run | None. | None. | None. | Yes, for as long as people use it. | None.
+
+Works offline | Yes, natively, unless the app uses the network itself. | Yes. | Yes. | Only with extra work, such as a service worker. | Yes.
+
+Native window | Yes, drawn by the runtime with no browser or WebView inside. | A window running Chromium. | A window running the system WebView. | A browser tab. | Yes.
+
+Phones | From a link, in the phone's browser. | Desktop only. | Separate Android and iOS builds. | Yes. | Separate iOS and Android apps.
+
+Print with no dialog, serial and USB | Yes, natively on macOS, Windows and Linux, to a printer or device the person picks. | Yes: silent printing in Electron's API, serial and USB through Chromium's Web Serial and WebUSB or Node.js modules. | Through Rust code or plugins you add. | Printing goes through the print dialog; Web Serial and WebUSB only in some browsers. | Yes, through each OS's own APIs.
+
+Access by default | None: the person running it grants each file, device and network request. | Renderers are sandboxed since Electron 20; the main process runs with the user's permissions. | Capability files the developer writes limit the WebView; Rust code runs with the user's permissions. | The browser's sandbox. | The user's permissions, unless a store requires a sandbox.
+
+Signing for each OS | No per-OS signing of the app file. Optional Krate signature with your own key. | Sign for Windows and macOS, and notarize for macOS, each release. | Required on most platforms; direct macOS downloads also need notarization. | No; the site needs HTTPS. | Sign for each OS, and notarize for macOS.
+
+App size | Krate's Notes app: 36.6 KiB. One shared runtime, installed once. | Chromium and Node.js in every app; MarkText takes 284.6 MiB installed. | No browser engine of its own: it uses the system WebView. | Nothing installed; the page loads on each visit. | Depends on the app.
+
+Sources: Electron's process model (https://www.electronjs.org/docs/latest/tutorial/process-model), sandbox (https://www.electronjs.org/docs/latest/tutorial/sandbox), code signing (https://www.electronjs.org/docs/latest/tutorial/code-signing), distribution (https://www.electronjs.org/docs/latest/tutorial/distribution-overview) and printing API (https://www.electronjs.org/docs/latest/api/web-contents); Tauri's distribution (https://tauri.app/distribute/), capabilities (https://tauri.app/security/capabilities/) and WebView versions (https://tauri.app/reference/webview-versions/); MDN on Web Serial (https://developer.mozilla.org/en-US/docs/Web/API/Web_Serial_API); Apple on notarization (https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution); Krate's own figures from the measured run above. In depth: Krate vs Electron (https://krate.tech/krate-vs-electron.html), Krate vs Tauri (https://krate.tech/krate-vs-tauri.html), desktop app or web app (https://krate.tech/desktop-app-or-web-app.html) and code signing (https://krate.tech/desktop-app-code-signing.html).
+
+### How to start
+
+With Claude
+
+Add the Krate connector to Claude once and ask for an app in plain words; Claude writes it, Krate builds and checks it, and you get a link. Add the connector (https://krate.tech/docs/pages/make-an-app-with-claude.html#add-the-connector). To have Claude use Krate every time, add this line to your instructions in Claude's settings (where (https://krate.tech/docs/pages/make-an-app-with-claude.html#use-krate-every-time)):
+
+When I ask for an app, build it with the Krate connector so it runs on every device.
+
+In Claude Code
+
+The Krate plugin (https://github.com/incyashraj/krate-claude-plugin) adds the connector and a skill that builds and checks the app on your own machine:
+
+claude plugin marketplace add incyashraj/krate-claude-plugin
+claude plugin install krate@krate
+
+In Krate Studio
+
+Describe the app and Studio writes, checks and packs it, with Claude, Codex, Grok or Gemini on your computer, or in the browser at krate.tech/app (https://krate.tech/app/). About Studio (https://krate.tech/studio/).
+
+By hand
+
+Install Krate with one line, then write the app in Rust with the SDK, or start from the app template (https://github.com/incyashraj/krate-app-template):
+
+curl -fsSL https://krate.tech/install.sh | sh
+
+On Windows, in PowerShell: irm https://krate.tech/install.ps1 | iex. The quickstart (https://krate.tech/docs/quickstart.html) walks through it, and the capability reference (https://krate.tech/docs/limits.html) lists everything an app can use.
+
+### Questions
+
+Q: Is Krate a web app?
+A: No. A Krate app is one .krate file. On Windows, macOS and Linux the Krate runtime runs it natively, in its own window with no browser or WebView inside. Sent as a link, the same file opens in a browser tab. Neither way needs a server of yours.
+
+Q: Does it need an install?
+A: Not to open a link: the app runs in any modern browser, phones included, with no account. To run apps natively, the person installs the Krate runtime once from the download page (https://krate.tech/download/), and every .krate opens from its file after that.
+
+Q: Is it safe to run an app someone sent me?
+A: A Krate app starts with no access to your files, devices or the network. Before it opens you see exactly what it asks for and decide; hosts it did not declare stay unreachable, and it keeps its data in storage of its own. krate run app.krate --dump-caps prints what an app asks for without running it. Grant only what the task needs.
+
+Q: Can it use my printer or a serial device?
+A: Yes, natively on macOS, Windows and Linux, once you allow it. You pick the printer and later jobs print with no dialog: PDF, PNG, or raw ZPL, EPL or ESC/POS for label and receipt printers. You pick the serial or USB device it talks to. In a browser tab, serial and USB work where the browser has Web Serial and WebUSB.
+
+Q: How big is an app?
+A: Small. Krate's Notes app is one 36.6 KiB file and the Chart sample is 11,455 bytes. An app that carries its source and the SDK so it can be changed later is larger, and so is one with big assets: Doom, with its game data packed in, is one 2.8 MB file. The runtime is installed once and shared by every app. Size records (https://github.com/incyashraj/krate/blob/main/evidence/benchmarks/2026-10-16-app-sizes.md).
+
+Q: Can Claude make a Krate app?
+A: Yes. Add the Krate connector, https://hub.krate.tech/mcp, to Claude and ask for an app; Claude writes it and Krate builds, checks and publishes it with a link. Claude Code has a Krate plugin (https://github.com/incyashraj/krate-claude-plugin), and Krate Studio works with Claude, Codex, Grok or Gemini.
+
+Q: Is Krate free?
+A: The runtime, the .krate format and the command line are free and open source under MIT OR Apache-2.0. Studio on your computer is free with the AI you already use; in the browser, the first app is free. Licence details (https://github.com/incyashraj/krate#license).
 
 ## The .krate format: one app file for every screen
 
@@ -910,3 +1072,99 @@ A: Flutter and Qt draw their own interface, and so does Krate's runtime. Electro
 
 Q: Is Krate open source?
 A: Yes. The runtime, the .krate format and the CLI are MIT OR Apache-2.0, and Krate Studio is under the Business Source License 1.1. The source is on GitHub (https://github.com/incyashraj/krate).
+
+## Can Claude make an app that runs on my phone and computer?
+
+URL: https://krate.tech/claude-app-phone-and-computer.html
+
+Yes. Add the Krate connector to Claude, ask for the app in plain words, and Claude gives you a link: it opens in any modern browser, phones included, with nothing to install and no account. With the Krate runtime installed, the same app also runs natively on Mac, Windows and Linux.
+
+### Add Krate to Claude
+
+- On claude.ai, go to Customize > Connectors (https://claude.ai/customize/connectors), choose Add, then Add custom connector.
+
+- Name it Krate and enter this server URL, then choose Sign in when needed and click Add:
+
+https://hub.krate.tech/mcp
+
+Claude then asks you to sign in to Krate, with GitHub, Google or an email link, and to allow it to build apps you ask for and publish them to your account. The full steps (https://krate.tech/docs/pages/make-an-app-with-claude.html#add-the-connector).
+
+### Ask for it in plain words
+
+Say what the app is for and what it should show first. For example:
+
+Using the Krate connector, make me a simple habit tracker app that works on my phone and my laptop, and give me the link.
+
+Claude reads Krate's guide and writes the app. Krate compiles it, confirms it uses only Krate's API and runs it once. If the check fails, Claude gets Krate's own words on what to fix and builds again. A build usually takes one to five minutes.
+
+### What you get back
+
+A link that opens the app in any modern browser, on your phone and on your laptop, with nothing to install and no account. Claude also gives you the app's own link, which opens it natively in the Krate runtime (https://krate.tech/download/) on Mac, Windows and Linux, as a real window with no browser inside.
+
+The app is unlisted on your Krate account: only people with the link can open it. See how to share it (https://krate.tech/share-an-app-claude-made.html).
+
+### Why one app opens on every screen
+
+A Krate app is one small .krate file. Krate's browser Player opens it from a link, and the Krate runtime opens the same file natively on each desktop, so there is no separate build for phones, Mac, Windows or Linux. The app starts with no access to files or the network and asks before it touches anything. More on the format (https://krate.tech/portable-desktop-app-format.html).
+
+### Questions
+
+Q: Do I need to know how to code?
+A: No. Claude writes the code, and Krate builds and checks it before you get a link.
+
+Q: Do I need to install anything on my phone?
+A: No. The link opens the app in the phone's browser, with nothing to install and no account.
+
+Q: Does Krate use its own AI for this?
+A: No. The AI is Claude. Krate compiles and checks the files Claude sends and never sees the conversation.
+
+Q: Do I need a Krate account?
+A: To build, yes: you sign in once with GitHub, Google or an email link, and the apps are published to that account. The people you send a link to need no account.
+
+## How do I share an app Claude made?
+
+URL: https://krate.tech/share-an-app-claude-made.html
+
+Have Claude build it with the Krate connector, then send the link Claude gives you: it opens in any modern browser, phones included, with nothing to install and no account. The app is unlisted on your Krate account, so only people with the link can open it.
+
+### Build it with the Krate connector
+
+- On claude.ai, go to Customize > Connectors (https://claude.ai/customize/connectors), choose Add, then Add custom connector.
+
+- Name it Krate and enter this server URL, then choose Sign in when needed and click Add:
+
+https://hub.krate.tech/mcp
+
+Claude then asks you to sign in to Krate, with GitHub, Google or an email link, and to allow it to build apps you ask for and publish them to your account. The full steps (https://krate.tech/docs/pages/make-an-app-with-claude.html#add-the-connector).
+
+Then ask for the app in plain words, and ask Claude for the link:
+
+Using the Krate connector, make me a simple habit tracker app that works on my phone and my laptop, and give me the link.
+
+### Send the link
+
+Claude gives you two links. The browser link opens the app in any modern browser, phones included: paste it into a chat, an email or a text. The app's own link opens it natively in the Krate runtime on Mac, Windows and Linux.
+
+Neither needs the other person to have Claude or a Krate account.
+
+### What the person you send it to sees
+
+Before the app opens, they see what it asks for and decide. It starts with no access to their files or the network, hosts it did not declare stay unreachable, and it keeps its data in storage of its own. See how permissions work (https://krate.tech/run-ai-generated-code-safely.html).
+
+### Already have a .krate file?
+
+Publish it with krate publish app.krate or from the publish page (https://krate.tech/publish/) and send the link that comes back. Sending a .krate as a link or a file (https://krate.tech/share-an-app-made-with-ai.html#send-it-as-a-link-or-a-file).
+
+### Questions
+
+Q: Does the person I send it to need Claude?
+A: No. They need nothing but a browser: no Claude, no Krate account and nothing to install.
+
+Q: Is my app public?
+A: No. An app built through the connector is published unlisted: only people with its link can open it.
+
+Q: Can they run it as a desktop app?
+A: Yes. With the Krate runtime (https://krate.tech/download/) installed, the app's own link opens it natively on Mac, Windows and Linux.
+
+Q: Can I send it by email or in a chat?
+A: Yes. It is a link, so it goes anywhere a link goes.

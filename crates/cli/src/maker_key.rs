@@ -33,7 +33,6 @@ use anyhow::{bail, Context, Result};
 use crate::krate_home;
 
 /// The keychain service the key is kept under on a Mac.
-#[cfg(target_os = "macos")]
 const KEYCHAIN_SERVICE: &str = "tech.krate.maker-key";
 
 /// Where the private half of the key is kept.
@@ -119,22 +118,7 @@ fn is_public_hex(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-// Read back only from the keychain, which only a Mac has.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn unhex(text: &str) -> Option<Vec<u8>> {
-    let text = text.trim();
-    if !text.len().is_multiple_of(2) {
-        return None;
-    }
-    (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
-        .collect()
-}
+use crate::keychain::hex;
 
 fn from_pkcs8(document: &[u8]) -> Result<(krate_bundle::signing::SigningKey, String)> {
     let key = krate_bundle::signing::SigningKey::from_pkcs8(document)
@@ -289,138 +273,211 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     std::fs::rename(&staging, path).with_context(|| format!("could not write {}", path.display()))
 }
 
-/* ---- the keychain ------------------------------------------------------- */
+/* ---- a new key, and the handover -------------------------------------- */
 
-/// The keychain is used when this is a Mac and Krate's home is the
-/// account's own: the keychain belongs to the account, so a Krate home
-/// anywhere else (a test, a moved `HOME`) keeps its key in its own folder
-/// and never writes into the person's keychain.
-fn keychain_usable() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        let Some(account_home) = account_home() else {
-            return false;
-        };
-        let Some(home) = crate::home_dir() else {
-            return false;
-        };
-        let same = match (account_home.canonicalize(), home.canonicalize()) {
-            (Ok(a), Ok(b)) => a == b,
+/// What a handover is signed under: never a bundle's, a lease's or a
+/// blocklist's, so no signature over one can pass as another.
+const SUCCESSION_DOMAIN: &str = "krate-maker-succession-v1\n";
+
+fn succession_file() -> PathBuf {
+    keys_dir().join("succession.json")
+}
+
+fn succession_statement(old: &str, new: &str, at: u64) -> Vec<u8> {
+    format!("{SUCCESSION_DOMAIN}{old}\n{new}\n{at}").into_bytes()
+}
+
+/// One handover from an old maker key to its successor, signed by both:
+/// the old key says the new one follows it, the new key says it accepts.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Succession {
+    pub(crate) old: String,
+    pub(crate) new: String,
+    pub(crate) at: u64,
+    pub(crate) old_signature: String,
+    pub(crate) new_signature: String,
+}
+
+impl Succession {
+    /// Both signatures hold over the same statement.
+    fn holds(&self) -> bool {
+        let statement = succession_statement(&self.old, &self.new, self.at);
+        let verify = |public: &str, signature: &str| match (
+            crate::keychain::unhex(public),
+            crate::keychain::unhex(signature),
+        ) {
+            (Some(key), Some(sig)) => {
+                ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+                    .verify(&statement, &sig)
+                    .is_ok()
+            }
             _ => false,
         };
-        same && Path::new("/usr/bin/security").exists()
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        false
+        is_public_hex(&self.old)
+            && is_public_hex(&self.new)
+            && self.old != self.new
+            && verify(&self.old, &self.old_signature)
+            && verify(&self.new, &self.new_signature)
     }
 }
 
-/// The account's home as the system knows it, not as `HOME` says.
-#[cfg(target_os = "macos")]
-fn account_home() -> Option<PathBuf> {
-    use std::ffi::CStr;
-    // SAFETY: getpwuid_r writes into the buffers we own and hands back a
-    // pointer into them; we read pw_dir before they go out of scope.
-    unsafe {
-        let mut pwd: libc::passwd = std::mem::zeroed();
-        let mut buf = vec![0 as libc::c_char; 4096];
-        let mut result: *mut libc::passwd = std::ptr::null_mut();
-        let rc = libc::getpwuid_r(
-            libc::getuid(),
-            &mut pwd,
-            buf.as_mut_ptr(),
-            buf.len(),
-            &mut result,
-        );
-        if rc != 0 || result.is_null() || pwd.pw_dir.is_null() {
-            return None;
+/// Every handover recorded on this computer whose signatures hold. One that
+/// does not is ignored, never trusted: a hand-edited file moves no data.
+pub(crate) fn successions() -> Vec<Succession> {
+    std::fs::read(succession_file())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Vec<Succession>>(&bytes).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(Succession::holds)
+        .collect()
+}
+
+/// The keys `public` follows, newest first: the chain of handovers that
+/// ends at it, at most sixteen deep, never looping.
+pub(crate) fn predecessors_of(public: &str) -> Vec<String> {
+    let all = successions();
+    let mut chain: Vec<String> = Vec::new();
+    let mut at = public.to_string();
+    while chain.len() < 16 {
+        let Some(step) = all.iter().find(|s| s.new == at) else {
+            break;
+        };
+        if step.old == public || chain.contains(&step.old) {
+            break;
         }
-        let dir = CStr::from_ptr(pwd.pw_dir).to_string_lossy().into_owned();
-        Some(PathBuf::from(dir))
+        chain.push(step.old.clone());
+        at = step.old.clone();
     }
+    chain
 }
 
-/// The key's PKCS#8 document from the keychain: `Ok(None)` when there is no
-/// such item, an error when the keychain could not be asked (locked, or the
-/// person said no) -- the two must never be confused, or a locked keychain
-/// would make a second key.
+/// The handovers that lead to `public`, oldest first, as the hub reads them
+/// from a publish's `x-krate-succession` header (compact JSON). Empty when
+/// `public` took over from nothing.
+pub(crate) fn chain_to(public: &str) -> Vec<Succession> {
+    let all = successions();
+    let mut chain = Vec::new();
+    let mut at = public.to_string();
+    while chain.len() < 16 {
+        let Some(step) = all.iter().find(|s| s.new == at).cloned() else {
+            break;
+        };
+        if chain.iter().any(|s: &Succession| s.old == step.old) {
+            break;
+        }
+        at = step.old.clone();
+        chain.push(step);
+    }
+    chain.reverse();
+    chain
+}
+
+/// Retire this computer's maker key for a new one (K-1290): the old key and
+/// the new sign a handover, the old private half is removed (its public
+/// record is kept beside, as `maker.retired-<first 16>.pub`), and the new key
+/// is kept where the old one was. Apps signed with the new key take their
+/// data from the old key's stores the first time they open.
+///
+/// Refuses, changing nothing, when there is no readable key to hand over
+/// from: a key that cannot be read cannot vouch for its successor, and
+/// making one now would only be a first key, not a new one.
+pub(crate) fn rotate(at: u64) -> Result<(String, MakerKey)> {
+    let recorded = public();
+    let old = match recorded {
+        Some(_) => load_or_create()?,
+        None => bail!(
+            "this computer has no maker key yet, so there is nothing to replace. \
+             One is made the first time you make an app."
+        ),
+    };
+    let document = krate_bundle::signing::SigningKey::generate_pkcs8()
+        .map_err(|err| anyhow::anyhow!("could not make a new maker key: {err}"))?;
+    let (key, public) = from_pkcs8(&document)?;
+    let statement = succession_statement(&old.public, &public, at);
+    let handover = Succession {
+        old: old.public.clone(),
+        new: public.clone(),
+        at,
+        old_signature: hex(&old.key.sign_delegation_bytes(&statement)),
+        new_signature: hex(&key.sign_delegation_bytes(&statement)),
+    };
+    if !handover.holds() {
+        bail!("the handover from your old key to the new one did not verify; nothing was changed");
+    }
+    // The handover first: once it is written, the data can follow whatever
+    // happens next, and a handover naming a key that never got kept moves
+    // nothing anyone can sign for.
+    let mut all = std::fs::read(succession_file())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Vec<Succession>>(&bytes).ok())
+        .unwrap_or_default();
+    all.push(handover);
+    std::fs::create_dir_all(keys_dir())
+        .with_context(|| format!("could not make {}", keys_dir().display()))?;
+    let staging = succession_file().with_extension("json-new");
+    std::fs::write(&staging, serde_json::to_vec_pretty(&all)?)
+        .with_context(|| format!("could not write {}", staging.display()))?;
+    std::fs::rename(&staging, succession_file())
+        .with_context(|| format!("could not write {}", succession_file().display()))?;
+
+    // The old public record kept for the person's own audit.
+    let retired = keys_dir().join(format!("maker.retired-{}.pub", &old.public[..16]));
+    std::fs::copy(public_record(), &retired)
+        .with_context(|| format!("could not keep {}", retired.display()))?;
+
+    // Out with the old private half, in with the new, where the old was.
+    let kept = match old.kept {
+        Kept::Keychain => {
+            crate::keychain::remove(&KEYCHAIN_ITEM)?;
+            if keychain_write(&document).is_ok()
+                && keychain_read().ok().flatten().as_deref() == Some(document.as_slice())
+            {
+                Kept::Keychain
+            } else {
+                write_private(&private_file(), &document)?;
+                Kept::File(private_file())
+            }
+        }
+        Kept::File(path) => {
+            write_private(&path, &document)?;
+            Kept::File(path)
+        }
+    };
+    write_record(&public, &kept)?;
+    Ok((
+        old.public,
+        MakerKey {
+            key,
+            public,
+            kept,
+            new: true,
+        },
+    ))
+}
+
+/* ---- the keychain ------------------------------------------------------- */
+
+const KEYCHAIN_ITEM: crate::keychain::Item = crate::keychain::Item {
+    service: KEYCHAIN_SERVICE,
+    label: "Krate maker key",
+    comment: "Signs the apps you make with Krate. Removing it means Krate cannot sign \
+              updates to them.",
+    said: "your maker key",
+};
+
+fn keychain_usable() -> bool {
+    crate::keychain::usable()
+}
+
+/// The key's PKCS#8 document from the keychain (see `keychain::read`).
 fn keychain_read() -> Result<Option<Vec<u8>>> {
-    #[cfg(target_os = "macos")]
-    {
-        if !keychain_usable() {
-            return Ok(None);
-        }
-        let out = std::process::Command::new("/usr/bin/security")
-            .args([
-                "find-generic-password",
-                "-s",
-                KEYCHAIN_SERVICE,
-                "-a",
-                "krate",
-                "-w",
-            ])
-            .output()
-            .context("could not ask the keychain for your maker key")?;
-        if out.status.success() {
-            let text = String::from_utf8_lossy(&out.stdout);
-            return unhex(&text)
-                .map(Some)
-                .context("the maker key in your keychain is damaged");
-        }
-        // 44: errSecItemNotFound. Anything else is the keychain refusing.
-        if out.status.code() == Some(44) {
-            return Ok(None);
-        }
-        bail!(
-            "your keychain did not hand over your maker key ({}). Unlock it -- open \
-             Keychain Access, or run `security unlock-keychain` -- and try again.",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        Ok(None)
-    }
+    crate::keychain::read(&KEYCHAIN_ITEM)
 }
 
-/// Put the key in the keychain. The secret goes in on `security -i`'s
-/// standard input, never on a command line another process could read.
-/// Never `-U`: an item already there is somebody's key, not ours to
-/// overwrite.
+/// Put the key in the keychain, never over an item already there.
 fn keychain_write(document: &[u8]) -> Result<()> {
-    #[cfg(target_os = "macos")]
-    {
-        use std::io::Write;
-        let mut child = std::process::Command::new("/usr/bin/security")
-            .arg("-i")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .context("could not reach the keychain")?;
-        let line = format!(
-            "add-generic-password -s {KEYCHAIN_SERVICE} -a krate -l \"Krate maker key\" \
-             -j \"Signs the apps you make with Krate. Removing it means Krate cannot \
-             sign updates to them.\" -w {}\n",
-            hex(document)
-        );
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(line.as_bytes())?;
-        }
-        let out = child.wait_with_output()?;
-        let said = String::from_utf8_lossy(&out.stderr);
-        if out.status.success() && !said.contains("rror") {
-            Ok(())
-        } else {
-            bail!("the keychain did not take the key: {}", said.trim())
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = document;
-        bail!("no keychain here")
-    }
+    crate::keychain::add(&KEYCHAIN_ITEM, document)
 }
 
 /* ---- signing ------------------------------------------------------------ */
@@ -586,10 +643,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hex_round_trips_and_refuses_what_is_not_hex() {
-        assert_eq!(unhex(&hex(&[0, 1, 254, 255])), Some(vec![0, 1, 254, 255]));
-        assert_eq!(unhex("abc"), None);
-        assert_eq!(unhex("zz"), None);
+    fn a_public_key_is_lower_case_hex_of_its_length() {
+        assert_eq!(
+            crate::keychain::unhex(&hex(&[0, 1, 254, 255])),
+            Some(vec![0, 1, 254, 255])
+        );
         assert!(is_public_hex(&"a".repeat(64)));
         assert!(!is_public_hex(&"A".repeat(64)));
         assert!(!is_public_hex("abcd"));

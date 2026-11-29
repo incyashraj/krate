@@ -177,7 +177,7 @@ button { font: inherit; color: inherit; letter-spacing: inherit; }
 .btn-primary:hover { background: var(--blue-soft); border-color: var(--blue-soft); }
 
 .btn-ghost { border-color: transparent; color: var(--muted); }
-.btn-ghost:hover { color: var(--text); border-color: transparent; background: var(--film); }
+.btn-ghost:hover { color: var(--text); border-color: transparent; background: var(--hover); }
 .btn-big { padding: 12px 28px; font-size: 14.5px; }
 
 .icon-btn {
@@ -189,7 +189,7 @@ button { font: inherit; color: inherit; letter-spacing: inherit; }
   cursor: pointer;
   transition: color 0.15s, background 0.15s;
 }
-.icon-btn:hover { color: var(--text); background: var(--film); }
+.icon-btn:hover { color: var(--text); background: var(--hover); }
 
 /* ---- titlebar --------------------------------------------------------- */
 
@@ -235,7 +235,7 @@ button { font: inherit; color: inherit; letter-spacing: inherit; }
   border: none; background: transparent; color: var(--muted);
   cursor: default;
 }
-.win-controls button:hover { background: var(--panel-raised); color: var(--text); }
+.win-controls button:hover { background: var(--hover); color: var(--text); }
 #winClose:hover { background: #e81123; color: #fff; }
 .win-controls.hidden { display: none; }
 
@@ -1335,7 +1335,7 @@ body.light ::-webkit-scrollbar-thumb:hover { background: rgba(12, 16, 23, 0.34);
   color: var(--faint); font-family: var(--sans); font-size: 11px;
   padding: 2px 6px; border-radius: 6px;
 }
-.term-copy:hover { color: var(--text); background: var(--film-strong); }
+.term-copy:hover { color: var(--text); background: var(--hover); }
 .term-log {
   flex: 1; margin: 0; padding: 9px 11px 11px; overflow-y: auto;
   font: 11px/1.65 var(--mono); color: #b9bfc9;
@@ -1520,7 +1520,7 @@ body.resizing .divider { background: var(--blue); }
   white-space: nowrap; flex: none;
   transition: color 0.15s, background 0.15s;
 }
-.tool:hover { color: var(--text); background: var(--panel-raised); }
+.tool:hover { color: var(--text); background: var(--hover); }
 .tool svg { flex: none; }
 #openKrateBtn { margin-left: auto; }
 .tool-note {
@@ -1534,7 +1534,7 @@ body.resizing .divider { background: var(--blue); }
   font-size: 13px; cursor: pointer; transition: color 0.15s, background 0.15s;
   -webkit-app-region: no-drag;
 }
-.link-btn:hover { color: var(--text); background: var(--panel-raised); }
+.link-btn:hover { color: var(--text); background: var(--hover); }
 
 /* ---- Krate Cloud ------------------------------------------------------- */
 
@@ -2097,7 +2097,7 @@ body.light .bigbar:focus-within {
   border: 0; padding: 5px 9px; gap: 6px; font-size: 12px;
   border-radius: 9px; margin-left: 2px;
 }
-.bigbar-row .aichip:hover { background: var(--film); color: var(--text); }
+.bigbar-row .aichip:hover { background: var(--hover); color: var(--text); }
 .bigbar-row .aichip .dot { width: 5px; height: 5px; }
 .bigbar-row .aichip .chev { font-size: 11px; }
 
@@ -2712,7 +2712,7 @@ body.light .set-scroll::-webkit-scrollbar-thumb { background: rgba(12, 16, 23, 0
   color: var(--faint); cursor: pointer;
   transition: background 0.15s, color 0.15s;
 }
-.set-close:hover { background: var(--film); color: var(--text); }
+.set-close:hover { background: var(--hover); color: var(--text); }
 
 /* ---- the section list --------------------------------------------------
  * A vertical list now that it has a rail to live in, rather than the
@@ -2726,7 +2726,7 @@ body.light .set-scroll::-webkit-scrollbar-thumb { background: rgba(12, 16, 23, 0
   font: 400 13px var(--sans); text-align: left; cursor: pointer;
   transition: background 0.15s, color 0.15s;
 }
-.set-nav button:hover { background: var(--film); color: var(--text); }
+.set-nav button:hover { background: var(--hover); color: var(--text); }
 .set-nav button.on {
   background: var(--film-strong); color: var(--text);
   box-shadow: inset 0 0 0 1px var(--glass-edge-soft);
@@ -3762,7 +3762,7 @@ body.light #viewSession .done-card .done-meta { background: rgba(255, 255, 255, 
   margin-left: auto; padding: 2px 8px; border-radius: 6px;
   color: var(--quiet, rgba(255,255,255,0.35)); font-size: 15px; line-height: 1;
 }
-.apps-finish .apps-x:hover { color: var(--text); background: var(--film); }
+.apps-finish .apps-x:hover { color: var(--text); background: var(--hover); }
 
 /* Support threads inside the sheet. */
 #supTickets { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; max-height: 300px; overflow-y: auto; }
@@ -3874,7 +3874,7 @@ body.side-restoring .shelf { transition: none !important; }
   padding: 0 6px; background: none; border: 0; cursor: pointer;
   border-radius: 8px; transition: background 0.15s;
 }
-.side-mark:hover { background: var(--film); }
+.side-mark:hover { background: var(--hover); }
 .side-mark img { width: 22px; height: 22px; opacity: 1; flex: none; }
 .side-mark span {
   font-size: 13px; font-weight: 600; letter-spacing: 0.08em;
@@ -3899,7 +3899,7 @@ body.side-restoring .shelf { transition: none !important; }
    label; the same glyph at full strength reads as a destination, and the
    difference between the two is what makes a list scannable. */
 .side-row svg { flex: none; opacity: 0.72; transition: opacity 0.15s; }
-.side-row:hover { background: var(--film); color: var(--text); }
+.side-row:hover { background: var(--hover); color: var(--text); }
 .side-row:hover svg { opacity: 0.95; }
 
 /* The selected row is a RAISED pane, not a lighter rectangle.
@@ -4023,7 +4023,7 @@ body.light .side-key { background: rgba(12, 16, 23, 0.05); border-color: rgba(12
   background: none; border: 0; color: var(--faint); cursor: pointer;
   transition: color 0.15s, background 0.15s;
 }
-.side-bell:hover { color: var(--text); background: var(--film); }
+.side-bell:hover { color: var(--text); background: var(--hover); }
 .bell-dot {
   position: absolute; top: 5px; right: 6px;
   width: 6px; height: 6px; border-radius: 50%; background: #ff6b6b;
@@ -4096,7 +4096,7 @@ body.light .side-key { background: rgba(12, 16, 23, 0.05); border-color: rgba(12
   color: var(--muted); background: none; border: 0;
   transition: background 0.15s, color 0.15s;
 }
-.bigbar-row .tool.plus:hover { background: var(--film-strong); color: var(--text); }
+.bigbar-row .tool.plus:hover { background: var(--hover); color: var(--text); }
 
 /* "Plan": a word, not a button. It is an alternative to sending, and
    dressing it as a control would make the send arrow look like one of two
@@ -4107,7 +4107,7 @@ body.light .side-key { background: rgba(12, 16, 23, 0.05); border-color: rgba(12
   font-family: var(--sans); font-size: 13.5px; cursor: pointer;
   transition: color 0.15s, background 0.15s;
 }
-.bar-btn:hover { color: var(--text); background: var(--film); }
+.bar-btn:hover { color: var(--text); background: var(--hover); }
 
 .bigbar-row .tool.wave {
   width: 30px; height: 30px; padding: 0; border-radius: 8px;
@@ -4115,7 +4115,7 @@ body.light .side-key { background: rgba(12, 16, 23, 0.05); border-color: rgba(12
   color: var(--muted); background: none; border: 0;
   transition: background 0.15s, color 0.15s;
 }
-.bigbar-row .tool.wave:hover { background: var(--film-strong); color: var(--text); }
+.bigbar-row .tool.wave:hover { background: var(--hover); color: var(--text); }
 
 /* The send: a filled circle, the one solid thing in the box. */
 /* Quiet until there is something to send, then bright.
@@ -4192,7 +4192,7 @@ body.light .side-key { background: rgba(12, 16, 23, 0.05); border-color: rgba(12
   color: var(--muted); cursor: pointer;
   transition: color 0.15s, background 0.15s;
 }
-.shelf-grip:hover { color: var(--text); background: var(--film); }
+.shelf-grip:hover { color: var(--text); background: var(--hover); }
 .shelf-grip .chev { transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
 /* Open: the chevron points down, towards the shelf it will fold away. */
 .shelf-grip .chev { transform: rotate(0deg); }
@@ -4948,7 +4948,7 @@ body.side-resizing .shelf { transition: none; }
   cursor: pointer; text-align: left;
   transition: background 0.14s, color 0.14s;
 }
-.sess-row:hover { background: var(--film); color: var(--text); }
+.sess-row:hover { background: var(--hover); color: var(--text); }
 .sess-row.on { background: var(--film-strong); color: var(--text); }
 
 /* The open session, in 5px.
@@ -4989,7 +4989,7 @@ body.light .sess-dot.here { background: #16a34a; }
   color: var(--faint); padding: 2px 3px; border-radius: 5px; line-height: 0;
 }
 .sess-row:hover .sess-kebab { opacity: 1; }
-.sess-kebab:hover { color: var(--text); background: var(--film-strong); }
+.sess-kebab:hover { color: var(--text); background: var(--hover); }
 .side-sessions .side-empty {
   padding: 6px 9px; font-size: 12px; color: var(--ghost);
 }
@@ -5304,3 +5304,112 @@ body:not(.macos).light .side-top .side-toggle:hover { color: #000; }
   padding: 10px 14px 16px; z-index: 1;
 }
 .shelf.shut { padding-bottom: 12px; }
+
+/* The download's bar in the "Krate X is ready" sheet, and a bar with no
+   size known yet (a server that sent no length): it moves instead of
+   sitting at zero. */
+.upd-bar.upd-sheet-bar { display: block; margin: 4px 0 14px; }
+.upd-bar.upd-sheet-bar.hidden { display: none; }
+.upd-bar.indet i { width: 35% !important; animation: updIndet 1.2s ease-in-out infinite; }
+@keyframes updIndet { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+
+/* "Installing Krate X": the whole window, from the click until Krate
+   closes, so the last thing a person sees is what is happening. */
+.kr-updating {
+  position: fixed; inset: 0; z-index: 400; display: grid; place-items: center;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  opacity: 0; transition: opacity 0.2s ease;
+}
+.kr-updating.on { opacity: 1; }
+.kr-updating-card { text-align: center; max-width: 360px; padding: 0 24px; }
+.kr-updating-card h2 { font-size: 18px; font-weight: 600; letter-spacing: -0.02em; margin: 18px 0 6px; }
+.kr-updating-card p { font-size: 13.5px; line-height: 1.5; color: var(--muted); margin: 0; }
+.kr-spin {
+  display: inline-block; width: 28px; height: 28px; border-radius: 50%;
+  border: 2.5px solid var(--film-strong); border-top-color: var(--blue);
+  animation: updSpin 0.8s linear infinite;
+}
+@keyframes updSpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .kr-spin, .upd-bar.indet i { animation-duration: 3s; }
+  .kr-updating { transition: none; }
+}
+
+/* ---- the inbox (app.js, "the inbox") ------------------------------------
+ * What Krate wrote to you and replies to your reports. The bell carries the
+ * count; a shut drawer's toggle carries a dot. Tokens only. */
+.inbox-count {
+  position: absolute; top: 1px; right: 0;
+  min-width: 15px; height: 15px; padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--blue); color: #fff;
+  font-size: 9.5px; font-weight: 600; line-height: 15px; text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.side-toggle { position: relative; }
+.side-toggle.has-unread::after {
+  /* On the icon's corner, whatever size the button is (44px on a phone). */
+  content: ""; position: absolute; top: calc(50% - 11px); left: calc(50% + 4px);
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--blue); box-shadow: 0 0 0 2px var(--bg);
+}
+.sheet.sheet-inbox {
+  width: min(480px, calc(100vw - 32px));
+  max-height: min(640px, 86vh);
+  padding: 20px 20px 18px; gap: 12px; text-align: left;
+}
+.inbox-top { display: flex; align-items: center; gap: 8px; }
+.inbox-top h2 { flex: 1; }
+.inbox-update {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--film, var(--panel-raised));
+  font-size: 13px;
+}
+.inbox-update b { flex: 1; font-weight: 500; }
+.inbox-update[hidden] { display: none; }
+.inbox-list { display: flex; flex-direction: column; gap: 8px; }
+.inbox-row {
+  display: block; width: 100%; text-align: left;
+  padding: 12px 14px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--panel-raised);
+  color: var(--text); font: inherit;
+}
+button.inbox-row { cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+button.inbox-row:hover { border-color: var(--line-strong); }
+.inbox-row-head { display: flex; align-items: baseline; gap: 8px; }
+.inbox-row-head b { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; }
+.inbox-row.unread .inbox-row-head b::before {
+  content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px;
+  border-radius: 50%; background: var(--blue); vertical-align: 1px;
+}
+.inbox-when { flex: none; font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.inbox-text {
+  margin-top: 5px; font-size: 13px; line-height: 1.55; color: var(--muted);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.inbox-row.is-report .inbox-text {
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.inbox-more { display: block; margin-top: 8px; font-size: 12px; color: var(--blue-soft); }
+.inbox-empty { padding: 26px 8px; text-align: center; font-size: 13px; line-height: 1.6; color: var(--faint); }
+.inbox-thread { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.inbox-back { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; margin-left: -8px; }
+.inbox-thread-when { font-size: 12px; color: var(--faint); }
+.inbox-msgs { display: flex; flex-direction: column; gap: 8px; max-height: 46vh; overflow-y: auto; }
+.inbox-bubble {
+  max-width: 86%; padding: 9px 12px; border-radius: 12px;
+  border: 1px solid var(--line);
+}
+.inbox-bubble p { font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+.inbox-bubble .inbox-when { display: block; margin-top: 4px; }
+.inbox-bubble.from-krate { align-self: flex-start; background: var(--panel-raised); }
+.inbox-bubble.from-you { align-self: flex-end; background: var(--film, var(--panel-raised)); border-color: var(--line-strong); }
+.inbox-reply { margin-bottom: 0; resize: vertical; min-height: 64px; font: inherit; font-size: 13.5px; }
+.inbox-reply-row { display: flex; align-items: center; gap: 12px; }
+.inbox-note { flex: 1; min-width: 0; font-size: 12px; line-height: 1.5; color: var(--faint); }
+@media (max-width: 480px) {
+  .sheet.sheet-inbox { padding: 16px 16px 14px; max-height: 88vh; }
+  .inbox-bubble { max-width: 94%; }
+}

@@ -1180,7 +1180,9 @@ interface dialog {
     name: string,
     /// Prefix paths with `picked/<token>/` to reach files inside it through
     /// the ordinary fs calls -- list, read, write, mkdir, remove all work
-    /// under that prefix, and only there.
+    /// under that prefix, and only there. On a computer it works on this
+    /// app's later runs too, until the folder is gone or the person takes it
+    /// back; elsewhere it lasts for the run.
     token: string,
   }
 
@@ -1189,10 +1191,16 @@ interface dialog {
   /// This is how an app reaches a real folder of theirs: not by naming a
   /// path (no path can be named), and not by asking for everything, but by
   /// the person picking one -- and the pick IS the grant. The app can then
-  /// use every fs call under `picked/<token>/...` for this run: list what
-  /// is there, read files, write results, make subfolders. The grant ends
-  /// with the run; nothing about the folder's location is learnable; and a
-  /// tidy-my-folder app needs exactly this and no fs capability at all.
+  /// use every fs call under `picked/<token>/...`: list what is there,
+  /// read files, write results, make subfolders. On a computer the grant is
+  /// kept for this app: the same token works on its later runs until the
+  /// folder is gone or the person takes it back (in a browser tab or on a
+  /// phone it lasts for the run), so an app that reopens its folder (a
+  /// notes vault, a photo library) saves the token and lists
+  /// `picked/<token>` at start, asking again only when that fails. Nothing
+  /// about the folder's location is learnable, no other app can use the
+  /// token, and a tidy-my-folder app needs exactly this and no fs
+  /// capability at all.
   ///
   /// `none` means they cancelled, which is a normal outcome and not an
   /// error. Requires the `ui.dialog:open-folder` capability.
@@ -1397,6 +1405,27 @@ interface notify {
   show: func(title: string, body: string) -> result<_, notify-error>;
 }
 
+/// Notifications the app can replace and take back while they show: a
+/// download's progress, a timer that is now done, a message count
+/// (IC-271).
+///
+/// Behind `ui.notify` and attributed like `notify.show`, with the same
+/// promise: the app learns nothing about whether one was seen, clicked or
+/// dismissed (F-323). Each app reaches only its own.
+interface notifications {
+  use notify.{notify-error};
+
+  /// Show a notification under `id` (letters, digits, `-` and `_`, up to
+  /// 64), replacing the one this app last showed under the same id. Where
+  /// the system cannot replace one, the new one shows and the old one
+  /// stays until the person clears it.
+  post: func(id: string, title: string, body: string) -> result<_, notify-error>;
+
+  /// Take back this app's notification under `id` if it still shows.
+  /// Unknown ids are ignored.
+  withdraw: func(id: string);
+}
+
 /// Reminders that arrive when the app is closed: a timer that rings, a
 /// habit nudged each evening, a meeting about to start (IC-921).
 ///
@@ -1448,4 +1477,265 @@ interface print {
 
   /// Print the pages added so far, wait for the person, and start over.
   finish: func(window: u64, title: string) -> result<print-outcome, ui-error>;
+}
+
+/// The computer's own Trash (the Recycle Bin on Windows), so a deleted file
+/// can be brought back the way a person expects (K-1337).
+///
+/// Allowed wherever deleting the path is: the same `fs.remove` scope, or a
+/// folder the person picked (`picked/<token>/...`). No new permission, and
+/// nothing outside what the app could already delete. Where there is no
+/// Trash to use -- a browser tab, a phone -- the answer is `unavailable`, and
+/// the app decides whether to delete for good or keep its own bin.
+interface trash {
+  /// Why a path did not go to the Trash.
+  variant trash-error {
+    /// The app may not delete this path.
+    denied,
+    /// Nothing is at this path.
+    not-found,
+    /// The path is not one the app can name (outside its folders).
+    invalid-path,
+    /// There is no Trash here, or the system refused; the words say which.
+    unavailable(string),
+  }
+
+  /// Move the file or folder at `path` to the Trash. A folder goes with
+  /// everything in it, as one item the person can put back.
+  move-to-trash: func(path: string) -> result<_, trash-error>;
+}
+
+/// Spelling, by the computer's own spell checker (K-1340): the words an
+/// editor should underline and the corrections to offer -- the same the
+/// person's other apps show, in their language, with the words they taught
+/// it. Nothing leaves the computer and no permission is asked. Where there
+/// is no checker (a browser tab, a phone, a Linux machine with no
+/// dictionary) `available` is false and nothing is ever marked.
+interface spelling {
+  /// A word the checker does not know, as UTF-8 byte offsets into the text
+  /// that was checked.
+  record misspelling {
+    /// Where the word starts, in bytes.
+    start: u32,
+    /// How long it is, in bytes.
+    len: u32,
+  }
+
+  /// Whether a spell checker is here at all.
+  available: func() -> bool;
+  /// The words in `text` the checker does not know.
+  check: func(text: string) -> list<misspelling>;
+  /// Corrections for one word, best first.
+  suggest: func(word: string) -> list<string>;
+  /// Teach the checker a word ("Add to dictionary"): it is no longer marked,
+  /// here and in the person's other apps that share the checker.
+  learn: func(word: string);
+}
+
+/// Real menus (IC-1002): the app's menu bar, submenus, checkmarks, radio
+/// groups, disabled items, keyboard shortcuts, the system's standard items,
+/// and menus that open at the pointer on a right-click.
+///
+/// A menu is a flat list: each item names the submenu it sits in (`parent`,
+/// 0 for the top level), and a submenu comes before its items. When the
+/// person chooses an item the app gets an ordinary `action(id)` event with
+/// the item's id -- from the bar, a right-click menu or a tray icon's menu
+/// alike -- and a shortcut chooses its item exactly as a click does.
+///
+/// On a Mac the bar is the real menu bar at the top of the screen, between
+/// the app menu (About, Hide and Quit, with the app's name) and the Window
+/// menu, both kept; an Edit menu is kept too unless the app gives its own.
+/// On Windows and Linux the bar sits at the top of the window. No permission:
+/// a menu reaches nothing but the app's own commands.
+interface menus {
+  use types.{ui-error};
+
+  /// What kind of item a menu entry is.
+  enum item-kind {
+    /// An ordinary command.
+    normal,
+    /// A command with a checkmark that turns on and off as it is chosen.
+    check,
+    /// One of a group of choices: radio items next to each other in one
+    /// menu are a group, and exactly one of them is marked.
+    radio,
+    /// A line between groups of items.
+    separator,
+    /// A menu of its own: items name its id as their `parent`.
+    submenu,
+  }
+
+  /// A standard item: the system's own action in the system's own words,
+  /// with its usual shortcut. Leave the label empty to use the system's.
+  enum role {
+    /// Not a standard item: choosing it sends the app its id.
+    none,
+    /// Undo, in the focused text field or the app's own editor.
+    undo,
+    /// Redo.
+    redo,
+    /// Cut the selection.
+    cut,
+    /// Copy the selection.
+    copy,
+    /// Paste.
+    paste,
+    /// Select everything.
+    select-all,
+    /// Quit the app at once, as the Quit item of every app does.
+    quit,
+    /// About the app: on a Mac the system's About panel with the app's
+    /// name and icon; elsewhere the app's id arrives so it shows its own.
+    about,
+    /// Hide the app (a Mac); minimize its window elsewhere.
+    hide,
+    /// Minimize the window.
+    minimize,
+    /// Close the window, exactly as its close button does.
+    close-window,
+  }
+
+  /// One entry in a menu.
+  record item {
+    /// The id the `action` event carries when the person chooses it. Ids
+    /// are unique within one menu and not 0, except a separator's and a
+    /// standard item's, which may be 0.
+    id: u64,
+    /// The submenu this item sits in: a submenu's id listed before it, or
+    /// 0 for the top level (a bar's menus, a popup's items).
+    parent: u64,
+    /// What kind of item it is.
+    kind: item-kind,
+    /// What the person reads. A standard item may leave it empty.
+    label: string,
+    /// Whether it can be chosen; a disabled item is shown greyed.
+    enabled: bool,
+    /// Whether a check or radio item is marked.
+    checked: bool,
+    /// A keyboard shortcut such as `CmdOrCtrl+S` or `CmdOrCtrl+Shift+Z`
+    /// (CmdOrCtrl is Command on a Mac and Ctrl elsewhere; also Cmd, Ctrl,
+    /// Alt, Shift; keys are a letter, a digit, punctuation, F1-F24, Enter,
+    /// Escape, Tab, Space, Backspace, Delete, Home, End, PageUp, PageDown
+    /// and the arrows). Shown beside the label and pressing it chooses the
+    /// item. Empty for none.
+    shortcut: string,
+    /// A standard item, or `none`.
+    role: role,
+  }
+
+  /// Set the window's menu bar: its top-level items are the menus. An
+  /// empty list takes the app's menus away (a Mac keeps its standard ones).
+  /// Refused, with the item named, when the list is not a valid menu.
+  set-bar: func(window: u64, items: list<item>) -> result<_, ui-error>;
+  /// The menu a right-click opens anywhere in the window (a Control-click
+  /// too, on a Mac), at the pointer. What the person chose arrives as an
+  /// `action` event, and `pointer.position` still says where they clicked,
+  /// so "Delete this note" knows which note. An empty list for none.
+  set-context: func(window: u64, items: list<item>) -> result<_, ui-error>;
+  /// Open a menu at a point of the window yourself (in points from its
+  /// top-left): a "..." button's menu. Returns when the menu closes; what
+  /// the person chose arrives as an `action` event.
+  popup: func(window: u64, x: f32, y: f32, items: list<item>) -> result<_, ui-error>;
+  /// Turn an item of the bar or a tray menu on or off without setting the
+  /// whole menu again.
+  set-enabled: func(id: u64, enabled: bool);
+  /// Mark or unmark a check or radio item of the bar or a tray menu
+  /// (marking a radio item clears the rest of its group).
+  set-checked: func(id: u64, checked: bool);
+  /// Whether a check or radio item of the bar or a tray menu is marked now
+  /// -- the person's last choice included.
+  checked: func(id: u64) -> bool;
+}
+
+/// A tray icon (IC-1003): an icon of the app's own in the Mac's menu bar,
+/// Windows' notification area or Linux's status area, with a tooltip, a
+/// menu, and clicks the app hears.
+///
+/// While a tray icon is shown the app may keep running with no window open
+/// -- a timer, a sync, a clipboard tool -- and the person can always quit
+/// from the icon's menu. That is the one exception to "the app ends when
+/// its last window closes", which is why it is asked for: `ui.tray`, worded
+/// on the consent sheet as keeping running there. Taking the last icon
+/// away while no window is open ends the app. A phone and a browser tab
+/// have no tray: `available` is false and `show` answers `unsupported`.
+interface tray {
+  use types.{ui-error};
+  use menus.{item};
+
+  /// The picture the app draws for its icon.
+  record icon {
+    /// Width in pixels, 1 to 256 (about 18 points tall looks right; give
+    /// twice that for a sharp Retina icon).
+    width: u32,
+    /// Height in pixels, 1 to 256.
+    height: u32,
+    /// Straight (not premultiplied) RGBA, row by row from the top:
+    /// width x height x 4 bytes.
+    rgba: list<u8>,
+    /// On a Mac: use only its shape, tinted to match the menu bar in light
+    /// and dark mode, as the system's own icons are. Ignored elsewhere.
+    template: bool,
+  }
+
+  /// Whether this device has a tray at all.
+  available: func() -> bool;
+  /// Show an icon with a tooltip; its handle. Needs `ui.tray`.
+  show: func(icon: icon, tooltip: string) -> result<u64, ui-error>;
+  /// Draw the icon anew (a badge, a state).
+  set-icon: func(tray: u64, icon: icon) -> result<_, ui-error>;
+  /// What the icon says when the pointer rests on it.
+  set-tooltip: func(tray: u64, tooltip: string) -> result<_, ui-error>;
+  /// Short text beside the icon in a Mac's menu bar ("3", "12:40");
+  /// nothing elsewhere. Empty for none.
+  set-title: func(tray: u64, title: string) -> result<_, ui-error>;
+  /// The menu the icon opens: the same items as `menus`, chosen as an
+  /// `action` event. Add a `quit` item so the person can always end the
+  /// app from here. An empty list for none.
+  set-menu: func(tray: u64, items: list<item>) -> result<_, ui-error>;
+  /// The `action` ids a click on the icon sends, left and right button (0
+  /// sends nothing). With a menu, a Mac opens the menu on any click and
+  /// Windows and Linux open it on the right button.
+  on-click: func(tray: u64, left: u64, right: u64) -> result<_, ui-error>;
+  /// Take the icon away. With no window open and no other icon, the app
+  /// ends.
+  remove: func(tray: u64);
+}
+
+/// A web app inside a Krate app (IC-1004): the app's own web files -- a
+/// built Vite, React or plain HTML folder in its assets -- shown full-window
+/// in the system's web view, with a message channel both ways.
+///
+/// The files are served from a private address (`krate-app://app/...`),
+/// never from the disk or the network, and only from inside the folder
+/// named. What the page itself may reach is limited by the same grants as
+/// the app: its connections, pictures and fonts go only to hosts the app
+/// was granted `net.connect` to, and a link elsewhere does not open in the
+/// app. Everything else -- files, the store, the clipboard, the camera --
+/// the page asks the app for over the channel, and the app's own code calls
+/// Krate, so the permission wall stands between the page and the computer.
+///
+/// The page calls `window.krate.post(text)`; the app gets an `action`
+/// event with the view's id and reads the text with `receive`. The app
+/// calls `post(view, text)`; the page's `window.krate.onmessage` gets a
+/// `MessageEvent` whose `data` is the text. Messages are text up to 1 MB.
+/// The page keeps no cookies or storage of its own between runs: what it
+/// keeps, it keeps through the app (a `localStorage` the app fills in
+/// `preload` and saves as the page changes it, for an unmodified web app).
+interface app-view {
+  use types.{ui-error};
+
+  /// Show the web app whose files are under `folder` in the app's assets
+  /// (`web` for `assets/web/`), starting at `start` in it (`index.html`),
+  /// filling the window and following its size. `preload` is JSON the page
+  /// can read as `window.krate.preload` before its own scripts run -- or
+  /// empty; a `localStorage` object in it becomes the page's localStorage,
+  /// each change sent back as a message. The view's id; its messages arrive
+  /// as `action` events with that id.
+  open: func(window: u64, folder: string, start: string, preload: string) -> result<u64, ui-error>;
+  /// Send the page a message.
+  post: func(view: u64, message: string) -> result<_, ui-error>;
+  /// The messages the page sent since the last call, oldest first.
+  receive: func(view: u64) -> list<string>;
+  /// Take the view away.
+  close: func(view: u64);
 }

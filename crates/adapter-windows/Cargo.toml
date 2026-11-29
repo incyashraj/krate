@@ -44,16 +44,30 @@ windows = { version = "0.62", features = [
     "Data_Xml_Dom",
     "Devices_Geolocation",
     "Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
     "Security_Credentials_UI",
     "UI_Notifications",
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_Storage_EnhancedStorage",
+    "Win32_System_Com_StructuredStorage",
     "Win32_System_Registry",
+    "Win32_System_Variant",
     "Win32_System_WinRT",
+    "Win32_System_Com",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
 windows-future = "0.3"
+# A web app inside a Krate app (IC-1004): WebView2, on the same windows
+# 0.62 as everything above. MIT.
+webview2-com = "0.39.1"
+
+[dev-dependencies]
+tempfile = "3.27.0"
 
 [features]
 # Compile the real winit+GPU path on any OS, for local dev proof.

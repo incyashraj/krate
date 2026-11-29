@@ -765,11 +765,15 @@ impl super::Runtime {
         .with_layout_check(config.check_layout)
         .with_chosen_files(state.chosen.clone())
         .with_stepped_clock(state.stepped_clock.clone())
-        .with_app_name(config.app_name.clone());
+        .with_app_name(config.app_name.clone())
+        .with_app_identity(config.app_identity.clone());
         gui_host.screen.pace_outside.set(true);
         state.phase2.sleep_outside_host = true;
         // A windowed app's team-data sync never waits on the network.
         state.phase2.set_windowed();
+        // A headless run has nobody to pick a serial device (IC-985) or a
+        // printer (IC-986).
+        state.phase2.set_nobody_to_ask(gui_host.is_headless());
         state.phase3_gui = Some(gui_host);
 
         let shared = Arc::new(Shared {
@@ -798,6 +802,7 @@ impl super::Runtime {
                 if krate_adapter_common::ui::app_ending() {
                     return Err(wasmtime::Error::msg(super::ENDED_BY_KRATE));
                 }
+                super::epoch_heard();
                 // Only when no other thread is in the host: the pump must
                 // never wait behind a worker.
                 if let Some(host) = pump.host.try_lock() {
@@ -807,7 +812,7 @@ impl super::Runtime {
                 }
                 Ok(UpdateDeadline::Continue(super::EPOCH_TICKS_PER_PUMP))
             });
-            self.start_epoch_ticker();
+            super::start_epoch_ticker(&self.engine);
         } else {
             quiet_epoch(&mut store);
         }

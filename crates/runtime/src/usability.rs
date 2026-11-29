@@ -88,6 +88,11 @@ pub struct UsabilityPlan {
     /// checks and before the watch (IC-743, test 1506). None means no task
     /// oracle: reaching readiness is then all that is judged.
     pub task: Option<Task>,
+    /// The app's own store files on disk -- its key-value store and its
+    /// database -- which an `expect_stored` step reads for itself (IC-743,
+    /// test 1504): what the app wrote, not what it says it wrote. Filled by
+    /// the runtime from the run's configuration, never by the app.
+    pub stores: Vec<PathBuf>,
 }
 
 /// An app's primary task as steps a driver can do and a state it can look
@@ -134,6 +139,26 @@ pub struct TaskStep {
     /// game's menu, a canvas -- where there is no labelled control to find.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub click_at: Option<String>,
+    /// Press twice at a point, "x,y" as `click_at` takes it, as fast as a
+    /// person's double click: a word taken in a document, a card opened
+    /// for editing (K-1362).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub double_click_at: Option<String>,
+    /// Press at one point, move to another with the button held and let
+    /// go there, "x0,y0 x1,y1" as fractions of the window: selecting text,
+    /// carrying a card, a tab or a slider (K-1362). The moves arrive as the
+    /// pointer's own move events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drag: Option<String>,
+    /// Which button a `click` or `click_at` presses: "primary" (the
+    /// default), "secondary" (a right click, for context menus) or
+    /// "middle".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button: Option<String>,
+    /// Which window the step acts on and reads, counting from 1 in the
+    /// order the app opened them (a pop-out is 2). The first by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<u32>,
     /// Hold a key down for a while, "key milliseconds" ("w 3000"): walking
     /// in a game, scrolling with an arrow key. Released when the time is up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -157,8 +182,9 @@ pub struct TaskStep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shoot: Option<String>,
     /// Press and release one key, by the runtime's key name ("Enter", "a"),
-    /// with `Shift+` and `Primary+` in front for a chord: "Shift+ArrowLeft"
-    /// selects, "Primary+a" is Cmd+A on a Mac and Ctrl+A elsewhere.
+    /// with `Shift+`, `Primary+` and `Alt+` in front for a chord:
+    /// "Shift+ArrowLeft" selects, "Primary+a" is Cmd+A on a Mac and Ctrl+A
+    /// elsewhere, "Primary+Alt+f" is Cmd+Option+F (`Option+` reads the same).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     /// Paste this text the way a person does: it is put on the run's own
@@ -184,6 +210,38 @@ pub struct TaskStep {
     /// No label containing this may be on screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expect_no_text: Option<String>,
+    /// This text must be in the app's own store on disk -- a key or a value
+    /// of its key-value store, or its database -- read by the host, not
+    /// reported by the app (IC-743, test 1504). "Saved" on screen is the
+    /// app's word; this is the file's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect_stored: Option<String>,
+    /// A notification whose title or body contains this must have been
+    /// handed to the host (test 1504). A check run shows none on screen;
+    /// the host keeps what it was asked to show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect_notified: Option<String>,
+    /// The host must have sent a request whose method and address contain
+    /// this ("api.example.com", "POST https://x/orders") -- read from the
+    /// host's own record of what it let out, not from the app (test 1504).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect_requested: Option<String>,
+}
+
+/// Where a `drag` starts and where it lets go, as fractions of the window.
+pub type DragPoints = ((f32, f32), (f32, f32));
+
+/// "x,y" as two fractions of a window, each between 0 and 1.
+fn fraction_point(text: &str) -> Option<(f32, f32)> {
+    let mut parts = text.split(',').map(|p| p.trim().parse::<f32>());
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(Ok(x)), Some(Ok(y)), None)
+            if (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y) =>
+        {
+            Some((x, y))
+        }
+        _ => None,
+    }
 }
 
 /// A `pick` step's name as a path inside the run's scratch folder: plain
@@ -209,6 +267,8 @@ impl TaskStep {
         let set = [
             self.click.is_some(),
             self.click_at.is_some(),
+            self.double_click_at.is_some(),
+            self.drag.is_some(),
             self.hold.is_some(),
             self.pad.is_some(),
             self.stick.is_some(),
@@ -221,12 +281,33 @@ impl TaskStep {
             self.wait_ms.is_some(),
             self.expect_text.is_some(),
             self.expect_no_text.is_some(),
+            self.expect_stored.is_some(),
+            self.expect_notified.is_some(),
+            self.expect_requested.is_some(),
         ]
         .iter()
         .filter(|s| **s)
         .count();
         if let Some(Err(why)) = self.click_point() {
             return Err(why);
+        }
+        if let Some(Err(why)) = self.double_point() {
+            return Err(why);
+        }
+        if let Some(Err(why)) = self.drag_points() {
+            return Err(why);
+        }
+        if self.button.is_some()
+            && self.click.is_none()
+            && self.click_at.is_none()
+            && self.double_click_at.is_none()
+            && self.drag.is_none()
+        {
+            return Err("`button` goes with a `click` or `click_at` step".to_string());
+        }
+        self.pointer_button()?;
+        if self.window == Some(0) {
+            return Err("windows count from 1: `window = 1` is the first".to_string());
         }
         if let Some(Err(why)) = self.held_key() {
             return Err(why);
@@ -250,7 +331,7 @@ impl TaskStep {
         }
         match set {
             1 => Ok(()),
-            0 => Err("a step must do one thing: click, click_at, hold, pad, stick, look, key, paste, pick, type, wait_ms, shoot, expect_text or expect_no_text".to_string()),
+            0 => Err("a step must do one thing: click, click_at, double_click_at, drag, hold, pad, stick, look, key, paste, pick, type, wait_ms, shoot, expect_text, expect_no_text, expect_stored, expect_notified or expect_requested".to_string()),
             _ => Err(format!("a step does one thing, this one does {set}: {}", self.describe())),
         }
     }
@@ -261,6 +342,12 @@ impl TaskStep {
         }
         if let Some(at) = &self.click_at {
             return format!("click at {at:?}");
+        }
+        if let Some(at) = &self.double_click_at {
+            return format!("double click at {at:?}");
+        }
+        if let Some(d) = &self.drag {
+            return format!("drag {d:?}");
         }
         if let Some(h) = &self.hold {
             return format!("hold {h:?}");
@@ -298,26 +385,85 @@ impl TaskStep {
         if let Some(t) = &self.expect_no_text {
             return format!("expect {t:?} not on screen");
         }
+        if let Some(t) = &self.expect_stored {
+            return format!("expect {t:?} in the app's store");
+        }
+        if let Some(t) = &self.expect_notified {
+            return format!("expect a notification saying {t:?}");
+        }
+        if let Some(t) = &self.expect_requested {
+            return format!("expect a request to {t:?}");
+        }
         "an empty step".to_string()
     }
 
-    /// A `key` step as (key, shift, primary): "Shift+Primary+a" is
-    /// ("a", true, true).
-    pub fn key_chord(&self) -> Option<(String, bool, bool)> {
+    /// A `key` step as its key and the modifiers held: "Shift+Primary+a" is
+    /// ("a", shift and primary). Alt (Option on a Mac) is a modifier too, so
+    /// Cmd+Option chords -- replace in a note, fold, add a caret -- can be
+    /// driven (K-1339); before, "Primary+Alt+f" was typed as text.
+    pub fn key_chord(&self) -> Option<(String, Chord)> {
         let mut rest = self.key.as_deref()?;
-        let (mut shift, mut primary) = (false, false);
+        let mut chord = Chord::default();
         loop {
             if let Some(after) = rest.strip_prefix("Shift+") {
-                shift = true;
+                chord.shift = true;
                 rest = after;
             } else if let Some(after) = rest.strip_prefix("Primary+") {
-                primary = true;
+                chord.primary = true;
+                rest = after;
+            } else if let Some(after) = rest
+                .strip_prefix("Alt+")
+                .or_else(|| rest.strip_prefix("Option+"))
+            {
+                chord.alt = true;
                 rest = after;
             } else {
                 break;
             }
         }
-        Some((rest.to_string(), shift, primary))
+        Some((rest.to_string(), chord))
+    }
+
+    /// The button a click presses (a right click is "secondary"), or why
+    /// the name is not one.
+    pub fn pointer_button(&self) -> Result<krate_adapter_common::ui::PointerButton, String> {
+        use krate_adapter_common::ui::PointerButton;
+        match self.button.as_deref().map(str::trim) {
+            None | Some("primary") | Some("left") => Ok(PointerButton::Primary),
+            Some("secondary") | Some("right") => Ok(PointerButton::Secondary),
+            Some("middle") => Ok(PointerButton::Middle),
+            Some(other) => Err(format!(
+                "button {other:?} is not one of \"primary\", \"secondary\" (a right click) or \"middle\""
+            )),
+        }
+    }
+
+    /// Where `double_click_at` presses, as fractions of the window.
+    pub fn double_point(&self) -> Option<Result<(f32, f32), String>> {
+        let text = self.double_click_at.as_ref()?;
+        Some(fraction_point(text).ok_or_else(|| {
+            format!(
+                "double_click_at {text:?} is not \"x,y\" with each between 0 and 1 (\"0.5,0.5\" is the middle)"
+            )
+        }))
+    }
+
+    /// Where `drag` starts and ends, as fractions of the window.
+    pub fn drag_points(&self) -> Option<Result<DragPoints, String>> {
+        let text = self.drag.as_ref()?;
+        let mut parts = text.split_whitespace();
+        Some(
+            match (
+                parts.next().and_then(fraction_point),
+                parts.next().and_then(fraction_point),
+                parts.next(),
+            ) {
+                (Some(a), Some(b), None) => Ok((a, b)),
+                _ => Err(format!(
+                    "drag {text:?} is not \"x0,y0 x1,y1\": where it starts and where it lets go, each as fractions between 0 and 1"
+                )),
+            },
+        )
     }
 
     /// Where `click_at` presses, as fractions of the window, or why it cannot.
@@ -427,7 +573,12 @@ impl TaskStep {
     /// Whether the step changes the app (and so needs a settle after it)
     /// or only looks.
     pub fn is_action(&self) -> bool {
-        self.expect_text.is_none() && self.expect_no_text.is_none() && self.shoot.is_none()
+        self.expect_text.is_none()
+            && self.expect_no_text.is_none()
+            && self.expect_stored.is_none()
+            && self.expect_notified.is_none()
+            && self.expect_requested.is_none()
+            && self.shoot.is_none()
     }
 }
 
@@ -468,7 +619,7 @@ impl Task {
         }
         if !self.steps.iter().any(|s| !s.is_action()) {
             return Err(format!(
-                "task {:?} never looks at the screen; add an expect_text so completing it means something",
+                "task {:?} never looks at the screen or the store; add an expect_text or an expect_stored so completing it means something",
                 self.name
             ));
         }
@@ -745,6 +896,15 @@ impl FrameBuffer {
     }
 }
 
+/// The modifiers a `key` step holds. Primary is Cmd on a Mac and Ctrl
+/// elsewhere; Alt is Option on a Mac.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Chord {
+    pub shift: bool,
+    pub primary: bool,
+    pub alt: bool,
+}
+
 #[cfg(test)]
 mod fit_tests {
     use super::*;
@@ -987,5 +1147,115 @@ mod tests {
         assert!(back.opened_window);
         assert_eq!(back.ran_millis, 1234);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod chord_tests {
+    use super::*;
+
+    fn chord(key: &str) -> (String, Chord) {
+        TaskStep {
+            key: Some(key.to_string()),
+            ..Default::default()
+        }
+        .key_chord()
+        .expect("a key step")
+    }
+
+    /// K-1339: Cmd+Option+F (replace in a note), Cmd+Option+[ (fold) and
+    /// Cmd+Option+Down (add a caret) are chords, not text.
+    #[test]
+    fn alt_and_option_are_held_like_shift_and_primary() {
+        let all = Chord {
+            shift: true,
+            primary: true,
+            alt: true,
+        };
+        assert_eq!(
+            chord("Primary+Alt+f"),
+            (
+                "f".into(),
+                Chord {
+                    primary: true,
+                    alt: true,
+                    ..Default::default()
+                }
+            )
+        );
+        assert_eq!(
+            chord("Option+Primary+ArrowDown").1,
+            Chord {
+                primary: true,
+                alt: true,
+                ..Default::default()
+            }
+        );
+        assert_eq!(chord("Shift+Alt+Primary+["), ("[".into(), all));
+        assert_eq!(
+            chord("Shift+ArrowLeft"),
+            (
+                "ArrowLeft".into(),
+                Chord {
+                    shift: true,
+                    ..Default::default()
+                }
+            )
+        );
+        assert_eq!(chord("a"), ("a".into(), Chord::default()));
+    }
+}
+
+#[cfg(test)]
+mod button_tests {
+    use super::*;
+    use krate_adapter_common::ui::PointerButton;
+
+    fn step(click: Option<&str>, button: Option<&str>) -> TaskStep {
+        TaskStep {
+            click: click.map(str::to_string),
+            button: button.map(str::to_string),
+            ..Default::default()
+        }
+    }
+
+    /// A task can right-click: a context menu is reachable headless.
+    #[test]
+    fn a_click_step_can_press_the_secondary_button() {
+        assert_eq!(
+            step(Some("teh"), None).pointer_button(),
+            Ok(PointerButton::Primary)
+        );
+        assert_eq!(
+            step(Some("teh"), Some("secondary")).pointer_button(),
+            Ok(PointerButton::Secondary)
+        );
+        assert_eq!(
+            step(Some("teh"), Some("right")).pointer_button(),
+            Ok(PointerButton::Secondary)
+        );
+        assert!(step(Some("teh"), Some("secondary")).validate().is_ok());
+        assert!(step(Some("teh"), Some("sideways")).validate().is_err());
+        assert!(
+            step(None, Some("secondary")).validate().is_err(),
+            "a button needs a click"
+        );
+    }
+}
+
+#[cfg(test)]
+mod window_step_tests {
+    use super::*;
+
+    #[test]
+    fn a_step_may_name_its_window_counting_from_one() {
+        let step = |w: Option<u32>| TaskStep {
+            shoot: Some("x.png".into()),
+            window: w,
+            ..Default::default()
+        };
+        assert!(step(None).validate().is_ok());
+        assert!(step(Some(2)).validate().is_ok());
+        assert!(step(Some(0)).validate().is_err());
     }
 }

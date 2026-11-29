@@ -21,12 +21,16 @@ mod access;
 mod agent_provider;
 mod api_author;
 mod api_key;
+mod apk_proof;
 mod audit;
 mod authoring_context;
+mod engine_sweep;
 mod fleet;
 mod github_auth;
+mod keychain;
 mod krate_mode;
 mod lineedit;
+mod machine_key;
 mod maker_key;
 mod mcp;
 mod org;
@@ -34,6 +38,7 @@ mod player;
 mod port_oracle;
 mod port_report;
 mod progress;
+mod rust_toolchain;
 mod sdk;
 mod sdk_reference;
 mod speech_model;
@@ -42,6 +47,7 @@ mod trace;
 mod tui;
 mod usage;
 mod wasi_sdk;
+mod web_wrap;
 #[cfg(windows)]
 mod winproc;
 
@@ -175,12 +181,50 @@ enum GroupCommand {
 // and the other variants costs nothing; boxing `Run`'s fields to satisfy the
 // lint would only make every use of them noisier.
 #[allow(clippy::large_enum_variant)]
+/// `krate apk`.
+#[derive(Debug, Subcommand)]
+enum ApkAction {
+    /// Check an APK's signature and say which certificate signed it. Local:
+    /// nothing is sent anywhere.
+    Check {
+        apk: PathBuf,
+        /// Answer as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Prove you hold the key an APK is signed with: Krate writes a small
+    /// file for you to sign with that key, then checks your signed copy.
+    Prove {
+        apk: PathBuf,
+        /// The challenge file, signed with the app's key.
+        #[arg(long, value_name = "SIGNED_FILE")]
+        answer: Option<PathBuf>,
+    },
+}
+
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Send any spooled usage events, then exit. Spawned detached by the
     /// CLI itself; never meant to be typed by a person.
     #[command(hide = true)]
     UsageFlush,
+
+    /// Bring every app Krate made on this computer up to the newest engine
+    /// here, then move the secrets key out of its file when nothing older
+    /// is left to follow it (IC-984). Spawned detached by the CLI itself.
+    #[command(hide = true)]
+    EngineSweep,
+
+    /// Print this engine's build fingerprint, for a newer engine asking.
+    #[command(hide = true)]
+    EngineBuild,
+
+    /// An Android app: whether its signature holds and who signed it, and
+    /// proof that you hold its signing key (IC-800).
+    Apk {
+        #[command(subcommand)]
+        action: ApkAction,
+    },
 
     /// Run a WebAssembly component through the Krate runtime.
     Run {
@@ -371,20 +415,32 @@ enum Command {
     Version,
     /// Check the local development environment.
     Doctor,
-    /// Fetch a toolchain app builds use into Krate's own folder. `wasi-sdk`
-    /// is the C compiler for apps whose crates compile C (SQLite, ring,
-    /// zstd): the pinned release for this machine, checksum-verified.
+    /// Fetch a toolchain app builds use into Krate's own folder, pinned and
+    /// checksum-verified. `rust` is Rust itself (rustc, cargo and the wasm
+    /// standard library) for a machine with no rustup, so apps build with no
+    /// other install; it never touches your own rustup or ~/.cargo.
+    /// `wasi-sdk` is the C compiler for apps whose crates compile C (SQLite,
+    /// ring, zstd).
     Setup {
-        /// What to set up: `wasi-sdk`.
+        /// What to set up: `rust` or `wasi-sdk`.
         #[arg(value_name = "TOOL")]
         what: String,
-        /// Install from this local copy of the release archive instead of
-        /// downloading it.
-        #[arg(long, value_name = "ARCHIVE")]
+        /// Install from a local copy instead of downloading: the release
+        /// archive for `wasi-sdk`, a folder holding the release archives for
+        /// `rust`.
+        #[arg(long, value_name = "PATH")]
         from: Option<PathBuf>,
-        /// The SHA-256 the archive must have, instead of Krate's pinned one.
+        /// The SHA-256 the archive must have, instead of Krate's pinned one
+        /// (`wasi-sdk` only).
         #[arg(long, value_name = "HEX")]
         sha256: Option<String>,
+        /// Only say whether this machine can already build apps, and what
+        /// setting up would download. Changes nothing.
+        #[arg(long)]
+        status: bool,
+        /// One JSON object (with --status) or one JSON line per step.
+        #[arg(long)]
+        json: bool,
     },
     /// Your Krate account: who is signed in, sign in, sign out. Sign-in is
     /// GitHub's device flow -- a code, a browser page, and the wait ends the
@@ -466,6 +522,22 @@ enum Command {
         /// Print one machine-readable JSON object instead of human lines. The
         /// object names the stage that failed and carries the actionable fix,
         /// so an agent can branch on it. Errors are reported as JSON too.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Package an app folder into a finished .krate: build it if needed,
+    /// refuse anything that imports more than `krate:*`, carry its source and
+    /// assets, and sign it as its maker. What the MCP server's
+    /// `krate_package` runs on a folder `krate_check` passed (IC-1005).
+    #[command(name = "package-app", hide = true)]
+    PackageApp {
+        /// The app directory (Cargo.toml, src/lib.rs, manifest.toml).
+        dir: PathBuf,
+        /// Where to write the .krate. Defaults to `~/Krate Apps/<App Name>.krate`.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// One JSON object instead of a human line.
         #[arg(long)]
         json: bool,
     },
@@ -660,6 +732,24 @@ enum Command {
         /// finds it empty.
         #[arg(long, value_name = "APP_ID")]
         adopt: Option<String>,
+
+        /// Replace this computer's publisher key with a new one. The old key
+        /// and the new sign a handover, so every app you made keeps its data
+        /// when you next rebuild it; the old private half is removed.
+        #[arg(long)]
+        new_key: bool,
+
+        /// Your publisher key may be in someone else's hands. Tells Krate
+        /// Cloud first -- every release it signed that reached the hub since
+        /// --since is blocked, and each app goes back to its last safe
+        /// version -- then makes you a new key, as --new-key does.
+        #[arg(long)]
+        report_compromised: bool,
+
+        /// With --report-compromised: from when (YYYY-MM-DD, UTC) releases
+        /// signed by the old key are not to be trusted. Default: all of them.
+        #[arg(long, value_name = "DATE", requires = "report_compromised")]
+        since: Option<String>,
     },
 
     /// Sign a bundle with a publisher key, so a recipient can check it came
@@ -1239,6 +1329,30 @@ enum Command {
         /// stderr instead.
         #[arg(long)]
         json: bool,
+
+        /// Wrap a BUILT web app (a Vite, React or plain HTML dist/ folder) as
+        /// a Krate app, with --to: it runs full-window in the system's web
+        /// view, its localStorage kept in the app's own Krate store, and it
+        /// reaches only the hosts named with --allow (IC-1004).
+        #[arg(long)]
+        web: bool,
+
+        /// With --web: the app's name (default: the project folder's).
+        #[arg(long, requires = "web")]
+        name: Option<String>,
+
+        /// With --web: a host the page talks to (api.example.com, or
+        /// host:port). Repeatable; nothing else is reachable.
+        #[arg(long, value_name = "HOST", requires = "web")]
+        allow: Vec<String>,
+
+        /// With --web: the window's size in points, WIDTHxHEIGHT.
+        #[arg(long, value_name = "WxH", requires = "web")]
+        size: Option<String>,
+
+        /// With --web: the first page, inside the folder (default index.html).
+        #[arg(long, value_name = "PAGE", requires = "web")]
+        start: Option<String>,
     },
 
     /// Show the organisation policy in force on this computer, or check
@@ -1859,11 +1973,14 @@ fn main() -> ExitCode {
     // app's output -- a script, a test, the Studio -- read Krate's log as
     // the app's words (K-884). The GPU stack's own driver chatter is quiet
     // unless KRATE_LOG asks for it: it is about the machine, not the app,
-    // and nothing a person running an app can act on.
+    // and nothing a person running an app can act on. The same for the
+    // portable video player's demuxer, which notes every MP4 box it skips.
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("KRATE_LOG").unwrap_or_else(|_| {
-                tracing_subscriber::EnvFilter::new("warn,wgpu_hal=error,wgpu_core=error,naga=error")
+                tracing_subscriber::EnvFilter::new(
+                    "warn,wgpu_hal=error,wgpu_core=error,naga=error,symphonia_format_isomp4=error,symphonia_core=error",
+                )
             }),
         )
         .with_writer(std::io::stderr)
@@ -2024,6 +2141,15 @@ fn run() -> Result<u8> {
         }
     }
     let cli = Cli::parse_from(args);
+
+    // Once per engine build: bring older installed apps along (IC-984).
+    // Not for the two commands that ARE the sweep.
+    if !matches!(
+        cli.command,
+        Some(Command::EngineSweep | Command::EngineBuild | Command::UsageFlush)
+    ) {
+        engine_sweep::notice();
+    }
 
     let Some(command) = cli.command else {
         return tui::run();
@@ -2257,7 +2383,16 @@ fn run() -> Result<u8> {
             isolate,
             share,
             adopt,
-        } => identity_command(isolate, share, adopt.as_deref()),
+            new_key,
+            report_compromised,
+            since,
+        } => {
+            if new_key || report_compromised {
+                new_key_command(report_compromised, since.as_deref())
+            } else {
+                identity_command(isolate, share, adopt.as_deref())
+            }
+        }
         Command::Card {
             bundle,
             output,
@@ -2292,6 +2427,12 @@ fn run() -> Result<u8> {
             usage::flush_spool_now();
             Ok(0)
         }
+        Command::EngineSweep => engine_sweep::sweep_now(),
+        Command::EngineBuild => Ok(engine_sweep::print_build()),
+        Command::Apk { action } => match action {
+            ApkAction::Check { apk, json } => apk_proof::check_command(&apk, json),
+            ApkAction::Prove { apk, answer } => apk_proof::prove_command(&apk, answer.as_deref()),
+        },
         Command::Telemetry { state } => usage::telemetry_command(&state),
         Command::Policy { json, action } => match action {
             None => fleet::show(json),
@@ -2435,7 +2576,33 @@ fn run() -> Result<u8> {
             no_install,
             oracle,
             json,
+            web,
+            name,
+            allow,
+            size,
+            start,
         } => {
+            if web {
+                let Some(to) = to else {
+                    anyhow::bail!(
+                        "say where to write the app: krate port {} --web --to app.krate",
+                        source.display()
+                    );
+                };
+                let out = web_wrap::wrap(&web_wrap::WebWrap {
+                    folder: source,
+                    to,
+                    name,
+                    allow,
+                    size,
+                    start,
+                })?;
+                if let maker_key::Signed::Now { public } = maker_key::sign_if_unsigned(&out)? {
+                    println!("signed it as you ({}...)", &public[..12]);
+                }
+                println!("run it: krate run {}", out.display());
+                return Ok(0);
+            }
             if author_cmd.is_some() {
                 fleet::ai_build(Some("author-cmd"))?;
             } else if agent.is_some() {
@@ -2485,7 +2652,16 @@ fn run() -> Result<u8> {
             Ok(0)
         }
         Command::Doctor => doctor(),
-        Command::Setup { what, from, sha256 } => setup(&what, from.as_deref(), sha256.as_deref()),
+        Command::Setup {
+            what,
+            from,
+            sha256,
+            status,
+            json,
+        } => match what.as_str() {
+            "rust" => setup_rust(from.as_deref(), status, json),
+            _ => setup(&what, from.as_deref(), sha256.as_deref()),
+        },
         Command::Account { action, json } => account_command(action, json),
         Command::Ai { json } => ai_status(json),
         Command::ApiKey { action, vendor } => api_key_command(&action, vendor.as_deref()),
@@ -2496,6 +2672,7 @@ fn run() -> Result<u8> {
             no_run,
             json,
         } => check_app(&dir, shoot.as_deref(), no_run, json),
+        Command::PackageApp { dir, output, json } => package_app(&dir, output.as_deref(), json),
         Command::Accept {
             bundle,
             reviewer,
@@ -5406,19 +5583,50 @@ fn claim_destination(destination: &Path) -> Result<RevisionClaim> {
     }
 }
 
-/// Who signed this bundle, if anyone (K-311).
-///
-/// `None` is unsigned. A signature that is present but does not verify is
-/// still a signature the person should hear about, so it is reported in
-/// the verdict's own words rather than folded into "unsigned".
-fn signer_of(bundle: &Path) -> Result<Option<String>> {
+/// Who signed this bundle, when it is not this computer's own maker key
+/// (K-1289). Since IC-983 every app a person makes is signed with their
+/// maker key, and a revision is signed with it again -- so their own app,
+/// changed, is still theirs and signed. Calling that an "unsigned fork" and
+/// keeping a `.signed.krate` copy on every change (even a change that
+/// failed) was K-311's rule applied to the person's own releases. A file
+/// signed by anyone else -- or by this key with maker signing off -- is a
+/// fork as before.
+fn someone_elses_signature(bundle: &Path) -> Result<Option<String>> {
     let opened = krate_bundle::open(bundle)?;
-    Ok(opened.signature_verdict()?.map(|verdict| match verdict {
-        krate_bundle::signing::Verdict::Valid { public_key } => {
-            format!("key {}", &hex_of(&public_key)[..12])
+    let mine = (!maker_key::signing_off())
+        .then(maker_key::public)
+        .flatten();
+    Ok(opened
+        .signature_verdict()?
+        .and_then(|verdict| match verdict {
+            krate_bundle::signing::Verdict::Valid { public_key } => {
+                let hex = hex_of(&public_key);
+                (mine.as_deref() != Some(hex.as_str())).then(|| format!("key {}", &hex[..12]))
+            }
+            other => Some(format!("a signature that does not verify ({other})")),
+        }))
+}
+
+/// Removes `copy` when it is byte-for-byte the file at `original`, which is
+/// what a kept signed original is when the change it was kept for never
+/// replaced anything (K-1289). After a change that landed -- or a file
+/// something else rewrote meanwhile -- they differ and the copy stays.
+struct DropIfIdentical {
+    copy: Option<PathBuf>,
+    original: PathBuf,
+}
+
+impl Drop for DropIfIdentical {
+    fn drop(&mut self) {
+        let Some(copy) = &self.copy else {
+            return;
+        };
+        if let (Ok(a), Ok(b)) = (fs::read(copy), fs::read(&self.original)) {
+            if a == b {
+                let _ = fs::remove_file(copy);
+            }
         }
-        other => format!("a signature that does not verify ({other})"),
-    }))
+    }
 }
 
 /// Keep a signed original beside the file a revision is about to replace
@@ -5651,10 +5859,16 @@ fn revise_cli(
     // fork, and the person is told so rather than left holding an unsigned
     // file where a signed one used to be (K-311). When the result replaces
     // the input, the signed original is kept beside it first.
-    let signer = signer_of(bundle)?;
+    let signer = someone_elses_signature(bundle)?;
     let kept = match &signer {
         Some(_) if out == bundle => Some(keep_signed_original(bundle)?),
         _ => None,
+    };
+    // A change that did not land leaves the original where it was, so its
+    // copy would be a second identical file (K-1289).
+    let _tidy = DropIfIdentical {
+        copy: kept.clone(),
+        original: bundle.to_path_buf(),
     };
     // The result says what it was changed from (IC-397, test 494).
     let derived_from = derived_from_of(bundle);
@@ -6086,7 +6300,7 @@ fn account_sync_command(action: Option<SyncAction>, json: bool) -> Result<u8> {
     let account = Account::load(
         &device_dir,
         &id,
-        &machine_key(),
+        &machine_key().map_err(anyhow::Error::msg)?,
         &this_computers_name(identity.display_name()),
     )
     .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -6230,7 +6444,7 @@ fn sync_conflicts_command(
     use krate_runtime::account_sync_sql::{resolve_row_at, row_conflicts_at, sql_waits_at};
 
     let name = this_computers_name(identity.display_name());
-    let machine = machine_key();
+    let machine = machine_key().map_err(anyhow::Error::msg)?;
     let hub = shared_hub_url();
     let me = Me {
         device_dir,
@@ -7000,6 +7214,14 @@ fn revoke_command(
     Ok(0)
 }
 
+/// The app id a remembered-grants file is for, from its name: the storage
+/// key before the separator that names whose app it is -- `@` a publisher,
+/// `+` this computer's own developer, `~` a hub account (K-1296). A
+/// sanitised id never holds any of the three.
+fn app_id_of_grants_file(stem: &str) -> &str {
+    stem.split(['@', '+', '~']).next().unwrap_or_default()
+}
+
 /// `krate permissions`: what apps have been allowed, and taking it back.
 ///
 /// A remembered grant with no way to see or withdraw it is a wall that
@@ -7019,21 +7241,37 @@ fn permissions_command(forget: Option<&str>, forget_all: bool) -> Result<u8> {
         return Ok(0);
     }
 
-    let mut entries: Vec<PathBuf> = match fs::read_dir(&dir) {
-        Ok(read) => read.flatten().map(|e| e.path()).collect(),
-        Err(_) => Vec::new(),
+    let files_in = |dir: &Path| -> Vec<PathBuf> {
+        let mut entries: Vec<PathBuf> = match fs::read_dir(dir) {
+            Ok(read) => read
+                .flatten()
+                .map(|e| e.path())
+                .filter(|path| path.is_file())
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        entries.sort();
+        entries
     };
-    entries.sort();
+    let entries = files_in(&dir);
+    // The printer each app was given (krate:print, IC-986), kept beside its
+    // grants under the same file name.
+    let printers = files_in(&dir.join(PRINTERS_DIR));
+    // And the folders it was given to keep (K-1336).
+    let folders = files_in(&dir.join(FOLDERS_DIR));
 
     if let Some(app_id) = forget {
         // The file name is "<app id>@<publisher>", and one app id can have
         // more than one publisher. Forgetting by id forgets every one of
-        // them, which is what a person asking to forget an app means.
+        // them, which is what a person asking to forget an app means -- and
+        // the printer it was given goes with its grants, so its next print
+        // asks again.
         let mut forgotten = 0;
-        for path in &entries {
+        for path in entries.iter().chain(&printers).chain(&folders) {
             let name = path.file_stem().unwrap_or_default().to_string_lossy();
-            let id = name.split('@').next().unwrap_or_default();
-            if id == sanitize_storage_name(app_id) && fs::remove_file(path).is_ok() {
+            if app_id_of_grants_file(&name) == sanitize_storage_name(app_id)
+                && fs::remove_file(path).is_ok()
+            {
                 forgotten += 1;
             }
         }
@@ -7064,6 +7302,24 @@ fn permissions_command(forget: Option<&str>, forget_all: bool) -> Result<u8> {
         }
         for cap in &record.granted {
             println!("  - {cap}");
+        }
+        let printer = path
+            .file_name()
+            .map(|file| dir.join(PRINTERS_DIR).join(file))
+            .and_then(|memory| krate_runtime::printer_host::remembered_in(&memory));
+        if let Some((_, name)) = printer {
+            println!("  - prints to {name} without asking (device.printer)");
+        }
+        let kept = path
+            .file_name()
+            .map(|file| dir.join(FOLDERS_DIR).join(file))
+            .map(|memory| krate_runtime::chosen_files::kept_folders_in(&memory))
+            .unwrap_or_default();
+        for folder in kept {
+            println!(
+                "  - opens the folder \"{}\" you picked (ui.dialog:open-folder)",
+                folder.name
+            );
         }
     }
     if shown == 0 {
@@ -7132,6 +7388,62 @@ fn blocked_entry(target: &str) -> Option<Blocked> {
     list.blocked.into_iter().find(|b| b.hash == hash)
 }
 
+/// What a blocklist signature begins with (cloud/worker/src/index.js).
+const BLOCKLIST_DOMAIN: &str = "krate-blocklist-v1\n";
+
+/// The hub's list, only when its signature holds under the pinned hub key
+/// and it is no older than the list already held: a mirror or a network in
+/// between can neither empty it, nor block an app with a forged one, nor
+/// hand back an older list that no longer names a removed app (IC-669,
+/// test 1311).
+fn read_signed_blocklist(
+    value: &serde_json::Value,
+    key: Option<[u8; 32]>,
+    held_issued_at: Option<u64>,
+) -> std::result::Result<Blocklist, String> {
+    let key = key.ok_or("this Krate has no hub key to check the blocklist with")?;
+    if value["schema"] != BLOCKLIST_SCHEMA {
+        return Err(format!(
+            "the hub answered with a {} list, which this Krate does not read",
+            value["schema"]
+        ));
+    }
+    let signature = value["signature"]
+        .as_str()
+        .and_then(|hex| {
+            (hex.len() == 128)
+                .then(|| {
+                    (0..64)
+                        .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok())
+                        .collect::<Option<Vec<u8>>>()
+                })
+                .flatten()
+        })
+        .ok_or("the hub's blocklist is not signed")?;
+    let body = serde_json::json!({
+        "schema": value["schema"],
+        "hub": value["hub"],
+        "issued_at": value["issued_at"],
+        "blocked": value["blocked"],
+    });
+    let signed = format!("{BLOCKLIST_DOMAIN}{}", krate_lease::canonical_json(&body));
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+        .verify(signed.as_bytes(), &signature)
+        .map_err(|_| "the blocklist's signature is not the hub's".to_string())?;
+    let list: Blocklist = serde_json::from_value(serde_json::json!({
+        "schema": value["schema"],
+        "hub": value["hub"],
+        "issued_at": value["issued_at"],
+        "fetched_at": 0,
+        "blocked": value["blocked"],
+    }))
+    .map_err(|err| format!("the blocklist did not read: {err}"))?;
+    if held_issued_at.is_some_and(|held| list.issued_at < held) {
+        return Err("the hub answered with a list older than the one held".to_string());
+    }
+    Ok(list)
+}
+
 fn blocklist_command(update: bool) -> Result<u8> {
     if update {
         let hub = org::hub_url(None)?;
@@ -7145,14 +7457,11 @@ fn blocklist_command(update: bool) -> Result<u8> {
         let body = response
             .into_string()
             .with_context(|| format!("{endpoint} did not answer"))?;
-        let mut list: Blocklist = serde_json::from_str(&body)
+        let value: serde_json::Value = serde_json::from_str(&body)
             .with_context(|| format!("{endpoint} did not answer with a blocklist"))?;
-        if list.schema != BLOCKLIST_SCHEMA {
-            anyhow::bail!(
-                "{endpoint} answered with a {} list, which this Krate does not read",
-                list.schema
-            );
-        }
+        let held = stored_blocklist().map(|l| l.issued_at);
+        let mut list = read_signed_blocklist(&value, krate_lease::lease_key(), held)
+            .map_err(|why| anyhow::anyhow!("{why}; the list you had is kept"))?;
         list.hub = hub.clone();
         list.fetched_at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -7280,6 +7589,109 @@ fn revocations_command(import: Option<&Path>) -> Result<u8> {
 }
 
 /// Show and set this machine's development identity (IC-737).
+/// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's
+/// days_from_civil), so a date needs no calendar crate.
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// `YYYY-MM-DD` (UTC midnight) as unix seconds.
+fn since_date(text: &str) -> Result<u64> {
+    let parts: Vec<&str> = text.trim().split('-').collect();
+    let bad = || anyhow::anyhow!("--since takes a date like 2026-11-01, not \"{text}\"");
+    let [y, m, d] = parts.as_slice() else {
+        return Err(bad());
+    };
+    let (y, m, d): (i64, i64, i64) = (
+        y.parse().map_err(|_| bad())?,
+        m.parse().map_err(|_| bad())?,
+        d.parse().map_err(|_| bad())?,
+    );
+    if !(1970..=9999).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return Err(bad());
+    }
+    Ok((days_from_civil(y, m, d) * 86_400) as u64)
+}
+
+/// `krate identity --new-key` and `--report-compromised` (K-1290, IC-669).
+fn new_key_command(report: bool, since: Option<&str>) -> Result<u8> {
+    let Some(old) = maker_key::public() else {
+        anyhow::bail!(
+            "this computer has no publisher key yet, so there is nothing to replace. \
+             One is made the first time you make an app."
+        );
+    };
+    let since = since.map(since_date).transpose()?.unwrap_or(0);
+    if report {
+        // The hub first, while the old key is still the one on record: if
+        // the report cannot be made, nothing here changes either.
+        let Some(identity) = github_auth::current() else {
+            anyhow::bail!(
+                "reporting your key needs a sign-in to Krate Cloud -- run `krate login`, then \
+                 this again. (`krate identity --new-key` replaces the key without telling the hub.)"
+            );
+        };
+        let hub = org::hub_url(None)?;
+        let endpoint = format!("{}/publisher-keys/compromised", hub.trim_end_matches('/'));
+        let body = serde_json::json!({ "key": old, "since": since });
+        let answer = ureq::post(&endpoint)
+            .set("Authorization", &format!("Bearer {}", identity.token))
+            .set("Content-Type", "application/json")
+            .send_string(&body.to_string());
+        match answer {
+            Ok(response) => {
+                let value: serde_json::Value =
+                    serde_json::from_str(&response.into_string().unwrap_or_default())
+                        .unwrap_or_default();
+                let blocked = value["blocked"].as_array().map(Vec::len).unwrap_or(0);
+                let moved = value["moved"].as_array().map(Vec::len).unwrap_or(0);
+                println!(
+                    "Krate Cloud blocked {blocked} release{} signed by your old key{}.",
+                    if blocked == 1 { "" } else { "s" },
+                    if moved > 0 {
+                        format!("; {moved} app{} went back to its last safe version", if moved == 1 { "" } else { "s" })
+                    } else {
+                        String::new()
+                    }
+                );
+            }
+            Err(ureq::Error::Status(403, response)) => {
+                // Not this account's key on the hub: nothing there to block,
+                // and the key here is still worth replacing.
+                println!(
+                    "Krate Cloud: {}",
+                    response.into_string().unwrap_or_default().trim()
+                );
+            }
+            Err(ureq::Error::Status(code, response)) => anyhow::bail!(
+                "Krate Cloud did not take the report ({code}): {}. Nothing was changed.",
+                response.into_string().unwrap_or_default().trim()
+            ),
+            Err(err) => anyhow::bail!(
+                "could not reach Krate Cloud at {hub} to report the key ({err}). Nothing was changed."
+            ),
+        }
+    }
+    let (old, new) = maker_key::rotate(unix_now())?;
+    println!(
+        "Your new publisher key is {}..., kept {}.",
+        &new.public[..12],
+        new.kept.describe()
+    );
+    println!(
+        "The old one ({}...) signed the handover and its private half is gone from this computer.",
+        &old[..12]
+    );
+    println!("Apps you made keep their data: rebuild or change one and it moves to the new key when it next opens.");
+    Ok(0)
+}
+
 fn identity_command(isolate: bool, share: bool, adopt: Option<&str>) -> Result<u8> {
     let flag = krate_home().join("keys").join("isolate-development");
     if isolate && share {
@@ -7373,6 +7785,38 @@ fn identity_command(isolate: bool, share: bool, adopt: Option<&str>) -> Result<u
         _ => {
             println!("Your publisher key: not made yet. It is made the first time you make");
             println!("or share an app, and every app you make is signed with it.");
+        }
+    }
+
+    // The key the passwords and tokens apps keep are sealed with (IC-038).
+    println!();
+    match machine_key::kept() {
+        Some(kept) => {
+            println!("Your secrets key: kept {}.", kept.describe());
+            println!("  The passwords and tokens apps keep here are sealed with it.");
+            if kept == machine_key::Kept::File {
+                println!("  An app's files copied alone cannot be read elsewhere; a copy of");
+                println!("  your whole home folder carries the key with it.");
+                if machine_key::stronger_keeper_here() {
+                    let keeper = if cfg!(windows) {
+                        "Windows"
+                    } else {
+                        "your keychain"
+                    };
+                    println!(
+                        "  It moves to {keeper} once every Krate on this computer can follow it."
+                    );
+                    if let Some(held) = engine_sweep::key_held_by() {
+                        println!("  Waiting on: {held}.");
+                    }
+                }
+            } else {
+                println!("  A copied disk, backup or home folder does not carry it.");
+            }
+        }
+        None => {
+            println!("Your secrets key: not made yet. It is made the first time an app");
+            println!("keeps a password or token here.");
         }
     }
     Ok(0)
@@ -9620,13 +10064,31 @@ fn publish_bundle(
         // a header, so the author shown on an app's page is a real account.
         request = request.set("Authorization", &format!("Bearer {}", identity.token));
     }
+    // A maker key that took over from an older one carries the handover,
+    // signed by both, so the hub takes the new key as the same publisher
+    // for apps the old one signed (K-1290). Public facts only: two public
+    // keys, a time and two signatures.
+    if let Some(maker) = maker_key::public() {
+        let chain = maker_key::chain_to(&maker);
+        if !chain.is_empty() {
+            if let Ok(header) = serde_json::to_string(&chain) {
+                request = request.set("X-Krate-Succession", &header);
+            }
+        }
+    }
 
     // Over the door's one request: the big-file path, in parts (IC-945).
     let big_body = if bytes.len() > PUBLISH_DOOR_BYTES {
         let Some(identity) = &identity else {
             anyhow::bail!("not signed in. Sign in first, then publish again.");
         };
+        let succession = maker_key::public()
+            .map(|maker| maker_key::chain_to(&maker))
+            .filter(|chain| !chain.is_empty())
+            .and_then(|chain| serde_json::to_string(&chain).ok())
+            .unwrap_or_default();
         let fields = serde_json::json!({
+            "succession": succession,
             "name": app_name,
             "description": description.unwrap_or(""),
             "category": classify_app(&app_name, description.unwrap_or("")),
@@ -10629,6 +11091,12 @@ fn report_send_command(
             let body = response.into_string().unwrap_or_default();
             let id = extract_json_string(&body, "id").unwrap_or_default();
             println!("sent -- reference {id}");
+            // The secret that reads the founder's replies to this report
+            // from Studio's inbox, signed in or not. Studio keeps it and
+            // never shows it.
+            if let Some(key) = extract_json_string(&body, "key").filter(|k| !k.is_empty()) {
+                println!("reply key {key}");
+            }
             Ok(0)
         }
         Err(ureq::Error::Status(code, response)) => {
@@ -10723,9 +11191,10 @@ impl Wall {
                  result where you need it."
             }
             Wall::Hardware => {
-                "Krate has no capability for MIDI, Bluetooth, USB or serial \
-                 devices, so an app cannot reach one. I can build the same idea \
-                 driven by the keyboard, the mouse, or a file you give it."
+                "Krate has no capability for MIDI devices, or for a USB \
+                 keyboard, mouse, drive or security key below the computer's \
+                 own driver, so an app cannot reach one. I can build the same \
+                 idea driven by the keyboard, the mouse, or a file you give it."
             }
             Wall::Background => {
                 "A Krate app is one window and one run: it cannot keep working \
@@ -10796,28 +11265,48 @@ fn wall_in_request(request: &str) -> Option<Wall> {
         return Some(Wall::OtherApps);
     }
 
-    // Physical devices with no capability of any kind.
-    if any(&[
-        "midi",
-        "bluetooth",
-        " usb",
-        "usb ",
-        "serial port",
-        "gamepad",
-        "game controller",
-        "arduino",
-    ]) && any(&[
-        "connect",
-        "connected",
-        "my ",
-        "read",
-        "listen",
-        "play",
-        "device",
-        "controller",
-        "keyboard",
-        "piano",
-    ]) {
+    // Physical devices with no capability of any kind. A serial device has
+    // one now (device.serial, IC-985) -- an Arduino, an instrument, a board
+    // on a USB serial line -- so a request that names serial is buildable.
+    // So is a USB device the computer has no driver for (device.usb,
+    // IC-988): a radio dongle, an instrument; the USB devices the computer
+    // keeps for itself are the wall below.
+    //
+    // A USB webcam, microphone or headset is reached the way every camera
+    // and microphone is (camera.capture, audio.capture: the computer's
+    // driver presents it), a game controller through the gamepad events
+    // (IC-936), and a Bluetooth device through bluetooth.connect (IC-917):
+    // none of those is a wall (K-1294).
+    if any(&[" usb", "usb "])
+        && any(&[
+            "keyboard",
+            "mouse",
+            "flash drive",
+            "thumb drive",
+            "usb stick",
+            "usb drive",
+            "hard drive",
+            "security key",
+            "yubikey",
+        ])
+    {
+        return Some(Wall::Hardware);
+    }
+    if !any(&["serial"])
+        && any(&["midi"])
+        && any(&[
+            "connect",
+            "connected",
+            "my ",
+            "read",
+            "listen",
+            "play",
+            "device",
+            "controller",
+            "keyboard",
+            "piano",
+        ])
+    {
         return Some(Wall::Hardware);
     }
 
@@ -11777,6 +12266,47 @@ impl StagedOutput {
     }
 }
 
+/// When `destination` is no longer the file a change began from -- its
+/// archive digest is not `parent_archive` -- move the finished build to a
+/// numbered `<name>.changed.krate` beside it instead, and say where
+/// (IC-397). None when the parent is unchanged and the build may replace it.
+fn keep_if_parent_moved(
+    staged: &mut StagedOutput,
+    destination: &Path,
+    parent_archive: &str,
+) -> Result<Option<PathBuf>> {
+    let now = fs::read(destination)
+        .with_context(|| format!("read {} before replacing it", destination.display()))?;
+    if krate_bundle::provenance::digest_archive_bytes(&now).digest == parent_archive {
+        return Ok(None);
+    }
+    let dir = destination
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let stem = destination
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "app".to_string());
+    let mut n = 1;
+    let kept = loop {
+        let name = if n == 1 {
+            format!("{stem}.changed.krate")
+        } else {
+            format!("{stem}.changed-{n}.krate")
+        };
+        let candidate = dir.join(name);
+        if !candidate.exists() {
+            break candidate;
+        }
+        n += 1;
+    };
+    staged.destination = kept.clone();
+    staged.promote()?;
+    Ok(Some(kept))
+}
+
 /// Whether a finished build should take the destination's place
 /// (IC-397, test 491).
 ///
@@ -12407,6 +12937,26 @@ fn create_krate(req: CreateRequest) -> Result<u8> {
     let replacing_existing = req.output.exists();
     let committed = should_commit(acceptance.accepted, replacing_existing);
     if committed {
+        // The app being changed must still be the one this change was made
+        // from (IC-397). The lock on the destination keeps a second `krate`
+        // out (K-310), not another program: a file synced, copied over or
+        // saved by something else while the AI worked would be replaced
+        // without anyone knowing what was lost. Its bytes are held to the
+        // digest the fork record took when the change began.
+        if replacing_existing && req.changed_from.as_deref() == Some(req.output.as_path()) {
+            if let Some(parent) = &req.derived_from {
+                if let Some(kept) = keep_if_parent_moved(&mut staged, &req.output, &parent.archive)?
+                {
+                    anyhow::bail!(
+                        "{} changed while this change was being made -- something else wrote \
+                         to it -- so it was not replaced. The changed app is kept at {}; \
+                         open both and keep the one you want.",
+                        req.output.display(),
+                        kept.display()
+                    );
+                }
+            }
+        }
         staged.promote()?;
     }
 
@@ -12486,63 +13036,21 @@ fn create_krate(req: CreateRequest) -> Result<u8> {
     }
 
     println!();
-    if acceptance.accepted {
+    if committed {
+        // A built app is announced as built, whatever the request judge
+        // thought of it (founder rule, 2026-11-23): never "may be missing",
+        // never "not what you asked for". The judgement is ours -- it is in
+        // the transcript, in `--json`'s `ok`, and in the exit code (6) that
+        // Studio and scripts read -- and the person decides what to change.
         println!("Created {}", req.output.display());
-        // Served, with a word of the request not seen in the code: a note
-        // the person can act on ("not like this, make it like an input"),
-        // never a failure over an app that does what was asked.
-        let worth: Vec<&str> = acceptance
-            .requirements
-            .iter()
-            .filter_map(|v| v.detail.split_once("; worth checking: ").map(|(_, w)| w))
-            .collect();
-        if !worth.is_empty() {
-            println!("  Worth checking: it may be missing {}.", worth.join(", "));
-        }
-    } else if committed {
-        // The app exists and works. What it does not do is the thing that was
-        // asked for, and that is the first thing to say -- not a footnote
-        // under a "Created" line that reads as success.
-        // Most of what was asked is there and something seems missing:
-        // say that, softly, and name it. Only an app about something else
-        // entirely is "not what you asked for".
-        let failures = acceptance.failures();
-        let partial = failures
-            .iter()
-            .all(|f| f.detail.starts_with("it may be missing"));
-        if partial {
-            println!(
-                "Built {}, but part of what you asked for may be missing.",
-                req.output.display()
-            );
-        } else {
-            println!(
-                "Built {}, but it is not what you asked for.",
-                req.output.display()
-            );
-        }
-        println!();
-        for failure in &failures {
-            // One clause that is the whole request: echoing it back tells
-            // the person nothing they did not just type.
-            if failures.len() > 1 || failure.text.trim() != judged_request.trim() {
-                println!("  asked for: {}", failure.text.trim());
-            }
-            println!("  but       {}", failure.detail);
-        }
-        println!();
-        println!("  The file is there and it runs. Try again with more detail about");
-        println!("  what it should do, or open it to see what was built.");
     } else {
         // A revision that did not do what was asked does not get to replace
         // an app that works. Say what was kept as well as what failed: the
         // useful fact here is that nothing was lost (IC-397).
+        // The first line is the one Studio reads (off_request_detail). The
+        // judge's reasons stay in the transcript: telling a person what
+        // "may be missing" is the founder's rule broken (2026-11-23).
         println!("The change did not do what you asked, so it was not applied.");
-        println!();
-        for failure in acceptance.failures() {
-            println!("  asked for: {}", failure.text.trim());
-            println!("  but       {}", failure.detail);
-        }
         println!();
         println!("  {} is unchanged.", req.output.display());
         println!("  Try again with more detail about what should be different.");
@@ -12560,7 +13068,7 @@ fn create_krate(req: CreateRequest) -> Result<u8> {
     for cap in &requested {
         println!("    - {cap}");
     }
-    if acceptance.accepted {
+    if committed {
         println!();
         // "They can double-click it" is only true if they already have Krate
         // (K-195). To anyone who does not, a .krate is an unclaimed
@@ -16101,6 +16609,37 @@ have permission to execute."
     }
 }
 
+/// Before an app builds: if its Cargo.toml names Krate's SDK copy from
+/// another version, point it at this binary's own (K-1311). Without this an
+/// app made with an older Krate kept building against that version's SDK
+/// forever, and a cleared cache broke it.
+fn repoint_app_sdk(app_dir: &Path) {
+    let cargo = app_dir.join("Cargo.toml");
+    let Ok(text) = std::fs::read_to_string(&cargo) else {
+        return;
+    };
+    if !text.contains("krate") {
+        return;
+    }
+    let Ok(current) = sdk::ensure_materialized() else {
+        return;
+    };
+    // An app written in a chat names the SDK by the pack's `<sdk>`
+    // placeholder or the examples' repository paths (IC-1005).
+    let text = match sdk::resolve_sdk_paths(&text, app_dir, &current) {
+        Some(resolved) if std::fs::write(&cargo, &resolved).is_ok() => resolved,
+        _ => text,
+    };
+    if let Some((repointed, old)) = sdk::repoint_cached_sdk(&text, &current) {
+        if std::fs::write(&cargo, repointed).is_ok() {
+            eprintln!(
+                "note: this app was set up with another Krate's SDK ({}); it now builds with this Krate's",
+                old.join(", ")
+            );
+        }
+    }
+}
+
 /// Build the app dir to a wasm component with cargo-component, returning the
 /// path to the produced wasm.
 ///
@@ -16111,6 +16650,7 @@ have permission to execute."
 /// - rustup's active-toolchain bin is prepended, so a Homebrew `cargo`/`rustc`
 ///   that shadows rustup (and lacks the wasm target) does not get used.
 fn component_build_command(app_dir: &Path) -> ProcessCommand {
+    repoint_app_sdk(app_dir);
     let resolved = resolve_tool("cargo-component");
     let program: std::ffi::OsString = match &resolved {
         Some(path) => path.clone().into_os_string(),
@@ -16191,6 +16731,25 @@ fn component_build_command(app_dir: &Path) -> ProcessCommand {
         mark_leaf_used(&per_app, app_dir);
         prune_build_cache(&shared, &per_app);
         command.env("CARGO_TARGET_DIR", &per_app);
+    }
+
+    // No Rust of the person's own that can build an app, and Krate's own is
+    // set up: build with Krate's (IC-1005). Theirs, when it works, is never
+    // replaced.
+    if let Some(toolchain) = rust_toolchain::for_builds() {
+        rust_toolchain::apply(&mut command, &toolchain);
+        if let Some(dir) = resolved.as_deref().and_then(Path::parent) {
+            let current = std::env::var_os("PATH").unwrap_or_default();
+            let path = std::env::join_paths(
+                [toolchain.root.join("bin"), dir.to_path_buf()]
+                    .into_iter()
+                    .chain(std::env::split_paths(&current)),
+            );
+            if let Ok(path) = path {
+                command.env("PATH", path);
+            }
+        }
+        return command;
     }
 
     #[cfg(windows)]
@@ -16751,6 +17310,7 @@ fn build_threaded(app_dir: &Path) -> std::result::Result<PathBuf, String> {
             " -C link-arg=--export=__imported_wasi_snapshot_preview1_{name}"
         ));
     }
+    repoint_app_sdk(app_dir);
     let mut command = ProcessCommand::new("cargo");
     command
         .args(["build", "--release", "--target", "wasm32-wasip1-threads"])
@@ -17412,7 +17972,7 @@ fn run_self(dir: &Path, args: &[&str]) -> Result<i32> {
 }
 
 /// A folder removed when this goes out of scope: a check run's one-off
-/// profile.
+/// profile, an install's staging directory.
 struct RemoveOnDrop(PathBuf);
 
 impl Drop for RemoveOnDrop {
@@ -17635,10 +18195,12 @@ fn resolve_run_target(target: &str, insecure_http: bool) -> Result<RunTarget> {
     }
 
     if krate_bundle::is_bundle_path(&path) {
-        // A large bundle opens from its unpacked cache (IC-944): unpacked
-        // once, reused while its bytes are the same, instead of written out
-        // to the temp folder on every launch (687 MB for Veloren). Small
-        // ones unpack in milliseconds and are not worth a cache entry. Any
+        // A bundle opens from its unpacked cache (IC-944): unpacked once,
+        // reused while its bytes are the same, instead of written out to the
+        // temp folder on every launch (687 MB for Veloren). Only the
+        // smallest are not worth an entry: Vault's 4 MB bundle (source and
+        // SDK included) took 105 ms to open on every launch and 4 ms from
+        // the cache, and a 450 KB one 18 ms against 1 ms (K-1375). Any
         // trouble with the cache falls back to the ordinary open, whose
         // error is the one to show.
         let large = fs::metadata(&path)
@@ -17698,8 +18260,10 @@ fn judge_command(bundle: &Path, tier: &str) -> Result<u8> {
     Ok(if ok { 0 } else { 1 })
 }
 
-/// The smallest bundle worth an unpacked-cache entry (IC-944).
-pub(crate) const OPEN_CACHE_MIN_BYTES: u64 = 8 * 1024 * 1024;
+/// The smallest bundle worth an unpacked-cache entry (IC-944). Below it an
+/// open is a few milliseconds either way (a 230 KB game: 2.9 ms, 0.2 ms from
+/// the cache); was 8 MiB until K-1375 measured what that left on the table.
+pub(crate) const OPEN_CACHE_MIN_BYTES: u64 = 256 * 1024;
 
 /// Where opened bundles are kept unpacked (IC-944): `KRATE_CACHE_DIR`,
 /// else the platform's cache folder, under `opened` -- beside the compiled
@@ -18495,6 +19059,27 @@ fn run_component_inner(request: RunRequest) -> Result<u8> {
     // of an unsigned app a hub vouched for gets a copy of it, once (K-1172).
     // Before anything reads a store, so the app never starts on a second,
     // empty one beside its data.
+    // An app signed by a maker key that took over from older ones takes
+    // their data first (K-1290), so the id-keyed move below never fills the
+    // new store ahead of it.
+    if let Some(principal @ StoragePrincipal::Verified { publisher, .. }) = &storage {
+        if maker_key::public().as_deref() == Some(publisher.as_str()) {
+            match adopt_predecessor_key_data(
+                &store_home,
+                principal,
+                &maker_key::predecessors_of(publisher),
+                &machine_key,
+            ) {
+                Ok(pieces) if !pieces.is_empty() => eprintln!(
+                    "krate: {} is signed with your new key; its saved data ({}) moved with it",
+                    manifest.map(|m| m.app.name.as_str()).unwrap_or("this app"),
+                    pieces.join(", ")
+                ),
+                Ok(_) => {}
+                Err(words) => anyhow::bail!("{words}. Nothing was lost; open it again to finish."),
+            }
+        }
+    }
     if let Some(principal) = &storage {
         match adopt_id_keyed_data_here(
             &store_home,
@@ -18825,6 +19410,10 @@ fn run_component_inner(request: RunRequest) -> Result<u8> {
         session_policy: policy,
         // The sender line on a notification, fixed at consent (IC-271).
         app_name: manifest.map(|m| m.app.name.clone()),
+        // Who the app is to the OS where it keeps things per app -- its
+        // own taskbar group and notification sender on Windows -- by
+        // lineage, the key its data is stored under (IC-278).
+        app_identity: storage.as_ref().map(StoragePrincipal::storage_key),
         test_time_millis: request.test_time_millis,
         frame_step_millis: request.frame_step_millis,
         test_locale: request.test_locale,
@@ -18895,6 +19484,20 @@ fn run_component_inner(request: RunRequest) -> Result<u8> {
         // What the manifest names, so a program it does not name is refused
         // as never asked for (krate:process, IC-977).
         declared_capabilities: declared_set(manifest),
+        // The printer the person picked for this app, remembered beside its
+        // grants (krate:print, IC-986) on the grants' own terms: a lineage
+        // that can be checked again, and a person deciding -- an
+        // --auto-grant run's pick lasts for that run alone.
+        printer_memory: storage
+            .as_ref()
+            .filter(|_| !request.auto_grant)
+            .and_then(|principal| remembered_printer_path(&store_home, principal)),
+        // The folders the person picked for this app, kept on the same terms
+        // so "reopen my vault" works on the next run (K-1336).
+        folder_memory: storage
+            .as_ref()
+            .filter(|_| !request.auto_grant)
+            .and_then(|principal| remembered_folders_path(&store_home, principal)),
         usability_plan: match (request.usability_report.as_ref(), request.task.as_deref()) {
             (Some(path), task) => Some(krate_runtime::usability::UsabilityPlan {
                 report_path: path.clone(),
@@ -18903,6 +19506,7 @@ fn run_component_inner(request: RunRequest) -> Result<u8> {
                 check_keyboard: true,
                 check_stay_open: true,
                 task: task.map(load_task).transpose()?,
+                stores: Vec::new(),
             }),
             // `--task` on its own: the steps and nothing else, so a scripted
             // use of the app (two people taking turns in a team app) is not
@@ -18914,6 +19518,7 @@ fn run_component_inner(request: RunRequest) -> Result<u8> {
                 check_keyboard: false,
                 check_stay_open: false,
                 task: Some(load_task(task)?),
+                stores: Vec::new(),
             }),
             (None, None) => None,
         },
@@ -19216,6 +19821,23 @@ fn validate_app_args(app_args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Which installed app, if any, open-app should hand a document to (K-1277).
+///
+/// `running_as` is the payload of the installed app this process already
+/// is, when it is one. An installed app starts with no arguments and runs
+/// open-app on its own payload; once the lookup learned to find
+/// lineage-named installs (K-1266) it found ITSELF, opened itself with
+/// `open -n`, and every copy did the same -- a new app in the Dock every
+/// instant until the person killed them. Already the installed copy: run
+/// here, hand nothing off.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn hand_off_to(running_as: Option<&Path>, found: Option<PathBuf>) -> Option<PathBuf> {
+    if running_as.is_some() {
+        return None;
+    }
+    found
+}
+
 /// The installed `<App>.app` for this bundle, if `krate install` made one.
 ///
 /// Matched on the app's declared id rather than its name, so an unrelated app
@@ -19237,20 +19859,43 @@ fn installed_app_for(bundle_path: &Path) -> Option<PathBuf> {
         home_dir().map(|home| home.join("Applications")),
         Some(PathBuf::from("/Applications")),
     ];
-    for root in roots.into_iter().flatten() {
-        let candidate = root.join(format!("{name}.app"));
-        let payload = candidate.join("Contents/Resources/app.krate");
-        if !payload.is_file() {
-            continue;
-        }
-        let matches = krate_bundle::read_manifest(&payload)
+    roots
+        .into_iter()
+        .flatten()
+        .find_map(|root| installed_app_under(&root, &name, &id))
+}
+
+/// An installed wrapper under `root` for the app called `name` with this id
+/// (IC-278).
+///
+/// Installs are named "<name> (<lineage tag>).app" since K-292, and this
+/// looked only for "<name>.app" -- so it found nothing an install of the
+/// last two months made, and a double-clicked file ran under the Krate name
+/// beside the installed copy. Both forms are looked for; the tag needs the
+/// signature to compute, and this path reads the manifest alone (K-1075),
+/// so the id read from each candidate's own payload is what decides.
+#[cfg(target_os = "macos")]
+fn installed_app_under(root: &Path, name: &str, id: &str) -> Option<PathBuf> {
+    let tagged = format!("{} (", install_name_part(name));
+    let entries = fs::read_dir(root).ok()?;
+    let mut candidates: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|file| file.to_str())
+                .is_some_and(|file| {
+                    file == format!("{name}.app")
+                        || (file.starts_with(&tagged) && file.ends_with(").app"))
+                })
+        })
+        .collect();
+    candidates.sort();
+    candidates.into_iter().find(|candidate| {
+        krate_bundle::read_manifest(&candidate.join("Contents/Resources/app.krate"))
             .map(|installed| installed.app.id == id)
-            .unwrap_or(false);
-        if matches {
-            return Some(candidate);
-        }
-    }
-    None
+            .unwrap_or(false)
+    })
 }
 
 /// Wrap and open: the launch path behind double-click and the studio.
@@ -19564,13 +20209,25 @@ fn launch_app(bundle_path: &Path) -> Result<u8> {
     // booting, and it died with SIGABRT and nothing on screen -- read
     // straight out of the crash log. Now: identical payload, reuse; changed
     // payload, build beside and swap.
-    let name = krate_bundle::open(bundle_path)?
-        .manifest()
-        .app
-        .name
-        .trim()
-        .to_string();
-    let app_dir = launchers.join(format!("{name}.app"));
+    let opened = krate_bundle::open(bundle_path)?;
+    let name = opened.manifest().app.name.trim().to_string();
+    // Lineage, as `krate install` names it (IC-278). Keyed on the display
+    // name alone, two different "Notes" shared one wrapper: opening one
+    // rebuilt it over the other, and a name with a slash in it made a path
+    // that could not be created, so the app never opened.
+    let app_dir = launchers.join(format!("{}.app", install_directory_name(&opened)));
+    drop(opened);
+    // The wrapper a launch before this change left under the bare name.
+    // Only ever inside Krate's own launchers folder, and only a wrapper
+    // Krate made: one component, holding a payload.
+    let legacy = launchers.join(format!("{name}.app"));
+    if !name.contains('/')
+        && !name.starts_with('.')
+        && legacy != app_dir
+        && legacy.join("Contents/Resources/app.krate").is_file()
+    {
+        let _ = fs::remove_dir_all(&legacy);
+    }
     let payload = app_dir.join("Contents/Resources/app.krate");
     let same_app = fs::read(&payload)
         .ok()
@@ -19677,36 +20334,23 @@ fn install_app(bundle_path: &Path, prefix: Option<&Path>, dry_run: bool) -> Resu
 
 #[cfg(target_os = "macos")]
 /// This engine build's identity, for deciding whether a wrapper's embedded
-/// engine copy is current. Version and git sha alone miss dirty rebuilds of
-/// the same commit, so the binary's length and mtime join them -- cheap to
-/// read, and any rebuild changes at least one of the four.
+/// engine copy is current (engine_sweep.rs says what it carries, IC-984).
 fn engine_fingerprint() -> String {
-    let (len, mtime) = std::env::current_exe()
-        .and_then(fs::metadata)
-        .map(|m| {
-            (
-                m.len(),
-                m.modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0),
-            )
-        })
-        .unwrap_or((0, 0));
-    format!(
-        "{}-{}-{len}-{mtime}",
-        env!("CARGO_PKG_VERSION"),
-        env!("KRATE_GIT_SHA"),
-    )
+    engine_sweep::fingerprint()
 }
 
 /// Where installed apps live by default on this machine.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn install_root(prefix: Option<&Path>) -> Result<PathBuf> {
     if let Some(prefix) = prefix {
         return Ok(prefix.to_path_buf());
     }
+    // Per user, beside every other program installed for one person, so
+    // no administrator is asked.
+    #[cfg(windows)]
+    return std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .context("no LOCALAPPDATA folder");
     // One expression, not two cfg blocks: written as two, the first
     // compiles as a statement that falls through and the function returns
     // (). Caught by compiling the Linux path on macOS before it reached CI.
@@ -19714,6 +20358,7 @@ fn install_root(prefix: Option<&Path>) -> Result<PathBuf> {
     let relative = "Applications";
     #[cfg(target_os = "linux")]
     let relative = ".local/share";
+    #[cfg(not(windows))]
     home_dir()
         .map(|home| home.join(relative))
         .context("no home directory")
@@ -19726,9 +20371,16 @@ fn install_root(prefix: Option<&Path>) -> Result<PathBuf> {
 /// beside them: a separate index is a second source of truth that goes
 /// stale the moment somebody moves a folder in Finder, and the payload is
 /// already there and already authoritative.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn installed_apps(root: &Path) -> Vec<(String, String, PathBuf)> {
     let mut found = Vec::new();
+    // On Linux the installer writes only under krate/apps, so only that is
+    // read: a folder elsewhere in ~/.local/share that happens to hold an
+    // app.krate is not Krate's to list, or to remove (IC-278).
+    #[cfg(target_os = "linux")]
+    let root = &root.join("krate/apps");
+    #[cfg(windows)]
+    let root = &root.join("Krate").join("apps");
     let Ok(entries) = fs::read_dir(root) else {
         return found;
     };
@@ -19737,7 +20389,7 @@ fn installed_apps(root: &Path) -> Vec<(String, String, PathBuf)> {
         // The payload each platform's installer writes.
         #[cfg(target_os = "macos")]
         let payload = path.join("Contents/Resources/app.krate");
-        #[cfg(target_os = "linux")]
+        #[cfg(not(target_os = "macos"))]
         let payload = path.join("app.krate");
         if !payload.is_file() {
             continue;
@@ -19751,28 +20403,20 @@ fn installed_apps(root: &Path) -> Vec<(String, String, PathBuf)> {
             ));
         }
     }
-    // On Linux the wrappers sit under krate/apps/<slug>, one level down.
-    #[cfg(target_os = "linux")]
-    {
-        let apps = root.join("krate/apps");
-        if apps.is_dir() && apps != *root {
-            found.extend(installed_apps(&apps));
-        }
-    }
     found.sort();
     found
 }
 
 /// `krate installed`: what is on this machine.
 fn list_installed(prefix: Option<&Path>) -> Result<u8> {
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         let _ = prefix;
         println!("Installing apps is not supported on this system yet.");
         println!("Open a .krate directly instead -- that is the ordinary way to run one.");
         Ok(0)
     }
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     {
         let root = install_root(prefix)?;
         let apps = installed_apps(&root);
@@ -19799,12 +20443,12 @@ fn uninstall_app(
     export_to: Option<&Path>,
     dry_run: bool,
 ) -> Result<u8> {
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         let _ = (app_id, prefix, delete_data, export_to, dry_run);
         bail!("installing apps is not supported on this system, so there is nothing to uninstall")
     }
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     {
         let root = install_root(prefix)?;
         let matches: Vec<_> = installed_apps(&root)
@@ -19882,6 +20526,19 @@ fn uninstall_app(
         }
 
         for (id, name, path) in &matches {
+            // What else the install made, before the app it points at goes.
+            #[cfg(target_os = "macos")]
+            unregister_from_launch_services(path);
+            #[cfg(target_os = "linux")]
+            if let Some(entry) = owned_desktop_entry(&root, path) {
+                let _ = fs::remove_file(entry);
+            }
+            // The Start menu entries that open this app's own copy, in
+            // the folder only Krate writes to.
+            #[cfg(windows)]
+            for entry in owned_start_menu_entries(&start_menu_dir(prefix)?, path) {
+                let _ = fs::remove_file(entry);
+            }
             fs::remove_dir_all(path).with_context(|| format!("removing {}", path.display()))?;
             println!("Removed {name} ({id}).");
         }
@@ -19905,14 +20562,47 @@ fn uninstall_app(
     }
 }
 
+/// Tell Launch Services an app is going, so Spotlight and the Open With
+/// menu stop offering a path that is about to be empty (IC-278).
+#[cfg(target_os = "macos")]
+fn unregister_from_launch_services(app: &Path) {
+    let lsregister = "/System/Library/Frameworks/CoreServices.framework/\
+                      Frameworks/LaunchServices.framework/Support/lsregister";
+    let _ = std::process::Command::new(lsregister)
+        .args(["-u".as_ref(), app.as_os_str()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+/// The menu entry `krate install` wrote for the app installed at `app`,
+/// when it is still that app's (IC-278).
+///
+/// Uninstall removed the app's folder and left this behind, so the app
+/// stayed in the menu and did nothing when clicked. It is removed only
+/// when its Exec line still names this app's payload: an entry somebody
+/// edited to run something else is theirs now.
+#[cfg(target_os = "linux")]
+fn owned_desktop_entry(root: &Path, app: &Path) -> Option<PathBuf> {
+    let slug = app.file_name()?.to_str()?;
+    let entry = root
+        .join("applications")
+        .join(format!("krate-{slug}.desktop"));
+    let text = fs::read_to_string(&entry).ok()?;
+    let payload = desktop_exec(&[installed_payload_path(app).display().to_string()]);
+    text.lines()
+        .any(|line| line.starts_with("Exec=") && line.contains(&payload))
+        .then_some(entry)
+}
+
 /// The bundle an installed app runs, inside its installed object.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn installed_payload_path(installed: &Path) -> PathBuf {
     #[cfg(target_os = "macos")]
     {
         installed.join("Contents/Resources/app.krate")
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_os = "macos"))]
     {
         installed.join("app.krate")
     }
@@ -19990,7 +20680,7 @@ fn resolve_app_storage(app: &str, prefix: Option<&Path>) -> Result<(Manifest, St
     let bundle_path = if path.is_file() {
         path.to_path_buf()
     } else {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         {
             let root = install_root(prefix)?;
             let found = installed_apps(&root)
@@ -20006,7 +20696,7 @@ fn resolve_app_storage(app: &str, prefix: Option<&Path>) -> Result<(Manifest, St
                 ),
             }
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
         {
             let _ = prefix;
             bail!("{app} is not a .krate file, and installed apps are not supported on this system")
@@ -20390,7 +21080,7 @@ fn import_data(
 /// real installer keyed on lineage and the preview kept printing the
 /// display name alone, so the command that exists to say where a file
 /// will go said the wrong place. One function, both callers.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn install_directory_name(opened: &krate_bundle::OpenBundle) -> String {
     let manifest = opened.manifest();
     let principal = storage_principal(
@@ -20411,7 +21101,7 @@ fn install_directory_name(opened: &krate_bundle::OpenBundle) -> String {
     )
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 /// A short, stable tag for the app's lineage: its id, and its publisher
 /// when one is verified (IC-278).
 ///
@@ -20438,7 +21128,7 @@ fn install_lineage_tag(manifest: &Manifest, principal: Option<&StoragePrincipal>
     digest.iter().take(4).map(|b| format!("{b:02x}")).collect()
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 /// What a display name may contribute to a path: no separators, no dots
 /// that could make a hidden file or a traversal, nothing that needs
 /// quoting. The lineage tag carries the uniqueness, so this only has to
@@ -20464,6 +21154,40 @@ fn install_name_part(name: &str) -> String {
     }
 }
 
+/// Text inside a double-quoted `.strings` value: backslash, quote and the
+/// line breaks escaped, everything else as it is (the file is UTF-8).
+#[cfg(any(target_os = "macos", test))]
+fn strings_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The wrapper's executable file name (IC-278): the app's own name, which
+/// is what the dock shows, wherever that is one safe file name.
+///
+/// A display name may hold a slash ("AC/DC") or be "..", and joined onto
+/// Contents/MacOS those made a path that could not be created -- the
+/// install failed outright. Those, a leading dot, and a name too long for
+/// a file name take the cleaned form the install folder already uses.
+#[cfg(target_os = "macos")]
+fn launcher_file_name(name: &str) -> String {
+    if name.contains('/') || name.starts_with('.') || name.len() > 200 {
+        install_name_part(name)
+    } else {
+        name.to_string()
+    }
+}
+
 /// Swap a finished install into place (IC-278): the old app exists until
 /// this moment and is replaced by a complete one, so there is no instant at
 /// which the person has neither.
@@ -20473,8 +21197,16 @@ fn install_name_part(name: &str) -> String {
 /// new one is in place. One function for the Mac wrapper and the Linux
 /// payload, so the two cannot drift: Linux used to copy straight over the
 /// installed app, and an interrupted update left it half-written.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn publish_staged(staging: &Path, target: &Path, previous: &Path) -> Result<()> {
+    // An install cut short between the two renames below -- power lost, the
+    // terminal killed -- left the app only under the set-aside name, and
+    // the next install deleted it as leftovers. That set-aside copy is the
+    // last good install, so it goes back first (IC-278, rollback): if this
+    // install fails too, the person still has the app they had.
+    if !target.exists() && previous.exists() {
+        let _ = fs::rename(previous, target);
+    }
     let _ = fs::remove_dir_all(previous);
     let had_previous = target.exists();
     if had_previous {
@@ -20522,6 +21254,9 @@ fn install_bundle(bundle_path: &Path, prefix: &Path) -> Result<PathBuf> {
     // different one.
     let staging = prefix.join(format!(".{}.installing", install_directory_name(&opened)));
     let _ = fs::remove_dir_all(&staging);
+    // Gone with this install: published, it was renamed and this finds
+    // nothing; failed halfway, no hidden half-built app is left behind.
+    let _cleanup = RemoveOnDrop(staging.clone());
     let macos_dir = staging.join("Contents/MacOS");
     let resources = staging.join("Contents/Resources");
     fs::create_dir_all(&macos_dir).with_context(|| format!("creating {}", macos_dir.display()))?;
@@ -20542,7 +21277,8 @@ fn install_bundle(bundle_path: &Path, prefix: &Path) -> Result<PathBuf> {
     //
     // A hard link keeps this from costing 20 MB per installed app; it falls
     // back to a copy across filesystems, where linking cannot work.
-    let launcher = macos_dir.join(name);
+    let executable = launcher_file_name(name);
+    let launcher = macos_dir.join(&executable);
     let engine = current_engine_path()?;
     if fs::hard_link(&engine, &launcher).is_err() {
         fs::copy(&engine, &launcher)
@@ -20581,6 +21317,39 @@ fn install_bundle(bundle_path: &Path, prefix: &Path) -> Result<PathBuf> {
     // Identifier derived from the app's own id, so two different apps are two
     // different apps to Launch Services rather than one overwriting the other.
     let ident = format!("dev.krate.app.{}", manifest.app.id.replace('/', "."));
+    // The folder carries the lineage tag ("Notes (3f9a1c2e).app") so two
+    // publishers' Notes never collide, and Finder, Spotlight and Launchpad
+    // showed exactly that. The name a person sees comes from a localized
+    // display name instead: macOS shows it only while the folder name still
+    // equals the plist's CFBundleDisplayName, so the plist names the folder
+    // and InfoPlist.strings the app. A person who renames the folder sees
+    // their own name, as with any Mac app.
+    //
+    // Not for a name of dots alone: macOS shows ".." as "...app.app", so
+    // that app keeps showing its folder name.
+    let localized = !name.chars().all(|c| c == '.');
+    let folder_name = install_directory_name(&opened);
+    let shown_name = if localized {
+        folder_name.as_str()
+    } else {
+        name
+    };
+    if localized {
+        let english = resources.join("en.lproj");
+        fs::create_dir_all(&english)?;
+        fs::write(
+            english.join("InfoPlist.strings"),
+            format!(
+                "CFBundleDisplayName = \"{shown}\";\nCFBundleName = \"{shown}\";\n",
+                shown = strings_escape(name)
+            ),
+        )?;
+    }
+    let localized_key = if localized {
+        "    <key>LSHasLocalizedDisplayName</key>\n    <true/>\n"
+    } else {
+        ""
+    };
     fs::write(
         staging.join("Contents/Info.plist"),
         format!(
@@ -20591,9 +21360,11 @@ fn install_bundle(bundle_path: &Path, prefix: &Path) -> Result<PathBuf> {
     <key>CFBundleName</key>
     <string>{name}</string>
     <key>CFBundleDisplayName</key>
-    <string>{name}</string>
+    <string>{shown_name}</string>
+{localized_key}    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
     <key>CFBundleExecutable</key>
-    <string>{name}</string>
+    <string>{executable}</string>
     <key>CFBundleIdentifier</key>
     <string>{ident}</string>
     <key>CFBundleVersion</key>
@@ -20618,10 +21389,14 @@ fn install_bundle(bundle_path: &Path, prefix: &Path) -> Result<PathBuf> {
     <string>{name} asked where you are, and you allowed it in Krate's permission window. It is told only while it is open.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>{name} asked to reach a Bluetooth device, and you allowed it in Krate's permission window. It reaches only the device you pick.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>{name} asked to let other devices on your network find and open it, and you allowed it in Krate's permission window.</string>
 {icon_entry}</dict>
 </plist>
 "#,
             name = xml_escape(name),
+            shown_name = xml_escape(shown_name),
+            executable = xml_escape(&executable),
             ident = xml_escape(&ident),
             version = xml_escape(&manifest.app.version),
         ),
@@ -20721,6 +21496,9 @@ fn install_app(bundle_path: &Path, prefix: Option<&Path>, dry_run: bool) -> Resu
     let apps = data.join("krate/apps");
     let staging = apps.join(format!(".{slug}.installing"));
     let _ = fs::remove_dir_all(&staging);
+    // Gone with this install: published, it was renamed and this finds
+    // nothing; failed halfway, no hidden half-built app is left behind.
+    let _cleanup = RemoveOnDrop(staging.clone());
     fs::create_dir_all(&staging)?;
     fs::copy(bundle_path, staging.join("app.krate"))
         .with_context(|| format!("copying the app into {}", staging.display()))?;
@@ -20754,11 +21532,10 @@ fn install_app(bundle_path: &Path, prefix: Option<&Path>, dry_run: bool) -> Resu
         format!(
             "[Desktop Entry]\nType=Application\nName={name}\nComment=Made with Krate\nExec={exec}\nTerminal=false\nCategories=Utility;\n{icon}",
             name = desktop_value(&name),
-            exec = desktop_exec(&[
-                engine.display().to_string(),
-                "launch".to_string(),
-                payload.display().to_string(),
-            ]),
+            exec = desktop_exec(&menu_launch_args(
+                &engine.display().to_string(),
+                &payload.display().to_string(),
+            )),
             icon = if have_icon {
                 format!("Icon={}\n", desktop_value(&icon_path.display().to_string()))
             } else {
@@ -20778,7 +21555,225 @@ fn install_app(bundle_path: &Path, prefix: Option<&Path>, dry_run: bool) -> Resu
     Ok(0)
 }
 
-#[cfg(target_os = "linux")]
+/// Where installed apps' Start menu entries go: a "Krate Apps" folder that
+/// only Krate writes to, so uninstall never touches an entry it did not make.
+/// Under the prefix when one is given, so a test never edits a real menu.
+#[cfg(windows)]
+fn start_menu_dir(prefix: Option<&Path>) -> Result<PathBuf> {
+    let programs = match prefix {
+        Some(prefix) => prefix.join("Start Menu").join("Programs"),
+        None => std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .context("no APPDATA folder")?
+            .join("Microsoft\\Windows\\Start Menu\\Programs"),
+    };
+    Ok(programs.join("Krate Apps"))
+}
+
+/// Windows install (IC-278, per-artifact identity): the app's own copy
+/// under %LOCALAPPDATA%\Krate\apps, and a Start menu entry carrying the
+/// app's AppUserModelID -- the id its window takes when it runs -- so the
+/// entry, the window and its notifications are one app to Windows, under
+/// the app's name and icon rather than Krate's.
+#[cfg(windows)]
+fn install_app(bundle_path: &Path, prefix: Option<&Path>, dry_run: bool) -> Result<u8> {
+    let opened = krate_bundle::open(bundle_path)
+        .with_context(|| format!("reading {}", bundle_path.display()))?;
+    let manifest = opened.manifest();
+    let name = manifest.app.name.trim().to_string();
+    if name.is_empty() {
+        bail!("this app has no name in its manifest, so it cannot be installed");
+    }
+    // Lineage, as on the other systems (K-292): two publishers' "Notes"
+    // are two folders and two entries.
+    let folder = install_directory_name(&opened);
+    let apps = install_root(prefix)?.join("Krate").join("apps");
+    let app_dir = apps.join(&folder);
+    let menu = start_menu_dir(prefix)?;
+    let app_id =
+        krate_adapter_windows::toast::app_user_model_id(&principal_of(&opened).storage_key());
+    let shortcut = start_menu_entry_path(&menu, &name, &folder, &app_id);
+    if dry_run {
+        println!("{}", shortcut.display());
+        return Ok(0);
+    }
+    fs::create_dir_all(&apps).with_context(|| format!("creating {}", apps.display()))?;
+    // Built beside and swapped in, as on the other systems: the installed
+    // app is never half-written.
+    let staging = apps.join(format!(".{folder}.installing"));
+    let _ = fs::remove_dir_all(&staging);
+    let _cleanup = RemoveOnDrop(staging.clone());
+    fs::create_dir_all(&staging)?;
+    fs::copy(bundle_path, staging.join("app.krate"))
+        .with_context(|| format!("copying the app into {}", staging.display()))?;
+    let have_icon = opened
+        .assets_path()
+        .map(|assets| assets.join("icon.png"))
+        .and_then(|icon| fs::read(icon).ok())
+        .and_then(|png| ico_from_png(&png))
+        .is_some_and(|ico| fs::write(staging.join("app.ico"), ico).is_ok());
+    publish_staged(
+        &staging,
+        &app_dir,
+        &apps.join(format!(".{folder}.replaced")),
+    )?;
+
+    // The opener, not krate.exe: it is built for the windows subsystem, so
+    // no console opens beside the app, and it says in a dialog when the
+    // app cannot open. krate.exe when the opener is not beside it.
+    let engine = shell_path(&current_engine_path()?);
+    let opener = engine.with_file_name("krate-open.exe");
+    let payload = format!("\"{}\"", shell_path(&app_dir.join("app.krate")).display());
+    let (target, arguments) = if opener.is_file() {
+        (opener, payload)
+    } else {
+        (engine, format!("launch {payload}"))
+    };
+    fs::create_dir_all(&menu).with_context(|| format!("creating {}", menu.display()))?;
+    let icon = app_dir.join("app.ico");
+    // An entry this app had under another name (the tagged one an older
+    // Krate wrote, or the tagged one a name clash made and the clash is
+    // gone) goes, so the app is in the menu once.
+    for older in owned_start_menu_entries(&menu, &app_dir) {
+        if older != shortcut {
+            let _ = fs::remove_file(older);
+        }
+    }
+    krate_adapter_windows::shortcut::write(&krate_adapter_windows::shortcut::Shortcut {
+        path: &shortcut,
+        target: &target,
+        arguments: &arguments,
+        description: "Made with Krate",
+        icon: have_icon.then_some(icon.as_path()),
+        app_id: &app_id,
+    })
+    .map_err(anyhow::Error::msg)?;
+    println!("Installed {name}: it is in your Start menu with its own name and icon.");
+    Ok(0)
+}
+
+/// Where an app's Start menu entry goes (IC-278): the Start menu shows an
+/// entry's file name, so it is the app's own name -- "Notes", not the
+/// lineage-tagged folder "Notes (3f9a1c2e)" it used to read as. Only when
+/// another app's entry already holds that name does this one take the
+/// tagged name, so two publishers' Notes are still two entries.
+#[cfg(windows)]
+fn start_menu_entry_path(menu: &Path, name: &str, folder: &str, app_id: &str) -> PathBuf {
+    let plain = menu.join(format!("{}.lnk", install_name_part(name)));
+    match krate_adapter_windows::shortcut::read(&plain) {
+        Ok((holder, _)) if holder != app_id => menu.join(format!("{folder}.lnk")),
+        _ => plain,
+    }
+}
+
+/// The Start menu entries that open this installed app: those whose
+/// arguments name its own copy. Read from the entry, never guessed from a
+/// file name, so uninstall takes what install made and nothing else.
+#[cfg(windows)]
+fn owned_start_menu_entries(menu: &Path, app_dir: &Path) -> Vec<PathBuf> {
+    let payload = shell_path(&app_dir.join("app.krate"))
+        .to_string_lossy()
+        .to_lowercase();
+    let Ok(entries) = fs::read_dir(menu) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("lnk"))
+        })
+        .filter(|path| {
+            krate_adapter_windows::shortcut::read(path).is_ok_and(|(_, arguments)| {
+                arguments
+                    .to_lowercase()
+                    .split('"')
+                    .any(|part| part == payload)
+            })
+        })
+        .collect()
+}
+
+/// A path the Windows shell accepts in a shortcut: without the `\\?\`
+/// prefix `fs::canonicalize` adds. The shell refused a target written that
+/// way with "The parameter is incorrect" (CI, windows-2022, 2026-11-16).
+#[cfg(any(windows, test))]
+fn shell_path(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path.to_path_buf(),
+    }
+}
+
+/// A one-image `.ico` holding the PNG as it is, the form Windows has read
+/// since Vista. `None` for bytes that are not a PNG.
+#[cfg(any(windows, test))]
+fn ico_from_png(png: &[u8]) -> Option<Vec<u8>> {
+    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+    if png.len() < 24 || !png.starts_with(SIGNATURE) || &png[12..16] != b"IHDR" {
+        return None;
+    }
+    let side = |at: usize| {
+        let pixels = u32::from_be_bytes(png[at..at + 4].try_into().expect("4 bytes"));
+        // 0 means 256 or more: the entry's byte cannot say more.
+        u8::try_from(pixels).unwrap_or(0)
+    };
+    let size = u32::try_from(png.len()).ok()?;
+    let mut ico = Vec::with_capacity(png.len() + 22);
+    ico.extend_from_slice(&[0, 0, 1, 0, 1, 0]);
+    ico.extend_from_slice(&[side(16), side(20), 0, 0]);
+    ico.extend_from_slice(&1u16.to_le_bytes());
+    ico.extend_from_slice(&32u16.to_le_bytes());
+    ico.extend_from_slice(&size.to_le_bytes());
+    ico.extend_from_slice(&22u32.to_le_bytes());
+    ico.extend_from_slice(png);
+    Some(ico)
+}
+
+/// The script a Linux menu entry runs: the engine `krate install` recorded,
+/// or, when Krate has since moved, the one this person has now (IC-278,
+/// moved engine).
+///
+/// The entry used to name the engine's absolute path and nothing else, so
+/// reinstalling Krate somewhere else (`/usr/local/bin` one day,
+/// `~/.local/bin` the next) left every installed app in the menu doing
+/// nothing when clicked. The Mac wrapper carries its own engine; this finds
+/// one at click time instead, so an engine upgrade is picked up too.
+///
+/// Every path reaches the script as an argument, never as script text, so
+/// nothing an app or a folder name holds is read by the shell.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+const MENU_LAUNCH_SCRIPT: &str = "for e in \"$1\" \"$(command -v krate)\" \
+     \"$HOME/.local/bin/krate\" /usr/local/bin/krate; do \
+     [ -x \"$e\" ] && shift && exec \"$e\" \"$@\"; done; \
+     echo 'Krate is not installed, so this app cannot open. Get it at https://krate.tech' >&2; \
+     exit 127";
+
+/// The argument list of an installed app's menu entry: the launch script,
+/// then the recorded engine and what it is asked to do.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn menu_launch_args(engine: &str, payload: &str) -> Vec<String> {
+    [
+        "/bin/sh",
+        "-c",
+        MENU_LAUNCH_SCRIPT,
+        "krate",
+        engine,
+        "launch",
+        payload,
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+// Linux writes these; tests on every host check them, so a change made on
+// a Mac is proved on that Mac rather than first on CI's Ubuntu.
+#[cfg(any(target_os = "linux", test))]
 /// One value in a desktop entry, escaped as the Desktop Entry
 /// Specification requires (IC-278).
 ///
@@ -20802,7 +21797,7 @@ fn desktop_value(value: &str) -> String {
     out
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 /// An `Exec=` value: each argument quoted, as the specification's own
 /// rules require, so a path with a space or a quote in it stays one
 /// argument instead of becoming several.
@@ -20813,16 +21808,99 @@ fn desktop_exec(args: &[String]) -> String {
                 .replace('\\', "\\\\")
                 .replace('"', "\\\"")
                 .replace('`', "\\`")
-                .replace('$', "\\$");
+                .replace('$', "\\$")
+                // A literal percent is "%%" even inside quotes: a bare one
+                // reads as a field code, and a path holding "%f" would be
+                // replaced by whatever file the menu was handed.
+                .replace('%', "%%");
             format!("\"{}\"", desktop_value(&escaped))
         })
         .collect::<Vec<_>>()
         .join(" ")
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod desktop_entry_tests {
     use super::{desktop_exec, desktop_value};
+
+    /// What a menu runs for an `Exec=` value, read by the Desktop Entry
+    /// Specification's own rules, written apart from the writer above so
+    /// the two cannot share a mistake: the string-value escapes first, then
+    /// the argument quoting, then field codes (only `%%` is literal; any
+    /// other `%` code here would be expanded by the menu, so it is an error).
+    fn menu_reads(exec: &str) -> Result<Vec<String>, String> {
+        let mut value = String::new();
+        let mut chars = exec.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                match chars.next() {
+                    Some('s') => value.push(' '),
+                    Some('n') => value.push('\n'),
+                    Some('t') => value.push('\t'),
+                    Some('r') => value.push('\r'),
+                    Some('\\') => value.push('\\'),
+                    other => return Err(format!("bad string escape \\{other:?}")),
+                }
+            } else {
+                value.push(c);
+            }
+        }
+        let mut args = Vec::new();
+        let mut chars = value.chars().peekable();
+        loop {
+            while chars.peek() == Some(&' ') {
+                chars.next();
+            }
+            let Some(first) = chars.next() else { break };
+            let mut arg = String::new();
+            if first == '"' {
+                loop {
+                    match chars.next() {
+                        None => return Err("an unclosed quote".into()),
+                        Some('"') => break,
+                        Some('\\') => match chars.next() {
+                            Some(e @ ('"' | '`' | '$' | '\\')) => arg.push(e),
+                            other => return Err(format!("bad quoted escape {other:?}")),
+                        },
+                        Some('%') => match chars.next() {
+                            Some('%') => arg.push('%'),
+                            other => return Err(format!("field code %{other:?} inside a quote")),
+                        },
+                        Some(c) => arg.push(c),
+                    }
+                }
+            } else {
+                return Err(format!("an unquoted argument starting {first:?}"));
+            }
+            args.push(arg);
+        }
+        Ok(args)
+    }
+
+    /// Every argument the installer writes reads back as exactly itself
+    /// (IC-278, IC-396 "desktop parser"; portable test 205): spaces,
+    /// quotes, backslashes, `$`, backtick, percent field-code text,
+    /// newlines, tabs and Unicode, in the engine path and the payload path.
+    #[test]
+    fn every_exec_argument_reads_back_as_itself() {
+        let hostile = [
+            "/home/a person/bin/krate",
+            "launch",
+            "/home/x/.local/share/krate/apps/50% off %f %U (1a2b)/app.krate",
+            r#"/tmp/quote " and back\slash and \\ two"#,
+            "/tmp/$HOME and `id` and $(id)",
+            "/tmp/new\nline\tand tab",
+            "/tmp/Café ☕ 日本 / Ünïcode",
+            "",
+        ]
+        .map(String::from);
+        let exec = desktop_exec(&hostile);
+        assert!(
+            !exec.contains('\n') && !exec.contains('\t'),
+            "one line: {exec:?}"
+        );
+        assert_eq!(menu_reads(&exec).as_deref(), Ok(&hostile[..]), "{exec}");
+    }
 
     /// A value cannot write a key of its own (IC-278).
     ///
@@ -20903,6 +21981,98 @@ mod desktop_entry_tests {
                 "{ch} must be escaped so the launcher does not expand it: {escaped}"
             );
         }
+
+        // A percent is a field code unless doubled: "%f" in a path would
+        // be replaced by a file the menu was handed.
+        assert_eq!(
+            desktop_exec(&["/home/50%off/%f.krate".to_string()]),
+            "\"/home/50%%off/%%f.krate\""
+        );
+    }
+
+    /// An installed app's menu entry still opens it after Krate moves
+    /// (IC-278, moved engine), and hands the app's path over untouched.
+    ///
+    /// Run for real: the `Exec=` value the installer writes is read back by
+    /// the specification's rules and those arguments are executed, with a
+    /// stand-in engine that records what it was given. Four cases: the
+    /// recorded engine is there; it moved and `krate` is on PATH; it moved
+    /// to ~/.local/bin, which a desktop session's PATH often lacks; Krate is
+    /// gone, which says so and exits 127 instead of doing nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_menu_entry_finds_krate_after_it_moves() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let log = dir.path().join("ran.txt");
+        let stand_in = |path: &std::path::Path| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(
+                path,
+                format!(
+                    "#!/bin/sh\nprintf '%s\\n' \"$0\" \"$@\" > '{}'\n",
+                    log.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let payload = "/x/50% off %f $HOME `id` \"q\" back\\slash/app.krate";
+        let recorded = dir.path().join("old place/krate");
+        let on_path = dir.path().join("path bin/krate");
+        let home = dir.path().join("home");
+        let local = home.join(".local/bin/krate");
+        let run = |path_dir: &std::path::Path| {
+            let _ = std::fs::remove_file(&log);
+            let args = menu_reads(&desktop_exec(&super::menu_launch_args(
+                &recorded.display().to_string(),
+                payload,
+            )))
+            .expect("the entry reads back");
+            let out = std::process::Command::new(&args[0])
+                .args(&args[1..])
+                .env("PATH", format!("{}:/usr/bin:/bin", path_dir.display()))
+                .env("HOME", &home)
+                .output()
+                .expect("run the entry");
+            let ran = std::fs::read_to_string(&log).unwrap_or_default();
+            (out, ran)
+        };
+        let expect = |ran: &str, engine: &std::path::Path, case: &str| {
+            assert_eq!(
+                ran,
+                format!("{}\nlaunch\n{payload}\n", engine.display()),
+                "{case}: the engine runs `launch` with the app's path untouched"
+            );
+        };
+        let empty = dir.path().join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+
+        stand_in(&recorded);
+        stand_in(&on_path);
+        let (_, ran) = run(on_path.parent().unwrap());
+        expect(&ran, &recorded, "the recorded engine is preferred");
+
+        std::fs::remove_file(&recorded).unwrap();
+        let (_, ran) = run(on_path.parent().unwrap());
+        expect(&ran, &on_path, "moved, found on PATH");
+
+        stand_in(&local);
+        let (_, ran) = run(&empty);
+        expect(&ran, &local, "moved to ~/.local/bin, not on PATH");
+
+        std::fs::remove_file(&local).unwrap();
+        let (out, ran) = run(&empty);
+        if std::path::Path::new("/usr/local/bin/krate").exists() {
+            return; // this machine has Krate there; the last case cannot be staged
+        }
+        assert_eq!(out.status.code(), Some(127), "Krate gone: exit 127");
+        assert!(ran.is_empty(), "nothing ran");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("Krate is not installed"),
+            "it says why: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }
 
@@ -20917,7 +22087,7 @@ fn krate_icon_png_source() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn install_app(_bundle_path: &Path, _prefix: Option<&Path>, _dry_run: bool) -> Result<u8> {
     bail!("on Windows the installer sets up file associations; run the .krate directly")
 }
@@ -21019,7 +22189,7 @@ fn open_studio() -> bool {
 /// before touching the framework, and answer unavailable without it. The
 /// tests below hold every bundle writer to this list.
 #[cfg(all(test, target_os = "macos"))]
-pub(crate) const HARDWARE_USAGE_KEYS: [&str; 7] = [
+pub(crate) const HARDWARE_USAGE_KEYS: [&str; 8] = [
     "NSCameraUsageDescription",
     "NSMicrophoneUsageDescription",
     "NSSpeechRecognitionUsageDescription",
@@ -21027,6 +22197,9 @@ pub(crate) const HARDWARE_USAGE_KEYS: [&str; 7] = [
     "NSLocationWhenInUseUsageDescription",
     "NSLocationUsageDescription",
     "NSBluetoothAlwaysUsageDescription",
+    // Announcing a listener by multicast DNS (IC-990): macOS asks the
+    // person before anything on the computer reaches its local network.
+    "NSLocalNetworkUsageDescription",
 ];
 
 /// The Krate.app entry point (P3-OPEN-03): receive the document Finder asked
@@ -21105,6 +22278,9 @@ fn macos_launcher_bundle(dir: &Path, name: &str, engine: &Path) -> std::io::Resu
          \u{20}   <key>NSBluetoothAlwaysUsageDescription</key>\n\
          \u{20}   <string>{name} asked to reach a Bluetooth device, and you allowed it \
          in Krate's permission window. It reaches only the device you pick.</string>\n\
+         \u{20}   <key>NSLocalNetworkUsageDescription</key>\n\
+         \u{20}   <string>{name} asked to let other devices on your network find and \
+         open it, and you allowed it in Krate's permission window.</string>\n\
          </dict>\n</plist>\n"
     );
     fs::write(app.join("Contents/Info.plist"), plist)?;
@@ -21242,7 +22418,10 @@ fn open_app(direct: Option<PathBuf>) -> Result<u8> {
     // Launchpad does. Not installed: run it here, under the Krate name, which
     // is still better than not opening at all.
     #[cfg(target_os = "macos")]
-    if let Some(app) = installed_app_for(target) {
+    if let Some(app) = hand_off_to(
+        installed_app_payload().as_deref(),
+        installed_app_for(target),
+    ) {
         let handed_off = ProcessCommand::new("/usr/bin/open")
             .arg("-n")
             .arg(&app)
@@ -22080,6 +23259,32 @@ fn remembered_grants_path(home: &Path, principal: &StoragePrincipal) -> Option<P
     }
 }
 
+/// Where the printer the person picked for this app is remembered
+/// (krate:print, IC-986): beside its remembered grants, on the same terms --
+/// none for an unverified id -- so `krate permissions --forget` takes both
+/// back together.
+fn remembered_printer_path(home: &Path, principal: &StoragePrincipal) -> Option<PathBuf> {
+    remembered_grants_path(home, principal).map(|grants| {
+        let file = grants.file_name().map(PathBuf::from).unwrap_or_default();
+        home.join("grants").join(PRINTERS_DIR).join(file)
+    })
+}
+
+/// The folder under `grants/` that holds remembered printers.
+const PRINTERS_DIR: &str = "printers";
+
+/// Where the folders the person picked for this app are kept (K-1336),
+/// beside its grants under the same file name, as its printer is.
+fn remembered_folders_path(home: &Path, principal: &StoragePrincipal) -> Option<PathBuf> {
+    remembered_grants_path(home, principal).map(|grants| {
+        let file = grants.file_name().map(PathBuf::from).unwrap_or_default();
+        home.join("grants").join(FOLDERS_DIR).join(file)
+    })
+}
+
+/// The folder under `grants/` that holds kept folders.
+const FOLDERS_DIR: &str = "folders";
+
 /// What this person has already granted this app, as a policy.
 ///
 /// A file that does not parse, or that names a different principal, is
@@ -22143,6 +23348,16 @@ fn remember_grants(home: &Path, principal: &StoragePrincipal, granted: &[Capabil
 /// The rich window is macOS-only for now (founder decision, 2026-07-23). On
 /// other platforms this falls back to the terminal prompt, so a `--consent` run
 /// there still works; a portable window is a later P3-OPEN slice.
+/// "save its own settings and data" -> "Save its own settings and data": a
+/// checkbox label is a line of its own, not the end of a sentence.
+fn sentence_case(words: &str) -> String {
+    let mut chars = words.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
 fn consent_for_session_grants(
     manifest: &Manifest,
     policy: &SessionPolicy,
@@ -22170,7 +23385,10 @@ fn consent_for_session_grants(
             });
             ConsentCapability {
                 cap: cap.clone(),
-                display: cap.to_string(),
+                // The person's words, as the browser Player's card says them;
+                // `store.kv` and `ui.dialog:file-save` meant nothing to the
+                // person deciding (K-1317).
+                display: sentence_case(&cap.plain()),
                 rationale: request
                     .map(|request| request.rationale.clone())
                     .unwrap_or_default(),
@@ -22451,6 +23669,26 @@ fn print_effective_capabilities(
             requested: manifest
                 .map(|m| m.capabilities.iter().map(|c| c.cap.to_string()).collect())
                 .unwrap_or_default(),
+            // The same asks as a person reads them -- plain words, the
+            // author's reason, required or not -- for Studio's workbench,
+            // which turns each into a switch (IC-995).
+            asks: manifest
+                .map(|m| {
+                    m.capabilities
+                        .iter()
+                        .map(|c| RunCapsAsk {
+                            cap: c.cap.to_string(),
+                            plain: c
+                                .cap
+                                .parse::<Capability>()
+                                .map(|cap| cap.plain())
+                                .unwrap_or_else(|_| c.cap.to_string()),
+                            rationale: c.rationale.clone(),
+                            required: c.required,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
         };
         println!("{}", serde_json::to_string_pretty(&dump)?);
         return Ok(());
@@ -22633,6 +23871,18 @@ struct RunCapsDump {
     /// Everything the manifest declares, whether or not it is granted yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     requested: Vec<String>,
+    /// `requested` in a person's words, with each ask's reason and whether
+    /// the app cannot open without it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    asks: Vec<RunCapsAsk>,
+}
+
+#[derive(Debug, Serialize)]
+struct RunCapsAsk {
+    cap: String,
+    plain: String,
+    rationale: String,
+    required: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -22785,7 +24035,7 @@ fn count_files(dir: &Path) -> usize {
 /// `krate setup wasi-sdk` (IC-941).
 fn setup(what: &str, from: Option<&Path>, sha256: Option<&str>) -> Result<u8> {
     if what != "wasi-sdk" {
-        anyhow::bail!("Krate can set up `wasi-sdk`; `{what}` is not one it knows");
+        anyhow::bail!("Krate can set up `rust` and `wasi-sdk`; `{what}` is not one it knows");
     }
     if from.is_none() {
         if let Some(sdk) = wasi_sdk::find() {
@@ -22802,6 +24052,120 @@ fn setup(what: &str, from: Option<&Path>, sha256: Option<&str>) -> Result<u8> {
         wasi_sdk::VERSION,
         sdk.root.display()
     );
+    Ok(0)
+}
+
+/// Whether this machine can build an app, and what would make it able to.
+///
+/// `ready` is the one answer the MCP server needs before a check or build:
+/// false means a build would fail for want of Rust, and `download_bytes` is
+/// what `krate setup rust` fetches to fix it.
+fn builder_status() -> serde_json::Value {
+    let own = rust_toolchain::find();
+    let person = rust_toolchain::person_rust_ready();
+    let cargo_component = resolve_tool("cargo-component");
+    let rust = if person {
+        "yours"
+    } else if own.is_some() {
+        "krate"
+    } else {
+        "none"
+    };
+    serde_json::json!({
+        "ready": (person || own.is_some()) && cargo_component.is_some(),
+        "rust": rust,
+        "krate_rust": own.map(|t| t.root.display().to_string()),
+        "cargo_component": cargo_component.map(|p| p.display().to_string()),
+        "can_set_up": rust_toolchain::host().is_some(),
+        "download_bytes": rust_toolchain::download_bytes(),
+        "version": rust_toolchain::VERSION,
+    })
+}
+
+/// `krate setup rust`: Krate's own Rust for app builds (IC-1005).
+fn setup_rust(from: Option<&Path>, status_only: bool, json: bool) -> Result<u8> {
+    let status = builder_status();
+    if status_only {
+        if json {
+            println!("{status}");
+        } else {
+            match status["rust"].as_str() {
+                Some("yours") => println!("Apps build with your own Rust (rustup)."),
+                Some("krate") => println!(
+                    "Apps build with Krate's own Rust {} ({}).",
+                    rust_toolchain::VERSION,
+                    status["krate_rust"].as_str().unwrap_or("")
+                ),
+                _ => println!(
+                    "No Rust that can build an app. `krate setup rust` fetches Krate's own, about {} MB, once.",
+                    status["download_bytes"].as_u64().unwrap_or(0) / 1_000_000
+                ),
+            }
+            if status["cargo_component"].is_null() {
+                println!(
+                    "cargo-component is missing: it ships beside krate in every release; reinstall Krate."
+                );
+            }
+        }
+        return Ok(0);
+    }
+    if from.is_none() {
+        if let Some(toolchain) = rust_toolchain::find() {
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({"step": "done", "root": toolchain.root.display().to_string(), "already": true})
+                );
+            } else {
+                println!(
+                    "Krate's Rust {} is already here: {}",
+                    rust_toolchain::VERSION,
+                    toolchain.root.display()
+                );
+            }
+            return Ok(0);
+        }
+    }
+    if !json {
+        println!(
+            "Setting up Krate's builder, one time: Rust {} for this computer, about {} MB.",
+            rust_toolchain::VERSION,
+            rust_toolchain::download_bytes().unwrap_or(0) / 1_000_000
+        );
+    }
+    let mut report = |step: rust_toolchain::Step| match step {
+        rust_toolchain::Step::Download { part, done, total } => {
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({"step": "download", "part": part, "done": done, "total": total})
+                );
+            } else if done == 0 {
+                println!("  downloading {part} ({} MB)", total / 1_000_000);
+            }
+        }
+        rust_toolchain::Step::Unpack { part } => {
+            if json {
+                println!("{}", serde_json::json!({"step": "unpack", "part": part}));
+            } else {
+                println!("  checked and unpacking {part}");
+            }
+        }
+        rust_toolchain::Step::Done => {}
+    };
+    let toolchain = rust_toolchain::install(from, &mut report)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({"step": "done", "root": toolchain.root.display().to_string(), "already": false})
+        );
+    } else {
+        println!(
+            "Krate's Rust {} is set up at {}. Apps now build on this computer.",
+            rust_toolchain::VERSION,
+            toolchain.root.display()
+        );
+    }
     Ok(0)
 }
 
@@ -22822,6 +24186,7 @@ fn doctor() -> Result<u8> {
     print_jco_status();
     println!();
     print_rust_toolchain_status();
+    println!("{}", rust_toolchain::doctor_line());
     println!();
     println!("C for apps");
     println!("{}", wasi_sdk::doctor_line());
@@ -23445,6 +24810,13 @@ fn manifest_overreach(manifest: &krate_manifest::Manifest, imports: &[String]) -
             "ui.dialog" => Some(":ui/dialog"),
             "ui.clipboard" => Some(":ui/clipboard"),
             "process.run" | "process.terminal" => Some(":process/"),
+            "device.serial" => Some(":serial/"),
+            "device.printer" => Some(":print/"),
+            "device.usb" => Some(":usb/"),
+            // Listening (IC-987): the sockets interface, not just any of net.
+            // Optional is fine here -- it is how an app that serves only this
+            // computer declares its port without a question.
+            "net.listen" => Some(":net/sockets"),
             // System and always-on families carry no signal here.
             _ => None,
         };
@@ -23471,7 +24843,13 @@ fn manifest_overreach(manifest: &krate_manifest::Manifest, imports: &[String]) -
         // an app reaches for in passing.
         let defining = matches!(
             family,
-            "camera.capture" | "audio.capture" | "location.read" | "bluetooth.connect"
+            "camera.capture"
+                | "audio.capture"
+                | "location.read"
+                | "bluetooth.connect"
+                | "device.serial"
+                | "device.printer"
+                | "device.usb"
         );
         if defining && !request.required {
             return Some(format!(
@@ -23624,7 +25002,74 @@ fn build_fix(detail: &str) -> String {
                 the `krate` dependency in Cargo.toml."
             .to_string();
     }
+    // `std`'s float maths called in a no_std guest: `x.floor()` on an f32.
+    // The SDK has every one of them behind one import, so the fix is a line,
+    // not a rewrite -- and without saying so an author hand-writes a floor
+    // by casting, which rounds negatives the wrong way. The first app Claude
+    // built through the hub's connector failed exactly here (2026-11-20).
+    if let Some(method) = missing_float_method(detail) {
+        return format!(
+            "`{method}` is a `std` float method, and a Krate app is `no_std`. Do not \
+             write your own: add `use krate::prelude::*;` at the top of src/lib.rs (it \
+             brings `krate::math::F32Ext` and `F64Ext`, which give `f32` and `f64` \
+             `{method}` and the rest of `std`'s maths with the same meanings), then \
+             build again. A file other than src/lib.rs that calls it needs the same \
+             line."
+        );
+    }
     generic.to_string()
+}
+
+/// The float method rustc says is missing, when it is one the SDK's maths
+/// traits provide: "no method named `floor` found for type `f32`".
+fn missing_float_method(detail: &str) -> Option<&str> {
+    const PROVIDED: &[&str] = &[
+        "floor",
+        "ceil",
+        "round",
+        "trunc",
+        "abs",
+        "sqrt",
+        "cbrt",
+        "exp",
+        "exp2",
+        "ln",
+        "log2",
+        "log10",
+        "sin",
+        "cos",
+        "tan",
+        "asin",
+        "acos",
+        "atan",
+        "sinh",
+        "cosh",
+        "tanh",
+        "powf",
+        "atan2",
+        "hypot",
+        "copysign",
+        "fract",
+        "powi",
+        "sin_cos",
+        "rem_euclid",
+        "mul_add",
+    ];
+    for line in detail.lines() {
+        let Some(rest) = line.split("no method named `").nth(1) else {
+            continue;
+        };
+        let Some((method, after)) = rest.split_once('`') else {
+            continue;
+        };
+        let on_float = after.contains("for type `f32`")
+            || after.contains("for type `f64`")
+            || after.contains("for type `{float}`");
+        if on_float && PROVIDED.contains(&method) {
+            return Some(method);
+        }
+    }
+    None
 }
 
 /// Turn a set of non-krate imports into a specific, actionable fix.
@@ -23812,6 +25257,116 @@ fn check_app(dir: &Path, shoot: Option<&Path>, no_run: bool, json: bool) -> Resu
     }
 }
 
+/// `krate package-app`: an app folder to a finished, signed `.krate`.
+fn package_app(dir: &Path, output: Option<&Path>, json: bool) -> Result<u8> {
+    let outcome = package_app_dir(dir, output);
+    match (&outcome, json) {
+        (Ok(done), true) => println!("{done}"),
+        (Ok(done), false) => println!(
+            "packaged {} ({} bytes)",
+            done["path"].as_str().unwrap_or(""),
+            done["bytes"]
+        ),
+        (Err(err), true) => {
+            println!(
+                "{}",
+                serde_json::json!({"ok": false, "error": format!("{err:#}")})
+            );
+            return Ok(1);
+        }
+        (Err(_), false) => {}
+    }
+    outcome.map(|_| 0)
+}
+
+fn package_app_dir(dir: &Path, output: Option<&Path>) -> Result<serde_json::Value> {
+    if !dir.join("manifest.toml").is_file() || !dir.join("Cargo.toml").is_file() {
+        bail!(
+            "{} is not an app folder: it needs Cargo.toml, src/lib.rs and manifest.toml",
+            dir.display()
+        );
+    }
+    let manifest_src = dir.join("manifest.toml");
+    let manifest = krate_manifest::Manifest::parse_file(&manifest_src)
+        .with_context(|| format!("read {}", manifest_src.display()))?;
+    let destination = match output {
+        Some(path) => path.to_path_buf(),
+        None => {
+            let home = home_dir().context("no home directory")?;
+            let folder = home.join("Krate Apps");
+            fs::create_dir_all(&folder).with_context(|| format!("create {}", folder.display()))?;
+            let stem: String = manifest
+                .app
+                .name
+                .trim()
+                .chars()
+                .map(|c| {
+                    if c.is_alphanumeric() || c == ' ' || c == '-' {
+                        c
+                    } else {
+                        '-'
+                    }
+                })
+                .collect();
+            let stem = stem.trim().trim_matches('-');
+            folder.join(format!(
+                "{}.krate",
+                if stem.is_empty() { "app" } else { stem }
+            ))
+        }
+    };
+    // Built quietly: the compiler's words go to stderr, never into the JSON.
+    let wasm = build_component_captured(dir).map_err(|why| anyhow::anyhow!(why))?;
+    let wasm_bytes = fs::read(&wasm).with_context(|| format!("read {}", wasm.display()))?;
+    let bad = krate_bundle::imports::non_krate_imports(&wasm_bytes)
+        .map_err(|err| anyhow::anyhow!(err))?;
+    if !bad.is_empty() {
+        bail!(
+            "the app imports host APIs that are not Krate's, so it cannot run under Krate: {}. \
+             Run check-app on it for the fix.",
+            bad.join(", ")
+        );
+    }
+    let pack_dir = tempfile::tempdir().context("pack dir")?;
+    let code = pack_dir.path().join("code.wasm");
+    fs::copy(&wasm, &code)?;
+    let packed_manifest = pack_dir.path().join("manifest.toml");
+    write_manifest_with_entry(&manifest_src, &packed_manifest, "code.wasm")?;
+    let assets = dir.join("assets");
+    let mut staged = StagedOutput::beside(&destination)?;
+    let size = krate_bundle::pack_with_lineage(
+        &packed_manifest,
+        &code,
+        assets.is_dir().then_some(assets.as_path()),
+        Some(dir),
+        None,
+        None,
+        staged.path(),
+    )
+    .with_context(|| format!("pack {}", destination.display()))?;
+    sign_as_maker(staged.path(), &mut Vec::new(), true);
+    staged.promote()?;
+    let requests: Vec<serde_json::Value> = manifest
+        .capabilities
+        .iter()
+        .map(|request| {
+            serde_json::json!({
+                "capability": request.cap,
+                "rationale": request.rationale,
+                "required": request.required,
+            })
+        })
+        .collect();
+    let bytes = fs::metadata(&destination).map(|m| m.len()).unwrap_or(size);
+    Ok(serde_json::json!({
+        "ok": true,
+        "path": destination.display().to_string(),
+        "bytes": bytes,
+        "name": manifest.app.name,
+        "requested_permissions": requests,
+    }))
+}
+
 /// What a passing `check-app` recorded, for the OK summary.
 /// What an app asks for that a browser tab cannot give yet (IC-974), from
 /// the same list the Player's consent card reads
@@ -23823,26 +25378,43 @@ fn link_notes(dir: &Path) -> Vec<String> {
         return Vec::new();
     };
     let mut missing: Vec<String> = Vec::new();
+    // What a link reaches only in a browser that has the API (IC-992).
+    let mut chromium: Vec<String> = Vec::new();
     for request in &manifest.capabilities {
         let Ok(cap) = request.cap.parse::<krate_manifest::Capability>() else {
             continue;
         };
-        if cap.is_default_granted() || cap.works_in_a_tab() {
+        if cap.is_default_granted() {
             continue;
         }
         let words = format!("{} ({cap})", cap.plain());
-        if !missing.contains(&words) {
-            missing.push(words);
+        let list = if !cap.works_in_a_tab() {
+            &mut missing
+        } else if cap.tab_needs().is_some() {
+            &mut chromium
+        } else {
+            continue;
+        };
+        if !list.contains(&words) {
+            list.push(words);
         }
     }
-    if missing.is_empty() {
-        return Vec::new();
+    let mut notes = Vec::new();
+    if !missing.is_empty() {
+        notes.push(format!(
+            "opens from a link, except: {}. Those need Krate on Mac, Windows or Linux; from a \
+             link the app still opens, and says so when it reaches one",
+            missing.join(", ")
+        ));
     }
-    vec![format!(
-        "opens from a link, except: {}. Those need Krate on Mac, Windows or Linux; from a link \
-         the app still opens, and says so when it reaches one",
-        missing.join(", ")
-    )]
+    if !chromium.is_empty() {
+        notes.push(format!(
+            "from a link, {} works in Chrome and Edge (the browser's own device list); Safari \
+             and Firefox say to open the app there or in Krate",
+            chromium.join(", ")
+        ));
+    }
+    notes
 }
 
 struct CheckSummary {
@@ -26045,6 +27617,12 @@ fn working_windows_toolchain() -> Option<String> {
 fn missing_create_tools() -> Vec<MissingTool> {
     let mut missing = Vec::new();
 
+    // Krate's own Rust builds the app when the person has none (IC-1005);
+    // with it and cargo-component beside krate, nothing is missing.
+    if rust_toolchain::find().is_some() && resolve_tool("cargo-component").is_some() {
+        return missing;
+    }
+
     let have_cargo = has_tool("cargo", &["--version"]);
     if !have_cargo {
         missing.push(MissingTool {
@@ -27625,7 +29203,7 @@ fn adopt_id_keyed_data_here(
     home: &Path,
     principal: &StoragePrincipal,
     maker: Option<&str>,
-    machine_key: &dyn Fn() -> Vec<u8>,
+    machine_key: &dyn Fn() -> std::result::Result<Vec<u8>, String>,
 ) -> std::result::Result<IdDataAdopted, String> {
     let (copy, app_id) = match principal {
         StoragePrincipal::Verified { publisher, app_id } if Some(publisher.as_str()) == maker => {
@@ -27692,7 +29270,7 @@ fn adopt_id_keyed_data_here(
             &new_base.with_extension("secrets"),
             &old.storage_key(),
             &principal.storage_key(),
-            &machine_key(),
+            &machine_key()?,
         )?;
     }
     if copy {
@@ -27708,6 +29286,87 @@ fn adopt_id_keyed_data_here(
         (false, false) => IdDataAdopted::Moved(taken),
         (false, true) => IdDataAdopted::Copied(taken),
     })
+}
+
+/// The first open of an app signed by a maker key that took over from older
+/// ones (K-1290) takes what each older key's store for the same app held,
+/// once, newest first: renamed, never copied, secrets sealed again under the
+/// new name, and settled in `<its store>.from-key` (each old key, then
+/// `done`). `predecessors` comes from handovers signed by both keys
+/// (maker_key::predecessors_of), so a hand-made file moves nothing. Pieces
+/// the new store already has are left where they are.
+fn adopt_predecessor_key_data(
+    home: &Path,
+    principal: &StoragePrincipal,
+    predecessors: &[String],
+    machine_key: &dyn Fn() -> std::result::Result<Vec<u8>, String>,
+) -> std::result::Result<Vec<String>, String> {
+    let StoragePrincipal::Verified { app_id, .. } = principal else {
+        return Ok(Vec::new());
+    };
+    if predecessors.is_empty() {
+        return Ok(Vec::new());
+    }
+    let new_base = principal_store_path_in(home, principal);
+    let record = new_base.with_extension("from-key");
+    let said = |e: std::io::Error| {
+        format!("{app_id}'s saved data could not be moved to its new key ({e})")
+    };
+    let settled = fs::read_to_string(&record).unwrap_or_default();
+    if settled.lines().any(|l| l == "done") {
+        return Ok(Vec::new());
+    }
+    if let Some(parent) = record.parent() {
+        fs::create_dir_all(parent).map_err(said)?;
+    }
+    let mut taken = Vec::new();
+    for old in predecessors {
+        let before = StoragePrincipal::Verified {
+            publisher: old.clone(),
+            app_id: app_id.clone(),
+        };
+        let old_base = principal_store_path_in(home, &before);
+        if old_base == new_base {
+            continue;
+        }
+        let mut moved_here = false;
+        for piece in ID_DATA_PIECES {
+            if move_store_piece(
+                &old_base.with_extension(piece),
+                &new_base.with_extension(piece),
+            )
+            .map_err(said)?
+            {
+                moved_here = true;
+                if piece == "secrets" {
+                    reseal_moved_secrets(
+                        &new_base.with_extension("secrets"),
+                        &before.storage_key(),
+                        &principal.storage_key(),
+                        &machine_key()?,
+                    )?;
+                }
+                taken.push(piece.to_string());
+            }
+        }
+        if moved_here {
+            fs::write(&record, format!("{old}\n")).map_err(said)?;
+        }
+    }
+    let done = record.with_extension("from-key-tmp");
+    fs::write(
+        &done,
+        format!(
+            "{}done\n",
+            predecessors
+                .iter()
+                .map(|k| format!("{k}\n"))
+                .collect::<String>()
+        ),
+    )
+    .map_err(said)?;
+    fs::rename(&done, &record).map_err(said)?;
+    Ok(taken)
 }
 
 /// Rename `from` to `to` when `from` is there and `to` is not: one rename
@@ -27900,13 +29559,22 @@ fn account_sync_context(
         }
         _ => krate_accountsync::publisher_label(None),
     };
+    // Without this computer's key the device's account key cannot be
+    // opened; the app runs, and only this run does not sync (IC-038).
+    let machine = match machine_key() {
+        Ok(key) => key,
+        Err(why) => {
+            eprintln!("krate: this run does not sync: {why}");
+            return None;
+        }
+    };
     Some(krate_runtime::account_sync_host::AccountSyncContext {
         hub: shared_hub_url(),
         token: identity.token.clone(),
         enabled: krate_runtime::account_sync_host::sync_wanted(store, &device_dir),
         device_dir,
         device_name: this_computers_name(identity.display_name()),
-        machine_key: machine_key(),
+        machine_key: machine,
         app_id: app_id.to_string(),
         publisher,
         background: true,
@@ -28008,59 +29676,19 @@ fn org_clock_skew_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// This computer's key, generated once and kept private to the user.
+/// This computer's key, made once and kept by the system's own keeper where
+/// there is one (`machine_key.rs`, IC-038).
 ///
 /// Secrets are encrypted with a key derived from this, so copying an app's
 /// secret file to another machine does not carry usable secrets with it. It
 /// never reaches an app: the runtime uses it to derive a per-app key and the
-/// app only ever sees plaintext it already stored.
+/// app only ever sees plaintext it already stored. It also protects this
+/// computer's organisation device key at rest (F-316).
 ///
-/// The key is 32 bytes from the operating system's own secure generator
-/// (getrandom: the kernel on Linux and macOS, BCryptGenRandom on Windows).
-/// It also protects this computer's organisation device key at rest (F-316),
-/// so it must never be guessable. Windows used to have no source here and
-/// fell back to a hash of the home path, the time and the process id.
-///
-/// Only a system whose generator fails outright falls back to that derived
-/// value, and it says so on stderr: an app keeps working, and the person is
-/// told the protection is weaker on this computer.
-pub(crate) fn machine_key() -> Vec<u8> {
-    let path = krate_home().join("machine.key");
-    if let Ok(existing) = fs::read(&path) {
-        if existing.len() >= 32 {
-            return existing;
-        }
-    }
-    let mut key = vec![0u8; 32];
-    let sourced = getrandom::fill(&mut key).is_ok();
-    if !sourced {
-        eprintln!(
-            "warning: this computer's random number generator did not answer, so Krate's \
-             machine key is derived from this install instead; secrets kept by apps are \
-             less protected here"
-        );
-        let mut hasher = Sha256::new();
-        hasher.update(krate_home().to_string_lossy().as_bytes());
-        hasher.update(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos().to_le_bytes())
-                .unwrap_or([0; 16]),
-        );
-        hasher.update(std::process::id().to_le_bytes());
-        key.copy_from_slice(&hasher.finalize());
-    }
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if fs::write(&path, &key).is_ok() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
-        }
-    }
-    key
+/// `Err` is words for the person (a locked keychain): never a second key,
+/// which would make everything sealed with the first unreadable.
+pub(crate) fn machine_key() -> std::result::Result<Vec<u8>, String> {
+    machine_key::get()
 }
 
 /// The person's home directory, on every system Krate runs on.
@@ -28080,6 +29708,79 @@ pub(crate) fn home_dir() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("USERPROFILE"))
         .filter(|home| !home.is_empty())
         .map(PathBuf::from)
+}
+
+#[cfg(test)]
+mod blocklist_signature_tests {
+    use super::*;
+    use ring::signature::KeyPair;
+
+    fn signed(seed: u8, body: serde_json::Value, domain: &str) -> (serde_json::Value, [u8; 32]) {
+        let pair = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap();
+        let bytes = format!("{domain}{}", krate_lease::canonical_json(&body));
+        let hex: String = pair
+            .sign(bytes.as_bytes())
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let mut value = body.clone();
+        value["signature"] = serde_json::Value::String(hex);
+        value["fetched_at"] = 0.into();
+        (value, pair.public_key().as_ref().try_into().unwrap())
+    }
+
+    fn list(issued_at: u64, hashes: &[&str]) -> serde_json::Value {
+        serde_json::json!({
+            "schema": BLOCKLIST_SCHEMA,
+            "hub": "https://hub.example",
+            "issued_at": issued_at,
+            "blocked": hashes.iter().map(|h| serde_json::json!({"hash": h, "reason": "malware"})).collect::<Vec<_>>(),
+        })
+    }
+
+    /// Only the hub's signed list is taken (IC-669, 1311): not an unsigned
+    /// one, not one signed by another key or as a lease, not one emptied
+    /// after signing, and not an older one than the list held.
+    #[test]
+    fn only_the_hubs_signed_current_blocklist_is_taken() {
+        let (good, key) = signed(9, list(200, &["aa"]), BLOCKLIST_DOMAIN);
+        let taken = read_signed_blocklist(&good, Some(key), Some(100)).expect("the hub's list");
+        assert_eq!(taken.blocked.len(), 1);
+
+        let mut unsigned = good.clone();
+        unsigned.as_object_mut().unwrap().remove("signature");
+        assert!(read_signed_blocklist(&unsigned, Some(key), None)
+            .unwrap_err()
+            .contains("not signed"));
+
+        let (other, _) = signed(10, list(200, &["aa"]), BLOCKLIST_DOMAIN);
+        assert!(
+            read_signed_blocklist(&other, Some(key), None).is_err(),
+            "another key"
+        );
+
+        let (as_lease, _) = signed(9, list(200, &["aa"]), "krate-lease-v1\n");
+        assert!(
+            read_signed_blocklist(&as_lease, Some(key), None).is_err(),
+            "a lease signature"
+        );
+
+        let mut emptied = good.clone();
+        emptied["blocked"] = serde_json::json!([]);
+        assert!(
+            read_signed_blocklist(&emptied, Some(key), None).is_err(),
+            "emptied after signing"
+        );
+
+        assert!(read_signed_blocklist(&good, Some(key), Some(300))
+            .unwrap_err()
+            .contains("older"));
+        assert!(
+            read_signed_blocklist(&good, None, None).is_err(),
+            "no key, no list"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -29227,7 +30928,12 @@ mod wall_tests {
                 "a MIDI keyboard app that plays my connected piano",
                 Wall::Hardware,
             ),
-            ("read my bluetooth heart rate device", Wall::Hardware),
+            // The USB devices the computer keeps for itself (IC-988).
+            (
+                "an app that remaps the keys on my usb keyboard",
+                Wall::Hardware,
+            ),
+            ("read the files on my usb stick directly", Wall::Hardware),
             (
                 "a background timer that keeps running after I close the window",
                 Wall::Background,
@@ -29277,6 +30983,20 @@ mod wall_tests {
             // it down, "might not work here" is not this gate's question.
             "an app that shows my webcam feed with a photo button",
             "a camera app that takes a picture",
+            // A serial device has a capability (device.serial, IC-985).
+            "an app that reads my arduino over the serial port and plots it",
+            "a terminal for my lab instrument on its usb serial line",
+            // A USB device the computer has no driver for has a capability
+            // (device.usb, IC-988).
+            "an app that talks to my crazyradio usb dongle and sends it packets",
+            "a tool that reads my usb spectrometer and plots the spectrum",
+            // Bluetooth (bluetooth.connect, IC-917), a game controller (the
+            // gamepad events, IC-936), and a USB camera or microphone, which
+            // the computer's driver presents like any other (K-1294).
+            "read my bluetooth heart rate device",
+            "a game I play with my usb game controller",
+            "an app that records from my usb microphone",
+            "a booth app that takes photos with my usb webcam",
         ];
         for request in buildable {
             assert_eq!(
@@ -30283,6 +32003,73 @@ again: {} -> {}",
         );
         let dialog_imports = vec!["krate:ui/dialog@0.1.0".to_string()];
         assert!(manifest_overreach(&picker, &dialog_imports).is_none());
+
+        // A serial device (IC-985): asked for with the import, clean; asked
+        // for without it, refused; and never optional, because it is the
+        // app's reason to exist and an optional ask is never put to anyone.
+        let serial = |required: bool| {
+            manifest(&format!(
+                "[[capabilities]]\ncap = \"device.serial\"\nrationale = \"r\"\nrequired = {required}\n"
+            ))
+        };
+        let serial_imports = vec!["krate:serial/ports@0.1.0".to_string()];
+        assert!(manifest_overreach(&serial(true), &serial_imports).is_none());
+        let problem = manifest_overreach(&serial(true), &fs_imports)
+            .expect("must refuse a serial ask with no serial import");
+        assert!(problem.contains(":serial/"), "{problem}");
+        let problem = manifest_overreach(&serial(false), &serial_imports)
+            .expect("must refuse an optional serial ask");
+        assert!(problem.contains("marks it optional"), "{problem}");
+
+        // A printer (IC-986): asked for with the import, clean; without it,
+        // refused; and never optional -- an optional ask is never put to
+        // anyone, so the app would never print.
+        let printer = |required: bool| {
+            manifest(&format!(
+                "[[capabilities]]\ncap = \"device.printer\"\nrationale = \"r\"\nrequired = {required}\n"
+            ))
+        };
+        let print_imports = vec!["krate:print/printers@0.1.0".to_string()];
+        assert!(manifest_overreach(&printer(true), &print_imports).is_none());
+        let problem = manifest_overreach(&printer(true), &dialog_imports)
+            .expect("must refuse a printer ask with no print import");
+        assert!(problem.contains(":print/"), "{problem}");
+        let problem = manifest_overreach(&printer(false), &print_imports)
+            .expect("must refuse an optional printer ask");
+        assert!(problem.contains("marks it optional"), "{problem}");
+
+        // A listening port (IC-987): with the sockets import, clean, and
+        // optional too (this computer only, no question); with only the
+        // HTTP client, refused.
+        let listen = |required: bool| {
+            manifest(&format!(
+                "[[capabilities]]\ncap = \"net.listen:8080\"\nrationale = \"r\"\nrequired = {required}\n"
+            ))
+        };
+        let sockets_imports = vec!["krate:net/sockets@0.1.0".to_string()];
+        assert!(manifest_overreach(&listen(true), &sockets_imports).is_none());
+        assert!(manifest_overreach(&listen(false), &sockets_imports).is_none());
+        let http_only = vec!["krate:net/http-client@0.1.0".to_string()];
+        let problem = manifest_overreach(&listen(true), &http_only)
+            .expect("must refuse a listen ask with no sockets import");
+        assert!(problem.contains(":net/sockets"), "{problem}");
+
+        // A USB device (IC-988): asked for with the import, clean; asked for
+        // without it, refused; and never optional, because the device is
+        // the app's reason to exist.
+        let usb = |required: bool| {
+            manifest(&format!(
+                "[[capabilities]]\ncap = \"device.usb:1915:7777\"\nrationale = \"r\"\nrequired = {required}\n"
+            ))
+        };
+        let usb_imports = vec!["krate:usb/devices@0.1.0".to_string()];
+        assert!(manifest_overreach(&usb(true), &usb_imports).is_none());
+        let problem = manifest_overreach(&usb(true), &serial_imports)
+            .expect("must refuse a USB ask with no USB import");
+        assert!(problem.contains(":usb/"), "{problem}");
+        let problem =
+            manifest_overreach(&usb(false), &usb_imports).expect("must refuse an optional USB ask");
+        assert!(problem.contains("marks it optional"), "{problem}");
     }
 
     /// The install loop must stop when a pass changes nothing.
@@ -30763,6 +32550,39 @@ mod check_app_tests {
             "a std guest needs the std feature, not the no_std treatment:\n{fix}"
         );
 
+        // std's float maths in a no_std guest: the exact words rustc gave
+        // the first app Claude built through the connector. The fix names
+        // the one import, not "fix the compiler errors".
+        let floor =
+            "error[E0599]: no method named `floor` found for type `f32` in the current scope\n\
+                     --> src/lib.rs:356:51\n";
+        let fix = build_fix(floor);
+        assert!(
+            fix.contains("use krate::prelude::*;") && fix.contains("`floor`"),
+            "a missing float method names the import that provides it:\n{fix}"
+        );
+        assert!(
+            build_fix("error[E0599]: no method named `sqrt` found for type `{float}` in the current scope")
+                .contains("use krate::prelude::*;"),
+            "an untyped float literal is the same case"
+        );
+        // A missing method the SDK does NOT provide keeps the general advice:
+        // the import would not help, and saying it would send the author round.
+        let fix = build_fix(
+            "error[E0599]: no method named `to_bits_le` found for type `f32` in the current scope",
+        );
+        assert!(
+            fix.contains("Fix the compiler errors above"),
+            "only methods the maths traits provide get the import advice:\n{fix}"
+        );
+        let fix = build_fix(
+            "error[E0599]: no method named `floor` found for struct `Grid` in the current scope",
+        );
+        assert!(
+            fix.contains("Fix the compiler errors above"),
+            "a floor on the app's own type is not the float case:\n{fix}"
+        );
+
         // An ordinary compile error keeps the general advice.
         let fix = build_fix("error[E0308]: mismatched types");
         assert!(
@@ -30825,6 +32645,30 @@ mod check_app_tests {
             "\n[[capabilities]]\ncap = \"io.stdout\"\nrationale = \"t\"\nrequired = true\n",
         );
         assert!(!manifest_is_gui(&cli));
+    }
+}
+
+#[cfg(test)]
+mod grants_file_tests {
+    use super::*;
+
+    /// `--forget <id>` reaches every kind of principal's file: a signed
+    /// app's, this computer's own, and a hub account's (K-1296).
+    #[test]
+    fn every_kind_of_grants_file_names_its_app() {
+        for stem in [
+            "dev.krate.notes@0123456789abcdef",
+            "dev.krate.notes+0123456789abcdef",
+            "dev.krate.notes~k0123456789abcdef",
+            "dev.krate.notes",
+        ] {
+            assert_eq!(app_id_of_grants_file(stem), "dev.krate.notes", "{stem}");
+        }
+        assert_eq!(
+            sanitize_storage_name("a@b+c~d"),
+            "a_b_c_d",
+            "an id never carries a separator"
+        );
     }
 }
 
@@ -31201,7 +33045,7 @@ mod revise_transaction_tests {
         let dir = tempfile::tempdir().expect("dir");
         let bundle = tiny_bundle(dir.path(), false);
         assert_eq!(
-            signer_of(&bundle).expect("open"),
+            someone_elses_signature(&bundle).expect("open"),
             None,
             "an unsigned app has no signer to name"
         );
@@ -31211,7 +33055,7 @@ mod revise_transaction_tests {
         krate_bundle::sign_bundle(&bundle, &key, "dev.krate.txn", "0.1.0", 1_700_000_000)
             .expect("sign");
         let signed_bytes = fs::read(&bundle).expect("read");
-        let signer = signer_of(&bundle)
+        let signer = someone_elses_signature(&bundle)
             .expect("open")
             .expect("a signed app names its signer");
         assert!(
@@ -31348,6 +33192,57 @@ mod revise_transaction_tests {
         fs::write(staged.path(), b"fresh").expect("write");
         staged.promote().expect("promote");
         assert_eq!(fs::read(&out).expect("read"), b"fresh");
+    }
+
+    /// A change replaces the app only while it is still the file the change
+    /// began from (IC-397). Written over by something else meanwhile, the
+    /// app stays as that something left it and the change is kept beside it.
+    #[test]
+    fn a_change_does_not_replace_an_app_something_else_rewrote_meanwhile() {
+        let dir = tempfile::tempdir().expect("dir");
+        let out = dir.path().join("notes.krate");
+        fs::write(&out, b"the app the change began from").expect("write parent");
+        let began = krate_bundle::provenance::digest_archive_bytes(&fs::read(&out).unwrap()).digest;
+
+        // Unchanged: the build may replace it, and nothing has moved yet.
+        let mut staged = StagedOutput::beside(&out).expect("stage");
+        fs::write(staged.path(), b"the changed app").expect("write staged");
+        assert_eq!(
+            keep_if_parent_moved(&mut staged, &out, &began).expect("check"),
+            None
+        );
+        staged.promote().expect("promote");
+        assert_eq!(fs::read(&out).unwrap(), b"the changed app");
+
+        // Rewritten by something else while the next change was made.
+        let began = krate_bundle::provenance::digest_archive_bytes(&fs::read(&out).unwrap()).digest;
+        fs::write(&out, b"a sync tool's copy").expect("overwrite");
+        let mut staged = StagedOutput::beside(&out).expect("stage");
+        fs::write(staged.path(), b"the second change").expect("write staged");
+        let kept = keep_if_parent_moved(&mut staged, &out, &began)
+            .expect("check")
+            .expect("a moved parent keeps the change elsewhere");
+        assert_eq!(
+            fs::read(&out).unwrap(),
+            b"a sync tool's copy",
+            "the other program's file stands"
+        );
+        assert_eq!(
+            fs::read(&kept).unwrap(),
+            b"the second change",
+            "and the change is not lost"
+        );
+        assert_eq!(kept.file_name().unwrap(), "notes.changed.krate");
+        assert!(!staged.path().exists(), "no staging file left behind");
+
+        // A second time, the name is numbered rather than overwritten.
+        let mut staged = StagedOutput::beside(&out).expect("stage");
+        fs::write(staged.path(), b"a third change").expect("write staged");
+        let again = keep_if_parent_moved(&mut staged, &out, &began)
+            .expect("check")
+            .expect("moved");
+        assert_eq!(again.file_name().unwrap(), "notes.changed-2.krate");
+        assert_eq!(fs::read(&kept).unwrap(), b"the second change");
     }
 
     /// The commit decision, on its own (IC-397, test 491).
@@ -31993,7 +33888,7 @@ mod storage_identity_tests {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         let key = vec![7u8; 32];
-        let machine = || key.clone();
+        let machine = || Ok(key.clone());
         let old = unsigned_data(home, "dev.krate.notes", &key);
         let signed = StoragePrincipal::Verified {
             publisher: MAKER.to_string(),
@@ -32050,7 +33945,7 @@ mod storage_identity_tests {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         let key = vec![7u8; 32];
-        let machine = || key.clone();
+        let machine = || Ok(key.clone());
         let old = unsigned_data(home, "dev.krate.notes", &key);
         let theirs = StoragePrincipal::Verified {
             publisher: STRANGER.to_string(),
@@ -32081,7 +33976,7 @@ mod storage_identity_tests {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         let key = vec![7u8; 32];
-        let machine = || key.clone();
+        let machine = || Ok(key.clone());
         let old = unsigned_data(home, "dev.krate.notes", &key);
         let signed = StoragePrincipal::Verified {
             publisher: MAKER.to_string(),
@@ -32160,7 +34055,7 @@ mod storage_identity_tests {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         let key = vec![7u8; 32];
-        let machine = || key.clone();
+        let machine = || Ok(key.clone());
         let old = unsigned_data(home, "dev.krate.notes", &key);
         let alice = StoragePrincipal::HubOwned {
             tag: TAG.to_string(),
@@ -33032,7 +34927,17 @@ mod storage_identity_tests {
     /// installed object that collided, which is the shape that loses
     /// somebody an app they installed.
     #[test]
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn a_strings_value_holds_any_name_as_text() {
+        assert_eq!(super::strings_escape("Notes"), "Notes");
+        assert_eq!(
+            super::strings_escape("Quote \"x\" \\ y\nz"),
+            "Quote \\\"x\\\" \\\\ y\\nz"
+        );
+        assert_eq!(super::strings_escape("Café ☕"), "Café ☕");
+    }
+
+    #[test]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     fn two_apps_with_one_name_do_not_share_an_installed_path() {
         let manifest = |id: &str, name: &str| {
             krate_manifest::Manifest::parse(&format!(
@@ -33171,6 +35076,16 @@ mod link_note_tests {
             "{notes:?}"
         );
         assert!(!notes[0].contains("store.sql"), "{notes:?}");
+        // A serial or USB device works from a link in Chrome and Edge only
+        // (IC-992): said as such, not as needing a computer.
+        manifest(&["ui.window:create", "device.serial", "device.usb:1915:7777"]);
+        let notes = link_notes(dir.path());
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(
+            notes[0].starts_with("from a link, talk to a serial device you choose (device.serial)")
+                && notes[0].contains("(device.usb:1915:7777) works in Chrome and Edge"),
+            "{notes:?}"
+        );
     }
 }
 
@@ -33305,7 +35220,87 @@ mod check_pass_tests {
     }
 }
 
-#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+#[cfg(test)]
+mod hand_off_tests {
+    use std::path::{Path, PathBuf};
+
+    /// An installed app never hands its own launch to an installed app --
+    /// itself -- which opened a new copy every instant (K-1277). A
+    /// document opened through the Player still goes to the installed copy.
+    #[test]
+    fn an_installed_app_runs_itself_instead_of_opening_itself_again() {
+        let installed = PathBuf::from("/Users/a/Applications/Notes (1a2b3c4d).app");
+        let payload = installed.join("Contents/Resources/app.krate");
+        assert_eq!(
+            super::hand_off_to(Some(&payload), Some(installed.clone())),
+            None,
+            "already the installed copy: run here"
+        );
+        assert_eq!(
+            super::hand_off_to(None, Some(installed.clone())),
+            Some(installed),
+            "from the Player: open the installed copy"
+        );
+        assert_eq!(super::hand_off_to(None::<&Path>, None), None);
+    }
+}
+
+#[cfg(test)]
+mod shell_path_tests {
+    /// A shortcut's target loses the verbatim prefix and nothing else.
+    #[test]
+    fn the_verbatim_prefix_is_dropped_for_the_shell() {
+        let plain = |p: &str| {
+            super::shell_path(std::path::Path::new(p))
+                .display()
+                .to_string()
+        };
+        assert_eq!(plain(r"\\?\C:\Users\a\krate.exe"), r"C:\Users\a\krate.exe");
+        assert_eq!(
+            plain(r"\\?\UNC\server\share\krate.exe"),
+            r"\\server\share\krate.exe"
+        );
+        assert_eq!(plain(r"C:\Users\a\krate.exe"), r"C:\Users\a\krate.exe");
+        assert_eq!(
+            plain(r"\\?\Volume{x}\krate.exe"),
+            r"\\?\Volume{x}\krate.exe"
+        );
+    }
+}
+
+#[cfg(test)]
+mod ico_tests {
+    /// The Start menu icon is the app's own PNG inside a one-entry .ico
+    /// that points at it; anything that is not a PNG makes no icon.
+    #[test]
+    fn a_png_becomes_a_one_image_ico_and_nothing_else_does() {
+        let mut png = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png, 48, 300);
+            encoder.set_color(png::ColorType::Rgba);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&vec![0u8; 48 * 300 * 4]).unwrap();
+        }
+        let ico = super::ico_from_png(&png).expect("an icon");
+        assert_eq!(
+            &ico[..6],
+            &[0, 0, 1, 0, 1, 0],
+            "an icon file with one image"
+        );
+        assert_eq!(ico[6], 48, "its width");
+        assert_eq!(ico[7], 0, "a side of 256 or more reads 0");
+        assert_eq!(
+            u32::from_le_bytes(ico[14..18].try_into().unwrap()) as usize,
+            png.len()
+        );
+        assert_eq!(u32::from_le_bytes(ico[18..22].try_into().unwrap()), 22);
+        assert_eq!(&ico[22..], &png[..], "the PNG as it was");
+        assert!(super::ico_from_png(b"GIF89a not a png at all").is_none());
+        assert!(super::ico_from_png(&png[..20]).is_none(), "a cut-short PNG");
+    }
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
 mod publish_staged_tests {
     use super::publish_staged;
     use std::fs;
@@ -33384,6 +35379,36 @@ mod publish_staged_tests {
         );
         assert!(!previous.exists());
     }
+
+    fn app(dir: &std::path::Path, text: &str) {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("app.krate"), text).unwrap();
+    }
+    fn read(dir: &std::path::Path) -> String {
+        fs::read_to_string(dir.join("app.krate")).unwrap_or_default()
+    }
+
+    /// An install cut short between its two renames left the app only
+    /// under the set-aside name; the next install restores it before
+    /// anything else, so a second failure still leaves the person with it.
+    #[test]
+    fn an_install_cut_short_mid_swap_is_rolled_back_by_the_next() {
+        let root = tempfile::tempdir().unwrap();
+        let (staging, target, previous) = (
+            root.path().join(".a.installing"),
+            root.path().join("a"),
+            root.path().join(".a.replaced"),
+        );
+        app(&previous, "v1");
+        assert!(publish_staged(&staging, &target, &previous).is_err());
+        assert_eq!(read(&target), "v1", "the last good install is back");
+
+        // And a successful one then replaces it and leaves nothing behind.
+        app(&staging, "v2");
+        publish_staged(&staging, &target, &previous).unwrap();
+        assert_eq!(read(&target), "v2");
+        assert!(!previous.exists() && !staging.exists());
+    }
 }
 
 /// The bundle an opened app runs in says why for every piece of hardware
@@ -33406,5 +35431,64 @@ mod launcher_plist_tests {
             );
         }
         assert!(plist.contains("Heart Rate asked to reach a Bluetooth device"));
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod installed_app_lookup_tests {
+    use super::installed_app_under;
+    use std::fs;
+    use std::path::Path;
+
+    fn installed(root: &Path, folder: &str, id: &str) {
+        let src = tempfile::tempdir().unwrap();
+        let manifest = src.path().join("manifest.toml");
+        fs::write(
+            &manifest,
+            format!(
+                "[app]\nid = \"{id}\"\nname = \"Notes\"\nversion = \"1.0.0\"\n\
+                 entry = \"code.wasm\"\nworld = \"krate:app/cli@0.1.0\"\n"
+            ),
+        )
+        .unwrap();
+        let code = src.path().join("code.wasm");
+        fs::write(
+            &code,
+            include_bytes!("../../bundle/tests/fixtures/minimal-run.wasm"),
+        )
+        .unwrap();
+        let resources = root.join(folder).join("Contents/Resources");
+        fs::create_dir_all(&resources).unwrap();
+        krate_bundle::pack(&manifest, &code, &resources.join("app.krate")).unwrap();
+    }
+
+    /// A double-clicked file finds the copy `krate install` made (IC-278).
+    ///
+    /// Installs have been "<name> (<tag>).app" since K-292 and the lookup
+    /// still asked for "<name>.app", so it found none of them.
+    #[test]
+    fn a_lineage_named_install_is_found_by_its_id() {
+        let root = tempfile::tempdir().unwrap();
+        installed(root.path(), "Notes (1a2b3c4d).app", "dev.acme.notes");
+        assert_eq!(
+            installed_app_under(root.path(), "Notes", "dev.acme.notes"),
+            Some(root.path().join("Notes (1a2b3c4d).app"))
+        );
+        // Another app sharing the name is never launched in its place.
+        assert_eq!(
+            installed_app_under(root.path(), "Notes", "dev.other.notes"),
+            None
+        );
+    }
+
+    /// A wrapper from before K-292, under the bare name, is still found.
+    #[test]
+    fn an_older_bare_named_install_is_still_found() {
+        let root = tempfile::tempdir().unwrap();
+        installed(root.path(), "Notes.app", "dev.acme.notes");
+        assert_eq!(
+            installed_app_under(root.path(), "Notes", "dev.acme.notes"),
+            Some(root.path().join("Notes.app"))
+        );
     }
 }

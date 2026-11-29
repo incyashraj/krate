@@ -604,8 +604,16 @@ pub fn use_in_words(cap: &str) -> Option<String> {
         // Refused on a phone (IC-977), named so the menu is not a raw id.
         "process.run" => "Running programs".to_string(),
         "process.terminal" => "A terminal".to_string(),
+        // Refused on a phone (IC-985), named so the menu is not a raw id.
+        "device.serial" => "Serial devices you pick".to_string(),
+        // Refused on a phone (IC-986), named so the menu is not a raw id.
+        "device.printer" => "Printers you pick".to_string(),
+        // Refused on a phone (IC-988), named so the menu is not a raw id.
+        "device.usb" => "USB devices you pick".to_string(),
         "ui.clipboard" => "The clipboard".to_string(),
         "ui.notify" => "Notifications".to_string(),
+        // A phone has no tray (IC-1003), named so the menu is not a raw id.
+        "ui.tray" => "A tray icon".to_string(),
         "ui.open-url" => "Opening links".to_string(),
         "ui.menu" => "A menu".to_string(),
         "gfx.gpu" => "The graphics chip".to_string(),
@@ -762,8 +770,8 @@ impl krate_orgaccess::Device for Phone {
     fn home(&self) -> PathBuf {
         self.private.clone()
     }
-    fn machine_key(&self) -> Vec<u8> {
-        self.machine_key.clone()
+    fn machine_key(&self) -> Result<Vec<u8>, String> {
+        Ok(self.machine_key.clone())
     }
     fn signed_in(&self) -> Option<krate_orgaccess::SignedIn> {
         self.signed_in.clone()

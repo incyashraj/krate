@@ -191,9 +191,10 @@
           <img id="sideAvatarImg" class="hidden" alt="" />
           <span id="sideInitial">·</span>
         </button>
-        <button class="side-bell" id="sideBell" title="What is new">
+        <button class="side-bell" id="sideBell" title="Inbox" aria-haspopup="dialog">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 2.6a3.7 3.7 0 013.7 3.7c0 3 1 3.9 1 3.9H3.3s1-.9 1-3.9A3.7 3.7 0 018 2.6z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.6 12.6a1.5 1.5 0 002.8 0" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
           <span class="bell-dot hidden" id="sideBellDot"></span>
+          <span class="inbox-count hidden" id="inboxCount" aria-live="polite"></span>
         </button>
       </div>
     </div>
@@ -343,6 +344,13 @@
           What are we <span class="rw" id="homeRw"><span class="w on">building</span><span class="w">shipping</span></span>?
         </h1>
         <p class="home-sub reveal" id="homeSub">Describe it. Send the link, and it opens on any phone or computer.</p>
+        <!-- What the IDE is, as a picture of its three parts, not a sentence:
+             the code, the real app running beside it, and your AI fixing it. -->
+        <ol class="kr-wbline" id="homeIdePromise" aria-label="Write the code, see the real app, fix it with AI" hidden>
+          <li><span class="ic"><svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M5.6 4.6L2.4 8l3.2 3.4M10.4 4.6L13.6 8l-3.2 3.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>Write the code</li>
+          <li><span class="ic"><svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="2.2" y="3" width="11.6" height="10" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M2.2 6h11.6" stroke="currentColor" stroke-width="1.4"/><circle cx="4.2" cy="4.5" r=".6" fill="currentColor"/></svg></span>See the real app</li>
+          <li><span class="ic"><svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M8 1.8l1.5 4.2 4.3 1.5-4.3 1.5L8 13.2 6.5 9 2.2 7.5 6.5 6z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></span>Fix it with AI</li>
+        </ol>
         <div class="composer-shell reveal">
           <div class="bigbar">
             <div class="home-tabs" id="homeTabs" role="tablist">
@@ -365,20 +373,14 @@
                 <button type="button" class="kr-sq" id="homePortGo" title="Choose a folder"><svg width="17" height="17" viewBox="0 0 16 16" fill="none"><path d="M3 8h9.4M8.6 4.2L12.8 8l-4.2 3.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
               </div>
             </div>
-            <!-- The IDE door: your Krate projects, a folder you already have,
-                 or a new one from a working starter. ide.js fills it. -->
+            <!-- The IDE door: start a project from one of Krate's own apps
+                 (each shows its real first frame), or open one you have
+                 below. ide.js fills it and opens the workbench. -->
             <div class="home-idepane" id="homeIdePane" hidden>
-              <div class="kr-drop2">
-                <span class="dz-i" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 16 16" fill="none"><circle cx="7.2" cy="7.2" r="4.4" stroke="currentColor" stroke-width="1.4"/><path d="M10.6 10.6l2.9 2.9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
-                <div class="kr-ta2"><input id="homeIdeFind" type="text" placeholder="Find a project, or paste a path" autocomplete="off" spellcheck="false" aria-label="Find a project" /><small>Your Krate projects, with the code and a live preview side by side.</small></div>
-              </div>
-              <div class="kr-cmprow">
-                <button type="button" class="kr-chipb" id="homeIdeOpen"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M2.5 4.6c0-.6.5-1.1 1.1-1.1h2.8l1.4 1.5h4.6c.6 0 1.1.5 1.1 1.1v5.8c0 .6-.5 1.1-1.1 1.1H3.6c-.6 0-1.1-.5-1.1-1.1z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>Open folder</button>
-                <button type="button" class="kr-chipb" id="homeIdeNew"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 3.4v9.2M3.4 8h9.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>New project</button>
-                <span class="grow"></span>
-                <button type="button" class="kr-sq" id="homeIdeGo" title="Open"><svg width="17" height="17" viewBox="0 0 16 16" fill="none"><path d="M3 8h9.4M8.6 4.2L12.8 8l-4.2 3.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-              </div>
-              <p class="kr-panehint" id="homeIdeHint" role="status" hidden></p>
+              <div class="kr-idehead"><h2 class="kr-lab">Start a project</h2></div>
+              <!-- One card per starter in starters/starters.json, made by
+                   scripts/build-ide-starters.py from Krate's reference apps. -->
+              <div class="kr-starters" id="homeIdeStarters" aria-busy="true"></div>
             </div>
             <div class="attach-row hidden" id="homeAttachRow"></div>
             <textarea id="homePrompt" rows="1" placeholder="Describe an app, or paste code to port…" autocomplete="off" spellcheck="false" maxlength="2000"></textarea>
@@ -410,8 +412,14 @@
                is there. -->
           <p class="home-sheet" id="homeSheetLine" hidden><a href="#" id="homeSheet">Start from a spreadsheet</a><span> · a .csv or .xlsx becomes an app around its rows</span></p>
           <div class="kr-under" id="homeIdeUnder" hidden>
-            <p class="kr-lab">Recent projects</p>
-            <div class="kr-starts" id="homeIdeRows"></div>
+            <div class="kr-idehead">
+              <h2 class="kr-lab">Recent projects</h2><span class="kr-idect" id="homeIdeCount"></span>
+              <span class="grow"></span>
+              <label class="kr-idefilter" id="homeIdeFilter" hidden><svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.4" stroke="currentColor" stroke-width="1.5"/><path d="M10.6 10.6l2.9 2.9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><input id="homeIdeFind" type="search" placeholder="Filter" autocomplete="off" spellcheck="false" aria-label="Filter your projects" /></label>
+              <button type="button" class="kr-chipb kr-ideopen" id="homeIdeOpen"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M2.5 4.6c0-.6.5-1.1 1.1-1.1h2.8l1.4 1.5h4.6c.6 0 1.1.5 1.1 1.1v5.8c0 .6-.5 1.1-1.1 1.1H3.6c-.6 0-1.1-.5-1.1-1.1z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>Open folder</button>
+            </div>
+            <p class="kr-panehint" id="homeIdeHint" role="status" hidden></p>
+            <div class="kr-projs" id="homeIdeRows"></div>
           </div>
           <!-- The company's apps (IC-953): what this person's organisations
                released to them, one card each, opened through the engine's
@@ -777,10 +785,72 @@
           <div class="ide-find hidden" id="ideApi"><input type="search" id="ideApiIn" placeholder="Find a call: window, store, draw…" autocomplete="off" spellcheck="false" aria-label="Find a Krate call"><div class="ide-find-out" id="ideApiOut"></div></div>
         </div>
       </div>
-      <aside class="ide-prev" aria-label="Preview">
-        <div class="ip-h"><span>Preview</span><span class="live hidden" id="ideLive"><i></i>Live</span><span class="grow"></span><button type="button" class="ib" id="ideRefresh" title="Build again and refresh the picture"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.8v2.6h-2.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
-        <div class="ip-frame"><div class="fb"><span class="lights"><i></i><i></i><i></i></span><span id="ideFrameName">Preview</span></div><div class="ip-app" id="ideApp"><p class="ip-none" id="ideAppNone">Build it to see it here.</p><img id="ideShot" class="hidden" alt="The app's first frame" /></div></div>
-        <p class="ip-note">The app's own first frame, from a real headless run. <b>Run</b> opens it for real.</p>
+      <aside class="ide-prev wb" aria-label="Workbench">
+        <div class="wb-h">
+          <div class="wb-tabs" role="tablist" aria-label="Workbench">
+            <button type="button" role="tab" class="on" data-wb="dev" aria-selected="true">Devices</button>
+            <button type="button" role="tab" data-wb="hw" aria-selected="false">Hardware</button>
+            <button type="button" role="tab" data-wb="perm" aria-selected="false">Permissions</button>
+            <button type="button" role="tab" data-wb="chk" aria-selected="false">Checks</button>
+          </div>
+        </div>
+        <div class="wb-pane" data-wbp="dev">
+          <div class="wb-devs" id="wbDevs" role="radiogroup" aria-label="Screen">
+            <button type="button" class="on" data-dev="window" role="radio" aria-checked="true">Window</button>
+            <button type="button" data-dev="phone" role="radio" aria-checked="false">Phone</button>
+            <button type="button" data-dev="tablet" role="radio" aria-checked="false">Tablet</button>
+            <button type="button" data-dev="desktop" role="radio" aria-checked="false">Desktop</button>
+            <button type="button" data-dev="all" role="radio" aria-checked="false">All</button>
+            <span class="grow"></span>
+            <span class="live hidden" id="ideLive"><i></i>Live</span>
+            <button type="button" class="ib" id="ideRefresh" title="Build again and refresh"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.8v2.6h-2.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          </div>
+          <div class="wb-stage" id="wbStage">
+            <div class="ip-frame" id="wbWindow"><div class="fb"><span class="lights"><i></i><i></i><i></i></span><span id="ideFrameName">Preview</span></div><div class="ip-app" id="ideApp"><p class="ip-none" id="ideAppNone">Build it to see it here.</p><img id="ideShot" class="hidden" alt="The app's first frame" /></div></div>
+            <div class="wb-shots hidden" id="wbShots"></div>
+          </div>
+          <p class="ip-note" id="wbDevNote">The app's own first frame, from a real headless run. <b>Run</b> opens it for real.</p>
+        </div>
+        <div class="wb-pane hidden" data-wbp="hw">
+          <div class="wb-scroll">
+            <div class="wb-chk-top"><p class="wb-lead">Try the app against hardware you do not have. It opens in its own window with these attached, and what it sends lands here.</p><button type="button" class="wb-go" id="wbHwRun">Run with them</button></div>
+            <p class="wb-hw-st wb-hw-run" id="wbHwSt"></p>
+            <section class="wb-hw" id="wbPrinter">
+              <div class="wb-hw-head">
+                <span class="wb-hw-ico"><svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M4.5 6V2.8h7V6M4.5 11.5H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v3.5a1 1 0 0 1-1 1h-1.5" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M4.5 9.5h7v4h-7z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></span>
+                <div><b>Label printer</b><span>Zebra ZD421 · pretend</span></div>
+              </div>
+              <p class="wb-hw-st" id="wbPrintSt">When the app asks for a printer, it gets this one. Its labels appear here as they would come out: text, boxes, barcodes and QR codes at 203 dpi.</p>
+              <ol class="wb-jobs" id="wbJobs"></ol>
+            </section>
+            <section class="wb-hw" id="wbSerial">
+              <div class="wb-hw-head">
+                <span class="wb-hw-ico"><svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="2.5" y="5" width="11" height="6" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M5 8h.01M8 8h.01M11 8h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+                <div><b>Serial instrument</b><span>Bench scale · pretend</span></div>
+              </div>
+              <label class="wb-tick"><input type="checkbox" id="wbScale" checked> Sends a weight reading every second, as a bench scale does</label>
+              <p class="wb-hw-st" id="wbSerialSt">When the app asks for a serial device, it gets this one: a real serial port with Studio on the other end.</p>
+              <div class="wb-console hidden" id="wbConsole">
+                <div class="wb-con-col"><b>From the app</b><pre id="wbFromApp"></pre></div>
+                <div class="wb-con-col"><b>To the app</b><pre id="wbToApp"></pre></div>
+                <form class="wb-send" id="wbSend" autocomplete="off"><input id="wbSendIn" placeholder="Send a line to the app…" maxlength="512" spellcheck="false" aria-label="Send a line to the app"><button type="submit" class="wb-go">Send</button></form>
+              </div>
+            </section>
+          </div>
+        </div>
+        <div class="wb-pane hidden" data-wbp="perm">
+          <div class="wb-scroll">
+            <p class="wb-lead">Turn one off and the app opens again without it, so you see what a person who says no will see.</p>
+            <div class="wb-perms" id="wbPerms"><p class="ip-none">Build it to see what it asks for.</p></div>
+            <div class="wb-permshot hidden" id="wbPermShot"></div>
+          </div>
+        </div>
+        <div class="wb-pane hidden" data-wbp="chk">
+          <div class="wb-scroll">
+            <div class="wb-chk-top"><p class="wb-lead">Every check Krate runs before an app is shared, and the app's own task from <code>krate-check.toml</code>.</p><button type="button" class="wb-go" id="wbCheck">Run checks</button></div>
+            <ol class="wb-cards" id="wbCards"></ol>
+          </div>
+        </div>
       </aside>
     </div>
   </div>
@@ -969,6 +1039,18 @@
               <div class="ctl"><button class="set-mini" id="profSignIn">Sign in</button></div>
             </div>
           </div>
+          <!-- Ways to sign in (IC-996): every one opens this same account.
+               Part of Profile, the account's own tab. Rows are written by
+               app.js; adding one opens the account page, where the
+               provider comes back to. -->
+          <div class="set-ways hidden" id="setWaysGroup">
+            <h3 class="set-ways-h">Ways to sign in</h3>
+            <p class="set-sub">Sign in with any of these and you reach this same account, with the same apps.</p>
+            <div class="set-panel" id="setWays">
+              <div class="set-row"><div><div class="lab">Loading…</div></div></div>
+            </div>
+            <p class="set-sub hidden" id="setWaysNote" aria-live="polite"></p>
+          </div>
         </div>
 
         <div class="set-group">
@@ -1129,6 +1211,22 @@
     </main>
   </div>
 
+  <!-- A newer Krate is ready (app.js, promptForUpdate): asked once per
+       version; Later asks again the next day. -->
+  <div class="sheet-wrap hidden" id="updSheet">
+    <div class="sheet sheet-upd" role="dialog" aria-modal="true" aria-labelledby="updSheetT">
+      <h2 id="updSheetT">A new Krate is ready</h2>
+      <p class="pub-sub" id="updSheetS"></p>
+      <ul class="rep-list" id="updSheetList"></ul>
+      <div class="upd-bar upd-sheet-bar hidden"><i id="updSheetBar"></i></div>
+      <div class="detail-actions">
+        <button class="btn btn-primary" id="updSheetNow">Install and restart</button>
+        <button class="btn btn-ghost" id="updSheetLater">Later</button>
+      </div>
+      <p class="detail-note" id="updSheetNote" aria-live="polite"></p>
+    </div>
+  </div>
+
   <div class="sheet-wrap hidden" id="reportSheet">
     <div class="sheet sheet-report">
       <h2>Report an issue</h2>
@@ -1285,6 +1383,29 @@
     </div>
   </div>
 
+
+  <!-- The inbox: what Krate wrote to you, and replies to a report you sent,
+       with a box to answer. The bell opens it (app.js, "the inbox"). -->
+  <div class="sheet-wrap hidden" id="inboxSheet">
+    <div class="sheet sheet-inbox" role="dialog" aria-modal="true" aria-labelledby="inboxTitle">
+      <div class="inbox-top">
+        <h2 id="inboxTitle">Inbox</h2>
+        <button class="icon-btn inbox-x" data-close="inboxSheet" title="Close" aria-label="Close"><svg width="14" height="14"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="inbox-update" id="inboxUpdate" hidden><b></b><button class="btn btn-primary">Update</button></div>
+      <div class="inbox-list" id="inboxList"></div>
+      <div class="inbox-thread hidden" id="inboxThread">
+        <button class="link-btn inbox-back" id="inboxBack"><svg width="13" height="13"><use href="#i-left"/></svg>All messages</button>
+        <p class="inbox-thread-when" id="inboxThreadWhen"></p>
+        <div class="inbox-msgs" id="inboxThreadMsgs"></div>
+        <textarea class="makeit-email inbox-reply" id="inboxReply" rows="2" maxlength="2000" placeholder="Reply to Krate"></textarea>
+        <div class="inbox-reply-row">
+          <p class="inbox-note" id="inboxThreadNote" role="status"></p>
+          <button class="btn btn-primary" id="inboxReplySend">Reply</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- The first time somebody presses Run it in a browser.
        A tab cannot open a native app, and it cannot tell whether this
@@ -1544,6 +1665,8 @@
   <script src="loaders.js"></script>
   <script src="app.js"></script>
   <script src="ide.js"></script>
+  <script src="labels.js"></script>
+  <script src="workbench.js"></script>
   <script src="qr.js"></script>
   <script src="redesign.js"></script>
 </body>

@@ -376,6 +376,60 @@ impl crate::phase4_gui_bindings::krate::gfx::canvas_images::Host for Phase3GuiHo
     }
 }
 
+/// The file behind `<token>/<path>` in a folder the person picked, for the
+/// player: inside that folder after every link is followed, and a file.
+fn picked_media_file(
+    chosen: &crate::chosen_files::ChosenFiles,
+    rest: &str,
+) -> Result<std::path::PathBuf, String> {
+    let (token, tail) = rest
+        .split_once('/')
+        .ok_or_else(|| "name a file inside the picked folder".to_string())?;
+    if tail.is_empty()
+        || tail
+            .split('/')
+            .any(|p| p.is_empty() || p == "." || p == "..")
+    {
+        return Err(format!(
+            "picked/{rest} is not a path inside the picked folder"
+        ));
+    }
+    let folder = chosen
+        .resolve_folder(token)
+        .ok_or_else(|| "that folder is not one the person picked".to_string())?;
+    file_inside(folder, tail, "the picked folder")
+}
+
+/// `tail` (already split into plain parts, no `..`) inside `folder`, after
+/// every link is followed, and a file.
+fn file_inside(
+    folder: &std::path::Path,
+    tail: &str,
+    called: &str,
+) -> Result<std::path::PathBuf, String> {
+    let folder = std::fs::canonicalize(folder).map_err(|_| format!("{called} is gone"))?;
+    let file = std::fs::canonicalize(folder.join(tail))
+        .map_err(|_| format!("there is no {tail} in {called}"))?;
+    if !file.starts_with(&folder) || !file.is_file() {
+        return Err(format!("{tail} is not a file inside {called}"));
+    }
+    Ok(file)
+}
+
+/// A file in the app's own folder that it may read (K-1346): a vault opened
+/// with `vault=./vault` plays its clips as a picked one does.
+fn sandbox_media_file(root: &std::path::Path, path: &str) -> Result<std::path::PathBuf, String> {
+    let tail = path.trim_start_matches("./").trim_start_matches('/');
+    if tail.is_empty()
+        || tail
+            .split('/')
+            .any(|p| p.is_empty() || p == "." || p == "..")
+    {
+        return Err(format!("{path} is not a path inside the app's folder"));
+    }
+    file_inside(root, tail, "the app's folder")
+}
+
 /// Videos played in the app's own layout (IC-922). Phase 4 only. A bundled
 /// clip needs no capability, as a bundled picture needs none; a stream needs
 /// `net.connect` to its host, judged as a fetch is.
@@ -387,6 +441,22 @@ impl crate::phase4_gui_bindings::krate::gfx::video::Host for Phase3GuiHost {
                 return Ok(Err(GfxError::PermissionDenied));
             }
             crate::video::Source::Url(source)
+        } else if let Some(rest) = source.strip_prefix("picked/") {
+            // A file in a folder the person picked (K-1343): their pick is
+            // the grant, as it is for every fs call under picked/<token>/,
+            // and the file must stay inside that folder.
+            match picked_media_file(&self.chosen_files.borrow(), rest) {
+                Ok(path) => crate::video::Source::File(path),
+                Err(why) => return Ok(Err(GfxError::Unsupported(why))),
+            }
+        } else if let Some(file) = self
+            .sandbox_root
+            .as_deref()
+            .filter(|_| self.may_read(&source))
+            .and_then(|root| sandbox_media_file(root, &source).ok())
+        {
+            // A file in the app's own folder it may read (K-1346).
+            crate::video::Source::File(file)
         } else {
             let Some(root) = self.asset_root.as_deref() else {
                 return Ok(Err(GfxError::Unsupported(
@@ -449,6 +519,67 @@ impl crate::phase4_gui_bindings::krate::gfx::video::Host for Phase3GuiHost {
         Ok(self.control_video(video, crate::video::Control::Muted(muted)))
     }
 
+    fn set_volume(
+        &mut self,
+        video: u64,
+        volume: f32,
+    ) -> wasmtime::Result<Result<(), gfx3::types::GfxError>> {
+        // K-1351: 0 to 1, clamped; a volume that is not a number is not one.
+        if !volume.is_finite() {
+            return Ok(Err(gfx3::types::GfxError::Unsupported(
+                "a volume is a number from 0.0 to 1.0".to_string(),
+            )));
+        }
+        Ok(self.control_video(video, crate::video::Control::Volume(volume.clamp(0.0, 1.0))))
+    }
+
+    fn start_floating(
+        &mut self,
+        video: u64,
+    ) -> wasmtime::Result<Result<(), gfx3::types::GfxError>> {
+        if !self.videos.borrow().owns(video) {
+            return Ok(Err(gfx3::types::GfxError::InvalidTarget));
+        }
+        // K-1358: Krate's own always-on-top window on a computer; a phone
+        // has no second window to give it.
+        if cfg!(any(target_os = "android", target_os = "ios")) {
+            return Ok(Err(gfx3::types::GfxError::Unsupported(
+                "a video floats in a window of its own on a computer; on a phone it plays in the app"
+                    .to_string(),
+            )));
+        }
+        let (width, height) = self
+            .video_state_now(video)
+            .map(|state| (state.width, state.height))
+            .unwrap_or((0, 0));
+        Ok(self.start_floating(video, width, height))
+    }
+
+    fn stop_floating(&mut self, video: u64) -> wasmtime::Result<()> {
+        if self.videos.borrow().owns(video) {
+            Phase3GuiHost::stop_floating(self, video);
+        }
+        Ok(())
+    }
+
+    fn floating(&mut self, video: u64) -> wasmtime::Result<bool> {
+        Ok(self.videos.borrow().owns(video) && self.is_floating(video))
+    }
+
+    fn set_rate(
+        &mut self,
+        video: u64,
+        rate: f32,
+    ) -> wasmtime::Result<Result<(), gfx3::types::GfxError>> {
+        // K-1357: 0.25 to 4.0, clamped; a rate that is not a number is not one.
+        if !rate.is_finite() {
+            return Ok(Err(gfx3::types::GfxError::Unsupported(
+                "a rate is a number from 0.25 to 4.0".to_string(),
+            )));
+        }
+        Ok(self.control_video(video, crate::video::Control::Rate(rate.clamp(0.25, 4.0))))
+    }
+
     fn state(
         &mut self,
         video: u64,
@@ -495,6 +626,9 @@ impl crate::phase4_gui_bindings::krate::gfx::video::Host for Phase3GuiHost {
     }
 
     fn close(&mut self, video: u64) -> wasmtime::Result<()> {
+        if self.videos.borrow().owns(video) {
+            Phase3GuiHost::stop_floating(self, video);
+        }
         if self.videos.borrow_mut().remove(video) {
             crate::video::close(video);
             self.video_frames.borrow_mut().remove(&video);
@@ -596,6 +730,33 @@ impl ui4::haptics::Host for Phase3GuiHost {
             0.0
         };
         self.haptic(None, strength);
+        Ok(())
+    }
+}
+
+/// Notifications the app replaces and takes back by its own id (IC-271).
+/// Phase 4 only, behind `ui.notify`.
+impl ui4::notifications::Host for Phase3GuiHost {
+    fn post(
+        &mut self,
+        id: String,
+        title: String,
+        body: String,
+    ) -> wasmtime::Result<Result<(), crate::phase3_gui_bindings::krate::ui::notify::NotifyError>>
+    {
+        use crate::desktop_host::NotifyError;
+        use crate::phase3_gui_bindings::krate::ui::notify::NotifyError as Wit;
+        Ok(self
+            .notice_post(&id, &title, &body)
+            .map_err(|err| match err {
+                NotifyError::Denied => Wit::Denied,
+                NotifyError::InvalidContent(m) => Wit::InvalidContent(m),
+                NotifyError::Unavailable(m) => Wit::Unavailable(m),
+            }))
+    }
+
+    fn withdraw(&mut self, id: String) -> wasmtime::Result<()> {
+        self.notice_withdraw(&id);
         Ok(())
     }
 }
@@ -1190,8 +1351,214 @@ fn modifiers_to_phase4(m: ui3::types::Modifiers) -> ui4::types::Modifiers {
     }
 }
 
+/// PDF pages as pictures (krate:gfx/pdf, K-1342). No permission: the app
+/// already holds the bytes, and the pixels go back only to it.
+impl crate::phase4_gui_bindings::krate::gfx::pdf::Host for Phase3GuiHost {
+    fn open(&mut self, bytes: Vec<u8>) -> wasmtime::Result<Result<u64, gfx3::types::GfxError>> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return Ok(self
+            .pdfs
+            .borrow_mut()
+            .open(bytes)
+            .map_err(gfx3::types::GfxError::Unsupported));
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = bytes;
+            Ok(Err(gfx3::types::GfxError::Unsupported(
+                "PDF pages are not drawn here yet".to_string(),
+            )))
+        }
+    }
+
+    fn page_count(&mut self, doc: u64) -> wasmtime::Result<Result<u32, gfx3::types::GfxError>> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return Ok(self
+            .pdfs
+            .borrow()
+            .page_count(doc)
+            .map_err(gfx3::types::GfxError::Unsupported));
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = doc;
+            Ok(Err(gfx3::types::GfxError::InvalidTarget))
+        }
+    }
+
+    fn page_size(
+        &mut self,
+        doc: u64,
+        page: u32,
+    ) -> wasmtime::Result<Result<(f32, f32), gfx3::types::GfxError>> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return Ok(self
+            .pdfs
+            .borrow()
+            .page_size(doc, page)
+            .map_err(gfx3::types::GfxError::Unsupported));
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (doc, page);
+            Ok(Err(gfx3::types::GfxError::InvalidTarget))
+        }
+    }
+
+    fn render(
+        &mut self,
+        doc: u64,
+        page: u32,
+        scale: f32,
+    ) -> wasmtime::Result<
+        Result<crate::phase4_gui_bindings::krate::gfx::pdf::PagePixels, gfx3::types::GfxError>,
+    > {
+        #[cfg(not(target_arch = "wasm32"))]
+        return Ok(self
+            .pdfs
+            .borrow()
+            .render(doc, page, scale)
+            .map(
+                |p| crate::phase4_gui_bindings::krate::gfx::pdf::PagePixels {
+                    width: p.width,
+                    height: p.height,
+                    rgba: p.rgba,
+                },
+            )
+            .map_err(gfx3::types::GfxError::Unsupported));
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (doc, page, scale);
+            Ok(Err(gfx3::types::GfxError::InvalidTarget))
+        }
+    }
+
+    fn page_text(
+        &mut self,
+        doc: u64,
+        page: u32,
+    ) -> wasmtime::Result<
+        Result<Vec<crate::phase4_gui_bindings::krate::gfx::pdf::TextSpan>, gfx3::types::GfxError>,
+    > {
+        #[cfg(not(target_arch = "wasm32"))]
+        return Ok(self
+            .pdfs
+            .borrow()
+            .page_text(doc, page)
+            .map(|spans| {
+                spans
+                    .into_iter()
+                    .map(|s| crate::phase4_gui_bindings::krate::gfx::pdf::TextSpan {
+                        text: s.text,
+                        x: s.x,
+                        y: s.y,
+                        width: s.width,
+                        height: s.height,
+                    })
+                    .collect()
+            })
+            .map_err(gfx3::types::GfxError::Unsupported));
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (doc, page);
+            Ok(Err(gfx3::types::GfxError::InvalidTarget))
+        }
+    }
+
+    fn close(&mut self, doc: u64) -> wasmtime::Result<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.pdfs.borrow_mut().close(doc);
+        #[cfg(target_arch = "wasm32")]
+        let _ = doc;
+        Ok(())
+    }
+}
+
+/// The computer's spell checker (krate:ui/spelling, K-1340).
+impl ui4::spelling::Host for Phase3GuiHost {
+    fn available(&mut self) -> wasmtime::Result<bool> {
+        Ok(crate::spelling::available())
+    }
+
+    fn check(&mut self, text: String) -> wasmtime::Result<Vec<ui4::spelling::Misspelling>> {
+        Ok(crate::spelling::check(&text)
+            .into_iter()
+            .map(|m| ui4::spelling::Misspelling {
+                start: m.start,
+                len: m.len,
+            })
+            .collect())
+    }
+
+    fn suggest(&mut self, word: String) -> wasmtime::Result<Vec<String>> {
+        Ok(crate::spelling::suggest(&word))
+    }
+
+    fn learn(&mut self, word: String) -> wasmtime::Result<()> {
+        crate::spelling::learn(&word);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    /// K-1346: a file in the app's own folder resolves inside it and nothing
+    /// outside it does.
+    #[test]
+    fn a_media_file_in_the_apps_own_folder_resolves_and_nothing_outside() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("app");
+        std::fs::create_dir_all(root.join("vault")).unwrap();
+        std::fs::write(root.join("vault/song.mp3"), b"x").unwrap();
+        std::fs::write(dir.path().join("secret.mp3"), b"x").unwrap();
+        assert!(super::sandbox_media_file(&root, "vault/song.mp3").is_ok());
+        assert!(super::sandbox_media_file(&root, "./vault/song.mp3").is_ok());
+        for bad in [
+            "../secret.mp3",
+            "vault/../../secret.mp3",
+            "vault",
+            "vault/none.mp3",
+            "",
+        ] {
+            assert!(
+                super::sandbox_media_file(&root, bad).is_err(),
+                "{bad} must not play"
+            );
+        }
+    }
+
+    /// K-1343: a sound or video file in a folder the person picked plays;
+    /// nothing outside that folder does, by `..`, by a link, or by token.
+    #[test]
+    fn a_picked_folders_media_file_resolves_and_nothing_outside_it_does() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let vault = dir.path().join("vault");
+        std::fs::create_dir_all(vault.join("media")).unwrap();
+        std::fs::write(vault.join("media/clip.mp4"), b"x").unwrap();
+        std::fs::write(dir.path().join("secret.mp3"), b"x").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path().join("secret.mp3"), vault.join("link.mp3")).unwrap();
+        let mut chosen = crate::chosen_files::ChosenFiles::new();
+        let token = chosen.remember_folder(vault.clone()).expect("token");
+        let ok =
+            super::picked_media_file(&chosen, &format!("{token}/media/clip.mp4")).expect("plays");
+        assert!(ok.ends_with("media/clip.mp4"));
+        for bad in [
+            format!("{token}/../secret.mp3"),
+            format!("{token}/media"),
+            format!("{token}/none.mp4"),
+            token.clone(),
+            "folder-999/media/clip.mp4".to_string(),
+        ] {
+            assert!(
+                super::picked_media_file(&chosen, &bad).is_err(),
+                "{bad} must not play"
+            );
+        }
+        #[cfg(unix)]
+        assert!(
+            super::picked_media_file(&chosen, &format!("{token}/link.mp3")).is_err(),
+            "a link out stays out"
+        );
+    }
+
     use super::*;
 
     #[test]

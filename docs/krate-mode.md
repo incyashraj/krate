@@ -19,6 +19,14 @@ The result is **one `.krate` file that runs unchanged on macOS, Windows, and
 Linux** -- no per-app installer and no per-platform build. The person you send
 it to installs the Krate player once; every app after that is just the file.
 
+**In a chat, Krate builds it for you.** If this chat has Krate's tools
+(`build_app`, `build_status`), write the files and send them to `build_app`;
+the person gets a link that opens the app on any phone or computer. If it does
+not, tell the person the one step that adds them, then build: add the Krate
+connector from your assistant's connector or app directory, or as a custom
+connector with the address `https://hub.krate.tech/mcp`. Do not ask the person
+to copy files anywhere.
+
 ---
 
 ## Output rules -- these are hard
@@ -50,12 +58,22 @@ error the person has to debug.
 `std::net`, or `std::thread`. Use the `krate::*` equivalents. Ordinary in-memory
 std -- `String`, `Vec`, `HashMap`, iterators -- is fine and does not leak.
 
+**A date a person reads is a local date.** Today, this month, the time on a log
+line, the day a booking is for: take them from `krate::locale::local_now()` (or
+`krate::locale::local_time(ms)` for a stored time), declaring `time.clock` and
+`locale.info`. Never divide epoch milliseconds by 86_400_000 for a day a person
+sees -- that is the UTC day, which turns over in the evening in America and the
+morning in Asia, so a trip logged at 23:30 lands in the next month. Keep the
+epoch milliseconds for storing and for measuring how long something took.
+
 **Handle the argument `quick`.** Before any other argument parsing, check for the
 bare word `quick` (not `--quick`, not a flag). On `quick`, do the app's real work
 once against a small built-in sample, print what the app is holding, and exit 0
 -- never wait for input, never sit on an open window. The verification run passes
 exactly this argument, and an app that parses arguments strictly and rejects it
-fails after building perfectly.
+fails after building perfectly. Still call file dialogs in a `quick` run: the
+check answers them itself (as a cancel, or with a file a task step names), so
+an `if quick` around a dialog only hides the save or open path from the check.
 
 **Print one `key:value` per line, and make the keys mean something.** This is the
 only way anything outside the app can tell whether it did what was asked --
@@ -132,6 +150,9 @@ world = "cli"
 "krate:store" = { path = "PREFIX/wit/krate/phase2/deps/store" }
 "krate:random" = { path = "PREFIX/wit/krate/phase2/deps/random" }
 "krate:process" = { path = "PREFIX/wit/krate/phase2/deps/process" }
+"krate:serial" = { path = "PREFIX/wit/krate/phase2/deps/serial" }
+"krate:print" = { path = "PREFIX/wit/krate/phase2/deps/print" }
+"krate:usb" = { path = "PREFIX/wit/krate/phase2/deps/usb" }
 
 [profile.release]
 panic = "abort"
@@ -191,6 +212,9 @@ world = "gui"
 "krate:store" = { path = "PREFIX/wit/krate/phase4/deps/store" }
 "krate:random" = { path = "PREFIX/wit/krate/phase4/deps/random" }
 "krate:process" = { path = "PREFIX/wit/krate/phase4/deps/process" }
+"krate:serial" = { path = "PREFIX/wit/krate/phase4/deps/serial" }
+"krate:print" = { path = "PREFIX/wit/krate/phase4/deps/print" }
+"krate:usb" = { path = "PREFIX/wit/krate/phase4/deps/usb" }
 "krate:ui" = { path = "PREFIX/wit/krate/phase4/deps/ui" }
 "krate:gfx" = { path = "PREFIX/wit/krate/phase4/deps/gfx" }
 "krate:gpu" = { path = "PREFIX/wit/krate/phase4/deps/gpu" }
@@ -249,6 +273,14 @@ Miss a step and it fails to build with "no global memory allocator found",
    `"std"` fails with "duplicate lang item `panic_impl`". **The two lines move
    together, and this is the step that is missed most often.**
 3. Keep `panic = "abort"` and `opt-level = "s"` in `[profile.release]`.
+4. **`use krate::prelude::*;` near the top of every file that does float maths.**
+   In `no_std`, `x.floor()`, `round`, `ceil`, `sqrt`, `sin`, `cos`, `atan2`,
+   `powf` and `rem_euclid` do not exist on `f32` or `f64`; the prelude brings
+   them back with `std`'s meanings (`krate::math::F32Ext` / `F64Ext`). Without
+   it the build fails with "no method named `floor` found for type `f32`" --
+   the first app Claude built through Krate's connector failed exactly so.
+   Never hand-write a floor by casting to an integer: that rounds negatives the
+   wrong way.
 
 ### What to avoid in `no_std`
 
@@ -381,9 +413,21 @@ macOS, Windows, and Linux -- there is no kind that works on one system only.
 ### `locale`
 
 - `locale::current() -> LocaleId`
+- `locale::date_of_day(day_number: i64) -> (i32, u8, u8)`
+- `locale::day_number(millis: u64) -> i64`
+- `locale::day_of_date(year: i32, month: u8, day: u8) -> i64`
 - `locale::format_date(millis: u64, tz: &str, style: DateStyle, loc: &LocaleId) -> String`
 - `locale::format_number(value: f64, style: NumberStyle, loc: &LocaleId) -> String`
+- `locale::local_now() -> LocalTime`
+- `locale::local_time(millis: u64) -> LocalTime`
 - `locale::timezone() -> String`
+- `locale::today() -> i64`
+- `locale::utc_offset(millis: u64) -> i32`
+- `locale::weekday_of_day(day_number: i64) -> u8`
+
+### `locale::LocalTime`
+
+- `locale::LocalTime::at_offset(millis: u64, offset_minutes: i32) -> LocalTime`
 
 ### `mem`
 
@@ -403,6 +447,14 @@ macOS, Windows, and Linux -- there is no kind that works on one system only.
 - `motion::smoothstep(t: f32) -> f32`
 - `motion::stagger(elapsed_ms: u64, index: usize, step_ms: u64, duration_ms: u64) -> f32`
 
+### `motion::BouncySpring`
+
+- `motion::BouncySpring::rest_at(value: f32, stiffness: f32, bounce: f32) -> BouncySpring`
+
+### `motion::Spring`
+
+- `motion::Spring::rest_at(value: f32, stiffness: f32) -> Spring`
+
 ### `net`
 
 - `net::begin(req: Request) -> Result<u64, NetError>`
@@ -411,6 +463,14 @@ macOS, Windows, and Linux -- there is no kind that works on one system only.
 - `net::get(url: &str) -> Result<Vec<u8>, NetError>`
 - `net::get_text(url: &str) -> Result<String, NetError>`
 - `net::poll(handle: u64) -> FetchStatus`
+
+### `net::listen`
+
+- `net::listen::words(err: &ListenError) -> &str`
+
+### `net::listen::Listener`
+
+- `net::listen::Listener::open(port: u16, scope: Scope) -> Result<Listener, ListenError>`
 
 ### `net::ws`
 
@@ -436,10 +496,24 @@ macOS, Windows, and Linux -- there is no kind that works on one system only.
 - `org::text(entry: &'a Entry, name: &str) -> Option<&'a str>`
 - `org::who() -> Result<Option<Member>, OrgError>`
 
+### `print`
+
+- `print::outcome_words(outcome: &PrintOutcome) -> &str`
+- `print::pick(title: &str) -> Result<Option<Printer>, PrintError>`
+- `print::printer(title: &str) -> Result<Option<Printer>, PrintError>`
+- `print::remembered() -> Result<Option<Printer>, PrintError>`
+- `print::words(err: &PrintError) -> &str`
+
 ### `process`
 
 - `process::run(program: &str, args: &[&str], cwd: &str) -> Result<Finished, ProcessError>`
 - `process::words(err: &ProcessError) -> &str`
+
+### `process::Process`
+
+- `process::Process::start(program: &str, args: &[&str], cwd: &str) -> Result<Process, ProcessError>`
+- `process::Process::start_with_env(program: &str, args: &[&str], cwd: &str, env: &[(&str, &str)]) -> Result<Process, ProcessError>`
+- `process::Process::terminal(cwd: &str, cols: u16, rows: u16) -> Result<Process, ProcessError>`
 
 ### `random`
 
@@ -457,6 +531,15 @@ macOS, Windows, and Linux -- there is no kind that works on one system only.
 - `secret::names() -> Result<Vec<String>, SecretError>`
 - `secret::set(name: &str, secret: &[u8]) -> Result<(), SecretError>`
 - `secret::set_text(name: &str, secret: &str) -> Result<(), SecretError>`
+
+### `serial`
+
+- `serial::pick(title: &str) -> Result<Option<Port>, SerialError>`
+- `serial::words(err: &SerialError) -> &str`
+
+### `serial::Settings`
+
+- `serial::Settings::baud(baud: u32) -> Settings`
 
 ### `shared`
 
@@ -496,6 +579,15 @@ macOS, Windows, and Linux -- there is no kind that works on one system only.
 - `time::now_millis() -> u64`
 - `time::sleep_millis(millis: u32) -> ()`
 
+### `usb`
+
+- `usb::class_device_request(request: u8, value: u16, index: u16) -> ControlSetup`
+- `usb::class_request(request: u8, value: u16, interface: u8) -> ControlSetup`
+- `usb::pick(title: &str) -> Result<Option<Device>, UsbError>`
+- `usb::vendor_device_request(request: u8, value: u16, index: u16) -> ControlSetup`
+- `usb::vendor_request(request: u8, value: u16, interface: u8) -> ControlSetup`
+- `usb::words(err: &UsbError) -> &str`
+
 ### Methods, called on a value
 
 These are not paths. Get the value first -- `io::stdio::stdout()`,
@@ -506,6 +598,32 @@ These are not paths. Get the value first -- `io::stdio::stdout()`,
 - `<>.powi(n: i32) -> $t`
 - `<>.rem_euclid(rhs: $t) -> $t`
 - `<>.sin_cos() -> ($t, $t)`
+
+`BouncySpring`
+
+- `<BouncySpring>.settled(target: f32) -> bool`
+- `<BouncySpring>.tick(target: f32, dt: f32) -> ()`
+
+`Connection`
+
+- `<Connection>.handle() -> u64`
+- `<Connection>.peer() -> Option<String>`
+- `<Connection>.read(max_bytes: u32) -> ReadResult`
+- `<Connection>.write(bytes: &[u8]) -> Result<u32, NetError>`
+
+`Device`
+
+- `<Device>.bulk_in(endpoint: u8, max: u32, timeout_ms: u32) -> Result<Vec<u8>, UsbError>`
+- `<Device>.bulk_out(endpoint: u8, bytes: &[u8], timeout_ms: u32) -> Result<(), UsbError>`
+- `<Device>.claim(number: u8) -> Result<(), UsbError>`
+- `<Device>.control_in(setup: ControlSetup, length: u16, timeout_ms: u32) -> Result<Vec<u8>, UsbError>`
+- `<Device>.control_out(setup: ControlSetup, data: &[u8], timeout_ms: u32) -> Result<(), UsbError>`
+- `<Device>.handle() -> u64`
+- `<Device>.interrupt_in(endpoint: u8, max: u32, timeout_ms: u32) -> Result<Vec<u8>, UsbError>`
+- `<Device>.interrupt_out(endpoint: u8, bytes: &[u8], timeout_ms: u32) -> Result<(), UsbError>`
+- `<Device>.name() -> &str`
+- `<Device>.product_id() -> u16`
+- `<Device>.vendor_id() -> u16`
 
 `File`
 
@@ -519,11 +637,187 @@ These are not paths. Get the value first -- `io::stdio::stdout()`,
 - `<InputStream>.read_text() -> Result<String, IoError>`
 - `<InputStream>.read_to_end() -> Result<Vec<u8>, IoError>`
 
+`Listener`
+
+- `<Listener>.accept() -> Result<Option<Connection>, ListenError>`
+- `<Listener>.addresses() -> Result<Vec<ListenAddress>, ListenError>`
+- `<Listener>.announce(service_type: &str) -> Result<Announcement, ListenError>`
+- `<Listener>.handle() -> u64`
+- `<Listener>.port() -> Result<u16, ListenError>`
+
 `OutputStream`
 
 - `<OutputStream>.write_bytes(bytes: &[u8]) -> Result<(), IoError>`
 - `<OutputStream>.write_line(value: &str) -> Result<(), IoError>`
 - `<OutputStream>.write_text(value: &str) -> Result<(), IoError>`
+
+`Port`
+
+- `<Port>.handle() -> u64`
+- `<Port>.name() -> &str`
+- `<Port>.open(settings: &Settings) -> Result<(), SerialError>`
+- `<Port>.read(max: u32, timeout_ms: Option<u32>) -> Result<Vec<u8>, SerialError>`
+- `<Port>.write(bytes: &[u8]) -> Result<(), SerialError>`
+
+`Printer`
+
+- `<Printer>.handle() -> u64`
+- `<Printer>.name() -> &str`
+- `<Printer>.pdf(bytes: &[u8], copies: u32, paper: PaperSize, title: &str) -> Result<PrintOutcome, PrintError>`
+- `<Printer>.png(bytes: &[u8], copies: u32, paper: PaperSize, title: &str) -> Result<PrintOutcome, PrintError>`
+- `<Printer>.raw(bytes: &[u8], copies: u32, title: &str) -> Result<PrintOutcome, PrintError>`
+
+`Process`
+
+- `<Process>.close_stdin() -> Result<(), ProcessError>`
+- `<Process>.handle() -> u64`
+- `<Process>.kill() -> Result<(), ProcessError>`
+- `<Process>.read_stderr(max: u32) -> Result<Output, ProcessError>`
+- `<Process>.read_stdout(max: u32) -> Result<Output, ProcessError>`
+- `<Process>.resize(cols: u16, rows: u16) -> Result<(), ProcessError>`
+- `<Process>.wait(timeout_ms: u32) -> Result<Option<ExitStatus>, ProcessError>`
+- `<Process>.write(bytes: &[u8]) -> Result<(), ProcessError>`
+
+`Spring`
+
+- `<Spring>.settled(target: f32) -> bool`
+- `<Spring>.tick(target: f32, dt: f32) -> ()`
+
+## Spreadsheets: `krate::sheets` (Excel, LibreOffice, CSV)
+
+An app reads the workbook a person opens and writes the one they save. Turn on the `sheets` feature of the `krate` dependency -- `features = ["gui", "sheets"]` (a CLI app: `features = ["sheets"]`). It runs inside the app, `no_std`, with no capability of its own: the bytes come from `ui.dialog:file-open` (or a drop) and go back through `ui.dialog:file-save`, the same in a browser tab as on a desktop.
+
+- `sheets::read(&bytes) -> Result<Workbook, SheetError>` -- an `.xlsx`/`.xlsm` (Excel's own, or one another program exported), an `.ods` (LibreOffice) or a `.csv`, recognised from the bytes. An old binary `.xls` is `Err(SheetError::OldExcel)`; show `e.message()`, which tells the person to save it as `.xlsx`.
+- `Workbook { sheets: Vec<Sheet> }`, `book.sheet("Orders")` (ignores case).
+- `Sheet { name: String, rows: Vec<Vec<Cell>> }`: `sheet.get(row, col) -> &Cell` (from 0; `Cell::Empty` past the end -- never index `rows[r][c]`), `sheet.height()`, `sheet.width()`, `sheet.set(row, col, cell)`, `sheet.push_row(vec![..])`, `Sheet::new("name")`, `Sheet::column_name(27)` -> `"AB"`.
+- `Cell::{Empty, Text(String), Number(f64), Bool(bool), Date(DateTime), Error(String)}`. A formula comes through as the value it last calculated; dates are recognised from the cell's format. `cell.to_text()` is what the cell shows (`0.1 + 0.2` shows `0.3`, dates `2024-03-15`), `cell.as_number()` reads a number or numeric text, `cell.as_str()`, `cell.is_empty()`. Build cells with `Cell::from("text")`, `Cell::from(12.5)`, `Cell::from(3)`, `Cell::from(true)`.
+- `DateTime { year, month, day, hour, minute, second }`: `DateTime::date(2024, 3, 15).at(9, 30, 0)`, `.to_text()`, `.to_iso()`, `DateTime::parse_iso(s)`, `.day_number()` (the same count as `krate::locale::today()`, so "overdue" is `d.day_number() < krate::locale::today()`), `DateTime::from_serial(45366.0)` / `.to_serial()` for Excel's date numbers.
+- `sheets::write_xlsx(&workbook) -> Vec<u8>` -- a standard `.xlsx` workbook, every type kept, dates as dates, sheet names made acceptable to Excel. `sheets::write_csv(&sheet) -> String` and `sheets::read_csv(&text) -> Sheet` (cells from CSV are text; `as_number()` reads them).
+
+Formatting, merged-cell layout, charts and the formulas themselves are not read or written; values are. A value hidden under a merged range is dropped, as the sheet shows it.
+
+Open a workbook, show it as a table, export a summary:
+
+```rust
+use alloc::vec;
+use krate::gfx::{canvas2d, types as gfx};
+use krate::sheets::{self, Cell, Sheet, Workbook};
+use krate::ui::dialog;
+
+// Open: the person's pick is the permission (`ui.dialog:file-open`).
+fn open_workbook(win: u64) -> Result<Option<Workbook>, &'static str> {
+    let Ok(Some(chosen)) = dialog::open_file(win, "Open a workbook", "xlsx,xlsm,ods,csv") else {
+        return Ok(None); // they cancelled
+    };
+    let bytes = krate::fs::read_chosen(&chosen.token).map_err(|_| "That file could not be read.")?;
+    sheets::read(&bytes).map(Some).map_err(|e| e.message())
+}
+
+// Show: a grid of `to_text()`, a page at a time.
+fn draw_table(canvas: u64, sheet: &Sheet, first_row: usize, ink: gfx::Color) {
+    for r in first_row..sheet.height().min(first_row + 30) {
+        let y = 28.0 + (r - first_row) as f32 * 22.0;
+        for c in 0..sheet.width().min(8) {
+            let text = sheet.get(r, c).to_text();
+            let at = gfx::Point { x: 16.0 + c as f32 * 120.0, y };
+            let _ = canvas2d::draw_text(canvas, &text, at, 14.0, ink);
+        }
+    }
+}
+
+// Export: a new sheet, saved where the person says (`ui.dialog:file-save`).
+fn export_totals(win: u64, sheet: &Sheet) {
+    let mut out = Sheet::new("Totals");
+    out.push_row(vec![Cell::from("Item"), Cell::from("Total")]);
+    for row in sheet.rows.iter().skip(1) {
+        let name = row.first().map(Cell::to_text).unwrap_or_default();
+        let total: f64 = row.iter().skip(1).filter_map(Cell::as_number).sum();
+        out.push_row(vec![Cell::from(name), Cell::from(total)]);
+    }
+    let bytes = sheets::write_xlsx(&Workbook { sheets: vec![out] });
+    if let Ok(Some(chosen)) = dialog::save_file(win, "Save the totals", "totals.xlsx", "xlsx") {
+        let _ = krate::fs::write_chosen(&chosen.token, &bytes);
+    }
+}
+```
+
+`apps/krate-sheets-probe` reads an Excel file and a LibreOffice file, writes both back, and checks every value. An app that turns a team's workbook into an app keeps the data in `store.sql` or `store.kv` after the first import, and offers Export so the spreadsheet is never a dead end.
+
+## Machines: `krate::modbus` and `krate::mqtt` (PLCs, instruments, brokers)
+
+An app reads a machine's registers and publishes its readings. Turn on the feature of the `krate` dependency -- `features = ["gui", "modbus"]`, `"mqtt"`, or both (a CLI app leaves out `"gui"`). Neither has a capability of its own: Modbus RTU runs over the serial port the person picked (`device.serial`), Modbus TCP and MQTT over a TCP connection to the host the manifest declares (`net.connect:<host>:502`, `net.connect:<host>:1883`). Every call waits at most its timeout and fails with words (`e.message()`); nothing a device sends can crash the app.
+
+- `modbus::Client::rtu(port, unit)` -- `port` from `krate::serial::pick`, already `open`ed with the device's settings; `unit` 1 to 247 (0 sends a write to every device and waits for nothing). `modbus::Client::tcp(host, 502, unit) -> Result<Client, ModbusError>`.
+- `client.read_holding_registers(address, count)` and `read_input_registers(..) -> Result<Vec<u16>, ModbusError>` (1 to 125), `read_coils(..)` and `read_discrete_inputs(..) -> Vec<bool>` (1 to 2000), exactly as many as asked. `write_register(address, u16)`, `write_registers(address, &[u16])`, `write_coil(address, bool)`, `write_coils(address, &[bool])`. Addresses count from 0: the register a manual calls 40001 is holding register 0, 30001 input register 0. `set_timeout(ms)` (default 1000), `set_unit(unit)`.
+- `ModbusError::{TimedOut, Exception(Exception), BadCrc, BadReply(..), BadRequest(..), Link(..)}`; `Exception::IllegalDataAddress` is the device saying that register does not exist. A value in two registers: `modbus::f32_from(high, low)`, `u32_from`, `i32_from`, `f32_to(value)` (if it reads as nonsense, the device keeps the low word first: swap them).
+- `mqtt::Client::connect(host, 1883, &mqtt::Options::new("client-id"))` -- `.login(user, password)`, `.keep_alive(secs)` (default 60), `.timeout(ms)` (default 5000). Clean sessions, MQTT 3.1.1.
+- `client.publish(topic, payload, QoS::AtLeastOnce)` waits for the broker's receipt (`QoS::AtMostOnce` does not); `publish_retained(..)` keeps it as the topic's last value. `subscribe(filter, qos)` (`+` one level, `#` everything below) returns the QoS granted; `unsubscribe(filter)`.
+- `client.poll() -> Result<Option<Message>, MqttError>` never waits: call it every turn of the event loop -- it also sends the keep-alive pings, so call it at least once a keep-alive period. `client.receive(wait_ms)` waits for one (a CLI app). `Message { topic, payload, qos, retained }`, `message.text()`. `client.disconnect()`.
+- `MqttError::{Refused(Refusal), TimedOut(..), SubscribeRefused, Protocol(..), BadTopic(..), BadOptions(..), TooLarge, Link(..)}`; `Refusal::BadLogin` is a wrong user name or password. After `Link` or `TimedOut` the connection is gone: connect again.
+
+Not there yet, so do not promise it: MQTT over TLS (port 8883) -- an app's sockets are plain TCP; MQTT 5; QoS 2; Modbus ASCII. Keep a broker password in `krate::secret` (`store.secret`), never in the source.
+
+Read a holding register over RTU:
+
+```rust
+use alloc::string::String;
+use krate::{modbus, serial};
+
+// `device.serial` in the manifest; the person picks the controller.
+fn connect_controller() -> Result<Option<modbus::Client>, String> {
+    let picked = serial::pick("Choose the temperature controller");
+    let Some(port) = picked.map_err(|e| String::from(serial::words(&e)))? else {
+        return Ok(None); // they cancelled
+    };
+    port.open(&serial::Settings::baud(9600))
+        .map_err(|e| String::from(serial::words(&e)))?;
+    Ok(Some(modbus::Client::rtu(port, 1))) // unit address 1
+}
+
+// Register 40001 (address 0) holds tenths of a degree.
+fn read_celsius(controller: &mut modbus::Client) -> Result<f32, String> {
+    let regs = controller.read_holding_registers(0, 1).map_err(|e| e.message())?;
+    Ok(f32::from(regs[0]) / 10.0)
+}
+```
+
+Publish a reading over MQTT and hear the set point:
+
+```rust
+use alloc::{format, string::String};
+use krate::mqtt::{self, QoS};
+
+// `net.connect:broker.lab.local:1883` and `store.secret` in the manifest.
+fn open_broker() -> Result<mqtt::Client, String> {
+    let password = krate::secret::get_text("broker").ok().flatten().unwrap_or_default();
+    let options = mqtt::Options::new("oven-7").login("lab", &password);
+    let mut broker =
+        mqtt::Client::connect("broker.lab.local", 1883, &options).map_err(|e| e.message())?;
+    broker
+        .subscribe("lab/oven-7/setpoint", QoS::AtLeastOnce)
+        .map_err(|e| e.message())?;
+    Ok(broker)
+}
+
+fn publish_reading(broker: &mut mqtt::Client, celsius: f32) -> Result<(), String> {
+    let text = format!("{celsius:.1}");
+    broker
+        .publish("lab/oven-7/celsius", text.as_bytes(), QoS::AtLeastOnce)
+        .map_err(|e| e.message())
+}
+
+// Every turn of the event loop.
+fn hear_setpoint(broker: &mut mqtt::Client, setpoint: &mut f32) -> Result<(), String> {
+    while let Some(message) = broker.poll().map_err(|e| e.message())? {
+        if let Some(value) = message.text().and_then(|t| t.trim().parse().ok()) {
+            *setpoint = value;
+        }
+    }
+    Ok(())
+}
+```
+
+`apps/krate-machines-probe` runs both against a device and a broker simulated inside the app. Poll a machine on a timer, not in a tight loop (once a second is plenty for most sensors), and show the last good reading with its time when a read fails.
 
 ---
 
@@ -564,9 +858,13 @@ people can send. check-app ends with a note naming any it found.
 | `random.bytes` | no | yes | entropy (also what getrandom/rand need) |
 | `process.run:<program>` | no | computer only | run one program on the computer, named bare (`process.run:cargo`): found on PATH or ~/.cargo/bin; it can do what the person can |
 | `process.terminal` | no | computer only | the person's own shell in a terminal the app draws |
+| `device.serial` | no | in Chrome and Edge | a serial device the person picks from the computer's own list (an instrument, a sensor, a board); only the picked one is reachable |
+| `device.printer` | no | computer only | print documents and labels to a printer the person picks from the computer's own list, remembered for the app so later prints ask nothing |
+| `device.usb:<vendor-id>:<product-id>` | no | in Chrome and Edge | a USB device the person picks, of a model named by its vendor and product ids in hex (`device.usb:1915:7777`, one entry a model); raw bulk, interrupt and class or vendor control transfers, never keyboards, mice, storage, audio, video or hubs |
 | `fs.remove:<path-glob>` | no | computer only | delete under a folder |
 | `fs.mkdir:<path-glob>` | no | computer only | make folders |
 | `net.connect:<host>:<port>` | no | yes | reach a host and port |
+| `net.listen:<port>` | no | computer only | let other devices on the network open the app on one port, 1024 or above (`net.listen:8080`); this computer alone needs only the declaration; the same yes lets the app show its network address and be found by name (`net::listen::Listener`: `open`, `accept`, `addresses`, `announce`) |
 | `net.connection:<connection-name>` | no | computer only | an organisation's company connection by name: its API, with a credential Krate adds and the app never sees (section 2c, rule 8) |
 | `time.clock` | yes | yes | wall-clock time |
 | `time.monotonic` | yes | yes | a monotonic timer |
@@ -584,6 +882,7 @@ people can send. check-app ends with a note naming any it found.
 | `ui.menu:system` | no | computer only | a system menu |
 | `ui.open-url` | no | yes | hand a link to the browser |
 | `ui.notify` | no | yes | a desktop notification |
+| `ui.tray` | no | computer only | an icon in the menu bar or notification area (krate::ui::tray); the app may keep running there with no window |
 | `ui.dropzone:<mime-type>` | no | yes | accept dragged files |
 | `ui.dialog:message` | yes | yes | a message box (no file access; default-granted) |
 | `ui.dialog:confirm` | yes | yes | a yes/no question box (no file access; default-granted) |
@@ -605,6 +904,15 @@ Mark `required = true` on a capability the app cannot begin without -- the verif
 "Cannot begin without" means the app it CLAIMS to be, not just a window that opens. A music player without `audio.playback` is not a music player -- it is a silent picture of one -- so mark that capability required. Ask: if this one capability were withheld, would the app still be the thing the request asked for? If no, it is required. A drawing app's canvas, a music player's audio, a recorder's microphone, **a webcam app's camera**: required. A capability the app only uses for a nice-to-have corner is genuinely optional; the app's whole reason for existing is not.
 
 This has real consequences, not just tidiness. The person is only asked about capabilities marked required -- an optional one is never mentioned and never granted, so the app opens without it and without a question. A generated webcam viewer marked `camera.capture` optional and opened to a permanently empty viewfinder: no camera, no prompt, nothing on screen explaining why. It looked broken, and from the person's side it was.
+**Devices from a link.** `device.serial` and `device.usb:<vendor>:<product>` work
+in Krate on a computer and also from a link in Chrome or Edge: the browser's own
+device list is the person's pick, and for USB it shows only the models the
+manifest names. Call `serial::pick` or `usb::pick` from a button the person taps
+(a browser shows its list only inside a tap; otherwise Krate asks for one more).
+Safari and Firefox answer `Err(Unavailable)` with words that say to open the app
+in Chrome or Edge, or in Krate: show `serial::words(&err)` or `usb::words(&err)`.
+Printing what the window shows (`ui::print`) uses the browser's print dialog.
+
 
 ---
 
@@ -669,6 +977,13 @@ takes this path, so any of them is a model for the wiring.
 - `canvas-images::draw: func(canvas: u64, image: u64, area: rect) -> result<_, gfx-error>`
 - `canvas-images::draw-round: func(canvas: u64, image: u64, area: rect, radii: corner-radii) -> result<_, gfx-error>`
 - `canvas-images::forget: func(canvas: u64, image: u64)`
+- `canvas-text::draw-turned: func(canvas: u64, text: string, at: point, font-size: f32, ink: color, style: text-style, quarter-turns: u8) -> result<_, gfx-error>`
+- `pdf::open: func(bytes: list<u8>) -> result<u64, gfx-error>`
+- `pdf::page-count: func(doc: u64) -> result<u32, gfx-error>`
+- `pdf::page-size: func(doc: u64, page: u32) -> result<tuple<f32, f32>, gfx-error>`
+- `pdf::render: func(doc: u64, page: u32, scale: f32) -> result<page-pixels, gfx-error>`
+- `pdf::page-text: func(doc: u64, page: u32) -> result<list<text-span>, gfx-error>`
+- `pdf::close: func(doc: u64)`
 - `scene3d::bind: func(window: u64, widget: u64) -> result<u64, gfx-error>`
 - `scene3d::clear: func(scene: u64, sky: color) -> result<_, gfx-error>`
 - `scene3d::camera: func(scene: u64, eye: list<f32>, look-at: list<f32>, fov-degrees: f32) -> result<_, gfx-error>`
@@ -689,6 +1004,11 @@ takes this path, so any of them is a model for the wiring.
 - `video::seek: func(video: u64, millis: u64) -> result<_, gfx-error>`
 - `video::set-looping: func(video: u64, looping: bool) -> result<_, gfx-error>`
 - `video::set-muted: func(video: u64, muted: bool) -> result<_, gfx-error>`
+- `video::set-volume: func(video: u64, volume: f32) -> result<_, gfx-error>`
+- `video::set-rate: func(video: u64, rate: f32) -> result<_, gfx-error>`
+- `video::start-floating: func(video: u64) -> result<_, gfx-error>`
+- `video::stop-floating: func(video: u64)`
+- `video::floating: func(video: u64) -> bool`
 - `video::state: func(video: u64) -> result<video-state, gfx-error>`
 - `video::draw: func(canvas: u64, video: u64, area: rect) -> result<_, gfx-error>`
 - `video::draw-round: func(canvas: u64, video: u64, area: rect, radii: corner-radii) -> result<_, gfx-error>`
@@ -768,12 +1088,37 @@ takes this path, so any of them is a model for the wiring.
 - `unlock::available: func() -> bool`
 - `unlock::check: func(reason: string) -> unlock-answer`
 - `notify::show: func(title: string, body: string) -> result<_, notify-error>`
+- `notifications::post: func(id: string, title: string, body: string) -> result<_, notify-error>`
+- `notifications::withdraw: func(id: string)`
 - `reminders::schedule: func(id: string, title: string, body: string, after-seconds: u64, daily: bool) -> result<_, notify-error>`
 - `reminders::cancel: func(id: string)`
 - `reminders::pending: func() -> list<string>`
 - `print::window: func(window: u64, title: string) -> result<print-outcome, ui-error>`
 - `print::add-page: func(window: u64) -> result<u32, ui-error>`
 - `print::finish: func(window: u64, title: string) -> result<print-outcome, ui-error>`
+- `trash::move-to-trash: func(path: string) -> result<_, trash-error>`
+- `spelling::available: func() -> bool`
+- `spelling::check: func(text: string) -> list<misspelling>`
+- `spelling::suggest: func(word: string) -> list<string>`
+- `spelling::learn: func(word: string)`
+- `menus::set-bar: func(window: u64, items: list<item>) -> result<_, ui-error>`
+- `menus::set-context: func(window: u64, items: list<item>) -> result<_, ui-error>`
+- `menus::popup: func(window: u64, x: f32, y: f32, items: list<item>) -> result<_, ui-error>`
+- `menus::set-enabled: func(id: u64, enabled: bool)`
+- `menus::set-checked: func(id: u64, checked: bool)`
+- `menus::checked: func(id: u64) -> bool`
+- `tray::available: func() -> bool`
+- `tray::show: func(icon: icon, tooltip: string) -> result<u64, ui-error>`
+- `tray::set-icon: func(tray: u64, icon: icon) -> result<_, ui-error>`
+- `tray::set-tooltip: func(tray: u64, tooltip: string) -> result<_, ui-error>`
+- `tray::set-title: func(tray: u64, title: string) -> result<_, ui-error>`
+- `tray::set-menu: func(tray: u64, items: list<item>) -> result<_, ui-error>`
+- `tray::on-click: func(tray: u64, left: u64, right: u64) -> result<_, ui-error>`
+- `tray::remove: func(tray: u64)`
+- `app-view::open: func(window: u64, folder: string, start: string, preload: string) -> result<u64, ui-error>`
+- `app-view::post: func(view: u64, message: string) -> result<_, ui-error>`
+- `app-view::receive: func(view: u64) -> list<string>`
+- `app-view::close: func(view: u64)`
 
 ## `audio`
 
@@ -841,6 +1186,7 @@ The same modules earlier sections describe in prose, but as the exact interfaces
 
 - `info::current: func() -> locale-id`
 - `info::timezone: func() -> string`
+- `info::utc-offset: func(millis: u64) -> s32`
 - `format::format-date: func( millis: u64, tz: string, style: date-style, loc: locale-id, ) -> string`
 - `format::format-number: func( value: f64, style: number-style, loc: locale-id, ) -> string`
 
@@ -865,6 +1211,11 @@ The same modules earlier sections describe in prose, but as the exact interfaces
 - `sockets::udp-local-port: func(handle: u64) -> result<u16, net-error>`
 - `sockets::udp-send: func(handle: u64, host: string, port: u16, data: list<u8>) -> result<_, net-error>`
 - `sockets::udp-receive: func(handle: u64) -> option<datagram>`
+- `sockets::tcp-listen: func(port: u16, scope: listen-scope) -> result<u64, listen-error>`
+- `sockets::tcp-accept: func(listener: u64) -> result<option<u64>, listen-error>`
+- `sockets::tcp-local-port: func(handle: u64) -> result<u16, listen-error>`
+- `sockets::tcp-addresses: func(listener: u64) -> result<list<listen-address>, listen-error>`
+- `sockets::tcp-announce: func(listener: u64, service-type: string) -> result<announcement, listen-error>`
 - `sockets::close: func(handle: u64)`
 
 ## `random`
@@ -1063,6 +1414,124 @@ This section is for a piece -- a game, a toy, a visualiser, a demo. The DECORATI
 **Give things room.** Cramped is a common reason a generated app looks wrong: 16-24px of padding inside a card, 12-16px between rows, and a clear margin around the window edge. On a tool, spend that budget on row spacing rather than on padding around a shrinking grid.
 
 **Pick three colours and stop.** A dark background, one bright accent for the thing you want clicked, and one ink colour for text. Every extra hue makes it look less designed, not more.
+
+## Making a window that actually works
+
+The API list above says what you may call. This says what an interactive app has to do with it, because getting this wrong produces an app that builds, passes every check, and is useless in a person's hands.
+
+**Lay out from the real canvas size, never from constants.** A window can be resized. If you hard-code `WIDTH`/`HEIGHT` and hit-test against them, the canvas stretches while your click targets stay where they were, and every click lands in the wrong place or nowhere. Ask the canvas how big it is, compute the layout from that, and recompute when it changes:
+
+    let size = canvas2d::canvas_size(canvas)?;   // width, height right now
+
+**Handle the resize event.** The runtime sends `Event::Resized(window-size)` when the window changes. Re-read the canvas size, recompute the layout, and redraw. An app that ignores it is only correct at its opening size.
+
+**Fill the space you were given. Leftover emptiness is a bug, not a style.** Laying out from the canvas size is only half the job -- the other half is making the content actually consume it. A generated seating planner drew its eight tables at a fixed radius from the top and left a third of the window dead at the bottom, which reads as unfinished no matter how good the drawing is. Three rules that fix this for any app:
+
+  1. **Divide the space, then fill each division.** Decide the regions as fractions of the real canvas ("the list takes the left 62%, the detail panel the rest"), not as pixel constants. Then size what is inside each region from that region, so a taller window makes rows taller or shows more of them -- it never just adds blank space at the bottom.
+
+  2. **Grids compute their cell size from the area, never the other way round.** For `n` items in a region `w` by `h`: pick the column count that best fills it, then `cell = (w - gaps) / cols` and let the cell drive the item's radius or height. A table drawn at a hardcoded 90px radius in a 1400px-wide room is the same bug as a hardcoded window size.
+
+  3. **Give the leftover to the element that can use it.** One region should be elastic -- usually the list, the canvas, or the feed -- and absorb whatever is left after the fixed chrome (header, footer, toolbar) is placed. If nothing is elastic, the window grows and the app does not.
+
+  A list is the usual elastic region, so it shows as many rows as its region holds: `visible = (list_h / row_h).floor()`, computed from the real height every frame. Never cap it at a number you picked. A generated habit tracker drew 3 rows and "+1 more (scroll)" with half its card empty below them. Scroll only what truly does not fit, and if the rows fit with room to spare, the card ends where the last row ends, or the rows grow to fill it.
+
+  This applies inside a row of things as much as to the whole window. A generated table measured each column to its widest cell -- correctly, with `measure_text` -- summed them, found the total narrower than the window, and centred the table. That left a 157px strip down the right side with nothing in it for the full height of the window, and the bottom row clipped, in an app whose whole subject was fitting to content. Measuring to content is the right first step and the wrong last one: once every column has its minimum, hand the surplus to whichever column benefits, usually the one holding the longest free text.
+
+    let natural: f32 = widths.iter().sum();
+    let surplus = (avail - natural).max(0.0);
+    widths[longest_text_column] += surplus;
+
+  4. **Draw inside the region you were given, and derive every position from it.** Reserving a band is only half of it -- the drawing has to stay in the band. Two generated games got this wrong in two different ways, and both looked broken at a glance.
+
+  A tic tac toe put its board at y 132 with height 380, so its score card started at 536 and ran to 612. Its "New round" button was a constant, `y: 556` -- computed sensibly on its own, never checked against what came before it, and it landed on top of the word "Draws". A memory game did reserve a footer and gave the rest to the cards correctly, then drew its hint text at `size.height - FOOTER_H - 6.0`, meaning "just above the footer" -- which is *outside* the footer, in the band already given to the cards, so the hint printed across the bottom row.
+
+  The fix for both is the same. Compute the regions once, in one function, and let every draw take its coordinates from the region it belongs to:
+
+    // `gfx::Rect` is a plain record -- x, y, width, height, no methods --
+    // so name the edge you need as you go.
+    let header_h = 96.0;
+    let footer_h = 84.0;
+    let header = rect(0.0, 0.0, w, header_h);
+    let footer = rect(0.0, h - footer_h, w, footer_h);
+    let board  = rect(0.0, header_h, w, footer.y - header_h);
+
+  Then the button is `footer.y + 16.0`, never a literal, and the hint is *inside* the footer too, not six pixels above it. If a value that positions one element is a number you typed rather than a field of a region, it is the tic tac toe bug waiting to happen. Two elements may share a region only when you stack them within it and their heights add up to less than the region's.
+
+  Check it the way a person would: text is the thing that shows a collision first, so for every string you draw, name the region it sits in. If you cannot, it has no home and will land on something.
+
+**Measure from the outermost edge, not the shape's own size.** When decorations stick out past a shape -- chairs around a table, a badge on a card corner, a glow, a selection ring -- the next element must clear the *decoration*, not the shape. A generated seating planner placed its guest names at `centre.y + table_radius + gap` while its chairs sat at `table_radius + chair_radius + 3`, so the first name landed exactly on the bottom chair in every table. Compute one `outer` value and lay out against it:
+
+    let outer = ring + decoration_r;   // what the shape really occupies
+    let text_y = centre.y + outer + gap;
+
+Reserve space for the same `outer` when you compute how big the shape may be, so the two calculations cannot disagree. Anything that overlaps text is a defect, however good it looks in one window size.
+
+**Weight the space by importance.** Within a region, the thing the app is *for* gets the most room: a chart app is mostly chart, a list app is mostly list. Headers and footers are chrome -- 8-14% of the height each is plenty. An app that spends a third of its window on a title is telling the person the title matters more than their data.
+
+**Never block the window on a request a person is watching.** `net::get` and `net::fetch` block until the response is complete, and an app is single threaded -- so a slow server freezes everything: no frame, no click, no cancel button. Measured against a server that stalled three seconds, a blocking fetch did zero work in that time; the same request through the calls below did 258 turns of it.
+
+Use `net::begin` for anything a person waits on. It returns a handle at once, and `net::poll` answers immediately every time:
+
+    let handle = net::begin(req)?;   // returns in ~1ms
+    loop {
+        match net::poll(handle) {
+            FetchStatus::Pending => {}            // draw a spinner
+            FetchStatus::Ready(res) => { show(res); break }
+            FetchStatus::Failed(e) => { show_error(e); break }
+            FetchStatus::UnknownHandle => break,
+        }
+        drain_events();  draw_frame();          // the app stays alive
+    }
+
+`net::cancel(handle)` is what a cancel button calls, and it is safe to call twice. The permission check happens at `begin`, so an ungranted host fails there rather than at a later poll. Blocking `net::get` is still right for a one-shot CLI tool where nobody is looking at a window.
+
+**If the app has live data, fetch it when it starts.** Sample data is a fallback for when the network fails, never the state a person sees first. An app asked for "open source news" declared `net.connect:hnrss.org:443`, wrote a correct fetch, and put it behind a Refresh button -- so it opened showing fifteen hardcoded headlines and looked like it was faking. Fetch on startup, show what you got, and fall back to samples only after a real failure, saying so.
+
+**Do not close yourself. This is the most common way a generated app fails.** A real session ends when the person closes the window (`Event::CloseRequested`), and only then. Do NOT put a round limit, a frame count, or an idle timeout on the interactive loop.
+
+Eight apps were written from this pack by an AI and every single one bounded its loop -- `const MAX_ROUNDS: u32 = 800` at 50ms a round, so each app quit itself after forty seconds while somebody was using it. A flashcard app that closes during revision is not a working app, however well the rest is written. The bound is only ever correct on the `quick` path, where nobody is watching:
+
+    if quick {
+        // seed state, draw one frame, print key:value, exit 0
+    }
+    // interactive: loop with no round limit at all
+    loop {
+        match events::wait(None) {
+            Some(Event::CloseRequested(_)) => break,
+            // ... handle the rest, redraw when something changed
+            _ => {}
+        }
+    }
+
+**Hit-test against what you actually drew.** There is no widget tree behind a canvas: a drawn button is only clickable because you compare the pointer position to the same rectangle you filled. Keep the layout in one place so the drawing and the hit-testing cannot disagree.
+
+**Make content taller than the window scroll.** A list that outgrows the window is the normal case, not an edge case, and an app that draws six of thirty-two rows and a "+ 26 more" label has lost the other twenty-six for good. Judge this by what the app SHOWS -- rows, cards, a feed, a document -- not by whether your own layout maths happens to overflow today: a fixed design size never overflows itself, and skipping the wheel on that reasoning ships an app that ignores every scroll gesture a person makes at it. The runtime sends `Event::Wheel(wheel-event)` for a mouse wheel, a trackpad, or a scroll gesture, with `dx` and `dy` in logical pixels (positive `dy` scrolls down, further into the list) already normalized across all three systems. Keep one scroll offset, add the delta, clamp it, and redraw:
+
+    Some(types::Event::Wheel(w)) => {
+        // content_height is the height of everything you would draw;
+        // view_height is the region you draw it into.
+        let max = (content_height - view_height).max(0.0);
+        scroll = (scroll + w.dy).clamp(0.0, max);
+        dirty = true;
+    }
+
+Then subtract `scroll` from every row's y when you draw it, and **subtract it again when you hit-test** -- the two must use the same number or clicks land on the wrong row the moment somebody scrolls.
+
+**Text views scroll by pixels too -- never round the offset to whole lines.** The natural way to draw a document is by line index, and the natural mistake is `first_line = scroll / line_height` with the remainder thrown away: every wheel tick then REPLACES a row of text instead of gliding it, which reads as a 90s terminal next to any real editor. Keep the offset in pixels and split it only at draw time:
+
+    let first = (scroll / line_height) as usize; // which line starts on screen
+    let within = scroll % line_height;         // how far INTO it we are
+    let mut y = list_y - within;            // first line starts above the top
+
+Draw from `first` until y passes the bottom. A partly-visible line at the top and bottom is the smoothness; the clip region above trims them.
+
+**Clip the list region before you draw the rows.** Without it a row scrolled past the top paints over your header. Set the clip to the list's rectangle, draw every row including the partly-visible ones, then clear it:
+
+    canvas2d::set_clip(canvas, list_x, list_y, list_w, list_h);
+    // draw every row; the ones outside the rectangle are trimmed
+    canvas2d::clear_clip(canvas);
+
+Do not try to skip out-of-view rows by hand instead. It works until rows have different heights, and then it cannot be done correctly at all.
 
 ---
 

@@ -31,7 +31,7 @@ const MAX_REPORT_BYTES = 12 * 1024 * 1024;
 // Either way it is instantiated once, lazily, and the instance's memory
 // is re-read on every call because it can grow.
 import * as validatorImport from "./validator.wasm";
-import { Org, SLUG, EMAIL, chainOk, messageFor } from "./org.js";
+import { Org, SLUG, EMAIL, chainOk, messageFor, canonicalJson } from "./org.js";
 // Organisation lifecycle, mail and the refused-attempt limit
 // (IC-948), each in its own module; importing the store's half registers
 // its commands with the Org class.
@@ -40,16 +40,35 @@ import { orgLifecycleRoute, sweepOrgs } from "./org-lifecycle.js";
 import { orgBillingRoute } from "./org-billing.js";
 import { mailInvite } from "./org-mail.js";
 import { tellPublished, tellMade } from "./mail.js";
+import { emailHtml } from "./mail-layout.js";
+import { bytesReader, zipListing, zipEntry, asText } from "./code-changes.js";
 import { newsMail, wantsNews, unsubscribeRoute, meMailRoute } from "./mail-prefs.js";
-import { announceRoute, deskMailApi, deskMailScript, DESK_MAIL_STYLE, runQueuedAnnouncements } from "./mail-announce.js";
+import { announceRoute, deskMailApi, deskMailScript, DESK_MAIL_STYLE, runQueuedAnnouncements, renderAnnouncement } from "./mail-announce.js";
 import { refusalsExhausted, noteRefusal, isRefusal, rateLimitedAnswer } from "./org-limits.js";
+// In-app messages: the founder's notes and report replies, read in Studio.
+import { inboxRoute, deskInboxApi, deskInboxScript, DESK_INBOX_STYLE, deskReport, newReportKey, keyHash } from "./inbox.js";
 // Company sign-in and offline access for organisations (IC-948, F and G).
 import { ssoRoute, oidcStart, oidcCallback, ssoSlugsFor, ssoMarks } from "./org-sso.js";
-import { leaseRoute, leaseKeyRoute } from "./org-lease.js";
+import { leaseRoute, leaseKeyRoute, leaseKey } from "./org-lease.js";
+// Proof of an Android app's signing key for krate port (IC-800).
+import { issueKeyChallenge, answerKeyChallenge } from "./key-challenge.js";
 // Release control and groups (IC-949, R). After org-lease.js: it guards
 // the lease command too.
 import { orgReleaseRoute } from "./org-releases.js";
-import { LINE_ID, advanceLine, currentHash, dropVersion, linesRoute, settleRows, storeTagOf, versionOf } from "./lines.js";
+import {
+  LINE_ID,
+  advanceLine,
+  currentHash,
+  dropVersion,
+  lineFor,
+  ownedLineFor,
+  linesRoute,
+  publisherRefusal,
+  settleRows,
+  stepBackFrom,
+  storeTagOf,
+  versionOf,
+} from "./lines.js";
 // Staged rollout: a pilot group first, pinned groups (G10).
 import { orgRolloutRoute } from "./org-rollout.js";
 // What an approver sees and must confirm (IC-950); after release control.
@@ -98,13 +117,23 @@ import { orgChatRoute, chatSweep } from "./org-chat.js";
 // whose approving and candidates list they wrap.
 import { orgApprovalsRoute } from "./org-approvals.js";
 // Signed-in sessions, and signing out everywhere.
-import { accountSessionsRoute, recordSession, sessionLabel, endEverySession, sessionId, GITHUB_INDEX_TTL_SECONDS } from "./account-sessions.js";
+import { accountSessionsRoute, recordSession, sessionLabel, endEverySession, endSessionsOfKind, sessionId, GITHUB_INDEX_TTL_SECONDS } from "./account-sessions.js";
+// Studio's interface without a release (IC-998).
+import { studioUiRoute } from "./studio-ui.js";
+// One account, every way in (IC-996): list, add and remove sign-ins.
+import { addWay, wayFor, waysOf, signInsRoute, removeWayFrom, addable, appleAuthorizeUrl, verifyAppleIdToken } from "./sign-ins.js";
 // Deleting an account, and its export (K-1245).
 import { accountDeleteRoute, deskDelete, resumeAccountDeletions } from "./account-delete.js";
 // A signed-in person's own app data on every device (IC-981), kept in one
 // SQLite-backed Durable Object per account; wrangler.toml binds it as
 // SYNC_ACCOUNTS.
 import { accountSyncRoute, SyncAccount } from "./account-sync.js";
+// Krate as a remote MCP server (IC-989): the public gallery, read-only.
+import { mcpRoute, mcpCors, mcpPreflight } from "./mcp.js";
+import { systemOfPath, downloadResponse } from "./claude-desktop.js";
+// ... and its sign-in and builds (IC-989 phase 2).
+import { oauthRoute, bearerOf, connectorsRoute } from "./mcp-oauth.js";
+import { fetchGuide, buildAllowance, noteBuild, compile as compileOnBuilder, jobStatus, jobFile, readRecord, writeRecord } from "./mcp-build.js";
 export { SyncAccount };
 // The organisation store (IC-946), one SQLite-backed Durable Object per
 // organisation; wrangler.toml binds it as ORGS.
@@ -266,6 +295,9 @@ const RATE_LIMITS = {
   usage: 60,
   makeit: 5,
   "support/new": 5,
+  // An answer on a report's thread (inbox.js): one KV write and a mail to
+  // the founder each.
+  "inbox/answer": 10,
   // A person's whole export reads everything the hub keeps about them;
   // deleting reads and removes it. Nobody needs either more than a few
   // times a minute (K-1245).
@@ -284,6 +316,15 @@ const RATE_LIMITS = {
   // Requests to /scim/v2/ with no token or a wrong one (IC-955). They are
   // never audited, so this is what bounds them.
   "scim/refused": 20,
+  // A compromised-key report reads every line the hub holds.
+  "publisher-keys/compromised": 5,
+  // The MCP endpoint (IC-989): every POST, reads only. A connector's calls
+  // come from its host's addresses, not each person's, so one address can
+  // carry many people: generous, and still a ceiling on the reads.
+  mcp: 120,
+  // Its OAuth doors (IC-989 phase 2): registering, approving and trading a
+  // code or refresh token. A client signs in once and refreshes hourly.
+  oauth: 30,
 };
 
 /// Who is asking, as far as the edge can tell.
@@ -436,6 +477,11 @@ export default {
 
     // The website and the CLI both call this from other origins.
     if (request.method === "OPTIONS") {
+      // An MCP client in a browser sends its own headers (IC-989).
+      if (pathname === "/mcp") return mcpPreflight();
+      if (pathname.startsWith("/oauth/") || pathname.startsWith("/.well-known/oauth-")) {
+        return await oauthRoute(request, url, env, oauthDeps(env));
+      }
       return cors(new Response(null, { status: 204 }));
     }
 
@@ -451,6 +497,20 @@ export default {
     const subdomain = developerHost(url, env);
     if (subdomain) {
       return cors(await developerRoute(request, url, subdomain, env));
+    }
+
+    // The hub is an API, not a website. Google crawled its addresses
+    // (/, /meta/, /run/, /saml/, /scim/v2/, jwks.json) and listed them as
+    // pages it could not index; krate.tech is where people should land.
+    // Developer names (alice.krate.tech) were answered above and keep their
+    // own pages.
+    if (request.method === "GET" && pathname === "/robots.txt") {
+      return new Response("User-agent: *\nDisallow: /\n", {
+        headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=86400" },
+      });
+    }
+    if (request.method === "GET" && pathname === "/") {
+      return Response.redirect(`${siteBase(env)}/`, 301);
     }
 
     try {
@@ -627,13 +687,47 @@ export default {
       // cached, so a visitor's browser talks to krate.tech only and never
       // hands their address to a third party just by opening a page.
       if (request.method === "GET" && (pathname === "/release/latest" || pathname === "/repo")) {
-        return cors(await githubMirror(pathname, request));
+        return cors(await githubMirror(pathname, request, env));
+      }
+      // Krate for Claude Desktop (IC-1005): a stable address for the newest
+      // release's .mcpb, or a page that says it is coming -- never a 404.
+      if ((request.method === "GET" || request.method === "HEAD") && systemOfPath(pathname)) {
+        const base = (env.PUBLIC_BASE || "").replace(/\/$/, "");
+        return downloadResponse(systemOfPath(pathname), await latestRelease(base, env), htmlPage);
       }
       if (request.method === "GET" && pathname === "/stats") {
-        return cors(await stats(env));
+        // Public, so kept five minutes: each answer lists KV twice (listBudget).
+        return cors(await cachedPublic(env, "/stats", 300, () => stats(env)));
       }
       if (request.method === "GET" && pathname === "/apps") {
-        return cors(await list(env, url));
+        // The gallery lists KV twice per answer and every visit asks, so the
+        // answer is kept two minutes per query (listBudget).
+        return cors(await cachedPublic(env, `/apps${url.search}`, 120, () => list(env, url)));
+      }
+      // Krate as a remote MCP server (IC-989, phase 1): the gallery's
+      // search, one app, and the front shelves, read-only, for Claude and
+      // any MCP client. Rate-limited per caller like the anonymous writes.
+      if (pathname === "/mcp") {
+        if (request.method === "POST") {
+          const over = await rateLimited(request, env, "mcp");
+          if (over) return mcpCors(over);
+        }
+        return await mcpRoute(request, mcpDeps(env));
+      }
+      // Its sign-in (IC-989 phase 2): OAuth metadata, registration, the
+      // consent page, codes and tokens (mcp-oauth.js).
+      if (pathname.startsWith("/oauth/") || pathname.startsWith("/.well-known/oauth-")) {
+        const res = await oauthRoute(request, url, env, oauthDeps(env));
+        if (res) return res;
+      }
+      // The connectors a person allowed, and taking one back.
+      {
+        const conn = /^\/me\/connectors(?:\/([0-9a-f]{32}))?$/.exec(pathname);
+        if (conn) {
+          const user = await authedUser(request, env);
+          if (!user) return cors(text("Sign in first.", 401));
+          return cors(await connectorsRoute(request, env, user, conn[1] || null));
+        }
       }
       if (request.method === "GET" && pathname.startsWith("/meta/")) {
         // One app's public face, by hash or short alias -- name, size,
@@ -659,7 +753,7 @@ export default {
       if (request.method === "POST" && pathname === "/tab") {
         const over = await rateLimited(request, env, "tab");
         if (over) return cors(over);
-        return cors(await tabEvent(request, env, { verifyGitHub, ownerOf, ownerOfRecord, netOf, isBot, visitorHash }));
+        return cors(await tabEvent(request, env, { verifyGitHub, ownerOf, ownersOf, ownerOfRecord, netOf, isBot, visitorHash }));
       }
       // A report on an app from anyone who opened it, no account needed.
       if (request.method === "POST" && /^\/report\/app\/[0-9a-f]{64}$/.test(pathname)) {
@@ -670,7 +764,7 @@ export default {
       if (request.method === "POST" && pathname === "/report") {
         const over = await rateLimited(request, env, "report");
         if (over) return cors(over);
-        return cors(await putReport(request, env));
+        return cors(await putReport(request, env, ctx));
       }
       // Registry takedown with notice, reason, scope and appeal (IC-669,
       // tests 1313-1314). A block is a record, never a silent 404.
@@ -735,12 +829,32 @@ export default {
       if (request.method === "POST" && pathname === "/keys") {
         return cors(await putKey(request, env));
       }
+      // A publisher reporting their own signing key compromised (IC-669).
+      if (request.method === "POST" && pathname === "/publisher-keys/compromised") {
+        const over = await rateLimited(request, env, "publisher-keys/compromised");
+        if (over) return cors(over);
+        return cors(await reportCompromisedKey(request, env));
+      }
       if (request.method === "POST" && pathname === "/keys/forget") {
         return cors(await forgetKey(request, env));
       }
       if (request.method === "POST" && pathname === "/sign/web-build") {
         // NOT cors(), as /keys/use: the build service's door only.
         return signWebBuild(request, env);
+      }
+      // Proof that the person importing an Android app holds its signing
+      // key (IC-800): issue a challenge, take the signed answer.
+      if (request.method === "POST" && (pathname === "/port/key-challenge" || pathname === "/port/key-challenge/answer")) {
+        const user = await authedUser(request, env);
+        if (!user) return cors(text("Sign in first: krate login", 401));
+        return cors(
+          pathname === "/port/key-challenge"
+            ? await issueKeyChallenge(request, env, user)
+            : await answerKeyChallenge(request, env, user, callValidator),
+        );
+      }
+      if (request.method === "GET" && /^\/made-for\/[0-9a-f-]{36}$/.test(pathname)) {
+        return cors(await madeFor(pathname.slice("/made-for/".length), env));
       }
       if (request.method === "POST" && pathname === "/keys/use") {
         // NOT cors(): only the build service calls this, server to server.
@@ -782,6 +896,26 @@ export default {
       if (request.method === "GET" && pathname === "/my/apps") {
         return cors(await myApps(request, env));
       }
+      // Studio's interface updates (IC-998): the hub holds them, each
+      // Studio checks the signature itself.
+      if (pathname.startsWith("/studio-ui/") || pathname === "/admin/studio-ui") {
+        const answer = await studioUiRoute(request, url, env, { isAdmin, json, text });
+        if (answer) return cors(answer);
+      }
+      // Ways to sign in (IC-996): list, add, confirm, remove.
+      if (pathname === "/me/sign-ins" || pathname.startsWith("/me/sign-ins/")) {
+        return cors(await signInsRoute(request, url, env, signInsDeps(env)));
+      }
+      // Which ways in this hub offers, for the sign-in page.
+      if (request.method === "GET" && pathname === "/login/ways") {
+        return cors(json(addable(env)));
+      }
+      if (request.method === "GET" && pathname === "/login/apple/start") {
+        return noteStep(env, "signin", "apple-start", appleStart(url, env));
+      }
+      if (request.method === "POST" && pathname === "/login/apple/callback") {
+        return noteStep(env, "signin", "apple-done", appleCallback(request, url, env));
+      }
       // Build sessions, kept against the account rather than the machine.
       //
       // Somebody makes an app in the browser, downloads Studio, signs in,
@@ -812,6 +946,18 @@ export default {
       }
       if (request.method === "POST" && pathname === "/support/reply") {
         return cors(await supportReply(request, env));
+      }
+      // ---- in-app messages: what the founder said, read in Studio ------
+      if (pathname === "/inbox" || pathname.startsWith("/inbox/")) {
+        const answer = await inboxRoute(request, url, env, {
+          verifyGitHub,
+          ownerOf,
+          ownersOf,
+          rateLimited,
+          ctx,
+          tellFounder: notifyFounderOfAnswer,
+        });
+        if (answer) return cors(answer);
       }
       // ---- the admin desk ---------------------------------------------
       if (request.method === "GET" && (pathname === "/admin" || pathname === "/admin/")) {
@@ -856,6 +1002,17 @@ export default {
       if (request.method === "GET" && pathname.startsWith("/player/")) {
         return await playerAsset(request, url, env);
       }
+      // The hub's own icon. Claude's connector directory and its chat show
+      // the favicon of the MCP server's address (hub.krate.tech), and a 404
+      // here listed Krate with a blank square.
+      if ((request.method === "GET" || request.method === "HEAD") && pathname === "/favicon.ico") {
+        const icon = await playerAsset(request, new URL("/player/krate-favicon.png", url), env);
+        if (!icon.ok) return icon;
+        const headers = new Headers(icon.headers);
+        headers.set("content-type", "image/png");
+        headers.set("cache-control", "public, max-age=86400");
+        return new Response(request.method === "HEAD" ? null : icon.body, { status: 200, headers });
+      }
       if (request.method === "GET" && /^\/a\/[0-9a-f]{64}\/web$/.test(pathname)) {
         const hash = pathname.slice(3, 67);
         return cors(await webPackRoute(env, hash, {
@@ -894,7 +1051,7 @@ export default {
         }
         const identity = request.headers.get("authorization") ? await verifyGitHub(request, env).catch(() => null) : null;
         const base = (env.PUBLIC_BASE || "").replace(/\/$/, "");
-        const answer = await linesRoute(request, url, env, { ownerOf, identity, base });
+        const answer = await linesRoute(request, url, env, { ownerOf, ownersOf, identity, base });
         return cors(json(answer.body, answer.status));
       }
       if (request.method === "GET" && pathname.startsWith("/c/")) {
@@ -1021,6 +1178,43 @@ function ownerOfRecord(record) {
   return login ? `github:${String(login).toLowerCase()}` : null;
 }
 
+/// Every owner a verified identity may act as (K-1328): the GitHub login
+/// GitHub vouched for, and the Krate account. One person signs in many ways
+/// -- GitHub on the command line, Google in a browser -- and each way used
+/// to own only what it alone had published, so a republish from the other
+/// sign-in listed every app twice. A check asks this list; what a NEW
+/// publish is filed under is still one principal (`ownerOf`, or the one
+/// that already owns the app's line -- see `publishOwner`).
+function ownersOf(identity) {
+  const out = [];
+  if (!identity) return out;
+  if (identity.github === true && identity.login) out.push(`github:${String(identity.login).toLowerCase()}`);
+  if (identity.id) out.push(`account:${identity.id}`);
+  return out;
+}
+
+/// Whether `identity` owns a stored listing, ownership record or channel.
+function ownsRecord(identity, record) {
+  const theirs = ownerOfRecord(record);
+  return Boolean(theirs) && ownersOf(identity).includes(theirs);
+}
+
+/// The GitHub login GitHub itself vouched for on this account, or "".
+///
+/// Written by a GitHub sign-in or a GitHub link only (`github_login`). An
+/// older account has none written, so its `ghlogin:<login>` pointer -- which
+/// only a GitHub sign-in ever writes -- must name this account too. The
+/// account's own `login` is never trusted alone: an email sign-in sets it
+/// from the address, and boss@attacker.example would be "boss" (K-1085).
+async function vouchedGitHubLogin(env, userId, record) {
+  if (!record) return "";
+  if (typeof record.github_login === "string" && record.github_login) return record.github_login;
+  const providers = Array.isArray(record.providers) ? record.providers : [];
+  if (!providers.includes("github") || !record.login) return "";
+  const pointer = await env.APPS.get(`ghlogin:${String(record.login).toLowerCase()}`).catch(() => null);
+  return pointer === userId ? String(record.login) : "";
+}
+
 /// Whether a developer namespace (`<login>.krate.tech`, `/c/<login>/...`)
 /// may show this record: only a GitHub-vouched owner of that login.
 function ownedByGitHubLogin(record, login) {
@@ -1033,17 +1227,19 @@ function ownedByGitHubLogin(record, login) {
 /// A read hiccup answers "no", which is the pre-fix behaviour for that one
 /// request rather than a failed publish.
 async function publishedBySomeoneElse(env, hash, owner) {
+  // One owner, or every owner one person may act as (K-1328).
+  const mine = Array.isArray(owner) ? owner : [owner];
   try {
     const listing = await env.APPS.get(`app:${hash}`);
     if (listing) {
       const prior = JSON.parse(listing);
       const theirs = ownerOfRecord(prior);
-      if (theirs) return theirs !== owner;
+      if (theirs) return !mine.includes(theirs);
     }
     const record = await env.APPS.get(`owner:${hash}`);
     if (record) {
       const theirs = ownerOfRecord(JSON.parse(record));
-      return Boolean(theirs) && theirs !== owner;
+      return Boolean(theirs) && !mine.includes(theirs);
     }
   } catch (_) {}
   return false;
@@ -1145,6 +1341,9 @@ function listingFields(request) {
     name: textHeader(request, "x-krate-name") || "",
     description: textHeader(request, "x-krate-description") || "",
     category: shelfOf(header(request, "x-krate-category")),
+    // A maker key's handover from the key before it, signed by both
+    // (K-1290): read by the publisher check, trusted only if it verifies.
+    succession: (header(request, "x-krate-succession") || "").slice(0, 16_384),
   };
 }
 
@@ -1175,15 +1374,42 @@ async function admitJudged(env, { identity, judgement, hash, size, fields, store
       422,
     );
   }
+  // The validator's plain words for each one, the words the consent sheet
+  // shows, kept with the listing so a page or a connector can say what an
+  // app may do without a table of its own (IC-989).
+  const judged = Array.isArray(judgement.capabilities) ? judgement.capabilities : [];
+  const capWords = new Map(judged.map((c) => [c.cap, c.words]));
+  // Whether a person is ever asked for it (the validator's `asks`): printing
+  // output or reading what it was started with is granted to every app and
+  // asked of nobody, so a listing that names it reads as a worry with
+  // nothing behind it. Kept, so the full manifest is still on record.
+  const capAsks = new Map(judged.map((c) => [c.cap, c.asks]));
   const manifestCapabilities = judgement.manifest.capabilities.map((c) => ({
     cap: c.cap,
+    ...(typeof capWords.get(c.cap) === "string" && capWords.get(c.cap) ? { words: capWords.get(c.cap).slice(0, 200) } : {}),
+    ...(capAsks.get(c.cap) === false ? { asks: false } : {}),
     rationale: c.rationale || "",
     required: Boolean(c.required),
   }));
-  // Who owns what this publish writes (K-1085): never a bare login.
-  const owner = ownerOf(identity);
+  // Who owns what this publish writes (K-1085): never a bare login. When one
+  // of this person's sign-ins already holds the app's line, an update goes
+  // there whichever way they signed in today (K-1328): the same owner keeps
+  // the same storage tag, so what people saved in the app carries over, and
+  // the app keeps one listing instead of growing a second beside it.
+  let owner = ownerOf(identity);
+  const appIdOfBundle = judgement.manifest && judgement.manifest.app && judgement.manifest.app.id;
+  if (owner && appIdOfBundle) {
+    try {
+      const held = await ownedLineFor(env, ownersOf(identity), appIdOfBundle);
+      if (held) owner = held.owner;
+    } catch (_) {
+      // A quota day: the default owner, as before this check existed.
+    }
+  }
   if (!owner) return text("publishing needs a sign-in -- run `krate publish` and it will ask", 401);
-  const vouched = owner.startsWith("github:");
+  // GitHub vouched for this person (directly, or through the account it is
+  // linked to): the listing links their profile and reads "verified".
+  const vouched = identity.github === true;
 
   // Identical bytes are idempotent, and authorship does not transfer
   // (IC-387). Content addressing means anyone can re-POST bytes they
@@ -1203,7 +1429,7 @@ async function admitJudged(env, { identity, judgement, hash, size, fields, store
     );
   }
 
-  if (await publishedBySomeoneElse(env, hash, owner)) {
+  if (await publishedBySomeoneElse(env, hash, [owner, ...ownersOf(identity)])) {
     const base2 = (env.PUBLIC_BASE || "").replace(/\/$/, "");
     return json({
       url: `${base2}/a/${hash}`,
@@ -1213,6 +1439,40 @@ async function admitJudged(env, { identity, judgement, hash, size, fields, store
         "these exact bytes are already published; the existing listing " +
         "and its author stand",
     });
+  }
+
+  // An update keeps the app's publisher (K-1286): the data people hold is
+  // under the current version's signing key. Asked before anything is
+  // written, so a refused update leaves nothing behind.
+  const signedBy = (judgement.release && judgement.release.authority) || null;
+  // A key its publisher reported compromised signs nothing more here
+  // (IC-669), whoever sends it.
+  if (signedBy) {
+    let reported = null;
+    try {
+      reported = JSON.parse((await env.APPS.get(`compromised:${signedBy}`)) || "null");
+    } catch (_) {
+      reported = null;
+    }
+    if (reported) {
+      return text(
+        `this app is signed by a publisher key reported compromised on ` +
+          `${new Date(reported.at * 1000).toISOString().slice(0, 10)}, so it is not published. ` +
+          "Sign it with a new key and publish it again.",
+        409,
+      );
+    }
+  }
+  const appIdForLine = judgement.manifest && judgement.manifest.app && judgement.manifest.app.id;
+  if (!fields.quiet && appIdForLine) {
+    let refusal = null;
+    try {
+      const { line: existing } = await lineFor(env, owner, appIdForLine);
+      refusal = await publisherRefusal(env, existing, signedBy, fields.succession || "");
+    } catch (_) {
+      refusal = null; // a quota day: the line is skipped below as well
+    }
+    if (refusal) return text(refusal, 409);
   }
 
   // Who published it, written BEFORE the bytes become public (IC-833,
@@ -1284,7 +1544,12 @@ async function admitJudged(env, { identity, judgement, hash, size, fields, store
     // channel can show it (IC-389 tests 468 and 476): the identities, the
     // signature's state and key, the signed release when there is one,
     // the fork record, and which validator said so.
+    // Two numbers over the same bytes, each under its own name (K-1284):
+    // sha256 is the plain hash the store and every URL key on; archive is
+    // the schema-tagged identity `krate run --json`, `krate inspect` and a
+    // fork's derived-from record carry.
     identity: {
+      sha256: judgement.sha256,
       archive: judgement.archive,
       execution: judgement.execution,
       project: judgement.project,
@@ -1314,6 +1579,10 @@ async function admitJudged(env, { identity, judgement, hash, size, fields, store
         hash,
         version: manifestApp.version,
         size,
+        authority: signedBy,
+        content: judgement.release
+          ? `release:${judgement.release.id}`
+          : `content:${judgement.execution}:${judgement.project || ""}`,
       });
     } catch (_) {
       line = null;
@@ -1321,6 +1590,9 @@ async function admitJudged(env, { identity, judgement, hash, size, fields, store
     if (line) {
       meta.line = line.id;
       meta.version_n = line.n;
+      // Another file of a version the app already has (K-1285): it opens at
+      // its own address, and the app's row and link stay the original's.
+      if (!line.added && line.hash && line.hash !== hash) meta.superseded = true;
       // An update of an app in the gallery stays in the gallery, however it
       // was published: Studio's Link pane publishes unlisted, and sharing v3
       // by link must not take a public app off the shelf (IC-976).
@@ -1359,16 +1631,29 @@ async function admitJudged(env, { identity, judgement, hash, size, fields, store
   // the gallery shows one row per app. The old bundles and aliases stay --
   // every link already sent keeps working -- only the gallery rows go.
   // Rows that belong to a line are its versions and are left to it.
+  // "This author" is any of the person's sign-ins (K-1328): an app first
+  // published with GitHub and republished from a Google sign-in is still
+  // theirs, and its old row must fold in rather than stay listed beside it.
+  const authors = [owner, ...ownersOf(identity)];
   try {
-    const listing = await env.APPS.list({ prefix: "app:", limit: 200 });
-    for (const key of listing.keys) {
+    // Every listing, page by page: one page of 200 stops seeing rows the
+    // moment the hub holds more than 200 apps.
+    const keys = [];
+    let cursor;
+    for (let page = 0; page < 50; page += 1) {
+      const listing = await env.APPS.list({ prefix: "app:", limit: 1000, ...(cursor ? { cursor } : {}) });
+      keys.push(...listing.keys);
+      if (listing.list_complete !== false || !listing.cursor) break;
+      cursor = listing.cursor;
+    }
+    for (const key of keys) {
       const otherHash = key.name.slice("app:".length);
       if (otherHash === hash) continue;
       const raw = await env.APPS.get(key.name);
       if (!raw) continue;
       const other = JSON.parse(raw);
       if (other.line) continue;
-      if (line && ownerOfRecord(other) === owner && other.name === meta.name) {
+      if (line && authors.includes(ownerOfRecord(other)) && other.name === meta.name) {
         // Published before apps had versions: it becomes this app's earlier
         // version (v0) rather than vanishing, so its link says a newer one
         // exists and a pick naming it follows the app (IC-976).
@@ -1378,7 +1663,7 @@ async function admitJudged(env, { identity, judgement, hash, size, fields, store
         await env.APPS.put(key.name, JSON.stringify(other));
         continue;
       }
-      if (ownerOfRecord(other) === owner && other.name === meta.name) {
+      if (authors.includes(ownerOfRecord(other)) && other.name === meta.name) {
         await env.APPS.delete(key.name);
         // A retired release's bytes are anyone's to re-publish (see
         // `namable`), so its ownership record retires with its listing. The
@@ -1424,6 +1709,9 @@ async function admitJudged(env, { identity, judgement, hash, size, fields, store
     ...(line ? { line: line.id, version: line.n, updated: line.n > 1 } : {}),
     // The receipt: what the store holds, read back, not what was sent.
     stored: { size: stored.size, sha256: stored.sha256 },
+    // The archive identity the validator took from the bytes it judged,
+    // echoed so `krate publish` can match it to the file it sent (IC-212).
+    archive: judgement.archive,
   };
   // The moving name: this author's latest listed publish under this name
   // (IC-389, test 470). Only a listed publish moves it -- an unlisted one
@@ -1431,9 +1719,21 @@ async function admitJudged(env, { identity, judgement, hash, size, fields, store
   // because the key is their login and the login came from their session.
   // A moving name lives under a developer namespace, which only a
   // GitHub-vouched owner has (K-1085): `/c/bob/notes` is github:bob's.
+  //
+  // One moving link per app (K-1287): an app with a line already has its
+  // own link (`url`), so the name only records which line it stands for
+  // and resolves through it -- a rename, a rollback and an unpublish all
+  // follow the line -- and is not offered as a second link.
   if (listed && !meta.unlisted && vouched) {
-    const channel = await moveChannel(env, identity.login, meta.name, hash, meta.release ? meta.release.id : null);
-    if (channel) {
+    const channel = await moveChannel(
+      env,
+      identity.login,
+      meta.name,
+      hash,
+      meta.release ? meta.release.id : null,
+      line ? line.id : null,
+    );
+    if (channel && !line) {
       result.channel = `${base}/c/${channel.login}/${channel.slug}`;
     }
   }
@@ -1467,7 +1767,7 @@ async function ownedApp(hash, identity, env) {
     return { error: text("publish the app first -- images belong to a listing", 404) };
   }
   const meta = JSON.parse(raw);
-  if (!ownerOf(identity) || ownerOfRecord(meta) !== ownerOf(identity)) {
+  if (!ownsRecord(identity, meta)) {
     return { error: text("only the app's author can change its listing", 403) };
   }
   return { meta };
@@ -1501,7 +1801,7 @@ async function putShot(request, hash, env) {
 ///
 /// The bytes go to R2 and a small row to KV, so the admin list is one read
 /// rather than a bucket scan.
-async function putReport(request, env) {
+async function putReport(request, env, ctx) {
   // A bug report does NOT need a sign-in.
   //
   // It did, and that was backwards: the person whose product just broke was
@@ -1559,7 +1859,15 @@ async function putReport(request, env) {
   await env.BUNDLES.put(`report:${id}`, body, {
     httpMetadata: { contentType: "application/zip" },
   });
+  // The reply secret (inbox.js): whoever sent this, signed in or not, reads
+  // the founder's replies with it from the same browser or computer. Only
+  // its hash is kept. The same zip sent twice is the same report, so an
+  // earlier send keeps its secret and the thread stays.
+  const before = JSON.parse((await env.APPS.get(`report:${id}`)) || "null");
+  const replyKey = newReportKey();
   const meta = {
+    ...(before && Array.isArray(before.thread) ? { thread: before.thread } : {}),
+    keys: [...(before && Array.isArray(before.keys) ? before.keys : []), await keyHash(replyKey)].slice(-5),
     id,
     from: identity ? identity.login : "anonymous",
     // Whose it is, as a principal nobody can choose (K-1085): what account
@@ -1575,7 +1883,233 @@ async function putReport(request, env) {
     state: "new",
   };
   await env.APPS.put(`report:${id}`, JSON.stringify(meta));
-  return json({ ok: true, id });
+  // The founder hears at once. A report sat unseen until he happened to
+  // open the desk (2026-11-23); the person who sent it was waiting. Never
+  // in the way of the report itself: after the answer when the runtime
+  // allows it, since asking the builder can wake a sleeping machine.
+  const telling = notifyFounderOfReport(env, meta, body, identity).catch((error) =>
+    console.error(`could not tell the founder about report ${id}: ${error}`),
+  );
+  if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(telling);
+  else await telling;
+  return json({ ok: true, id, key: replyKey });
+}
+
+/// The person answered on their report's thread in Studio: the same mail
+/// the report sent, with their answer and the conversation first.
+async function notifyFounderOfAnswer(env, meta, answer, identity) {
+  const object = await env.BUNDLES.get(`report:${meta.id}`);
+  const zip = object ? new Uint8Array(await object.arrayBuffer()) : new Uint8Array();
+  await notifyFounderOfReport(env, meta, zip, identity, { answer, thread: meta.thread || [] });
+}
+
+/// What a report says, read out of its zip: what the person asked, what
+/// went wrong, where. Best effort -- a zip we cannot read still mails, with
+/// the facts the headers carried.
+async function reportFacts(zip) {
+  const facts = {};
+  try {
+    const reader = bytesReader(zip);
+    const listing = (await zipListing(reader)) || [];
+    const read = async (name) => {
+      const entry = listing.find((e) => e.name === name || e.name.endsWith(`/${name}`));
+      return entry ? asText(await zipEntry(reader, entry, 2 * 1024 * 1024)) : null;
+    };
+    const session = JSON.parse((await read("session.json")) || "null");
+    if (session && Array.isArray(session.messages)) {
+      facts.title = String(session.title || "");
+      facts.session = String(session.id || "");
+      const asked = session.messages.filter((m) => m && m.who === "YOU" && m.body);
+      if (asked.length) facts.asked = String(asked[asked.length - 1].body);
+      facts.failures = session.messages.filter((m) => m && m.kind === "fail").length;
+      // The whole conversation, in order: what they said, what Studio said.
+      facts.conversation = session.messages
+        .filter((m) => m && m.body && m.kind !== "note")
+        .map((m) => `${m.who === "YOU" ? "THEM" : "KRATE"}${m.kind === "fail" ? " (failed)" : ""}: ${cutLine(m.body, 600)}`);
+      if (session.planName) facts.app = String(session.planName);
+    }
+    const build = JSON.parse((await read("build.json")) || "null");
+    if (build) {
+      if (/^[0-9a-f]{32}$/.test(String(build.id || ""))) facts.buildId = build.id;
+      if (build.state === "failed") facts.error = String(build.error || build.line || "");
+      facts.stage = build.stage || "";
+      facts.line = build.line || "";
+    }
+    const about = await read("about.txt");
+    if (about) {
+      const field = (k) => {
+        const line = about.split("\n").find((l) => l.startsWith(`${k}:`));
+        return line ? line.slice(k.length + 1).trim() : "";
+      };
+      facts.where = field("page") ? `Studio on the web (${field("page")})` : about.split("\n")[0];
+      facts.browser = field("browser");
+    }
+    // What the desktop sends that a tab cannot: the AI's own transcript.
+    const transcript = await read("workspace/.agent-transcript.txt");
+    if (transcript) facts.transcriptTail = transcript.split("\n").slice(-40).join("\n");
+    facts.files = listing.map((e) => e.name);
+  } catch (error) {
+    facts.unread = String(error).slice(0, 120);
+  }
+  return facts;
+}
+
+function cutLine(text, n) {
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+}
+
+/// The builder's own record of the reported build: cost, rounds, how it
+/// ended, the account's other recent builds and the end of the engine log
+/// (cloud/builder /support/build/). Null when there is no builder, no build
+/// id, or it does not answer in time.
+async function reportedBuild(env, buildId) {
+  const base = String(env.KRATE_BUILDER_URL || "").replace(/\/$/, "");
+  if (!base || !env.KRATE_BUILDER_SECRET || !buildId) return null;
+  try {
+    const res = await fetch(`${base}/support/build/${buildId}`, {
+      headers: { "x-krate-builder": env.KRATE_BUILDER_SECRET },
+      signal: AbortSignal.timeout(25000),
+    });
+    return res.ok ? await res.json() : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function minutesBetween(start, end) {
+  if (!start || !end) return "";
+  const m = Math.round((end - start) / 60000);
+  return m < 1 ? "under a minute" : `${m} min`;
+}
+
+function money(usd) {
+  return Number.isFinite(usd) ? `$${usd.toFixed(2)}` : "";
+}
+
+/// "Report from <who>": everything needed to find and fix the fault
+/// without opening anything else -- who and how to reply, what they asked,
+/// the whole conversation, the build's cost, rounds and ending, their other
+/// recent builds, and the end of the engine log (the whole report and log
+/// are attached). To the founder only, so no unsubscribe switch.
+function founderReportMail(meta, facts, build, replyTo, answered = null) {
+  const named = meta.name && meta.name !== "anonymous";
+  const who = named ? meta.name : "Someone without an account";
+  // An answer on the report's thread in Studio leads with what they said
+  // and the conversation so far; everything else is the report's own mail.
+  const thread = answered
+    ? (answered.thread || []).map((m) => `${m.who === "krate" ? "YOU" : "THEM"}: ${cutLine(m.text, 600)}`)
+    : [];
+  const when = (ms) => new Date(ms).toLocaleString("en-GB", { timeZone: "Asia/Singapore", dateStyle: "medium", timeStyle: "short" });
+  const at = when((meta.received || 0) * 1000);
+  const desk = "https://hub.krate.tech/admin#reports";
+  const rows = [
+    ...(answered ? [["Their answer", cutLine(answered.answer, 2000)]] : []),
+    ["From", named && meta.from ? `${who} (@${meta.from})` : who],
+    ...(replyTo ? [["Reply to", replyTo]] : []),
+    ...(meta.note ? [["Their note", cutLine(meta.note, 400)]] : []),
+    ...(facts.app || facts.title ? [["App", cutLine(facts.app || facts.title, 120)]] : []),
+    ...(facts.asked ? [["They asked", cutLine(facts.asked, 400)]] : []),
+    ...(facts.error ? [["What they saw", cutLine(facts.error, 300)]] : []),
+    ...(facts.failures ? [["Failed builds in this session", String(facts.failures)]] : []),
+    ["Where", [facts.where || "Studio", meta.os, meta.krate && `Krate ${meta.krate}`].filter(Boolean).join(" · ")],
+    ...(facts.browser ? [["Browser", cutLine(facts.browser, 200)]] : []),
+    ["When", `${at} Singapore time`],
+    ["Report", `${meta.id}${facts.session ? ` · session ${facts.session}` : ""}`],
+  ];
+  const buildRows = build
+    ? [
+        ["Build", build.id],
+        ["Ended", [build.state, build.stage && `at ${build.stage}`].filter(Boolean).join(" ")],
+        ["Cost", [money(build.usd), build.rounds != null && `${build.rounds} rounds`, build.spend && build.spend.model, build.paidBy && `paid by ${build.paidBy}`].filter(Boolean).join(" · ")],
+        ["Took", minutesBetween(build.started, build.finished)],
+        ...(build.line ? [["Last engine line", cutLine(build.line, 200)]] : []),
+      ].filter(([, v]) => v)
+    : facts.buildId
+      ? [["Build", `${facts.buildId} (the builder did not answer; its record is on the volume)`]]
+      : [];
+  const recent = build && build.recent && build.recent.length
+    ? build.recent.map((r) => `${when(r.started || 0)}  ${r.state}  ${money(r.usd)}${r.rounds != null ? ` ${r.rounds} rounds` : ""}  ${r.id}${r.error ? `  "${cutLine(r.error, 80)}"` : ""}`)
+    : [];
+  const logTail = build && build.log ? build.log.trimEnd().split("\n").slice(-60).join("\n") : "";
+  const fullLog = build && build.id
+    ? `fly ssh console -a krate-builder -C "cat /work/state/logs/${build.id}.log"`
+    : "";
+
+  const about = facts.error || facts.title;
+  const subject = answered
+    ? `Answer from ${who}: ${cutLine(answered.answer, 60)}`
+    : `Report from ${who}${about ? `: ${cutLine(about, 60)}` : ""}`;
+  const section = (title, lines) => (lines.length ? ["", `-- ${title} --`, ...lines] : []);
+  const text = [
+    answered ? `${who} answered on their report in Studio.` : `${who} sent a report from Studio.`,
+    "",
+    ...rows.map(([k, v]) => `${k}: ${v}`),
+    ...section("The thread", thread),
+    ...section("The build", buildRows.map(([k, v]) => `${k}: ${v}`)),
+    ...section("Their other recent builds", recent),
+    ...section("The conversation", facts.conversation || []),
+    ...section(`The engine log, last 60 lines${build && build.logBytes ? ` of ${Math.round(build.logBytes / 1024)} KB` : ""}`, logTail ? logTail.split("\n") : []),
+    ...section("The AI's transcript, last 40 lines", facts.transcriptTail ? facts.transcriptTail.split("\n") : []),
+    ...section("In the report", facts.files || []),
+    "",
+    ...(fullLog ? [`The whole engine log: ${fullLog}`] : []),
+    `The report on the desk: ${desk}`,
+  ].join("\n");
+  const html = emailHtml({
+    title: subject,
+    preheader: facts.error ? cutLine(facts.error, 100) : `Sent ${at} Singapore time.`,
+    heading: answered ? `${who} answered on their report` : `${who} sent a report`,
+    blocks: [
+      { rows },
+      ...(thread.length ? ["The thread", { quote: thread.join("\n\n") }] : []),
+      ...(buildRows.length ? ["The build", { rows: buildRows }] : []),
+      ...(recent.length ? ["Their other recent builds", { quote: recent.join("\n") }] : []),
+      ...(facts.conversation && facts.conversation.length ? ["The conversation", { quote: facts.conversation.join("\n\n") }] : []),
+      ...(logTail ? [`The engine log, last 60 lines (the whole log is attached)`, { quote: logTail }] : []),
+      ...(facts.transcriptTail ? ["The AI's transcript, last 40 lines", { quote: facts.transcriptTail }] : []),
+    ],
+    button: { label: "Open the report", url: desk },
+    after: fullLog ? [`The whole engine log on the builder: ${fullLog}`] : [],
+    footer: ["Sent to the founder only, when someone sends a report from Studio."],
+  });
+  return { subject, text, html };
+}
+
+function base64Of(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+async function notifyFounderOfReport(env, meta, zip, identity, answered = null) {
+  if (!env.RESEND_API_KEY) return;
+  const facts = await reportFacts(zip);
+  const build = await reportedBuild(env, facts.buildId);
+  const replyTo = identity && identity.email ? String(identity.email) : "";
+  const mail = founderReportMail(meta, facts, build, replyTo, answered);
+  // The report itself and the engine log travel with the mail, so it can be
+  // read on a phone and kept; a report over 5 MB stays on the desk only.
+  const attachments = [];
+  if (zip.length > 0 && zip.length <= 5 * 1024 * 1024) attachments.push({ filename: `krate-report-${meta.id}.zip`, content: base64Of(zip) });
+  if (build && build.log) attachments.push({ filename: `engine-${build.id}.log`, content: base64Of(new TextEncoder().encode(build.log)) });
+  await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${env.RESEND_API_KEY}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      from: "Krate <hello@krate.tech>",
+      to: founderInboxes(env),
+      // No reply-to: people are written to from the desk's Mail section,
+      // from krate.tech, so a reply from this inbox is never the answer.
+      subject: mail.subject,
+      text: mail.text,
+      html: mail.html,
+      ...(attachments.length ? { attachments } : {}),
+    }),
+  });
 }
 
 /// Is this caller one of us? A comma-separated list of GitHub logins in the
@@ -1600,7 +2134,7 @@ async function listReports(request, env) {
   const reports = [];
   for (const key of listing.keys) {
     const raw = await env.APPS.get(key.name);
-    if (raw) reports.push(JSON.parse(raw));
+    if (raw) reports.push(deskReport(JSON.parse(raw)));
   }
   reports.sort((a, b) => (b.received || 0) - (a.received || 0));
   return json({ reports });
@@ -1635,8 +2169,7 @@ async function unpublish(request, hash, env) {
   const ownerRaw = raw ? null : await env.APPS.get(`owner:${hash}`);
   if (!raw && !ownerRaw) return text("not listed", 404);
   const meta = raw ? JSON.parse(raw) : null;
-  const author = meta ? ownerOfRecord(meta) : ownerOfRecord(JSON.parse(ownerRaw));
-  if (!ownerOf(identity) || author !== ownerOf(identity)) {
+  if (!ownsRecord(identity, meta || JSON.parse(ownerRaw))) {
     return text("only the app's author can remove it", 403);
   }
   // Delisting is not deleting. The listing is one of four places an app
@@ -1704,7 +2237,7 @@ async function readChannel(env, login, slug) {
 }
 
 /// Point `login`'s channel for `name` at `hash`, recording the move.
-async function moveChannel(env, login, name, hash, releaseId = null) {
+async function moveChannel(env, login, name, hash, releaseId = null, lineId = null) {
   const slug = slugOf(name);
   if (!slug || !login) return null;
   const now = Math.floor(Date.now() / 1000);
@@ -1716,7 +2249,7 @@ async function moveChannel(env, login, name, hash, releaseId = null) {
     moved_at: null,
     history: [],
   };
-  if (existing.current === hash) {
+  if (existing.current === hash && (existing.line || null) === lineId) {
     return existing; // republishing the same bytes moves nothing
   }
   const move = { hash, at: now, previous: existing.current, release: releaseId };
@@ -1727,6 +2260,8 @@ async function moveChannel(env, login, name, hash, releaseId = null) {
     current: hash,
     moved_at: now,
     history: [...existing.history, move].slice(-CHANNEL_HISTORY),
+    // The app this name stands for (K-1287): resolved through its line.
+    ...(lineId ? { line: lineId } : existing.line ? { line: existing.line } : {}),
   };
   try {
     await env.APPS.put(channelKey(login, slug), JSON.stringify(channel));
@@ -1799,6 +2334,24 @@ async function resolveChannel(request, url, rest, env) {
     return text("not found", 404);
   }
   const stored = await readChannel(env, login, slug);
+  // A name that stands for an app opens what the app's line opens now
+  // (K-1287); one recorded before names knew their line finds it from the
+  // row of the build it points at.
+  if (stored && stored.current) {
+    let lineId = stored.line || null;
+    if (!lineId) {
+      try {
+        lineId = (JSON.parse((await env.APPS.get(`app:${stored.current}`)) || "null") || {}).line || null;
+      } catch (_) {
+        lineId = null;
+      }
+    }
+    const now = lineId ? await currentHash(env, lineId) : null;
+    if (now && (await namable(env, stored.login, now))) {
+      stored.current = now;
+      stored.line = lineId;
+    }
+  }
   const channel = stored && stored.current ? await settleChannel(env, stored, "gone") : null;
   if (!channel) return text("not found", 404);
   const base = (env.PUBLIC_BASE || "").replace(/\/$/, "");
@@ -1818,6 +2371,8 @@ async function resolveChannel(request, url, rest, env) {
     slug: channel.slug,
     current: channel.current,
     url: `${base}/a/${channel.current}`,
+    // The app's own link, when the name stands for an app (K-1287).
+    ...(channel.line ? { app_url: `${base}/a/${channel.line}` } : {}),
     moved_at: channel.moved_at,
     blocked: Boolean(takedown),
     history: channel.history,
@@ -1911,11 +2466,122 @@ async function takedownPut(request, hash, env) {
     await env.BUNDLES.delete(`shot:${hash}`);
     await env.BUNDLES.delete(`icon:${hash}`);
   }
+  // A blocked update is recoverable (IC-669, 1311): when it is the version
+  // an app's link opens, the link goes back to the newest earlier version
+  // that is not blocked, and the takedown records the move. Only the owner
+  // chooses a version current again after a restore.
+  let stepped = null;
+  try {
+    stepped = await stepBackFrom(env, hash);
+  } catch (_) {
+    stepped = null; // a quota day: the link answers 451 until the owner picks a version
+  }
+  if (stepped) {
+    record.stepped_back = stepped;
+    await env.APPS.put(`takedown:${hash}`, JSON.stringify(record));
+  }
   return json({ ok: true, takedown: record });
+}
+
+/// POST /publisher-keys/compromised {key, since?, reason?} (IC-669: publisher
+/// compromise). The account that published apps signed by `key` -- the
+/// publisher root, as `krate identity` shows it -- says it is no longer
+/// theirs alone. Every version of that account's apps signed by it that
+/// reached the hub at or after `since` (unix seconds; the hub's own arrival
+/// time, which a thief cannot backdate the way a signature's time can be)
+/// is taken down as an emergency, each app's link steps back to its newest
+/// safe version, and the hub refuses anything signed by the key from then
+/// on. The takedowns join the signed blocklist installed copies honour
+/// offline. Only that account's own apps are touched, so a stolen account
+/// can do no more with this than block its own apps, which an admin can
+/// restore. A line created in the last ~30 s may be missed: KV's listing
+/// lags its writes.
+async function reportCompromisedKey(request, env) {
+  const identity = await verifyGitHub(request, env);
+  if (!identity) return text("sign in first: krate login", 401);
+  const owner = ownerOf(identity);
+  const body = await readJson(request);
+  const key = String((body && body.key) || "").trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(key)) {
+    return text("name the key by its public key, 64 hex characters -- `krate identity` shows yours", 400);
+  }
+  const since = Number.isFinite(Number(body.since)) ? Math.max(0, Math.floor(Number(body.since))) : 0;
+  const reason = String(body.reason || "").trim().slice(0, 500) || "its publisher reported the signing key compromised";
+  const now = Math.floor(Date.now() / 1000);
+
+  // This account's versions signed by the key.
+  const hits = [];
+  let signedAny = false;
+  for (const name of await listAllKeys(env.APPS, "line:")) {
+    let line;
+    try {
+      line = JSON.parse((await env.APPS.get(name)) || "null");
+    } catch (_) {
+      line = null;
+    }
+    if (!line || line.owner !== owner) continue;
+    for (const v of line.versions || []) {
+      let authority = "authority" in v ? v.authority : null;
+      if (!("authority" in v)) {
+        try {
+          const row = JSON.parse((await env.APPS.get(`app:${v.hash}`)) || "null");
+          authority = (row && row.release && row.release.authority) || null;
+        } catch (_) {
+          authority = null;
+        }
+      }
+      if (authority !== key) continue;
+      signedAny = true;
+      if ((v.at || 0) >= since) hits.push(v.hash);
+    }
+  }
+  if (!signedAny) {
+    return text("none of your apps on this hub is signed by that key, so it is not yours to report", 403);
+  }
+  await env.APPS.put(
+    `compromised:${key}`,
+    JSON.stringify({ key, since, owner, by: identity.login, at: now, reason }),
+  );
+
+  const blocked = [];
+  for (const hash of hits) {
+    if (await env.APPS.get(`takedown:${hash}`)) continue;
+    await env.APPS.put(
+      `takedown:${hash}`,
+      JSON.stringify({
+        hash,
+        reason: `signed by a publisher key reported compromised (${key.slice(0, 16)}...): ${reason}`,
+        scope: "listing",
+        emergency: true,
+        notice: "",
+        by: `publisher:${identity.login}`,
+        at: now,
+        appeal: { state: "none" },
+        compromise: { key, since },
+      }),
+    );
+    blocked.push(hash);
+  }
+  // Every block first, so a step back never lands on a version blocked
+  // a moment later.
+  const moved = [];
+  for (const hash of blocked) {
+    const stepped = await stepBackFrom(env, hash);
+    if (!stepped) continue;
+    moved.push(stepped);
+    const record = JSON.parse(await env.APPS.get(`takedown:${hash}`));
+    record.stepped_back = stepped;
+    await env.APPS.put(`takedown:${hash}`, JSON.stringify(record));
+  }
+  return json({ ok: true, key, since, blocked, moved });
 }
 
 /// Every open takedown, for clients to hold and honour offline (IC-669,
 /// test 1311). Closed ones are not here: a restored app is not blocked.
+/// What a blocklist signature begins with: never a lease's or a key-control
+/// record's, so no signature over one can pass as another.
+const BLOCKLIST_DOMAIN = "krate-blocklist-v1\n";
+
 async function takedownList(env) {
   const keys = await listAllKeys(env.APPS, "takedown:");
   const base = (env.PUBLIC_BASE || "").replace(/\/$/, "");
@@ -1938,8 +2604,23 @@ async function takedownList(env) {
     }
   }
   blocked.sort((a, b) => (a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0));
+  const list = { schema: "krate.hub-blocklist.v1", hub: base, issued_at: Math.floor(Date.now() / 1000), blocked };
+  // Signed with the hub's key (the one /lease-key publishes and Krate pins)
+  // under its own domain, so a mirror or a network in between can neither
+  // empty the list nor block an app with a forged one (IC-669, 1311).
+  const signer = await leaseKey(env);
+  const signed = signer
+    ? {
+        signature: [...new Uint8Array(await crypto.subtle.sign(
+          { name: "Ed25519" },
+          signer.privateKey,
+          new TextEncoder().encode(BLOCKLIST_DOMAIN + canonicalJson(list)),
+        ))].map((b) => b.toString(16).padStart(2, "0")).join(""),
+        key_id: signer.keyId,
+      }
+    : {};
   return new Response(
-    JSON.stringify({ schema: "krate.hub-blocklist.v1", hub: base, issued_at: Math.floor(Date.now() / 1000), fetched_at: 0, blocked }),
+    JSON.stringify({ ...list, fetched_at: 0, ...signed }),
     { headers: { "content-type": "application/json", "cache-control": "public, max-age=300" } },
   );
 }
@@ -1964,8 +2645,7 @@ async function takedownAppeal(request, hash, env) {
   if (!raw) return text("not found", 404);
   const record = JSON.parse(raw);
   const listed = await env.APPS.get(`app:${hash}`);
-  const author = listed ? ownerOfRecord(JSON.parse(listed)) : null;
-  if (!author || author !== ownerOf(identity)) return text("only the app's author can appeal its removal", 403);
+  if (!listed || !ownsRecord(identity, JSON.parse(listed))) return text("only the app's author can appeal its removal", 403);
   const body = await readJson(request);
   const appealText = String((body && body.text) || "").trim().slice(0, 2000);
   if (!appealText) return text("an appeal needs a sentence: what is wrong with the reason given", 400);
@@ -1986,10 +2666,15 @@ async function takedownRestore(request, hash, env) {
   await env.APPS.put(`takedown-closed:${hash}`, JSON.stringify(record));
   await env.APPS.delete(`takedown:${hash}`);
   const bytes = await env.BUNDLES.head(hash);
+  const stepped = record.stepped_back && record.stepped_back.to ? record.stepped_back : null;
   return json({
     ok: true,
     restored: Boolean(bytes),
-    note: bytes ? "the listing is back as it was" : "the bytes were removed with the takedown; the author must publish again",
+    note: !bytes
+      ? "the bytes were removed with the takedown; the author must publish again"
+      : stepped
+        ? `the listing is back; the app's link stays on version ${stepped.to}, where the takedown moved it, until its publisher makes version ${stepped.from} current again`
+        : "the listing is back as it was",
   });
 }
 
@@ -2112,8 +2797,11 @@ async function fetchBundle(request, url, hash, env) {
   // A short link is the hash's own prefix; resolve it to the full content
   // address first. The strict hex checks stay -- they are the guard that
   // closes off every path-traversal shape at once.
-  // The app's own link: whichever version is current now (IC-976).
-  if (LINE_ID.test(hash)) {
+  // The app's own link: whichever version is current now (IC-976). It
+  // moves when the owner publishes, so its bytes are never cached as the
+  // address's forever (IC-389).
+  const moving = LINE_ID.test(hash);
+  if (moving) {
     const now = await currentHash(env, hash);
     if (!now) return text("not found", 404);
     hash = now;
@@ -2265,10 +2953,18 @@ async function fetchBundle(request, url, hash, env) {
 
   const headers = {
     "content-type": "application/octet-stream",
-    // Content-addressed, so a bundle at a given URL can never change and
-    // may be cached forever. Vary, because the same URL serves a phone a
+    // A content address can never change, so its bytes may be cached
+    // forever. The app's own link moves with each publish: it was sent the
+    // same year-long immutable header and a browser or proxy that fetched
+    // it kept the old build after an update (IC-389). It is asked again on
+    // every use, and the ETag (the exact file's SHA-256) makes that ask a
+    // 304 when nothing moved. Vary, because the same URL serves a phone a
     // landing page instead.
-    "cache-control": "public, max-age=31536000, immutable",
+    "cache-control": moving ? "no-cache" : "public, max-age=31536000, immutable",
+    etag: `"${hash}"`,
+    // The exact file served, so a client that fetched a moving link can
+    // check the bytes against the address they are really at.
+    "x-krate-sha256": hash,
     vary: "accept, user-agent",
     "content-disposition": `attachment; filename="${filename}"`,
     // The size up front, so a download can show its progress; and the
@@ -2277,6 +2973,12 @@ async function fetchBundle(request, url, hash, env) {
     ...(big ? { "x-krate-tier": "big" } : {}),
     ...(storeTag ? { "x-krate-store": storeTag } : {}),
   };
+  const asked = request.headers.get("if-none-match") || "";
+  if (asked.split(",").some((tag) => tag.trim().replace(/^W\//, "") === `"${hash}"`)) {
+    await dropBody(object);
+    const { "content-length": _, ...same } = headers;
+    return new Response(null, { status: 304, headers: same });
+  }
   if (request.method === "HEAD") {
     // The size is the one thing a HEAD is usually asked for, and the
     // object knows it without the body being read.
@@ -2377,29 +3079,83 @@ async function makeit(request, env) {
   return json({ ok: true });
 }
 
-async function meta(hash, env) {
+/// One app's listing by the app's own link, a short alias or its hash:
+/// `{ hash, row }`, `{ hash, takedown }` (the raw takedown record) for a
+/// removed app, or null. What /meta/ and the MCP endpoint's get_app share.
+async function findListing(ref, env) {
+  let hash = String(ref || "");
   // The app's own link: whichever version is current now (IC-976).
   if (LINE_ID.test(hash)) {
     const now = await currentHash(env, hash);
-    if (!now) return text("not found", 404);
+    if (!now) return null;
     hash = now;
   }
   if (/^[0-9a-f]{8,32}$/.test(hash)) {
     const full = await env.APPS.get(`alias:${hash}`);
-    if (!full) return text("not found", 404);
+    if (!full) return null;
     hash = full;
   }
-  if (!/^[0-9a-f]{64}$/.test(hash)) return text("not found", 404);
+  if (!/^[0-9a-f]{64}$/.test(hash)) return null;
   const takedown = await env.APPS.get(`takedown:${hash}`);
-  if (takedown) return takedownResponse(takedown, env);
+  if (takedown) return { hash, takedown };
   const raw = await env.APPS.get(`app:${hash}`);
-  if (!raw) return text("not found", 404);
-  let m = {};
+  if (!raw) return null;
   try {
-    m = JSON.parse(raw);
+    const row = JSON.parse(raw);
+    return row && typeof row === "object" ? { hash, row } : null;
   } catch (_) {
-    return text("not found", 404);
+    return null;
   }
+}
+
+/// What the MCP endpoint reads the gallery through (IC-989): the same
+/// ranked list /apps answers, from the same two-minute cache, and the same
+/// lookup /meta/ makes. The owner principal never leaves: list() strips it
+/// and mcp.js names only the fields it shows.
+function mcpDeps(env) {
+  const base = (env.PUBLIC_BASE || "").replace(/\/$/, "");
+  return {
+    base,
+    async gallery(params) {
+      const search = String(params) ? `?${params}` : "";
+      const res = await cachedPublic(env, `/apps${search}`, 120, () => list(env, new URL(`${base || "https://hub.invalid"}/apps${search}`)));
+      return res.status === 200 ? await res.json() : null;
+    },
+    async findApp(ref) {
+      const found = await findListing(ref, env);
+      if (found && found.row && !found.row.unlisted) {
+        found.shot = (await env.BUNDLES.head(`shot:${found.hash}`)) ? `${base}/shot/${found.hash}` : null;
+      }
+      return found;
+    },
+    versionInfo: (hash) => versionInfo(env, hash, base),
+    // Phase 2 (IC-989): who is signed in, the guide, and building.
+    authenticate: (request) => bearerOf(request, env, base),
+    guide: () => fetchGuide(env),
+    buildAllowance: (owner) => buildAllowance(env, owner),
+    noteBuild: (owner, held) => noteBuild(env, owner, held),
+    compile: (owner, name, files) => compileOnBuilder(env, owner, name, files),
+    jobStatus: (owner, id) => jobStatus(env, owner, id),
+    jobFile: (owner, id) => jobFile(env, owner, id),
+    readRecord: (id) => readRecord(env, id),
+    writeRecord: (id, record) => writeRecord(env, id, record),
+    publishBuilt: (who, bytes, name) => publishBuilt(env, who, bytes, name),
+    // Krate for Claude Desktop (IC-1005): whether the latest release carries it.
+    release: () => latestRelease(base, env),
+  };
+}
+
+/// The /release/latest answer (the cached GitHub mirror), or null.
+async function latestRelease(base, env) {
+  const res = await githubMirror("/release/latest", new Request(`${base || "https://hub.krate.tech"}/release/latest`), env);
+  return res.status === 200 ? await res.json() : null;
+}
+
+async function meta(ref, env) {
+  const found = await findListing(ref, env);
+  if (!found) return text("not found", 404);
+  if (found.takedown) return takedownResponse(found.takedown, env);
+  const { hash, row: m } = found;
   const base = (env.PUBLIC_BASE || "").replace(/\/$/, "");
   const shot = await env.BUNDLES.head(`shot:${hash}`);
   return json({
@@ -2417,7 +3173,9 @@ async function meta(hash, env) {
       // downloads anything. Empty for apps published before this shipped,
       // and the page says "not recorded" rather than "asks for nothing" --
       // an absent list and an empty one mean very different things.
-      capabilities: Array.isArray(m.capabilities) ? m.capabilities : null,
+      // Only what a person is asked for: what every app may do without
+      // asking (print output, open its window) is not a permission to them.
+      capabilities: Array.isArray(m.capabilities) ? m.capabilities.filter((c) => c && c.asks !== false) : null,
     },
     // Which version of its app this build is, and the app's own link
     // (IC-976): a page holding an older build can say a newer one exists.
@@ -2443,6 +3201,35 @@ async function versionInfo(env, hash, base) {
 ///
 /// `?q=` searches and returns matches instead of shelves. `?cat=` returns one
 /// category. Both are capped, so no response is ever a thousand rows.
+/// How well an app's listing answers a search, or null when some word is
+/// nowhere in it (IC-669, 1315). A word that is the name, or a whole word of
+/// it, counts most; a part of the name less; the description and the author
+/// least. The whole query inside the name adds to it.
+function searchRelevance(meta, q, words) {
+  const name = String(meta.name || "").toLowerCase();
+  const description = String(meta.description || "").toLowerCase();
+  const author = String(meta.author || "").toLowerCase();
+  const nameWords = name.split(/[^a-z0-9]+/).filter(Boolean);
+  const matched = new Set();
+  let score = 0;
+  for (const w of words) {
+    let inName = 0;
+    if (name === w) inName = 8;
+    else if (nameWords.includes(w)) inName = 6;
+    else if (nameWords.some((t) => t.startsWith(w))) inName = 4;
+    else if (name.includes(w)) inName = 3;
+    const inDescription = description.includes(w) ? 1 : 0;
+    const inAuthor = author.includes(w) ? 1 : 0;
+    if (!inName && !inDescription && !inAuthor) return null;
+    if (inName) matched.add("name");
+    if (inDescription) matched.add("description");
+    if (inAuthor) matched.add("author");
+    score += inName + inDescription + inAuthor;
+  }
+  if (words.length > 1 && name.includes(q)) score += 4;
+  return { score, matched: [...matched] };
+}
+
 async function list(env, url) {
   const base = (env.PUBLIC_BASE || "").replace(/\/$/, "");
   const q = (url?.searchParams.get("q") || "").trim().toLowerCase().slice(0, 64);
@@ -2478,12 +3265,19 @@ async function list(env, url) {
 
   // Search and category filtering happen HERE, before any R2 work, so a
   // search for one app does not cost a thousand head requests.
+  //
+  // Ranked by relevance (IC-669, test 1315): every word must match; a word
+  // in the name counts for more than one in the description or the author.
+  // Relevance alone orders the results -- a verified publisher is shown on
+  // each row, never used to lift it, and nothing is paid for: Krate sells no
+  // placement. This used to be a substring of the whole query, newest first.
+  const relevanceOf = new Map();
   if (q) {
+    const words = q.split(/\s+/).filter(Boolean).slice(0, 8);
     apps = apps.filter((a) => {
-      const m = a.meta;
-      return `${m.name || ""} ${m.description || ""} ${m.author || ""}`
-        .toLowerCase()
-        .includes(q);
+      const r = searchRelevance(a.meta, q, words);
+      if (r) relevanceOf.set(a.id, r);
+      return Boolean(r);
     });
   }
   if (cat) apps = apps.filter((a) => (a.meta.category || "apps") === cat);
@@ -2503,8 +3297,25 @@ async function list(env, url) {
 
   let payload;
   if (q || cat) {
-    // A query wants results, not shelves.
-    payload = { query: q || null, category: cat || null, results: take(byNew, 60) };
+    // A query wants results, not shelves: the most relevant first, then the
+    // most opened, then the newest. A category alone is newest first.
+    const ranked = q
+      ? [...apps].sort(
+          (a, b) => relevanceOf.get(b.id).score - relevanceOf.get(a.id).score
+            || (opens.get(b.id) || 0) - (opens.get(a.id) || 0)
+            || (b.meta.published || 0) - (a.meta.published || 0),
+        )
+      : byNew;
+    payload = {
+      query: q || null,
+      category: cat || null,
+      results: take(ranked, 60),
+      ranking: {
+        order: q ? "relevance to the words searched, then opens, then newest" : "newest first",
+        verified_identity: "shown on every result; it never moves an app up",
+        paid_placement: "none: Krate sells no placement",
+      },
+    };
   } else {
     const cats = {};
     for (const a of apps) {
@@ -2578,6 +3389,13 @@ async function list(env, url) {
       url: a.meta.line ? `${base}/a/${a.meta.line}` : `${base}/a/${id}`,
       ...images.get(id),
       opens: opens.get(id) || 0,
+      // Who stands behind it, as facts apart from any ranking (1315): a
+      // publisher GitHub vouched for, and a signature that verified.
+      identity_checks: {
+        verified_publisher: Boolean(a.meta.author_url),
+        signed: Boolean(a.meta.signature && a.meta.signature.state === "valid"),
+      },
+      ...(relevanceOf.has(id) ? { matched: relevanceOf.get(id).matched } : {}),
       // The owner principal is for the hub's checks, not the gallery: an
       // account owner is a random account id that is nobody's business.
       meta: (({ owner, ...rest }) => rest)(a.meta),
@@ -2690,18 +3508,43 @@ async function sharePut(request, code, env) {
 }
 
 /// A trimmed, cached copy of the two GitHub answers the website reads. The
-/// Cache API holds it for ten minutes (no KV, no budget spent), which keeps
-/// the hub far inside GitHub's unauthenticated limit.
-async function githubMirror(pathname, request) {
+/// Cache API holds it for ten minutes (no KV, no budget spent).
+///
+/// GitHub limits anonymous asks per address, and a Worker shares its
+/// address with everyone on Cloudflare's network, so anonymous asks were
+/// refused and every download link said "could not be looked up" (K-1386).
+/// The hub's own OAuth app now signs the ask (5,000 an hour, the app's own),
+/// and the last good answer is kept for a month: when GitHub does not
+/// answer, the site reads that instead of an error.
+async function githubMirror(pathname, request, env) {
   const cache = caches.default;
   const key = new Request(new URL(pathname, request.url).toString(), { method: "GET" });
   const hit = await cache.match(key);
   if (hit) return hit;
+  const lastGood = new Request(new URL(`/__last-good${pathname}`, request.url).toString(), { method: "GET" });
   const upstream = pathname === "/repo"
     ? "https://api.github.com/repos/incyashraj/krate"
     : "https://api.github.com/repos/incyashraj/krate/releases/latest";
-  const r = await fetch(upstream, { headers: { accept: "application/vnd.github+json", "user-agent": "krate-hub" } });
-  if (!r.ok) return text("GitHub did not answer", 502);
+  const headers = { accept: "application/vnd.github+json", "user-agent": "krate-hub" };
+  if (env && env.GITHUB_CLIENT_SECRET) {
+    headers.authorization = `Basic ${btoa(`${GITHUB_CLIENT_ID}:${env.GITHUB_CLIENT_SECRET}`)}`;
+  }
+  let r = null;
+  try {
+    r = await fetch(upstream, { headers });
+    // A secret GitHub no longer takes is refused outright: ask as anyone.
+    if (r.status === 401 && headers.authorization) {
+      delete headers.authorization;
+      r = await fetch(upstream, { headers });
+    }
+  } catch {
+    r = null;
+  }
+  if (!r || !r.ok) {
+    const kept = await cache.match(lastGood);
+    if (kept) return kept;
+    return text("GitHub did not answer", 502);
+  }
   const d = await r.json();
   const body = pathname === "/repo"
     ? { stargazers_count: d.stargazers_count || 0 }
@@ -2713,6 +3556,12 @@ async function githubMirror(pathname, request) {
     headers: { "content-type": "application/json", "cache-control": "public, max-age=600" },
   });
   await cache.put(key, res.clone());
+  await cache.put(
+    lastGood,
+    new Response(JSON.stringify(body), {
+      headers: { "content-type": "application/json", "cache-control": "public, max-age=2592000" },
+    }),
+  );
   return res;
 }
 
@@ -3119,7 +3968,7 @@ const GITHUB_CLIENT_ID = "Ov23liV2n8Dxi0okyv0F";
 // as a bearer exactly like a GitHub token, and verifyIdentity below accepts
 // either, so nothing published under the old flow breaks.
 
-async function ensureUser(env, provider, stableId, profile) {
+async function ensureUser(env, provider, stableId, profile, options = {}) {
   // Writes only what changed (K-952). This runs on EVERY request that
   // carries a GitHub token -- Studio's session sync sends one on each save
   // and list -- and it used to PUT the user, the ident and the email ident
@@ -3132,11 +3981,19 @@ async function ensureUser(env, provider, stableId, profile) {
   const identHeld = await env.APPS.get(identKey);
   let userId = identHeld;
   let emailHeld = null;
+  // Adding a way to a signed-in account (IC-996): this account, or nothing.
+  // A way that already opens another account is never moved silently.
+  const link = options && options.link ? String(options.link) : "";
+  if (link && identHeld && identHeld !== link) return { taken: true };
+  if (link) userId = link;
   if (emailKey) {
     emailHeld = await env.APPS.get(emailKey);
     // Same inbox, same person: unify across providers by verified email.
     if (!userId) userId = emailHeld;
   }
+  // When linking, another account's address stays that account's.
+  const takeEmail = Boolean(emailKey) && !(link && emailHeld && emailHeld !== link);
+  const way = wayFor(provider, stableId, profile);
   let record;
   if (!userId) {
     userId = crypto.randomUUID();
@@ -3150,6 +4007,8 @@ async function ensureUser(env, provider, stableId, profile) {
       avatar_url: profile.avatar_url || "",
       providers: [provider],
     };
+    if (provider === "github" && profile.login) record.github_login = profile.login;
+    addWay(record, way);
     if (profile.verified_email) record.verified_emails = [profile.verified_email.toLowerCase()];
     if (profile.unverified_email && !profile.email) record.unverified_email = profile.unverified_email.toLowerCase();
     await env.APPS.put(`user:${userId}`, JSON.stringify(record));
@@ -3166,6 +4025,8 @@ async function ensureUser(env, provider, stableId, profile) {
       await env.APPS.put(`welcome-due:${userId}`, String(record.created), {
         expirationTtl: 7 * 24 * 3600,
       });
+      // Tells the ten-minute run there is something to list (listBudget).
+      await env.APPS.put(WELCOME_WAITING, waitingStamp());
     }
   } else {
     record = JSON.parse((await env.APPS.get(`user:${userId}`)) || "{}");
@@ -3175,10 +4036,19 @@ async function ensureUser(env, provider, stableId, profile) {
     }
     record.name = record.name || profile.name || "";
     record.avatar_url = record.avatar_url || profile.avatar_url || "";
-    record.email = record.email || profile.email || "";
+    record.email = record.email || (takeEmail ? profile.email : "") || "";
+    // The GitHub login GitHub itself vouched for (K-1328): what makes every
+    // sign-in of this account that login. Only a GitHub sign-in writes it.
+    if (provider === "github" && profile.login && record.github_login !== profile.login) {
+      record.github_login = profile.login;
+    }
+    // The way in this sign-in used, kept so Settings can list it (IC-996).
+    // Written once per new way, then free.
+    addWay(record, way);
     // An inbox proved by this sign-in becomes one of the account's
-    // organisation principals (IC-947). Written once, then free.
-    if (profile.verified_email) {
+    // organisation principals (IC-947). Written once, then free. Not when
+    // linking a provider whose address is another account's.
+    if (profile.verified_email && takeEmail) {
       const proved = profile.verified_email.toLowerCase();
       const held = Array.isArray(record.verified_emails) ? record.verified_emails : [];
       if (!held.includes(proved)) record.verified_emails = [...held, proved];
@@ -3188,13 +4058,15 @@ async function ensureUser(env, provider, stableId, profile) {
     }
   }
   if (identHeld !== userId) await env.APPS.put(identKey, userId);
-  if (emailKey && emailHeld !== userId) await env.APPS.put(emailKey, userId);
+  if (takeEmail && emailHeld !== userId) await env.APPS.put(emailKey, userId);
   // Which account a GitHub login signs in to, so an organisation notice
   // for github:<login> can reach that account's address (IC-948 D). Only a
   // GitHub sign-in writes it, and only when it changed.
   if (provider === "github" && profile.login) {
     const loginKey = `ghlogin:${String(profile.login).toLowerCase()}`;
-    if ((await env.APPS.get(loginKey)) !== userId) await env.APPS.put(loginKey, userId);
+    const loginHeld = await env.APPS.get(loginKey);
+    // Linking never takes the pointer from another account (IC-996).
+    if (loginHeld !== userId && !(link && loginHeld)) await env.APPS.put(loginKey, userId);
   }
   return record;
 }
@@ -3216,7 +4088,7 @@ const WELCOME_CRON = "*/10 * * * *";
 const WELCOME_AFTER_MS = 21 * 60 * 1000;
 const WELCOME_FROM = "Yashraj Pardeshi <yashraj@krate.tech>";
 const WELCOME_REPLY_TO = "incyashraj@gmail.com";
-const WELCOME_SUBJECT = "You\u2019re in. One question from me";
+const WELCOME_SUBJECT = "Thanks for joining Krate";
 
 /// The note, in the founder's words. `name` is the first word of the name
 /// the provider gave; none (an email sign-in knows no name) is "there".
@@ -3248,6 +4120,40 @@ P.S. If you get stuck, here\u2019s a 3-minute demo of making an app from scratch
 `;
 }
 
+/// The welcome's words for the designed mail: the note above without its own
+/// sign-off, which the shared template adds (the logo, "best, Yashraj", the
+/// unsubscribe line). The founder chose that look on 2026-11-16 over the
+/// bare plain-text note: "it has proper logo".
+// Written to one person, by name: the founder asked for it to feel like a
+// real note that wants an answer (2026-11-16), so it asks about them and
+// says what happens to what they write.
+const WELCOME_BODY = `Hi {first_name},
+
+I’m Yashraj. I build Krate, and I wanted to say thank you for joining. It really means a lot.
+
+Krate started from one simple wish: making an app and sharing it should feel as easy as sending a photo. You’re one of the early people trying it, so how it feels to you matters to me a great deal.
+
+What are you hoping to make? Just reply with a sentence, even a rough idea. I’ll read it and write back, and if I can help you build it, I will.
+
+And if something felt confusing or broke along the way, I’d really like to hear that too. You’re early, so what you tell me shapes Krate more than you’d think.
+
+If talking is easier, pick any time that suits you: https://calendly.com/incyashraj/30min
+
+There’s also a Discord where people share what they make and help each other: https://discord.gg/XaEegAxDCb
+
+If it helps, here’s a 3-minute video of an app made from scratch: https://youtu.be/No0Cu8dAewg
+
+Really glad you’re here.`;
+
+/// The welcome as sent: subject, text and HTML, in the same design as the
+/// founder's announcements, with this person's own unsubscribe link.
+function welcomeMail(user, link) {
+  return renderAnnouncement(
+    { subject: WELCOME_SUBJECT, body: WELCOME_BODY },
+    { firstName: (user.name || "").trim().split(/\s+/)[0] || "", link },
+  );
+}
+
 /// Gmail's compose window, from the founder's own account, with the
 /// welcome to `user` written and the krate.tech copy in Cc: one click, read,
 /// change anything, Send.
@@ -3274,11 +4180,31 @@ function founderInboxes(env) {
 }
 
 /// The moment an account is made: who, how, when, and the welcome ready
-/// to send. Plain text so it reads at a glance on a phone.
+/// to send. Short lines so it reads at a glance on a phone, in the text
+/// and in the designed copy (mail-layout.js).
 ///
 /// ESSENTIAL (to the founder only, never a user): no unsubscribe switch.
 async function notifyFounderOfSignup(env, user) {
   if (!env.RESEND_API_KEY) return;
+  const mail = founderSignupMail(user);
+  await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${env.RESEND_API_KEY}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      from: "Krate <hello@krate.tech>",
+      to: founderInboxes(env),
+      subject: mail.subject,
+      text: mail.text,
+      html: mail.html,
+    }),
+  });
+}
+
+/// "New on Krate: <who>": subject, text and HTML.
+function founderSignupMail(user) {
   const who = user.name || user.login || user.email || "Someone";
   const how = (user.providers || []).join(", ") || "unknown";
   const at = new Date(user.created || Date.now()).toLocaleString("en-GB", {
@@ -3295,23 +4221,35 @@ async function notifyFounderOfSignup(env, user) {
     `When:   ${at} Singapore time`,
     "",
   ];
-  if (user.email) {
-    lines.push("Write them the welcome (opens Gmail, ready to send):", welcomeComposeUrl(user), "");
+  const compose = user.email ? welcomeComposeUrl(user) : null;
+  if (compose) {
+    lines.push("Write them the welcome (opens Gmail, ready to send):", compose, "");
   }
-  lines.push("Everyone, welcomed or not: https://hub.krate.tech/admin#welcome");
-  await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${env.RESEND_API_KEY}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      from: "Krate <hello@krate.tech>",
-      to: founderInboxes(env),
-      subject: `New on Krate: ${who}`,
-      text: lines.join("\n"),
-    }),
+  const desk = "https://hub.krate.tech/admin#welcome";
+  lines.push(`Everyone, welcomed or not: ${desk}`);
+  const subject = `New on Krate: ${who}`;
+  const html = emailHtml({
+    title: subject,
+    preheader: `Signed in with ${how}, ${at} Singapore time.`,
+    heading: `${who} just made a Krate account`,
+    blocks: [
+      {
+        rows: [
+          ["Name", user.name || "(none given)"],
+          ["Email", user.email || "(none)"],
+          ["Signed in with", how],
+          ["When", `${at} Singapore time`],
+        ],
+      },
+      ...(compose ? ["Write them the welcome. It opens Gmail, ready to send."] : []),
+    ],
+    // The compose link is a page of encoded text: on the button only (the
+    // text part spells it out).
+    button: compose ? { label: "Write the welcome", url: compose, written: false } : { label: "Open the desk", url: desk },
+    after: compose ? [`Everyone, welcomed or not: ${desk}`] : [],
+    footer: ["Sent to the founder only, when someone makes an account."],
   });
+  return { subject, text: lines.join("\n"), html };
 }
 
 /// Send one welcome; null when it went, else why not.
@@ -3330,7 +4268,7 @@ async function notifyFounderOfSignup(env, user) {
 async function sendWelcome(env, user) {
   const news = await newsMail(env, user.id, user, "the welcome");
   if (news.skip) return news.skip;
-  const text = welcomeText(user.name) + news.footer + "\n";
+  const { text, html } = welcomeMail(user, news.link);
   if (env.GMAIL_APP_PASSWORD) {
     const connect = env.SMTP_CONNECT || (await import("cloudflare:sockets")).connect;
     return smtpSend(connect, {
@@ -3341,6 +4279,7 @@ async function sendWelcome(env, user) {
       cc: WELCOME_CC,
       subject: WELCOME_SUBJECT,
       text,
+      html,
       headers: news.headers,
     });
   }
@@ -3356,6 +4295,7 @@ async function sendWelcome(env, user) {
       reply_to: WELCOME_REPLY_TO,
       subject: WELCOME_SUBJECT,
       text,
+      html,
       headers: news.headers,
     }),
   });
@@ -3411,7 +4351,26 @@ async function smtpSend(connect, msg) {
     await step("DATA", 354, "data");
     // Base64 body lines of 76: the note has curly quotes, and 8-bit text
     // over SMTP is not something to count on.
-    const body = b64(msg.text).replace(/.{1,76}/g, (m) => `${m}\r\n`);
+    const lines76 = (t) => b64(t).replace(/.{1,76}/g, (m) => `${m}\r\n`);
+    // With HTML: both parts, multipart/alternative, plain text first so a
+    // client that cannot draw the design shows the words.
+    const boundary = `krate-${crypto.randomUUID()}`;
+    const body = msg.html
+      ? [
+          `--${boundary}`,
+          "Content-Type: text/plain; charset=UTF-8",
+          "Content-Transfer-Encoding: base64",
+          "",
+          lines76(msg.text),
+          `--${boundary}`,
+          "Content-Type: text/html; charset=UTF-8",
+          "Content-Transfer-Encoding: base64",
+          "",
+          lines76(msg.html),
+          `--${boundary}--`,
+          "",
+        ].join("\r\n")
+      : lines76(msg.text);
     const date = new Date().toUTCString().replace("GMT", "+0000");
     const id = `<${crypto.randomUUID()}@hub.krate.tech>`;
     const headers = [
@@ -3422,8 +4381,9 @@ async function smtpSend(connect, msg) {
       `Date: ${date}`,
       `Message-ID: ${id}`,
       "MIME-Version: 1.0",
-      "Content-Type: text/plain; charset=UTF-8",
-      "Content-Transfer-Encoding: base64",
+      ...(msg.html
+        ? [`Content-Type: multipart/alternative; boundary="${boundary}"`]
+        : ["Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64"]),
       // The one-click unsubscribe pair on a non-essential mail (RFC 8058).
       ...Object.entries(msg.headers || {}).map(([k, v]) => `${k}: ${String(v).replace(/[\r\n]/g, "")}`),
     ].filter(Boolean);
@@ -3443,19 +4403,94 @@ async function smtpSend(connect, msg) {
   }
 }
 
-// For scripts/send-welcome-test.mjs: the exact note, sent by hand.
-export { welcomeText, sendWelcome };
+// For scripts/send-welcome-test.mjs: the exact note, sent by hand. The two
+// designed mails built here, for the tests and the design previews.
+export { welcomeText, sendWelcome, signInEmailHtml, founderSignupMail };
+
+// ------------------------------------------------------ the KV list budget
+//
+// The free plan allows about 1,000 KV list operations a day for the whole
+// account. On 2026-11-16 the hub had spent them by late morning: every list
+// after that failed, so welcomes stopped going out and the admin desk's lists
+// went blank until midnight UTC. Two ten-minute jobs alone listed 288 times a
+// day, almost always finding nothing.
+//
+// So a job lists only when something may be waiting: whatever queues work
+// writes a fresh "waiting" stamp, a run that leaves nothing behind records
+// the stamp it cleared as "swept", and a run lists only while the two differ.
+// A job that has never swept lists, which is how work queued before these
+// stamps existed still gets done.
+const WELCOME_WAITING = "list-waiting:welcome";
+const WELCOME_SWEPT = "list-swept:welcome";
+const BIG_WAITING = "list-waiting:bigup";
+const BIG_SWEPT = "list-swept:bigup";
+// KV list is eventually consistent (a key can take ~30 s to appear in a
+// listing), so a stamp younger than this is never recorded as swept: the
+// queue it marks may not have shown up yet, and the next run lists again.
+const LIST_LAG_MS = 120_000;
+
+/// A new waiting stamp: when, and a nonce so two stamps never match.
+function waitingStamp() {
+  return `${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
+}
+
+/// The waiting stamp a run sweeps against, or null when nothing is waiting.
+async function listWorthIt(env, waitingKey, sweptKey) {
+  const waiting = (await env.APPS.get(waitingKey)) || "-";
+  return (await env.APPS.get(sweptKey)) === waiting ? null : waiting;
+}
+
+async function markSwept(env, sweptKey, stamp, startedMs) {
+  const at = Number(stamp.split("-")[0]) || 0;
+  if (at > startedMs - LIST_LAG_MS) return;
+  await env.APPS.put(sweptKey, stamp);
+}
+
+/// A public answer kept for a few minutes in this data centre's cache, so a
+/// page anyone (or any crawler) can load costs one KV listing per data centre
+/// per few minutes rather than one per visit (listBudget above). No cache
+/// (tests, workers.dev): it is simply made each time.
+async function cachedPublic(env, key, seconds, make) {
+  const cache = typeof caches !== "undefined" && caches.default ? caches.default : null;
+  if (!cache) return make();
+  const base = (env.PUBLIC_BASE || "https://hub.krate.tech").replace(/\/$/, "");
+  const cacheKey = new Request(`${base}/__kept${key}`);
+  const hit = await cache.match(cacheKey).catch(() => null);
+  // A copy, because the caller adds headers (cors) and a cached response's
+  // headers cannot be changed.
+  if (hit) return new Response(hit.body, hit);
+  const res = await make();
+  if (res.status === 200 || res.status === 404) {
+    const kept = new Response(res.clone().body, res);
+    kept.headers.set("cache-control", `public, max-age=${seconds}`);
+    await cache.put(cacheKey, kept).catch(() => {});
+  }
+  return res;
+}
 
 /// Send the welcomes that are due: each at most once (the account records
 /// that it was welcomed before the due mark is dropped), twenty a run.
 async function sendDueWelcomes(env, now = Date.now()) {
   if (!env.RESEND_API_KEY && !env.GMAIL_APP_PASSWORD) return { sent: 0 };
+  // A list only when a sign-up may have queued something since the last run
+  // that left nothing behind: listing every ten minutes regardless spent 144
+  // of the free plan's ~1,000 daily KV lists on an empty prefix (listBudget).
+  const stamp = await listWorthIt(env, WELCOME_WAITING, WELCOME_SWEPT);
+  if (stamp === null) return { sent: 0 };
+  const started = Date.now();
   const listed = await env.APPS.list({ prefix: "welcome-due:" });
   let sent = 0;
+  let left = 0;
   for (const { name: key } of listed.keys || []) {
-    if (sent >= 20) break;
+    if (sent >= 20) {
+      left++;
+      continue;
+    }
     const created = Number((await env.APPS.get(key)) || "0");
-    if (!created || now - created < WELCOME_AFTER_MS) continue;
+    if (!created || now - created < WELCOME_AFTER_MS) {
+      left++;
+      continue;
+    }
     const userId = key.slice("welcome-due:".length);
     const user = JSON.parse((await env.APPS.get(`user:${userId}`)) || "null");
     if (!user || user.welcomed || !user.email) {
@@ -3473,6 +4508,7 @@ async function sendDueWelcomes(env, now = Date.now()) {
     if (failed) {
       // Left due: the next run tries again, until the mark expires in a week.
       console.error(`the welcome to a new account did not go: ${failed}`);
+      left++;
       continue;
     }
     user.welcomed = now;
@@ -3480,6 +4516,7 @@ async function sendDueWelcomes(env, now = Date.now()) {
     await env.APPS.delete(key);
     sent++;
   }
+  if (!left && listed.list_complete !== false) await markSwept(env, WELCOME_SWEPT, stamp, started);
   return { sent };
 }
 
@@ -3520,7 +4557,10 @@ function signInStart(from, nonce, appNonce) {
   // `player:org/<slug>/<app-id>`: the same for an organisation's app as it
   // is now (the address a phone keeps on its home screen).
   const player = /^player:(?:[0-9a-f]{64}|org\/[a-z][a-z0-9-]{1,38}\/[a-z0-9][a-z0-9._-]{0,127})$/.test(from || "") ? from : null;
-  return { from: from === "app" ? "app" : player || "web", nonce: ok(nonce), app_nonce: ok(appNonce) };
+  // `oauth`: a connector's consent page on this hub (IC-989), which takes
+  // the session only with its own nonce, as /login/done does.
+  const fixed = from === "app" || from === "oauth" ? from : null;
+  return { from: fixed || player || "web", nonce: ok(nonce), app_nonce: ok(appNonce) };
 }
 
 /// What the company sign-in routes (org-sso.js) borrow from here: the same
@@ -3537,9 +4577,32 @@ function signInDeps(request) {
 function readSignInStart(raw) {
   try {
     const parsed = JSON.parse(raw);
+    // A way being added to a signed-in account (IC-996). Only
+    // /me/sign-ins/link writes one, with the account and the page's nonce.
+    if (parsed && parsed.from === "link" && typeof parsed.link === "string" && parsed.link) {
+      return { from: "link", link: parsed.link, nonce: String(parsed.nonce || ""), kind: String(parsed.kind || "") };
+    }
     if (parsed && typeof parsed === "object") return signInStart(parsed.from, parsed.nonce, parsed.app_nonce);
   } catch (e) { /* the old bare word */ }
   return signInStart(raw, "", "");
+}
+
+/// A provider answered a link started from Settings (IC-996): park what it
+/// proved under a one-time code and send the browser back to the account
+/// page that started it. Nothing is added here. The page confirms the code
+/// with its own session, and only the starting account's session may.
+async function parkLink(env, start, provider, stableId, profile) {
+  const code = crypto.randomUUID();
+  await env.APPS.put(
+    `linkdone:${code}`,
+    JSON.stringify({ link: start.link, provider, stableId: String(stableId), profile }),
+    { expirationTtl: 600 },
+  );
+  const hand = new URLSearchParams({ link: code, nonce: start.nonce || "" });
+  return new Response(null, {
+    status: 302,
+    headers: { location: `https://krate.tech/account/#${hand.toString()}`, "cache-control": "no-store" },
+  });
 }
 
 /// Deliver a finished sign-in to wherever it started. Everything rides in
@@ -3560,6 +4623,13 @@ function deliver(start, user, token) {
     return new Response(null, {
       status: 302,
       headers: { location: `/run/${start.from.slice("player:".length)}#${hand.toString()}`, "cache-control": "no-store" },
+    });
+  }
+  // A connector's consent page (IC-989): a fixed path on this hub.
+  if (start.from === "oauth") {
+    return new Response(null, {
+      status: 302,
+      headers: { location: `/oauth/authorize/done#${hand.toString()}`, "cache-control": "no-store" },
     });
   }
   const suffix = start.from === "app" ? "?app=1" : "";
@@ -3620,14 +4690,148 @@ async function googleCallback(url, env, request) {
   // the string "true"; the ID token itself carries a boolean.
   const verified = claims.email_verified === true || claims.email_verified === "true";
   const email = claims.email ? String(claims.email).toLowerCase() : "";
-  const user = await ensureUser(env, "google", claims.sub, {
+  const googleProfile = {
     email: verified ? email : undefined,
     verified_email: verified ? email : undefined,
     unverified_email: verified ? undefined : email || undefined,
     name: claims.name,
     avatar_url: claims.picture,
-  });
+  };
+  if (start.from === "link") return parkLink(env, start, "google", claims.sub, googleProfile);
+  const user = await ensureUser(env, "google", claims.sub, googleProfile);
   return deliver(start, user, await newSession(env, user.id, { kind: "google", label: sessionLabel(request && request.headers.get("user-agent"), start.from) }));
+}
+
+// -------------------------------------------------------------------- apple
+
+/// Sign in with Apple (IC-996). Hidden until the hub holds APPLE_CLIENT_ID,
+/// the Services ID registered for this hub's callback.
+async function appleStart(url, env) {
+  if (!env.APPLE_CLIENT_ID) return text("Sign in with Apple is not switched on here yet.", 503);
+  const start = signInStart(url.searchParams.get("from"), url.searchParams.get("nonce"), url.searchParams.get("app_nonce"));
+  const state = crypto.randomUUID();
+  await env.APPS.put(`login:${state}`, JSON.stringify(start), { expirationTtl: 600 });
+  // The state doubles as the token's nonce: one random value, checked twice.
+  return Response.redirect(appleAuthorizeUrl(env, state, state), 302);
+}
+
+async function appleCallback(request, url, env) {
+  if (!env.APPLE_CLIENT_ID) return text("Sign in with Apple is not switched on here yet.", 503);
+  const form = await request.formData().catch(() => null);
+  if (!form) return signInFailed(url, "failed");
+  const state = String(form.get("state") || "");
+  const stored = state ? await env.APPS.get(`login:${state}`) : null;
+  if (!stored) return signInFailed(url, "expired");
+  await env.APPS.delete(`login:${state}`);
+  const start = readSignInStart(stored);
+  const claims = await verifyAppleIdToken(env, String(form.get("id_token") || ""), state, env.__appleKeys);
+  if (!claims) return signInFailed(url, "failed");
+  // Apple gives the name once, on the first sign-in, beside the token.
+  let name = "";
+  try {
+    const who = JSON.parse(String(form.get("user") || "null"));
+    name = [who && who.name && who.name.firstName, who && who.name && who.name.lastName].filter(Boolean).join(" ");
+  } catch (_) {}
+  const verified = claims.email_verified === true || claims.email_verified === "true";
+  const email = claims.email ? String(claims.email).toLowerCase() : "";
+  const appleProfile = {
+    email: verified && email ? email : undefined,
+    verified_email: verified && email ? email : undefined,
+    unverified_email: verified ? undefined : email || undefined,
+    name,
+  };
+  if (start.from === "link") return parkLink(env, start, "apple", claims.sub, appleProfile);
+  const user = await ensureUser(env, "apple", claims.sub, appleProfile);
+  return deliver(start, user, await newSession(env, user.id, { kind: "apple", label: sessionLabel(request.headers.get("user-agent"), start.from) }));
+}
+
+/// The account a request is signed in as, for Settings: a Krate session's
+/// account, or the one a GitHub token reaches. Null when neither.
+async function accountOfRequest(request, env) {
+  const identity = await verifyGitHub(request, env).catch(() => null);
+  if (!identity || !identity.id) return null;
+  const record = JSON.parse((await env.APPS.get(`user:${identity.id}`)) || "null");
+  if (!record) return null;
+  // An account from before github_login was kept: name its GitHub login as
+  // GitHub gave it, so Settings can show which GitHub it is.
+  const github_login = record.github_login || (await vouchedGitHubLogin(env, identity.id, record));
+  return { ...record, id: identity.id, ...(github_login ? { github_login } : {}) };
+}
+
+/// What /me/sign-ins borrows from the hub (sign-ins.js).
+function signInsDeps(env) {
+  return {
+    json,
+    accountOf: (request) => accountOfRequest(request, env),
+    providerUrl: (kind, state) => {
+      if (kind === "github") {
+        const auth = new URL("https://github.com/login/oauth/authorize");
+        auth.searchParams.set("client_id", GITHUB_CLIENT_ID);
+        auth.searchParams.set("redirect_uri", `${env.PUBLIC_BASE}/login/callback`);
+        auth.searchParams.set("scope", "read:user");
+        auth.searchParams.set("state", state);
+        // Ask GitHub to show its page even to someone signed in already,
+        // so the person sees which GitHub account they are adding.
+        auth.searchParams.set("prompt", "select_account");
+        return auth.toString();
+      }
+      if (kind === "google") {
+        const auth = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+        auth.searchParams.set("client_id", env.GOOGLE_CLIENT_ID);
+        auth.searchParams.set("redirect_uri", `${env.PUBLIC_BASE}/login/google/callback`);
+        auth.searchParams.set("response_type", "code");
+        auth.searchParams.set("scope", "openid email profile");
+        auth.searchParams.set("state", state);
+        auth.searchParams.set("prompt", "select_account");
+        return auth.toString();
+      }
+      return appleAuthorizeUrl(env, state, state);
+    },
+    linkWay: async (provider, stableId, profile, userId) => {
+      const record = await ensureUser(env, provider, stableId, profile, { link: userId });
+      return record && record.taken ? { taken: true } : { record };
+    },
+    removeWay: (account, way) =>
+      removeWayFrom(env, account, way, {
+        endSessionsOfKind: (e, userId, kind) => endSessionsOfKind(e, userId, kind, GITHUB_CLIENT_ID),
+      }),
+    sendLinkMail: (email, userId) => sendLinkMail(env, email, userId),
+  };
+}
+
+/// The mail that proves an address before it is added (IC-996). The link
+/// lands on the account page, which confirms it with its own session.
+async function sendLinkMail(env, email, userId) {
+  const token = crypto.randomUUID().replaceAll("-", "");
+  await env.APPS.put(`email:${token}`, JSON.stringify({ email, link: userId }), { expirationTtl: 900 });
+  const link = `${env.PUBLIC_BASE}/login/email/verify?t=${token}`;
+  if (env.__mailSink) {
+    env.__mailSink.push({ to: email, link });
+    return {};
+  }
+  const sent = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      from: "Krate <login@krate.tech>",
+      to: [email],
+      subject: "Add this address to your Krate account",
+      text: `Press the link to add ${email} as a way to sign in to your Krate account:\n\n${link}\n\nOpen it in the browser where you are signed in to Krate. It works once and expires in 15 minutes. If you did not ask for this, ignore it: nothing changes.`,
+      html: emailHtml({
+        title: "Add this address to Krate",
+        preheader: "One press adds it as a way to sign in.",
+        heading: "Add this address to your Krate account",
+        blocks: [`Press the button to add ${email} as a way to sign in. Open it in the browser where you are signed in to Krate.`],
+        button: { label: "Add this address", url: link },
+        note: ["The link works once and expires in 15 minutes. If you did not ask for this, ignore it: nothing changes."],
+      }),
+    }),
+  });
+  if (!sent.ok) {
+    console.error(`resend refused the add-an-address email: ${sent.status} ${await sent.text().catch(() => "")}`);
+    return { problem: `The email could not be sent. Try again in a few minutes. (Reference: ${sent.status})` };
+  }
+  return {};
 }
 
 // -------------------------------------------------------------------- email
@@ -3639,168 +4843,25 @@ async function googleCallback(url, env, request) {
 /// somebody signing in by email it is the FIRST thing Krate ever shows them,
 /// before the app, before the site.
 ///
-/// A terminal, because that is what Krate is: the site's own hero is a
-/// terminal window, and the people receiving this are developers. The
-/// palette is lifted from docs/landing/site.css rather than invented --
-/// --bg #0a0a0a, --panel #0f1012, --line #1f2228, --good #4ade80,
-/// --accent #6291ff, --warn #f4dc74, and the same traffic-light dots.
-///
-/// Written for mail clients, not browsers, which is why it looks like 2005:
-/// nested tables for layout, every style inline, no flexbox, no grid, no
-/// external stylesheet. Gmail strips <style> blocks, Outlook renders through
-/// Word, and anything clever silently collapses.
-///
-/// Dark mail has one extra trap on top of that: a client that forces its own
-/// light theme will repaint backgrounds and leave the text colours alone. So
-/// nothing here depends on the dark background for legibility -- every text
-/// colour is readable on white too, and the button's label is white on a
-/// solid cell that carries `bgcolor` as well as a CSS background, which is
-/// what survives Outlook.
+/// The look is the site's own, shared by every system email
+/// (mail-layout.js): the header's mark, a white card, a black pill button,
+/// dark mode from the site's dark tokens. It replaced a dark terminal
+/// window, which matched the site before its light redesign.
 ///
 /// Three things it must do even when images are blocked, which is the
-/// default in most clients:
-///   - the button still reads as a button (colour on the anchor itself),
+/// default in most clients -- the layout guarantees each:
+///   - the button still reads as a button (colour on the cell and anchor),
 ///   - the full URL is visible as text, so it can be copied,
 ///   - the logo has alt text that says the product's name.
 function signInEmailHtml(link) {
-  const BG = "#0a0a0a";
-  const PANEL = "#0f1012";
-  const LINE = "#1f2228";
-  const GOOD = "#4ade80";
-  const ACCENT = "#6291ff";
-  const WARN = "#f4dc74";
-  const DIM = "#8b8f98";
-  const TEXT = "#e8eaed";
-  const MONO =
-    "SFMono-Regular,'Cascadia Code',Menlo,Consolas,'Liberation Mono',monospace";
-  // Absolute: a mail client has no origin to resolve against.
-  const LOGO = "https://krate.tech/krate-logo.png";
-  const esc = (s) =>
-    String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-  const href = esc(link);
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
-<title>Sign in to Krate</title>
-</head>
-<body style="margin:0;padding:0;background:${BG};">
-<!-- Preheader: the grey line a client shows beside the subject. Hidden in
-     the body, or it prints twice. -->
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;">krate account login &mdash; your link is good for 15 minutes.</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${BG};">
-<tr><td align="center" style="padding:32px 16px;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;">
-
-    <!-- Wordmark above the window, so the sender is clear before anything
-         else renders. -->
-    <tr><td style="padding:0 4px 14px 4px;">
-      <img src="${LOGO}" width="26" height="26" alt="Krate"
-           style="display:inline-block;vertical-align:middle;border:0;">
-      <span style="display:inline-block;vertical-align:middle;padding-left:9px;font:600 16px/1 ${MONO};color:${TEXT};">krate</span>
-    </td></tr>
-
-    <tr><td style="background:${PANEL};border:1px solid ${LINE};border-radius:12px;">
-
-      <!-- Title bar: the same three dots as the site's terminal. -->
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-        <tr><td style="padding:11px 14px;border-bottom:1px solid ${LINE};">
-          <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-            <!-- The dots are CELLS, not spans.
-                 As spans they came out as elongated ovals on Gmail mobile:
-                 the &nbsp; inside inherits the body's 1.75 line-height, and
-                 a mobile client ignores width/height on an inline-block, so
-                 the box grew taller than it was wide. A td with width,
-                 height and line-height:0 is the shape email clients
-                 actually honour. Photographed on a phone before and after.
-
-                 The hexes are the real macOS traffic lights and were never
-                 wrong -- #FF5F57, #FEBC2E, #28C840. They read as dull in a
-                 dark-mode client because it repaints around them, which is
-                 why bgcolor is set as well as the CSS background: the
-                 attribute is what survives that. -->
-            <td width="12" height="12" bgcolor="#FF5F57" style="width:12px;height:12px;line-height:0;font-size:0;border-radius:6px;background:#FF5F57;">&#8203;</td>
-            <td width="6" style="width:6px;line-height:0;font-size:0;">&#8203;</td>
-            <td width="12" height="12" bgcolor="#FEBC2E" style="width:12px;height:12px;line-height:0;font-size:0;border-radius:6px;background:#FEBC2E;">&#8203;</td>
-            <td width="6" style="width:6px;line-height:0;font-size:0;">&#8203;</td>
-            <td width="12" height="12" bgcolor="#28C840" style="width:12px;height:12px;line-height:0;font-size:0;border-radius:6px;background:#28C840;">&#8203;</td>
-            <td style="padding-left:14px;font:400 11.5px/1 ${MONO};color:${DIM};">krate &mdash; login</td>
-          </tr></table>
-        </td></tr>
-      </table>
-
-      <!-- Body: a session, read top to bottom. -->
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-        <tr><td style="padding:20px 18px 0 18px;font:400 14px/1.75 ${MONO};color:${TEXT};">
-          <span style="color:${GOOD};">$</span> <span style="color:${TEXT};">krate account login</span>
-        </td></tr>
-
-        <tr><td style="padding:6px 18px 0 18px;font:400 14px/1.75 ${MONO};color:${DIM};">
-          <span style="color:${GOOD};">&#10003;</span> request received<br>
-          <span style="color:${GOOD};">&#10003;</span> link signed, valid for <span style="color:${WARN};">15 minutes</span><br>
-          <span style="color:${DIM};">&#8230;</span> waiting for you to confirm
-        </td></tr>
-
-        <!-- The button. bgcolor AND a CSS background: Outlook honours the
-             attribute, everything else the style. -->
-        <tr><td style="padding:22px 18px 0 18px;">
-          <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-            <td align="center" bgcolor="${ACCENT}" style="border-radius:8px;">
-              <!-- A DARK label on the blue, and a border in the same blue.
-                   Email clients that force a light theme repaint backgrounds
-                   and leave text colours alone, so no single label colour is
-                   safe on its own: white vanished when the cell was
-                   repainted white, and dark-on-dark would vanish the other
-                   way. Dark ink reads on the blue AND on a repainted light
-                   cell, and the border keeps the shape either way. Checked
-                   by rendering with every background forced to #ffffff. -->
-              <a href="${href}"
-                 style="display:inline-block;padding:13px 26px;border-radius:8px;background:${ACCENT};border:1px solid ${ACCENT};color:#0a0a0a;text-decoration:none;font:700 14px/1 ${MONO};">
-                Sign in to Krate &rarr;
-              </a>
-            </td>
-          </tr></table>
-        </td></tr>
-
-        <tr><td style="padding:20px 18px 0 18px;font:400 12.5px/1.6 ${MONO};color:${DIM};">
-          <span style="color:${DIM};"># or paste this into your browser</span>
-        </td></tr>
-
-        <!-- word-break, or a long token pushes the card wider than a phone. -->
-        <tr><td style="padding:8px 18px 0 18px;">
-          <div style="padding:12px 13px;background:${BG};border:1px solid ${LINE};border-radius:8px;font:400 12.5px/1.7 ${MONO};color:${ACCENT};word-break:break-all;">
-            ${href}
-          </div>
-        </td></tr>
-
-        <tr><td style="padding:18px 18px 22px 18px;font:400 12.5px/1.7 ${MONO};color:${DIM};">
-          <span style="color:${DIM};"># the link works once. if you did not ask to sign in,</span><br>
-          <span style="color:${DIM};"># nothing has happened and you can ignore this.</span>
-        </td></tr>
-      </table>
-
-    </td></tr>
-
-    <tr><td style="padding:16px 4px 0 4px;">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
-        <td align="left" style="font:400 11.5px/1.5 ${MONO};color:${DIM};">
-          build once. run anywhere.
-        </td>
-        <td align="right" style="font:400 11.5px/1.5 ${MONO};">
-          <a href="https://krate.tech" style="color:${DIM};text-decoration:none;">krate.tech</a>
-          <span style="color:${LINE};">&nbsp;&middot;&nbsp;</span>
-          <a href="https://krate.tech/docs/" style="color:${DIM};text-decoration:none;">docs</a>
-        </td>
-      </tr></table>
-    </td></tr>
-
-  </table>
-</td></tr>
-</table>
-</body>
-</html>`;
+  return emailHtml({
+    title: "Sign in to Krate",
+    preheader: "Your sign-in link works once, for 15 minutes.",
+    heading: "Sign in to Krate",
+    blocks: ["Press the button to sign in. The link works once and expires in 15 minutes."],
+    button: { label: "Sign in to Krate", url: link },
+    note: ["If you did not ask to sign in, nothing has happened and you can ignore this email."],
+  });
 }
 
 /// ESSENTIAL mail (mail-prefs.js): the person asked for this link, so the
@@ -3882,6 +4943,11 @@ async function emailVerify(url, env, request) {
   if (!stored) return signInFailed(url, "used");
   await env.APPS.delete(`email:${token}`);
   const record = JSON.parse(stored);
+  // An address being added from Settings (IC-996): proved now, added only
+  // when the account page confirms it with that account's own session.
+  if (typeof record.link === "string" && record.link) {
+    return parkLink(env, { from: "link", link: record.link, nonce: "" }, "email", record.email, { email: record.email, verified_email: record.email });
+  }
   // The link reached this inbox, so the inbox is proved (IC-947).
   const user = await ensureUser(env, "email", record.email, { email: record.email, verified_email: record.email });
   const start = signInStart(record.from, record.nonce, record.app_nonce);
@@ -3956,13 +5022,17 @@ async function loginCallback(url, env, request) {
   });
   if (!user.ok) return text("Signed in, but the profile could not be read.", 502);
   const profile = await user.json();
-
-  const account = await ensureUser(env, "github", String(profile.id), {
+  const githubProfile = {
     login: profile.login,
     name: profile.name || "",
     avatar_url: profile.avatar_url || "",
     email: (profile.email || "").toLowerCase() || undefined,
-  });
+  };
+  // Adding GitHub to a signed-in account (IC-996): nothing is signed in
+  // here, and the token is not kept -- the GitHub login is what was proved.
+  if (start.from === "link") return parkLink(env, start, "github", String(profile.id), githubProfile);
+
+  const account = await ensureUser(env, "github", String(profile.id), githubProfile);
   // The GitHub token itself is handed over (not a krs_ session): the engine
   // already publishes with it and the hub already verifies it. The account
   // record exists either way, so a later Google or email sign-in with the
@@ -4142,14 +5212,18 @@ async function verifyGitHub(request, env) {
     if (!userId) return null;
     const record = JSON.parse((await env.APPS.get(`user:${userId}`)) || "null");
     if (!record) return null;
+    // An account that GitHub vouched for -- it signed in with GitHub, or
+    // linked it -- is that GitHub login from any of its sign-ins (K-1328):
+    // the login comes from GitHub's own word, never the account's text.
+    const vouched = await vouchedGitHubLogin(env, userId, record);
     // The inboxes this account proved (an email link, or Google with
     // email_verified): its organisation principals (IC-947). `id` is the
     // account's random id: what it owns public listings by (K-1085).
     return {
-      login: record.login,
+      login: vouched || record.login,
       name: record.name,
       avatar_url: record.avatar_url,
-      github: false,
+      github: Boolean(vouched),
       id: userId,
       emails: Array.isArray(record.verified_emails) ? record.verified_emails : [],
       // The organisations whose company sign-in made this session (IC-948).
@@ -4160,7 +5234,7 @@ async function verifyGitHub(request, env) {
   const cacheKey = `token:${await sha256Hex(new TextEncoder().encode(token))}`;
   const cached = await env.APPS.get(cacheKey);
   // Only this function writes the cache, and only after GitHub vouched.
-  if (cached) return { ...JSON.parse(cached), github: true };
+  if (cached) return withAccount(env, { ...JSON.parse(cached), github: true });
 
   const response = await fetch("https://api.github.com/user", {
     headers: {
@@ -4188,7 +5262,18 @@ async function verifyGitHub(request, env) {
     // down, the K-082 disease in a second spot. Without the cache the next
     // call costs one extra GitHub round trip, which is nothing.
   }
-  return { ...identity, github: true };
+  return withAccount(env, { ...identity, github: true });
+}
+
+/// A GitHub token's identity, with the Krate account that GitHub login
+/// signs in to (K-1328), so what that account published from Google or an
+/// email sign-in is the GitHub token's to manage too. `ghlogin:` is written
+/// only by a GitHub sign-in or link, so the account really is this login's.
+/// One read; a read hiccup leaves the identity as GitHub alone.
+async function withAccount(env, identity) {
+  if (!identity || !identity.login || identity.id) return identity;
+  const id = await env.APPS.get(`ghlogin:${String(identity.login).toLowerCase()}`).catch(() => null);
+  return id ? { ...identity, id } : identity;
 }
 
 // ------------------------------------------------------------- big files
@@ -4422,7 +5507,7 @@ async function bigStart(request, env) {
     try {
       prior = owner ? JSON.parse(owner) : null;
     } catch (_) {}
-    if (!prior || ownerOfRecord(prior) !== ownerOf(identity)) {
+    if (!prior || !ownsRecord(identity, prior)) {
       return text("that app is not one you published", 403);
     }
   }
@@ -4453,6 +5538,9 @@ async function bigStart(request, env) {
     principals: org ? principalsOf(identity) : undefined,
     login: identity.login,
     owner: ownerOf(identity),
+    // Every owner this person may act as (K-1328), so the upload attaches
+    // to a listing any of their sign-ins published.
+    owners: ownersOf(identity),
     identity: {
       login: identity.login,
       name: identity.name || "",
@@ -4471,6 +5559,8 @@ async function bigStart(request, env) {
       name: String(ask.name || "").slice(0, 80),
       description: String(ask.description || "").slice(0, 280),
       category: shelfOf(ask.category),
+      // The maker key's handover, as the one-request door takes it (K-1290).
+      succession: String(ask.succession || "").slice(0, 16_384),
     },
     status: "uploading",
     created: Math.floor(Date.now() / 1000),
@@ -4594,6 +5684,8 @@ async function bigFinish(request, env, id) {
   record.status = "judging";
   record.finished = Math.floor(Date.now() / 1000);
   await writeBigRecord(env, record);
+  // Tells the ten-minute run there is a judging to follow up (listBudget).
+  await env.APPS.put(BIG_WAITING, waitingStamp());
   await askBuilderToJudge(env, record);
   return json(bigStatus(record, env), 202);
 }
@@ -4780,7 +5872,8 @@ async function bigVerdict(request, env, id) {
   // An upload started before owners were recorded carries none; it was a
   // BIG_PUBLISHERS login, which is a GitHub login (the legacy default).
   const uploader = record.owner || `github:${String(record.login || "").toLowerCase()}`;
-  if (!meta || ownerOfRecord(meta) !== uploader) return refuse("that app is no longer listed");
+  const uploaders = Array.isArray(record.owners) && record.owners.length ? record.owners : [uploader];
+  if (!meta || !uploaders.includes(ownerOfRecord(meta))) return refuse("that app is no longer listed");
   const previous = meta[record.kind];
   meta[record.kind] = { key: record.key, size: record.size, sha256: record.sha256 };
   try {
@@ -4888,6 +5981,10 @@ async function fetchAttachment(hash, kind, env) {
 /// minutes, and give up on anything judging for a day.
 async function retryBigJudging(env) {
   if (!bigOn(env)) return;
+  // Only while a judging may be outstanding (listBudget).
+  const stamp = await listWorthIt(env, BIG_WAITING, BIG_SWEPT);
+  if (stamp === null) return;
+  const started = Date.now();
   let listing;
   try {
     listing = await env.APPS.list({ prefix: "bigup:" });
@@ -4895,6 +5992,7 @@ async function retryBigJudging(env) {
     return;
   }
   const now = Math.floor(Date.now() / 1000);
+  let stillJudging = 0;
   for (const key of listing.keys || []) {
     const record = await readBigRecord(env, key.name.slice("bigup:".length));
     if (!record || record.status !== "judging") continue;
@@ -4906,10 +6004,12 @@ async function retryBigJudging(env) {
       record.status = "refused";
       record.problem = "the build service did not judge it within a day -- publish it again";
       await writeBigRecord(env, record);
-    } else if (waited > 10 * 60) {
-      await askBuilderToJudge(env, record);
+      continue;
     }
+    stillJudging++;
+    if (waited > 10 * 60) await askBuilderToJudge(env, record);
   }
+  if (!stillJudging && listing.list_complete !== false) await markSwept(env, BIG_SWEPT, stamp, started);
 }
 
 // ------------------------------------------------------------------- helpers
@@ -5224,7 +6324,12 @@ async function developerRoute(request, url, login, env) {
   const wantsPage = classifyClient(request) !== "tool";
 
   if (parts.length === 0) {
-    const apps = await developerApps(env, login);
+    // Any name reaches here (the wildcard record) and each lists KV twice,
+    // so what a name has published is kept five minutes, made-up names
+    // included (listBudget).
+    const apps = await (
+      await cachedPublic(env, `/developer/${login}`, 300, async () => json(await developerApps(env, login)))
+    ).json();
     // A name nobody has published under is not a developer (K-856).
     //
     // The wildcard record means EVERY name reaches this worker, and this
@@ -5964,7 +7069,10 @@ async function caseOpen(request, env) {
   const made = await consumedCount(env, user, device, byId);
   const edits = editCount(byId);
   const spent = isEdit ? edits : made;
-  const limit = isEdit ? EDIT_LIMIT_FREE : CASE_LIMIT_FREE;
+  // A desk grant of N apps raises both allowances to N (each app keeps its
+  // one free change); it never lowers them.
+  const granted = grantedApps(user ? JSON.parse((await env.APPS.get(`ent:${user.id}`)) || "null") : null);
+  const limit = Math.max(isEdit ? EDIT_LIMIT_FREE : CASE_LIMIT_FREE, granted);
   if (spent >= limit) {
     const ent = user ? JSON.parse((await env.APPS.get(`ent:${user.id}`)) || "null") : null;
     if (!entitlementActive(ent)) {
@@ -6004,7 +7112,8 @@ async function caseOpen(request, env) {
       if (user) {
         const log = JSON.parse((await env.APPS.get(`spend:${user.id}`)) || "[]");
         const ours = log.filter((r) => r.paid_by !== "own").reduce((t, r) => t + (r.usd || 0), 0);
-        const ceiling = Number(env.FREE_SPEND_CEILING_USD || 6);
+        // Per app: a grant of five apps is five apps' worth of building.
+        const ceiling = Number(env.FREE_SPEND_CEILING_USD || 6) * Math.max(1, granted);
         if (ours >= ceiling) {
           return json({
             wall: true, spend: true, edit: isEdit,
@@ -6154,7 +7263,8 @@ async function caseList(request, env) {
   // listing yet, and reporting a number the wall disagrees with would read
   // as the allowance resetting.
   const n = await consumedCount(env, user, device, byId);
-  return json({ n, limit: CASE_LIMIT_FREE, cases });
+  const ent = user ? JSON.parse((await env.APPS.get(`ent:${user.id}`)) || "null") : null;
+  return json({ n, limit: Math.max(CASE_LIMIT_FREE, grantedApps(ent)), cases });
 }
 
 async function planCount(request, env, increment) {
@@ -6498,6 +7608,26 @@ async function accountSigningSeed(env, userId) {
   return seed;
 }
 
+/// GET /made-for/<account id>: whose app a krate.tech-signed bundle is, by
+/// name, for the line that says "Made on krate.tech for <login>" (IC-983).
+/// The signature names the account by its id (`krate.tech/<id>/<app id>`),
+/// which is random and means nothing to a person.
+///
+/// Answers only for an account the hub signs web builds for, and only with
+/// a GitHub login that this account signed in as: an email sign-in's
+/// "login" is the start of its address, which is not for every app's
+/// opener to read. Anything else is 404, and the line names no one.
+async function madeFor(account, env) {
+  const notFound = () => json({ error: "not-found" }, 404);
+  if (!(await env.APPS.get(`signkey:${account}`))) return notFound();
+  const user = JSON.parse((await env.APPS.get(`user:${account}`)) || "null");
+  const login = user && typeof user.login === "string" ? user.login : "";
+  if (!login || (await env.APPS.get(`ghlogin:${login.toLowerCase()}`)) !== account) return notFound();
+  const res = json({ login });
+  res.headers.set("cache-control", "public, max-age=3600");
+  return res;
+}
+
 /// POST /sign/web-build: the bundle a person's build just made, from the
 /// build service (its secret) for that person (their session), answered
 /// signed as their account. Refused, the builder hands the bundle over
@@ -6510,8 +7640,26 @@ async function signWebBuild(request, env) {
   if (!user) return text("Sign in first.", 401);
   const bundle = new Uint8Array(await request.arrayBuffer());
   if (!bundle.length || bundle.length > WEB_SIGN_MAX_BYTES) return text("expected a .krate", 400);
-  const seed = await accountSigningSeed(env, user.id);
-  if (!seed) return text("this account's signing key is not available", 503);
+  const signed = await signAsAccount(env, user.id, bundle);
+  if (!signed.ok) return text(signed.problem, signed.status);
+  return new Response(signed.bytes, {
+    headers: {
+      "content-type": "application/vnd.krate",
+      "x-krate-publisher": signed.publicKey,
+      "x-krate-namespace": signed.namespace,
+    },
+  });
+}
+
+/// Sign a bundle as the account `userId` with the key the hub keeps for it
+/// (IC-983): `{ ok: true, bytes, publicKey, namespace }` or
+/// `{ ok: false, status, problem }`. A web build and a connector's build
+/// (IC-989) are the same publisher for the same account.
+async function signAsAccount(env, userId, bundle) {
+  const refuse = (status, problem) => ({ ok: false, status, problem });
+  const seed = await accountSigningSeed(env, userId);
+  if (!seed) return refuse(503, "this account's signing key is not available");
+  const user = { id: userId };
   // The validator takes the seed with its public half (ring checks the
   // pair); WebCrypto derives that half from the seed.
   const toHex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -6546,19 +7694,71 @@ async function signWebBuild(request, env) {
     v.krate_free(out, 4 + length);
     v.krate_free(input, frame.length);
   } catch (err) {
-    return text("the signing code stopped", 500);
+    return refuse(500, "the signing code stopped");
   }
   frame.fill(0, 0, 4 + header.length);
   const metaLength = new DataView(body.buffer).getUint32(0, true);
   const meta = JSON.parse(new TextDecoder().decode(body.subarray(4, 4 + metaLength)));
-  if (!meta.ok) return text(meta.problem || "the app could not be signed", 422);
-  return new Response(body.subarray(4 + metaLength), {
-    headers: {
-      "content-type": "application/vnd.krate",
-      "x-krate-publisher": meta.public_key,
-      "x-krate-namespace": meta.namespace,
-    },
+  if (!meta.ok) return refuse(422, meta.problem || "the app could not be signed");
+  return { ok: true, bytes: body.subarray(4 + metaLength), publicKey: meta.public_key, namespace: meta.namespace };
+}
+
+/// Publish a connector's finished build (IC-989 phase 2) for the person
+/// who signed in: signed as their account, judged by the validator, and
+/// admitted through admitJudged -- the publish door's own path -- unlisted.
+/// `who` is the identity the sign-in recorded. Answers `{ id, url, line }`
+/// or `{ problem }`.
+async function publishBuilt(env, who, bytes, name) {
+  let body = bytes;
+  const signed = await signAsAccount(env, who.uid, bytes);
+  // Not signed, the app goes out as it was made, as a web build does.
+  if (signed.ok) body = signed.bytes;
+  const problem = archiveProblem(body);
+  if (problem) return { problem: `not a valid .krate bundle: ${problem}` };
+  const judged = judgeBundle(body);
+  if (judged.crashed) return { problem: judged.problem };
+  if (!judged.ok) return { problem: `not a valid .krate bundle: ${judged.problem}` };
+  const identity = { login: who.login, name: who.name, avatar_url: who.avatar_url, github: who.github === true, id: who.iid };
+  if (!who.owner || !ownersOf(identity).includes(who.owner)) return { problem: "this sign-in no longer names the account it was made for; sign in again" };
+  const hash = await sha256Hex(body);
+  const admitted = await admitJudged(env, {
+    identity,
+    judgement: judged.judgement,
+    hash,
+    size: body.length,
+    fields: { unlisted: true, quiet: false, name: String(name || "").slice(0, 80), description: "", category: "apps", succession: "" },
+    store: () => storeBundle(env, hash, body),
   });
+  const said = await admitted.text();
+  if (admitted.status !== 200) return { problem: said.slice(0, 500) };
+  // What a browser tab runs (IC-956), so the browser link opens it.
+  await ensureWebPack(env, hash, body, judgedComponent);
+  const out = JSON.parse(said);
+  return { id: out.id, url: out.url, line: out.line || null };
+}
+
+/// Who a hub session is, as a connector's grant records it (IC-989).
+async function connectorIdentity(request, env) {
+  const identity = await verifyGitHub(request, env).catch(() => null);
+  const user = identity ? await authedUser(request, env).catch(() => null) : null;
+  if (!identity || !user || !user.id) return null;
+  return {
+    owner: ownerOf(identity),
+    uid: user.id,
+    iid: identity.id || null,
+    login: identity.login || "",
+    name: identity.name || "",
+    avatar_url: identity.avatar_url || "",
+    github: identity.github === true,
+  };
+}
+
+function oauthDeps(env) {
+  return {
+    base: (env.PUBLIC_BASE || "").replace(/\/$/, ""),
+    rateLimited: (request, bucket) => rateLimited(request, env, bucket),
+    whoIs: (request) => connectorIdentity(request, env),
+  };
 }
 
 /* ---- what the builds cost ----------------------------------------------
@@ -6648,6 +7848,8 @@ async function meProfile(request, env) {
     // Whether Krate's free limits are lifted on this account (the desk's
     // override). There is no plan to buy (F-322).
     limits_lifted: entitlementActive(ent),
+    // How many free apps this account has: one, unless the desk gave more.
+    free_apps: Math.max(CASE_LIMIT_FREE, grantedApps(ent)),
     referral: { code: await getOrMakeRefCode(env, user), count: refs.length, awards },
   });
 }
@@ -6814,6 +8016,15 @@ async function referralClaim(request, env) {
   return json({ ok: true, counted: true });
 }
 
+/// The desk's counted grant: this person may make `apps` apps on Krate's
+/// key instead of one, each with its free change, and the spend ceiling
+/// scales with it (2026-11-23: five apps for an early user whose first two
+/// builds failed on our side). Unlike the "comp" override it is a number,
+/// so the founder's money has an end. 0 when there is none.
+function grantedApps(ent) {
+  return ent && ent.plan === "apps" && Number.isInteger(ent.apps) && ent.apps > 0 ? ent.apps : 0;
+}
+
 function entitlementActive(ent) {
   if (!ent) return false;
   if (ent.plan === "comp") return true;
@@ -6928,6 +8139,11 @@ async function adminApi(request, pathname, env) {
     const answer = await deskMailApi(request, route, env, body, admin);
     if (answer) return answer;
   }
+  // Messages in Studio, and replies on a report's thread (inbox.js).
+  if (route === "messages" || route.startsWith("messages/") || route === "report/reply") {
+    const answer = await deskInboxApi(request, route, env, body, admin);
+    if (answer) return answer;
+  }
 
   if (route === "overview") {
     const users = await env.APPS.list({ prefix: "user:", limit: 1000 });
@@ -6998,7 +8214,13 @@ async function adminApi(request, pathname, env) {
     // The support override: lift the free limits on Krate's AI key for one
     // person (a friend testing, someone a failure of ours cost), or put
     // them back. Nothing is sold (F-322); the record keeps its old name.
-    if (body.lifted) {
+    // `apps`: give this person N free apps (2 to 50) rather than lift every
+    // limit -- a counted grant, so it has an end.
+    const apps = Number(body.apps);
+    if (body.apps != null) {
+      if (!Number.isInteger(apps) || apps < 2 || apps > 50) return text("apps is a whole number from 2 to 50", 400);
+      await env.APPS.put(`ent:${body.id}`, JSON.stringify({ plan: "apps", apps, at: Date.now(), by: admin.login }));
+    } else if (body.lifted) {
       await env.APPS.put(`ent:${body.id}`, JSON.stringify({ plan: "comp", status: "active", until: 0, at: Date.now(), by: admin.login }));
     } else {
       await env.APPS.delete(`ent:${body.id}`);
@@ -7069,7 +8291,8 @@ async function adminApi(request, pathname, env) {
     const reports = [];
     for (const k of listing.keys) {
       const r = JSON.parse((await env.APPS.get(k.name)) || "null");
-      if (r) reports.push(r);
+      // Never a report's reply secrets, only whether it has one.
+      if (r) reports.push(deskReport(r));
     }
     reports.sort((a, b) => (b.received || 0) - (a.received || 0));
     return json({ reports });
@@ -7279,6 +8502,7 @@ textarea{min-height:70px;resize:vertical}
 .pill.open{color:var(--warn);border-color:#5a4636}.pill.active{color:var(--ok);border-color:#2c5243}
 #login{max-width:420px}
 ${DESK_MAIL_STYLE}
+${DESK_INBOX_STYLE}
 </style>
 <h1>Krate desk</h1><p class="sub" id="who">signing in&hellip;</p>
 <div id="login" class="card" style="display:none">
@@ -7295,6 +8519,7 @@ ${DESK_MAIL_STYLE}
   <button data-t="users">Users</button>
   <button data-t="makeit">Make-it queue</button>
   <button data-t="mail">Mail</button>
+  <button data-t="messages">Messages</button>
 </nav>
 <div id="view"></div>
 </div>
@@ -7308,7 +8533,7 @@ const el=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const when=ms=>new Date(ms).toLocaleString();
 async function boot(){
-  try{const o=await api("overview");el("#who").textContent=\`\${o.users} users · \${o.tickets} tickets · \${o.reports||0} reports · \${o.app_reports||0} reported apps\`;el("#app").style.display="";const first=location.hash==="#people"?"people":location.hash==="#mail"?"mail":"welcome";document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x.dataset.t===first));show(first);}
+  try{const o=await api("overview");el("#who").textContent=\`\${o.users} users · \${o.tickets} tickets · \${o.reports||0} reports · \${o.app_reports||0} reported apps\`;el("#app").style.display="";const first=location.hash==="#people"?"people":location.hash==="#mail"?"mail":location.hash==="#reports"?"reports":location.hash==="#messages"?"messages":"welcome";document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x.dataset.t===first));show(first);}
   catch(e){el("#who").textContent="not signed in, or not an admin";el("#login").style.display="";}
 }
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{document.querySelectorAll("nav button").forEach(x=>x.classList.remove("on"));b.classList.add("on");show(b.dataset.t);});
@@ -7403,6 +8628,7 @@ async function show(tab){
       d.querySelector(".dl").onclick=async()=>{const res=await fetch(HUB+"/admin/report/"+r.id,{headers:{authorization:"Bearer "+TOKEN}});if(!res.ok){alert("Download failed: "+res.status);return;}const b=await res.blob();const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="krate-report-"+r.id+".zip";a.click();if(!r.state||r.state==="new")api("report/state",{method:"POST",body:JSON.stringify({id:r.id,state:"seen"})});};
       d.querySelector(".ses").onclick=()=>sessionsInto(d.querySelector(".sbox"),"login="+encodeURIComponent(r.from||""),r.session);
       d.querySelector(".st").onclick=async()=>{await api("report/state",{method:"POST",body:JSON.stringify({id:r.id,state:r.state==="done"?"seen":"done"})});show("reports");};
+      reportThreadInto(d,r);
       v.appendChild(d);
     }
   }
@@ -7430,11 +8656,13 @@ async function show(tab){
       for(const x of users){
         const d=document.createElement("div");d.className="card row";
         d.innerHTML=\`<div class="grow"><b>\${esc(x.name||x.login||x.email)}</b> <span class="mut">\${esc(x.email)} · \${(x.providers||[]).join(", ")} · joined \${when(x.created)}</span></div>
-        \${x.mail_news===false?'<span class="pill">unsubscribed</span>':''}\${x.active?'<span class="pill active">limits lifted</span>':''}
+        \${x.mail_news===false?'<span class="pill">unsubscribed</span>':''}\${x.active?'<span class="pill active">limits lifted</span>':''}\${x.ent&&x.ent.plan==="apps"?'<span class="pill active">'+x.ent.apps+' free apps</span>':''}
+        <button class="ghost" data-a="apps">\${x.ent&&x.ent.plan==="apps"?"Change free apps":"Give free apps"}</button>
         <button class="ghost" data-a="limits">\${x.active?"Restore free limits":"Lift free limits"}</button>
         <button class="ghost" data-a="out">Sign out everywhere</button>
         <button class="ghost" data-a="del">Delete account</button>\`;
         d.querySelector('[data-a=limits]').onclick=async()=>{await api("user/limits",{method:"POST",body:JSON.stringify({id:x.id,lifted:!x.active})});load();};
+        d.querySelector('[data-a=apps]').onclick=async()=>{const n=prompt("How many free apps for "+(x.name||x.login||x.email)+"? (2 to 50; each keeps its free change)",String((x.ent&&x.ent.apps)||5));if(n===null)return;const r=await api("user/limits",{method:"POST",body:JSON.stringify({id:x.id,apps:Number(n)})});if(r&&r.ok)load();};
         d.querySelector('[data-a=out]').onclick=async()=>{const r=await api("user/logout",{method:"POST",body:JSON.stringify({id:x.id})});alert(r.revoked+" sessions revoked");};
         d.querySelector('[data-a=del]').onclick=async()=>{
           const call=(r,b)=>fetch(HUB+"/admin/api/"+r,{method:"POST",headers:{authorization:"Bearer "+TOKEN,"content-type":"application/json"},body:JSON.stringify(b)}).then(async res=>({status:res.status,body:await res.json().catch(()=>({}))}));
@@ -7457,6 +8685,7 @@ async function show(tab){
     el("#go").onclick=load;el("#q").onkeydown=e=>{if(e.key==="Enter")load()};load();
   }
   if(tab==="mail"){await deskMail(v);}
+  if(tab==="messages"){await deskMessages(v);}
   if(tab==="makeit"){
     const {requests}=await api("makeit");
     v.innerHTML=requests.length?"":'<p class="mut">Queue is empty.</p>';
@@ -7470,6 +8699,7 @@ async function show(tab){
   }
 }
 ${deskMailScript()}
+${deskInboxScript()}
 boot();
 </script>`;
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });

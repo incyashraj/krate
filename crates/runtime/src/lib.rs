@@ -71,12 +71,17 @@ mod pictures;
 #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
 mod share_fallback;
 mod sign_in;
+#[cfg(not(any(target_os = "ios", target_arch = "wasm32")))]
+mod tiered;
 mod unlock;
 mod video;
 #[cfg(target_os = "android")]
 mod video_android;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod video_apple;
+/// Video and sound on computers with no native player for them (K-1348).
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+mod video_portable;
 pub use krate_adapter_common::canvas_list;
 pub mod chosen_files;
 pub mod dead_space;
@@ -90,6 +95,8 @@ pub use krate_orgdata::merge as org_merge;
 #[cfg(not(target_arch = "wasm32"))]
 mod org_live;
 pub mod org_store;
+#[cfg(all(feature = "phase2-bindings", not(target_arch = "wasm32")))]
+mod pdf_pages;
 #[cfg(feature = "phase2-bindings")]
 pub mod phase2_bindings;
 #[cfg(feature = "phase2-bindings")]
@@ -102,18 +109,46 @@ pub mod phase3_gui_bindings;
 pub mod phase3_gui_host;
 pub mod phase4_gui_bindings;
 pub mod phase4_gui_host;
+// Menus and tray icons for the running app (IC-1002, IC-1003).
+#[cfg(feature = "phase2-bindings")]
+mod menus_host;
+// A web app inside a Krate app (IC-1004).
+#[cfg(feature = "phase2-bindings")]
+mod app_view_host;
 mod print_host;
+#[cfg(feature = "phase2-bindings")]
+mod spelling;
 // Programs on the computer (krate:process, IC-977): desktop only.
 #[cfg(all(
     feature = "phase2-bindings",
     any(target_os = "macos", target_os = "linux", target_os = "windows")
 ))]
 pub mod process_host;
+// Printers the person picks (krate:print, IC-986): desktop only.
+#[cfg(all(
+    feature = "phase2-bindings",
+    any(target_os = "macos", target_os = "linux", target_os = "windows")
+))]
+pub mod printer_host;
 pub mod random_host;
+// Serial devices the person picks (krate:serial, IC-985): desktop only.
 pub mod scene3d;
 pub mod screen_fit;
 pub mod secret_host;
+#[cfg(all(
+    feature = "phase2-bindings",
+    any(target_os = "macos", target_os = "linux", target_os = "windows")
+))]
+pub mod serial_host;
+// Where a listener for the network is reached, and announcing it there
+// (IC-990): desktop only, as listening is.
+#[cfg(all(
+    feature = "phase2-bindings",
+    any(target_os = "macos", target_os = "linux", target_os = "windows")
+))]
+mod serve_discovery;
 pub mod shared_host;
+// USB devices the person picks (krate:usb, IC-988): desktop only.
 #[cfg(target_os = "macos")]
 mod speech_apple;
 mod speech_synthesis;
@@ -124,6 +159,11 @@ pub mod store_host;
 pub mod text_overlap;
 pub mod touch_pad;
 pub mod usability;
+#[cfg(all(
+    feature = "phase2-bindings",
+    any(target_os = "macos", target_os = "linux", target_os = "windows")
+))]
+pub mod usb_host;
 
 #[cfg(feature = "phase2-bindings")]
 use krate_adapter_common::locale::{
@@ -156,12 +196,30 @@ use krate_adapter_windows as host_os_adapter;
 
 pub const DEFAULT_MAX_HTTP_RESPONSE_BYTES: usize = 1024 * 1024;
 pub const DEFAULT_HTTP_TIMEOUT_MILLIS: u32 = 5_000;
+/// The most one read or write call moves. A bigger request is served in part
+/// -- "up to n bytes" for a read, the count written for a write -- and the
+/// caller asks again for the rest, the way every file API works. Refusing
+/// it instead (as this did) made a 14 MB note unsaveable and every app that
+/// trusted `write_all` lose the file (K-1335).
 #[cfg(feature = "phase2-bindings")]
 const MAX_PHASE2_READ_BYTES: usize = 8 * 1024 * 1024;
 #[cfg(feature = "phase2-bindings")]
 const MAX_PHASE2_WRITE_BYTES: usize = 8 * 1024 * 1024;
+/// A folder listing is one answer, so it has a ceiling -- but one no real
+/// folder reaches. 4,096 entries refused a notes vault, a photo folder and a
+/// log folder outright (K-1334); a million names, at most 64 MiB of them, is
+/// a guard against a hostile tree and nothing else.
 #[cfg(feature = "phase2-bindings")]
-const MAX_PHASE2_LIST_ENTRIES: usize = 4096;
+const MAX_PHASE2_LIST_ENTRIES: usize = 1_000_000;
+#[cfg(feature = "phase2-bindings")]
+const MAX_PHASE2_LIST_NAME_BYTES: usize = 64 * 1024 * 1024;
+
+/// Whether a listing of `entries` names, `name_bytes` long in all, is past
+/// what one `list` call answers.
+#[cfg(feature = "phase2-bindings")]
+fn listing_too_big(entries: usize, name_bytes: usize) -> bool {
+    entries > MAX_PHASE2_LIST_ENTRIES || name_bytes > MAX_PHASE2_LIST_NAME_BYTES
+}
 #[cfg(feature = "phase2-bindings")]
 const MAX_PHASE2_ARG_COUNT: usize = 1024;
 #[cfg(feature = "phase2-bindings")]
@@ -225,8 +283,10 @@ pub struct Config {
     /// terms as the key-value store.
     pub app_database_path: Option<PathBuf>,
     /// Where this app's secrets live, and the machine key they are encrypted
-    /// with. The key is the runtime's, never the app's.
-    pub app_secrets: Option<(PathBuf, String, Vec<u8>)>,
+    /// with. The key is the runtime's, never the app's. `Err` is why the key
+    /// could not be had (a locked keychain): every secret call then answers
+    /// with those words and nothing is written (IC-038).
+    pub app_secrets: Option<(PathBuf, String, std::result::Result<Vec<u8>, String>)>,
     /// Where this app's shared-store mirror lives, and the hub it syncs
     /// against, on the same terms as the key-value store.
     pub app_shared: Option<(PathBuf, String)>,
@@ -247,6 +307,11 @@ pub struct Config {
     /// runtime is also driven by tests and tools with no manifest; absent,
     /// the host attributes to "a Krate app" and never to guest-chosen text.
     pub app_name: Option<String>,
+    /// The app's lineage -- the key its data is stored under -- for anything
+    /// the OS keeps per app: its taskbar group and notification sender on
+    /// Windows (IC-278). Never the display name, which two apps can share.
+    /// Absent, the host falls back to the name.
+    pub app_identity: Option<String>,
     /// Host UI backend mode for Phase 3 `gui` world runs.
     pub phase3_ui_mode: phase3_ui::Phase3HostUiMode,
     /// When set, a headless GUI run paints the window to this PNG once the app
@@ -273,6 +338,33 @@ pub struct Config {
     /// `process.run` and `process.terminal` need the manifest to name them
     /// as well as the person to allow them (IC-977).
     pub declared_capabilities: Option<std::collections::BTreeSet<krate_manifest::Capability>>,
+    /// Where the printer the person picked for this app is remembered
+    /// (krate:print, IC-986), so the next run prints with no dialog. The CLI
+    /// sets it only for an app whose lineage it can check again and only
+    /// when a person, not `--auto-grant`, is deciding; `None` keeps a pick
+    /// for the run alone.
+    pub printer_memory: Option<PathBuf>,
+    /// Where the folders the person picked for this app are kept (K-1336),
+    /// so a token from `open-folder` works on its later runs. Set on the
+    /// same terms as `printer_memory`; `None` keeps a pick for the run alone.
+    pub folder_memory: Option<PathBuf>,
+}
+
+impl Config {
+    /// The usability plan with the app's own store files filled in, for an
+    /// `expect_stored` step to read (IC-743, test 1504). Only the run's own
+    /// paths: an app's task file can never point the check at another file.
+    pub fn usability_plan_with_stores(&self) -> Option<usability::UsabilityPlan> {
+        self.usability_plan.clone().map(|mut plan| {
+            plan.stores = self
+                .app_store_path
+                .iter()
+                .chain(self.app_database_path.iter())
+                .cloned()
+                .collect();
+            plan
+        })
+    }
 }
 
 impl Default for Config {
@@ -299,6 +391,7 @@ impl Default for Config {
             app_secrets: None,
             app_shared: None,
             app_name: None,
+            app_identity: None,
             phase3_ui_mode: phase3_ui::Phase3HostUiMode::HeadlessDraft,
             check_layout: false,
             screenshot_path: None,
@@ -306,6 +399,8 @@ impl Default for Config {
             usability_plan: None,
             interpreter: false,
             declared_capabilities: None,
+            printer_memory: None,
+            folder_memory: None,
         }
     }
 }
@@ -544,6 +639,23 @@ pub fn stage_mark(label: &str) {
 
 pub struct Runtime {
     engine: Engine,
+    /// A first launch on quick code, the optimized build kept for the next
+    /// (K-1375). None with no cache folder, on the interpreter, and for a
+    /// native image.
+    #[cfg(not(any(target_os = "ios", target_arch = "wasm32")))]
+    tiered: Option<tiered::Tiered>,
+}
+
+impl Drop for Runtime {
+    /// A run that has ended waits a moment for an optimized build still
+    /// being made, so the next launch gets it (K-1375). Nothing waits when
+    /// there is none -- every launch after the first.
+    fn drop(&mut self) {
+        #[cfg(not(any(target_os = "ios", target_arch = "wasm32")))]
+        if let Some(tiered) = self.tiered.as_ref() {
+            tiered.wait_for_background(tiered::FINISH_LIMIT);
+        }
+    }
 }
 
 /// How often the epoch ticker fires. 8ms is about half a 60Hz frame, so a
@@ -559,6 +671,48 @@ const EPOCH_TICKS_PER_PUMP: u64 = 1;
 /// How many times the epoch callback has pumped the native loop. Read by
 /// `KRATE_EPOCH_STATS=1` so the fix can be shown to work rather than assumed.
 pub static EPOCH_PUMPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Epoch callbacks heard from guests running wasm, of every kind of store.
+/// The ticker reads it to know whether anyone is taking its ticks (K-1373).
+static EPOCH_HEARD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Whether the ticker is parked, waiting for a guest to run again.
+static EPOCH_PARKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A store was just made: tick at least once more before parking.
+static EPOCH_FRESH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What the parked ticker waits on.
+static EPOCH_WAKE: (std::sync::Mutex<()>, std::sync::Condvar) =
+    (std::sync::Mutex::new(()), std::sync::Condvar::new());
+
+/// Ticks the ticker sends that no guest takes before it parks. A tick only
+/// matters to a guest running wasm, and one that ran since the last tick
+/// has called back; two unanswered ticks mean every guest is parked in the
+/// host (waiting for input) and its deadline has already passed, so the
+/// next time it runs it calls back at once -- which wakes the ticker.
+const EPOCH_IDLE_TICKS: u32 = 2;
+
+/// How long a parked ticker waits before ticking once anyway: a store
+/// that set a deadline without a callback (a test's trap) still ends.
+const EPOCH_PARK_LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// An epoch callback ran: a guest is executing, so tick again (K-1373).
+pub(crate) fn epoch_heard() {
+    use std::sync::atomic::Ordering;
+    EPOCH_HEARD.fetch_add(1, Ordering::SeqCst);
+    if EPOCH_PARKED.load(Ordering::SeqCst) {
+        wake_epoch_ticker();
+    }
+}
+
+fn wake_epoch_ticker() {
+    let _guard = EPOCH_WAKE
+        .0
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    EPOCH_WAKE.1.notify_all();
+}
 
 impl Runtime {
     /// The engine settings, in one place.
@@ -722,7 +876,19 @@ impl Runtime {
         let engine =
             Engine::new(&wt_config).map_err(|err| RuntimeError::EngineInit(err.to_string()))?;
 
-        Ok(Self { engine })
+        // The interpreter compiles nothing worth tiering, and with no cache
+        // folder (KRATE_NO_COMPILE_CACHE) every launch is a full cold one by
+        // request.
+        #[cfg(not(any(target_os = "ios", target_arch = "wasm32")))]
+        let tiered = compile_cache_dir()
+            .filter(|_| !engine.is_pulley())
+            .map(|dir| tiered::Tiered::new(dir.join("optimized"), &wt_config));
+
+        Ok(Self {
+            engine,
+            #[cfg(not(any(target_os = "ios", target_arch = "wasm32")))]
+            tiered,
+        })
     }
 
     pub fn run_file(&self, path: impl AsRef<Path>, config: &Config) -> Result<RunOutcome> {
@@ -925,7 +1091,11 @@ impl Runtime {
         wt_config.with_custom_code_memory(Some(std::sync::Arc::new(SignedCode)));
         let engine =
             Engine::new(&wt_config).map_err(|err| RuntimeError::EngineInit(err.to_string()))?;
-        Ok(Self { engine })
+        Ok(Self {
+            engine,
+            #[cfg(not(any(target_os = "ios", target_arch = "wasm32")))]
+            tiered: None,
+        })
     }
 
     /// Load an image made by [`Self::precompile_native_image`], in place.
@@ -954,7 +1124,14 @@ impl Runtime {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load_component(&self, bytes: &[u8]) -> Result<LoadedComponent> {
-        let component = Component::from_binary(&self.engine, bytes)
+        #[cfg(not(target_os = "ios"))]
+        let compiled = match self.tiered.as_ref() {
+            Some(tiered) => tiered.load(&self.engine, bytes),
+            None => Component::from_binary(&self.engine, bytes),
+        };
+        #[cfg(target_os = "ios")]
+        let compiled = Component::from_binary(&self.engine, bytes);
+        let component = compiled
             .map_err(|err| RuntimeError::InvalidComponent(component_error(err.as_ref())))?;
 
         Ok(LoadedComponent { component })
@@ -1163,14 +1340,18 @@ impl Runtime {
     /// component that fits none is refused with every world's reason, the
     /// widest world's first, because that is the one closest to fitting.
     pub fn select_world(&self, component: &LoadedComponent) -> Result<SelectedWorld> {
-        let run = run_export_shape(&self.engine, &component.component)?;
+        let engine = component.engine();
+        let run = run_export_shape(engine, &component.component)?;
         let mut reasons: Vec<String> = Vec::new();
 
         // The legacy world's `run` returns nothing; every current world's
         // returns an exit code. The signature alone settles which family a
         // component belongs to, before any import is looked at.
         match run {
-            RunShape::Unit => match self.phase1_linker()?.instantiate_pre(&component.component) {
+            RunShape::Unit => match self
+                .phase1_linker(engine)?
+                .instantiate_pre(&component.component)
+            {
                 Ok(_) => return Ok(SelectedWorld::Legacy),
                 Err(err) => reasons.push(format!("legacy world: {}", instantiate_error(&err))),
             },
@@ -1183,7 +1364,10 @@ impl Runtime {
         if run == RunShape::ExitCode {
             let probe_started = std::time::Instant::now();
             let timed = std::env::var_os("KRATE_STAGE_TIMES").is_some();
-            match self.phase2_linker()?.instantiate_pre(&component.component) {
+            match self
+                .phase2_linker(engine)?
+                .instantiate_pre(&component.component)
+            {
                 Ok(_) => return Ok(SelectedWorld::Cli),
                 Err(err) => reasons.push(format!("cli world: {}", instantiate_error(&err))),
             }
@@ -1203,7 +1387,7 @@ impl Runtime {
             }
             let p3_started = std::time::Instant::now();
             let phase3 = match self
-                .phase3_gui_linker()?
+                .phase3_gui_linker(engine)?
                 .instantiate_pre(&component.component)
             {
                 Ok(_) => Some(SelectedWorld::Gui),
@@ -1219,7 +1403,7 @@ impl Runtime {
                 );
             }
             let p4_started = std::time::Instant::now();
-            let p4 = self.phase4_gui_linker()?;
+            let p4 = self.phase4_gui_linker(engine)?;
             if timed {
                 eprintln!(
                     "krate-stage:   phase4 linker BUILD {:.1}ms",
@@ -1252,16 +1436,16 @@ impl Runtime {
         Err(RuntimeError::NoMatchingWorld(reasons.join("; ")))
     }
 
-    fn phase1_linker(&self) -> Result<wasmtime::component::Linker<HostState>> {
-        let mut linker = wasmtime::component::Linker::new(&self.engine);
+    fn phase1_linker(&self, engine: &Engine) -> Result<wasmtime::component::Linker<HostState>> {
+        let mut linker = wasmtime::component::Linker::new(engine);
         App::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)
             .map_err(|err| RuntimeError::Instantiate(err.to_string()))?;
         Ok(linker)
     }
 
     #[cfg(feature = "phase2-bindings")]
-    fn phase2_linker(&self) -> Result<wasmtime::component::Linker<HostState>> {
-        let mut linker = wasmtime::component::Linker::new(&self.engine);
+    fn phase2_linker(&self, engine: &Engine) -> Result<wasmtime::component::Linker<HostState>> {
+        let mut linker = wasmtime::component::Linker::new(engine);
         phase2_bindings::Cli::add_to_linker::<_, HasSelf<_>>(
             &mut linker,
             |state: &mut HostState| state.phase2(),
@@ -1270,8 +1454,13 @@ impl Runtime {
         Ok(linker)
     }
 
-    fn new_store(&self, config: &Config, output: OutputMode) -> Result<Store<HostState>> {
-        let mut store = Store::new(&self.engine, HostState::new(config, output)?);
+    fn new_store(
+        &self,
+        engine: &Engine,
+        config: &Config,
+        output: OutputMode,
+    ) -> Result<Store<HostState>> {
+        let mut store = Store::new(engine, HostState::new(config, output)?);
         store.limiter(|state| &mut state.limits);
 
         if let Some(fuel) = config.fuel {
@@ -1312,59 +1501,16 @@ impl Runtime {
                     return Err(wasmtime::Error::msg(ENDED_BY_CTRL_C));
                 }
                 EPOCH_PUMPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                epoch_heard();
                 if let Some(gui) = ctx.data_mut().phase3_gui.as_ref() {
                     gui.pump_native_windows_for_epoch();
                 }
                 Ok(wasmtime::UpdateDeadline::Continue(EPOCH_TICKS_PER_PUMP))
             });
-            self.start_epoch_ticker();
+            start_epoch_ticker(engine);
         }
 
         Ok(store)
-    }
-
-    /// Tick the engine's epoch on a background thread, forever.
-    ///
-    /// One thread for the process, started on first use, ticking every
-    /// engine that asked: a player makes a new runtime -- a new engine --
-    /// for each app it opens, and a ticker tied to the first engine stopped
-    /// when that one was dropped, so on a phone no app after Krate's own
-    /// library was ever ticked, and an app stuck in a loop could not be
-    /// reached at all (IC-934).
-    ///
-    /// The thread holds only weak references, so it keeps no engine alive,
-    /// and drops each one once it is gone.
-    fn start_epoch_ticker(&self) {
-        static ENGINES: std::sync::Mutex<Vec<wasmtime::EngineWeak>> =
-            std::sync::Mutex::new(Vec::new());
-        static STARTED: std::sync::Once = std::sync::Once::new();
-        {
-            let mut engines = ENGINES.lock().expect("epoch engines lock");
-            let this = self.engine.weak();
-            let known = engines
-                .iter()
-                .filter_map(wasmtime::EngineWeak::upgrade)
-                .any(|engine| wasmtime::Engine::same(&engine, &self.engine));
-            if !known {
-                engines.push(this);
-            }
-        }
-        STARTED.call_once(|| {
-            std::thread::Builder::new()
-                .name("krate-epoch".to_string())
-                .spawn(|| loop {
-                    std::thread::sleep(EPOCH_TICK_INTERVAL);
-                    let mut engines = ENGINES.lock().expect("epoch engines lock");
-                    engines.retain(|weak| match weak.upgrade() {
-                        Some(engine) => {
-                            engine.increment_epoch();
-                            true
-                        }
-                        None => false,
-                    });
-                })
-                .ok();
-        });
     }
 
     fn run_phase1_component(
@@ -1373,8 +1519,8 @@ impl Runtime {
         config: &Config,
         output: OutputMode,
     ) -> Result<RunOutcome> {
-        let mut store = self.new_store(config, output)?;
-        let linker = self.phase1_linker()?;
+        let mut store = self.new_store(component.engine(), config, output)?;
+        let linker = self.phase1_linker(component.engine())?;
 
         let bindings = match App::instantiate(&mut store, &component.component, &linker) {
             Ok(bindings) => bindings,
@@ -1405,8 +1551,8 @@ impl Runtime {
         config: &Config,
         output: OutputMode,
     ) -> Result<RunOutcome> {
-        let mut store = self.new_store(config, output)?;
-        let linker = self.phase2_linker()?;
+        let mut store = self.new_store(component.engine(), config, output)?;
+        let linker = self.phase2_linker(component.engine())?;
 
         let bindings = phase2_bindings::Cli::instantiate(&mut store, &component.component, &linker)
             .map_err(|err| RuntimeError::Instantiate(instantiate_error(&err)))?;
@@ -1440,7 +1586,7 @@ impl Runtime {
         output: OutputMode,
     ) -> Result<RunOutcome> {
         krate_adapter_common::ui::clear_app_ending();
-        let mut store = self.new_store(config, output)?;
+        let mut store = self.new_store(component.engine(), config, output)?;
         let gui_host = phase3_gui_host::Phase3GuiHost::new(
             UapiGuard::new(config.session_policy.clone()),
             config.phase3_ui_mode,
@@ -1450,26 +1596,35 @@ impl Runtime {
         // sentence, not the type names wrapped around it (K-775).
         .map_err(|err| RuntimeError::Instantiate(phase3_ui::plain_reason(&err)))?
         .with_asset_root(config.bundle_assets_root.clone())
+        .with_sandbox_root(Some(config.sandbox_root.clone()))
         .with_screenshot(
             config
                 .screenshot_path
                 .clone()
                 .map(|path| (path, config.screenshot_scale)),
         )
-        .with_usability(config.usability_plan.clone())
+        .with_usability(config.usability_plan_with_stores())
         .with_layout_check(config.check_layout)
         .with_chosen_files(store.data().chosen.clone())
+        .with_net_log(store.data().net_log.clone())
         .with_stepped_clock(store.data().stepped_clock.clone())
-        .with_app_name(config.app_name.clone());
+        .with_app_name(config.app_name.clone())
+        .with_app_identity(config.app_identity.clone());
         // A Phase 3 app cannot ask what screen it is on (krate:ui/screen is
         // Phase 4), so it never adapts -- and it must say so: the host keeps
         // the last answer, and one carried over from the permission sheet
         // (which adapts) held a wide app upright on a phone, shrunk into a
         // band across the middle (K-1209).
         gui_host.set_adapts(false);
+        // A headless run has nobody to pick a serial device (IC-985) or a
+        // printer (IC-986).
+        store
+            .data()
+            .phase2
+            .set_nobody_to_ask(gui_host.is_headless());
         store.data_mut().phase3_gui = Some(gui_host);
 
-        let linker = self.phase3_gui_linker()?;
+        let linker = self.phase3_gui_linker(component.engine())?;
 
         let bindings =
             phase3_gui_bindings::Gui::instantiate(&mut store, &component.component, &linker)
@@ -1494,7 +1649,7 @@ impl Runtime {
         krate_adapter_common::ui::clear_app_ending();
         let setup_started = std::time::Instant::now();
         let timed = std::env::var_os("KRATE_STAGE_TIMES").is_some();
-        let mut store = self.new_store(config, output)?;
+        let mut store = self.new_store(component.engine(), config, output)?;
         let gui_host = phase3_gui_host::Phase3GuiHost::new(
             UapiGuard::new(config.session_policy.clone()),
             config.phase3_ui_mode,
@@ -1502,30 +1657,39 @@ impl Runtime {
         // See the Phase 3 twin above: carry the adapter's own sentence.
         .map_err(|err| RuntimeError::Instantiate(phase3_ui::plain_reason(&err)))?
         .with_asset_root(config.bundle_assets_root.clone())
+        .with_sandbox_root(Some(config.sandbox_root.clone()))
         .with_screenshot(
             config
                 .screenshot_path
                 .clone()
                 .map(|path| (path, config.screenshot_scale)),
         )
-        .with_usability(config.usability_plan.clone())
+        .with_usability(config.usability_plan_with_stores())
         .with_layout_check(config.check_layout)
         .with_chosen_files(store.data().chosen.clone())
+        .with_net_log(store.data().net_log.clone())
         .with_stepped_clock(store.data().stepped_clock.clone())
-        .with_app_name(config.app_name.clone());
+        .with_app_name(config.app_name.clone())
+        .with_app_identity(config.app_identity.clone());
         // An app that asks what screen it is on lays itself out for any
         // screen: a phone follows the way it is held for it (IC-912).
         let adapts = component
             .component
             .component_type()
-            .imports(&self.engine)
+            .imports(component.engine())
             .any(|(name, _)| name.starts_with("krate:ui/screen@"));
         gui_host.set_adapts(adapts);
+        // A headless run has nobody to pick a serial device (IC-985) or a
+        // printer (IC-986).
+        store
+            .data()
+            .phase2
+            .set_nobody_to_ask(gui_host.is_headless());
         store.data_mut().phase3_gui = Some(gui_host);
         // A windowed app's team-data sync never waits on the network.
         store.data().phase2.set_windowed();
 
-        let linker = self.phase4_gui_linker()?;
+        let linker = self.phase4_gui_linker(component.engine())?;
 
         let bindings =
             phase4_gui_bindings::Gui::instantiate(&mut store, &component.component, &linker)
@@ -1552,11 +1716,11 @@ impl Runtime {
     /// interfaces. Built without a store, so world selection can ask it
     /// whether a component links before anything is instantiated.
     #[cfg(feature = "phase2-bindings")]
-    fn phase3_gui_linker(&self) -> Result<wasmtime::component::Linker<HostState>> {
+    fn phase3_gui_linker(&self, engine: &Engine) -> Result<wasmtime::component::Linker<HostState>> {
         use phase2_bindings::krate::{fs, io, locale, net, random, resources, store, time};
         use phase3_gui_bindings::krate::{audio, camera, gfx, speech, ui};
 
-        let mut linker = wasmtime::component::Linker::new(&self.engine);
+        let mut linker = wasmtime::component::Linker::new(engine);
 
         macro_rules! link_phase2 {
             ($module:path) => {{
@@ -1638,12 +1802,12 @@ impl Runtime {
     /// different number of enum cases without colliding. An app built against
     /// either shape finds a linker that matches it (K-403).
     #[cfg(feature = "phase2-bindings")]
-    fn phase4_gui_linker(&self) -> Result<wasmtime::component::Linker<HostState>> {
+    fn phase4_gui_linker(&self, engine: &Engine) -> Result<wasmtime::component::Linker<HostState>> {
         use phase2_bindings::krate::{fs, io, locale, net, random, resources, store, time};
         use phase3_gui_bindings::krate::{audio, camera, gfx, speech, ui};
         use phase4_gui_bindings::krate::ui as ui4;
 
-        let mut linker = wasmtime::component::Linker::new(&self.engine);
+        let mut linker = wasmtime::component::Linker::new(engine);
 
         macro_rules! link_phase2 {
             ($module:path) => {{
@@ -1691,6 +1855,15 @@ impl Runtime {
         // Programs on the computer (IC-977); a phone or a tab answers every
         // call with words, so the import always links.
         link_phase2!(phase2_bindings::krate::process::processes);
+        // Serial devices the person picks (IC-985); a phone or a tab answers
+        // `unavailable`, so the import always links.
+        link_phase2!(phase2_bindings::krate::serial::ports);
+        // Printers the person picks (IC-986); a phone or a tab answers
+        // `unavailable`, so the import always links.
+        link_phase2!(phase2_bindings::krate::print::printers);
+        // USB devices the person picks (IC-988); a phone or a tab answers
+        // `unavailable`, so the import always links.
+        link_phase2!(phase2_bindings::krate::usb::devices);
 
         // The two that differ.
         link_gui!(ui4::types);
@@ -1723,6 +1896,21 @@ impl Runtime {
         link_gui!(ui4::photos);
         // Phase 4 only: reminders delivered with the app closed (IC-921).
         link_gui!(ui4::reminders);
+        // Phase 4 only: the computer's Trash (K-1337), served beside the
+        // fs calls so the same path rules and fs.remove check decide it.
+        link_phase2!(ui4::trash);
+        // Phase 4 only: the computer's spell checker (K-1340).
+        link_gui!(ui4::spelling);
+        // Phase 4 only: real menus -- the bar, submenus, shortcuts and
+        // right-click menus (IC-1002).
+        link_gui!(ui4::menus);
+        // Phase 4 only: a tray icon, behind `ui.tray` (IC-1003).
+        link_gui!(ui4::tray);
+        // Phase 4 only: a web app's own files in the system's web view, with
+        // a message channel to the app (IC-1004).
+        link_gui!(ui4::app_view);
+        // Phase 4 only: notifications replaced and taken back by id (IC-271).
+        link_gui!(ui4::notifications);
         // Phase 4 only: signing in through the system sheet (IC-923).
         link_gui!(ui4::sign_in);
         // Phase 4 only: Face ID, Touch ID or the passcode (IC-924).
@@ -1735,6 +1923,10 @@ impl Runtime {
         link_gui!(ui4::web_page);
         // Phase 4 only: pictures a canvas keeps and draws by handle.
         link_gui!(phase4_gui_bindings::krate::gfx::canvas_images);
+        // Phase 4 only: text turned by quarters (K-1341).
+        link_gui!(phase4_gui_bindings::krate::gfx::canvas_text);
+        // Phase 4 only: PDF pages as pictures (K-1342).
+        link_gui!(phase4_gui_bindings::krate::gfx::pdf);
         link_gui!(phase4_gui_bindings::krate::gfx::video);
         // Phase 4 only: the GPU as WebGPU shapes it (IC-540, IC-916).
         link_gui!(phase4_gui_bindings::krate::gpu::types);
@@ -1815,6 +2007,10 @@ fn finish_gui_run(
                 krate_adapter_common::ui::clear_app_ending();
                 return Ok(RunOutcome::Exited(0));
             }
+            // The person chose Quit in one of the app's menus (IC-1002).
+            Err(err) if err.downcast_ref::<menus_host::PersonQuit>().is_some() => {
+                return Ok(RunOutcome::Exited(0));
+            }
             Err(err) => {
                 if let Some(message) = classify_limit_error(&err) {
                     return Ok(RunOutcome::LimitExceeded(message));
@@ -1834,11 +2030,35 @@ fn finish_gui_run(
 /// only the app ends, as Krate's own Close does (K-1074).
 pub(crate) fn end_unanswered_close() -> wasmtime::Error {
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    std::process::exit(0);
+    end_process_now(0);
     #[cfg(any(target_os = "ios", target_os = "android"))]
     {
         krate_adapter_common::ui::end_running_app();
         wasmtime::Error::msg(ENDED_BY_KRATE)
+    }
+}
+
+/// End the process now, for a run Krate ends itself (the second unanswered
+/// Close, a second Ctrl-C). Output is flushed, then the process leaves
+/// without running destructors (K-1359): `exit` ran them, and on a Mac the
+/// window surface's destructor reached into wgpu's thread-locals after they
+/// were gone and the run ended in a panic instead of quietly. The app was
+/// not answering, so there is nothing of its own left to tear down; the
+/// system reclaims the rest.
+pub(crate) fn end_process_now(code: i32) -> ! {
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    #[cfg(unix)]
+    // SAFETY: _exit only ends the process; it touches no Rust state.
+    unsafe {
+        libc::_exit(code)
+    }
+    #[cfg(not(unix))]
+    {
+        // Windows: ExitProcess runs no Rust thread-local destructors on the
+        // calling thread's behalf the way a Mac's exit does; exit is fine.
+        std::process::exit(code)
     }
 }
 
@@ -1866,8 +2086,100 @@ impl wasmtime::CustomCodeMemory for SignedCode {
     }
 }
 
+/// Tick the engine's epoch on a background thread, forever.
+///
+/// One thread for the process, started on first use, ticking every
+/// engine that asked: a player makes a new runtime -- a new engine --
+/// for each app it opens, and a ticker tied to the first engine stopped
+/// when that one was dropped, so on a phone no app after Krate's own
+/// library was ever ticked, and an app stuck in a loop could not be
+/// reached at all (IC-934).
+///
+/// Every engine an app runs on asks: the optimized one, and the quick
+/// first-launch one ([`tiered`]), which is a separate engine.
+///
+/// The thread holds only weak references, so it keeps no engine alive,
+/// and drops each one once it is gone.
+///
+/// It parks while no guest runs (K-1373): a windowed app waiting for
+/// input took 125 wake-ups a second from this thread alone, for ticks
+/// nothing could act on. A guest that runs again calls back at once
+/// (its deadline passed while it waited) and that wakes it.
+fn start_epoch_ticker(engine: &Engine) {
+    static ENGINES: std::sync::Mutex<Vec<wasmtime::EngineWeak>> = std::sync::Mutex::new(Vec::new());
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    {
+        let mut engines = ENGINES.lock().expect("epoch engines lock");
+        let this = engine.weak();
+        let known = engines
+            .iter()
+            .filter_map(wasmtime::EngineWeak::upgrade)
+            .any(|known| wasmtime::Engine::same(&known, engine));
+        if !known {
+            engines.push(this);
+        }
+    }
+    // A new store has a deadline one tick away: make sure it comes.
+    EPOCH_FRESH.store(true, std::sync::atomic::Ordering::SeqCst);
+    wake_epoch_ticker();
+    STARTED.call_once(|| {
+        std::thread::Builder::new()
+            .name("krate-epoch".to_string())
+            .spawn(|| {
+                use std::sync::atomic::Ordering;
+                let mut heard_at_tick = EPOCH_HEARD.load(Ordering::SeqCst);
+                let mut unanswered = 0u32;
+                loop {
+                    std::thread::sleep(EPOCH_TICK_INTERVAL);
+                    let heard = EPOCH_HEARD.load(Ordering::SeqCst);
+                    let fresh = EPOCH_FRESH.swap(false, Ordering::SeqCst);
+                    if heard != heard_at_tick || fresh {
+                        unanswered = 0;
+                    } else {
+                        unanswered += 1;
+                    }
+                    if unanswered >= EPOCH_IDLE_TICKS {
+                        let guard = EPOCH_WAKE
+                            .0
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        EPOCH_PARKED.store(true, Ordering::SeqCst);
+                        // Checked under the lock the waker takes, so a call
+                        // back between the check and the wait is never missed.
+                        if EPOCH_HEARD.load(Ordering::SeqCst) == heard
+                            && !EPOCH_FRESH.load(Ordering::SeqCst)
+                        {
+                            let _ = EPOCH_WAKE.1.wait_timeout(guard, EPOCH_PARK_LIMIT);
+                        }
+                        EPOCH_PARKED.store(false, Ordering::SeqCst);
+                        unanswered = 0;
+                    }
+                    heard_at_tick = EPOCH_HEARD.load(Ordering::SeqCst);
+                    let mut engines = ENGINES.lock().expect("epoch engines lock");
+                    engines.retain(|weak| match weak.upgrade() {
+                        Some(engine) => {
+                            engine.increment_epoch();
+                            true
+                        }
+                        None => false,
+                    });
+                }
+            })
+            .ok();
+    });
+}
+
 pub struct LoadedComponent {
     component: Component,
+}
+
+impl LoadedComponent {
+    /// The engine that compiled this component, which is the one its store
+    /// and linker must be made with: the optimized engine, or on a first
+    /// launch the quick one (K-1375).
+    fn engine(&self) -> &Engine {
+        self.component.engine()
+    }
 }
 
 struct HostState {
@@ -1884,6 +2196,10 @@ struct HostState {
     /// into one and fs resolved against the other, so every token failed.
     #[cfg(feature = "phase2-bindings")]
     chosen: Rc<RefCell<chosen_files::ChosenFiles>>,
+    /// The requests the Phase 2 host sent this run, shared into the GUI
+    /// host for a task's `expect_requested` (IC-743, test 1504).
+    #[cfg(feature = "phase2-bindings")]
+    net_log: Rc<RefCell<Vec<String>>>,
     /// The stepped monotonic clock, when this run is a screenshot run. Held
     /// here because both hosts need the same one: the Phase 2 adapter answers
     /// the app's clock reads from it, and the GUI host ends a frame on it at
@@ -1911,7 +2227,11 @@ impl HostState {
         let output = Rc::new(RefCell::new(output));
         create_dir_all_on_host(&config.sandbox_root)?;
         #[cfg(feature = "phase2-bindings")]
-        let chosen: Rc<RefCell<chosen_files::ChosenFiles>> = Default::default();
+        let chosen: Rc<RefCell<chosen_files::ChosenFiles>> = Rc::new(RefCell::new(
+            chosen_files::ChosenFiles::with_folder_memory(config.folder_memory.clone()),
+        ));
+        #[cfg(feature = "phase2-bindings")]
+        let net_log: Rc<RefCell<Vec<String>>> = Default::default();
         #[cfg(feature = "phase2-bindings")]
         let stepped_clock = config
             .frame_step_millis
@@ -1945,6 +2265,7 @@ impl HostState {
             )
             .with_asset_root(config.bundle_assets_root.clone())
             .with_chosen_files(chosen.clone())
+            .with_net_log(net_log.clone())
             .with_store(
                 config.app_store_path.clone(),
                 // The grant is resolved from the session policy here, once, so
@@ -1974,8 +2295,8 @@ impl HostState {
                 config
                     .app_secrets
                     .as_ref()
-                    .map(|(_, _, key)| key.as_slice())
-                    .unwrap_or_default(),
+                    .map(|(_, _, key)| key.as_deref().map_err(String::as_str))
+                    .unwrap_or(Ok(&[])),
                 config.session_policy.allows(
                     &krate_manifest::Capability::new("store", "secret", None)
                         .expect("store.secret"),
@@ -2002,11 +2323,16 @@ impl HostState {
             )
             // What the manifest names, for krate:process (IC-977): a program
             // runs only when it is named there AND the person allowed it.
-            .with_declared(config.declared_capabilities.clone()),
+            .with_declared(config.declared_capabilities.clone())
+            // Where the person's printer pick is remembered for this app
+            // (IC-986), as the CLI decided it.
+            .with_printers(config.printer_memory.clone(), config.app_name.as_deref()),
             #[cfg(feature = "phase2-bindings")]
             phase3_gui: None,
             #[cfg(feature = "phase2-bindings")]
             chosen,
+            #[cfg(feature = "phase2-bindings")]
+            net_log,
             #[cfg(feature = "phase2-bindings")]
             stepped_clock,
         })
@@ -2506,24 +2832,17 @@ fn logical_path_to_sandbox_relative(path: &LogicalPath) -> PathBuf {
 }
 
 #[cfg(feature = "phase2-bindings")]
-fn bounded_read_len(n: u32) -> std::result::Result<usize, AdapterError> {
-    let n = n as usize;
-    if n > MAX_PHASE2_READ_BYTES {
-        return Err(AdapterError::Io(format!(
-            "read request exceeds limit ({MAX_PHASE2_READ_BYTES} bytes)"
-        )));
-    }
-    Ok(n)
+fn bounded_read_len(n: u32) -> usize {
+    // "Read up to n bytes": a bigger ask gets the most one call moves, so
+    // the buffer stays bounded and `read_to_end` loops for the rest.
+    (n as usize).min(MAX_PHASE2_READ_BYTES)
 }
 
+/// How many of `n` bytes one write call takes: all of them, or the most one
+/// call moves. The caller's `write_all` sends the rest.
 #[cfg(feature = "phase2-bindings")]
-fn bounded_write_len(n: usize) -> std::result::Result<u32, AdapterError> {
-    if n > MAX_PHASE2_WRITE_BYTES {
-        return Err(AdapterError::Io(format!(
-            "write request exceeds limit ({MAX_PHASE2_WRITE_BYTES} bytes)"
-        )));
-    }
-    u32::try_from(n).map_err(|_| AdapterError::Io("write length overflow".to_string()))
+fn bounded_write_len(n: usize) -> usize {
+    n.min(MAX_PHASE2_WRITE_BYTES)
 }
 
 /// Whether an app could read these arguments: the same rule `args_raw` holds
@@ -2752,7 +3071,7 @@ impl IoAdapter for LocalPhase2Adapter {
         handle: &FileHandle,
         n: u32,
     ) -> std::result::Result<Vec<u8>, AdapterError> {
-        let len = bounded_read_len(n)?;
+        let len = bounded_read_len(n);
         let mut state = self.state.borrow_mut();
         match state.resources.get_mut(&handle.id) {
             Some(LocalResource::Stdin) => {
@@ -2779,9 +3098,9 @@ impl IoAdapter for LocalPhase2Adapter {
         handle: &FileHandle,
         bytes: &[u8],
     ) -> std::result::Result<u32, AdapterError> {
-        let len = bounded_write_len(bytes.len())?;
-        self.write_all_stream(handle, bytes)?;
-        Ok(len)
+        let len = bounded_write_len(bytes.len());
+        self.write_all_stream(handle, &bytes[..len])?;
+        u32::try_from(len).map_err(|_| AdapterError::Io("write length overflow".to_string()))
     }
 
     fn write_all_stream(
@@ -2865,6 +3184,11 @@ impl FsAdapter for LocalPhase2Adapter {
             }
         }
         let file = open_path_on_host(path.as_path(), &mut opts).map_err(map_io_error)?;
+        if !matches!(mode, OpenMode::Read) {
+            // Opened to write: a watch over it looks on its next turn rather
+            // than waiting for the system's notice (K-1384).
+            fs_watch::host_wrote(path.as_path());
+        }
         self.insert_resource(LocalResource::File(file))
     }
 
@@ -2903,11 +3227,14 @@ impl FsAdapter for LocalPhase2Adapter {
             }
         }
         let file = open_path_on_host(path, &mut opts).map_err(map_io_error)?;
+        if !matches!(mode, OpenMode::Read) {
+            fs_watch::host_wrote(path);
+        }
         self.insert_resource(LocalResource::File(file))
     }
 
     fn read(&self, handle: &FileHandle, n: u32) -> std::result::Result<Vec<u8>, AdapterError> {
-        let len = bounded_read_len(n)?;
+        let len = bounded_read_len(n);
         let mut state = self.state.borrow_mut();
         let Some(LocalResource::File(file)) = state.resources.get_mut(&handle.id) else {
             return Err(AdapterError::NotFound);
@@ -2919,12 +3246,12 @@ impl FsAdapter for LocalPhase2Adapter {
     }
 
     fn write(&self, handle: &FileHandle, bytes: &[u8]) -> std::result::Result<u32, AdapterError> {
-        bounded_write_len(bytes.len())?;
+        let take = bounded_write_len(bytes.len());
         let mut state = self.state.borrow_mut();
         let Some(LocalResource::File(file)) = state.resources.get_mut(&handle.id) else {
             return Err(AdapterError::NotFound);
         };
-        let len = write_file_on_host(file, bytes).map_err(map_io_error)?;
+        let len = write_file_on_host(file, &bytes[..take]).map_err(map_io_error)?;
         u32::try_from(len).map_err(|_| AdapterError::Io("write length overflow".to_string()))
     }
 
@@ -2973,16 +3300,18 @@ impl FsAdapter for LocalPhase2Adapter {
     fn list(&self, path: &str) -> std::result::Result<Vec<String>, AdapterError> {
         let path = self.resolve_fs_path(path, FsOperation::Existing)?;
         let mut entries = Vec::new();
+        let mut name_bytes = 0usize;
         for entry in read_dir_on_host(path.as_path()).map_err(map_io_error)? {
             let entry = entry.map_err(map_io_error)?;
             let name = entry
                 .file_name()
                 .into_string()
                 .map_err(|_| AdapterError::InvalidPath)?;
+            name_bytes += name.len();
             entries.push(name);
-            if entries.len() > MAX_PHASE2_LIST_ENTRIES {
+            if listing_too_big(entries.len(), name_bytes) {
                 return Err(AdapterError::Io(format!(
-                    "directory listing exceeds limit ({MAX_PHASE2_LIST_ENTRIES} entries)"
+                    "this folder holds more than {MAX_PHASE2_LIST_ENTRIES} entries"
                 )));
             }
         }
@@ -3058,6 +3387,20 @@ impl FsAdapter for LocalPhase2Adapter {
         rename_path_on_host(from.as_path(), to.as_path()).map_err(map_io_error)
     }
 
+    fn host_path(&self, path: &str) -> Option<PathBuf> {
+        self.resolve_fs_path(path, FsOperation::Existing).ok()
+    }
+
+    fn trash(&self, path: &str) -> std::result::Result<(), AdapterError> {
+        // The same resolution as a remove: inside the sandbox or a picked
+        // folder, never a symlink out of it, never the root itself.
+        let path = self.resolve_fs_path(path, FsOperation::RemoveLeaf)?;
+        if symlink_metadata_on_host(path.as_path()).is_err() {
+            return Err(AdapterError::NotFound);
+        }
+        trash_on_host(path.as_path())
+    }
+
     fn close_file(&self, handle: &FileHandle) -> std::result::Result<(), AdapterError> {
         self.close_resource(handle)
     }
@@ -3120,54 +3463,106 @@ fn read_dir_on_host(path: &Path) -> std::io::Result<std::fs::ReadDir> {
 
 #[cfg(feature = "phase2-bindings")]
 fn remove_file_on_host(path: &Path) -> std::io::Result<()> {
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-    {
-        host_os_adapter::remove_file(path)
-    }
+    let done = {
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        {
+            host_os_adapter::remove_file(path)
+        }
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    {
-        std::fs::remove_file(path)
-    }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        {
+            std::fs::remove_file(path)
+        }
+    };
+    fs_watch::host_wrote(path);
+    done
 }
 
 #[cfg(feature = "phase2-bindings")]
 fn remove_dir_on_host(path: &Path) -> std::io::Result<()> {
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-    {
-        host_os_adapter::remove_dir(path)
-    }
+    let done = {
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        {
+            host_os_adapter::remove_dir(path)
+        }
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    {
-        std::fs::remove_dir(path)
-    }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        {
+            std::fs::remove_dir(path)
+        }
+    };
+    fs_watch::host_wrote(path);
+    done
 }
 
 #[cfg(feature = "phase2-bindings")]
 fn create_dir_on_host(path: &Path) -> std::io::Result<()> {
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-    {
-        host_os_adapter::create_dir(path)
-    }
+    let done = {
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        {
+            host_os_adapter::create_dir(path)
+        }
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    {
-        std::fs::create_dir(path)
-    }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        {
+            std::fs::create_dir(path)
+        }
+    };
+    fs_watch::host_wrote(path);
+    done
+}
+
+/// Move `path` to the computer's Trash (K-1337).
+///
+/// `KRATE_TRASH_TO=<dir>` moves it into that folder instead, so tests and
+/// check runs prove the call without filling the person's own Trash (the
+/// same seam as `KRATE_PRINT_TO`).
+#[cfg(feature = "phase2-bindings")]
+fn trash_on_host(path: &Path) -> std::result::Result<(), AdapterError> {
+    let done = (|| {
+        if let Some(dir) = std::env::var_os("KRATE_TRASH_TO") {
+            let dir = PathBuf::from(dir);
+            std::fs::create_dir_all(&dir).map_err(map_io_error)?;
+            let name = path.file_name().map(PathBuf::from).unwrap_or_default();
+            let mut to = dir.join(&name);
+            let mut n = 1;
+            while to.exists() {
+                n += 1;
+                to = dir.join(format!("{} {n}", name.display()));
+            }
+            return std::fs::rename(path, to).map_err(map_io_error);
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        {
+            trash::delete(path)
+                .map_err(|err| AdapterError::Io(format!("the Trash refused it: {err}")))
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        {
+            let _ = path;
+            Err(AdapterError::Unsupported)
+        }
+    })();
+    fs_watch::host_wrote(path);
+    done
 }
 
 #[cfg(feature = "phase2-bindings")]
 fn rename_path_on_host(from: &Path, to: &Path) -> std::io::Result<()> {
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-    {
-        host_os_adapter::rename_path(from, to)
-    }
+    let done = {
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        {
+            host_os_adapter::rename_path(from, to)
+        }
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    {
-        std::fs::rename(from, to)
-    }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        {
+            std::fs::rename(from, to)
+        }
+    };
+    fs_watch::host_wrote(from);
+    fs_watch::host_wrote(to);
+    done
 }
 
 #[cfg(feature = "phase2-bindings")]
@@ -3300,21 +3695,25 @@ fn read_path_on_host(path: &Path) -> std::io::Result<Vec<u8>> {
 }
 
 fn create_dir_all_on_host(path: &Path) -> std::io::Result<()> {
-    #[cfg(all(
-        feature = "phase2-bindings",
-        any(target_os = "linux", target_os = "macos", target_os = "windows")
-    ))]
-    {
-        host_os_adapter::create_dir_all(path)
-    }
+    let done = {
+        #[cfg(all(
+            feature = "phase2-bindings",
+            any(target_os = "linux", target_os = "macos", target_os = "windows")
+        ))]
+        {
+            host_os_adapter::create_dir_all(path)
+        }
 
-    #[cfg(not(all(
-        feature = "phase2-bindings",
-        any(target_os = "linux", target_os = "macos", target_os = "windows")
-    )))]
-    {
-        std::fs::create_dir_all(path)
-    }
+        #[cfg(not(all(
+            feature = "phase2-bindings",
+            any(target_os = "linux", target_os = "macos", target_os = "windows")
+        )))]
+        {
+            std::fs::create_dir_all(path)
+        }
+    };
+    fs_watch::host_wrote(path);
+    done
 }
 
 #[cfg(feature = "phase2-bindings")]
@@ -4109,10 +4508,10 @@ mod tests {
             ..super::Config::default()
         };
         let first = super::Runtime::new(&config).expect("first runtime");
-        first.start_epoch_ticker();
+        super::start_epoch_ticker(&first.engine);
         drop(first);
         let second = super::Runtime::new(&config).expect("second runtime");
-        second.start_epoch_ticker();
+        super::start_epoch_ticker(&second.engine);
         let bytes =
             wat::parse_str(r#"(module (func (export "spin") (loop br 0)))"#).expect("spin module");
         let module = wasmtime::Module::from_binary(&second.engine, &bytes).expect("compile");
@@ -4979,7 +5378,7 @@ mod tests {
 
     #[cfg(feature = "phase2-bindings")]
     #[test]
-    fn local_fs_adapter_rejects_oversized_read_request() {
+    fn local_fs_adapter_serves_an_oversized_read_in_part() {
         let unique = std::time::SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("time should move forward")
@@ -5007,17 +5406,13 @@ mod tests {
         let handle = adapter
             .open("note.txt", OpenMode::Read)
             .expect("open fixture file");
-        let err = adapter
-            .read(&handle, (MAX_PHASE2_READ_BYTES + 1) as u32)
-            .expect_err("oversized read should be rejected");
-
-        match err {
-            AdapterError::Io(message) => assert!(
-                message.contains("read request exceeds limit"),
-                "unexpected message: {message}"
-            ),
-            other => panic!("unexpected error variant: {other:?}"),
-        }
+        // K-1335: "up to n bytes" -- an ask past the per-call ceiling is
+        // served, not refused (the buffer is capped, the file is short).
+        let bytes = adapter
+            .read(&handle, u32::MAX)
+            .expect("an oversized read is served in part");
+        assert_eq!(bytes, b"hello");
+        assert_eq!(bounded_read_len(u32::MAX), MAX_PHASE2_READ_BYTES);
 
         drop(handle);
         drop(adapter);
@@ -5025,9 +5420,94 @@ mod tests {
         std::fs::remove_dir_all(temp).expect("remove fixture directory");
     }
 
+    /// K-1337: a delete the person can undo. KRATE_TRASH_TO stands in for
+    /// the computer's Trash, so the test never fills the real one.
     #[cfg(feature = "phase2-bindings")]
     #[test]
-    fn local_io_adapter_rejects_oversized_stream_write_request() {
+    fn local_fs_adapter_sends_a_file_to_the_trash_inside_the_sandbox_only() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sandbox = dir.path().join("app");
+        let bin = dir.path().join("Trash");
+        std::fs::create_dir_all(sandbox.join("notes")).expect("sandbox");
+        std::fs::write(sandbox.join("notes/old.md"), b"old").expect("note");
+        std::fs::write(dir.path().join("outside.md"), b"keep").expect("outside");
+        let adapter = LocalPhase2Adapter::new(
+            Rc::new(RefCell::new(OutputMode::Sink)),
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+            1024,
+            sandbox.clone(),
+            Default::default(),
+        );
+        std::env::set_var("KRATE_TRASH_TO", &bin);
+        let moved = FsAdapter::trash(&adapter, "notes/old.md");
+        let missing = FsAdapter::trash(&adapter, "notes/never.md");
+        let escape = FsAdapter::trash(&adapter, "../outside.md");
+        std::env::remove_var("KRATE_TRASH_TO");
+        assert_eq!(moved, Ok(()));
+        assert!(!sandbox.join("notes/old.md").exists(), "it left the folder");
+        assert_eq!(
+            std::fs::read(bin.join("old.md")).expect("in the Trash"),
+            b"old"
+        );
+        assert_eq!(missing, Err(AdapterError::NotFound));
+        assert!(escape.is_err(), "a path out of the sandbox never goes");
+        assert!(dir.path().join("outside.md").exists());
+    }
+
+    #[cfg(feature = "phase2-bindings")]
+    #[test]
+    fn local_fs_adapter_saves_a_file_past_one_calls_ceiling() {
+        // K-1335: the 14 MB note. The first call takes 8 MiB and says so;
+        // the caller's write_all sends the rest, and the file is whole.
+        let unique = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time should move forward")
+            .as_nanos();
+        let temp =
+            std::env::temp_dir().join(format!("krate-big-write-{}-{unique}", std::process::id(),));
+        std::fs::create_dir_all(&temp).expect("create sandbox");
+        let adapter = LocalPhase2Adapter::new(
+            Rc::new(RefCell::new(OutputMode::Sink)),
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+            1024,
+            temp.clone(),
+            Default::default(),
+        );
+        let total = MAX_PHASE2_WRITE_BYTES + 1024 * 1024 + 7;
+        let bytes: Vec<u8> = (0..total).map(|i| (i % 251) as u8).collect();
+        let handle = adapter
+            .open("big.md", OpenMode::Write)
+            .expect("open for writing");
+        let mut written = 0usize;
+        let mut calls = 0;
+        while written < total {
+            let n = adapter.write(&handle, &bytes[written..]).expect("write") as usize;
+            assert!(n > 0, "a write made no progress");
+            written += n;
+            calls += 1;
+        }
+        assert_eq!(calls, 2);
+        drop(handle);
+        assert_eq!(
+            std::fs::read(temp.join("big.md")).expect("read back"),
+            bytes
+        );
+
+        drop(adapter);
+        std::fs::remove_dir_all(temp).expect("remove fixture directory");
+    }
+
+    #[cfg(feature = "phase2-bindings")]
+    #[test]
+    fn local_io_adapter_takes_an_oversized_stream_write_in_part() {
         let adapter = LocalPhase2Adapter::new(
             Rc::new(RefCell::new(OutputMode::Sink)),
             None,
@@ -5041,17 +5521,10 @@ mod tests {
         );
 
         let handle = adapter.stdout().expect("open stdout");
-        let err = adapter
+        let took = adapter
             .write_stream(&handle, &vec![b'x'; MAX_PHASE2_WRITE_BYTES + 1])
-            .expect_err("oversized stream write should be rejected");
-
-        match err {
-            AdapterError::Io(message) => assert!(
-                message.contains("write request exceeds limit"),
-                "unexpected message: {message}"
-            ),
-            other => panic!("unexpected error variant: {other:?}"),
-        }
+            .expect("an oversized stream write is taken in part");
+        assert_eq!(took as usize, MAX_PHASE2_WRITE_BYTES);
     }
 
     #[cfg(feature = "phase2-bindings")]
@@ -5184,64 +5657,18 @@ mod tests {
 
     #[cfg(feature = "phase2-bindings")]
     #[test]
-    fn local_fs_adapter_rejects_oversized_write_request() {
+    fn local_fs_adapter_lists_a_folder_past_the_old_4096_ceiling() {
+        // K-1334: a vault of 4,100 notes in one folder listed as an error.
         let unique = std::time::SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("time should move forward")
             .as_nanos();
-        let temp = std::env::temp_dir().join(format!(
-            "krate-oversized-write-{}-{unique}",
-            std::process::id(),
-        ));
-        std::fs::create_dir_all(&temp).expect("create sandbox");
-
-        let adapter = LocalPhase2Adapter::new(
-            Rc::new(RefCell::new(OutputMode::Sink)),
-            None,
-            None,
-            None,
-            None,
-            Vec::new(),
-            1024,
-            temp.clone(),
-            Default::default(),
-        );
-
-        let handle = adapter
-            .open("note.txt", OpenMode::Write)
-            .expect("open fixture file");
-        let err = adapter
-            .write(&handle, &vec![b'x'; MAX_PHASE2_WRITE_BYTES + 1])
-            .expect_err("oversized file write should be rejected");
-
-        match err {
-            AdapterError::Io(message) => assert!(
-                message.contains("write request exceeds limit"),
-                "unexpected message: {message}"
-            ),
-            other => panic!("unexpected error variant: {other:?}"),
-        }
-
-        drop(handle);
-        drop(adapter);
-        std::fs::remove_dir_all(temp).expect("remove fixture directory");
-    }
-
-    #[cfg(feature = "phase2-bindings")]
-    #[test]
-    fn local_fs_adapter_rejects_oversized_directory_listing() {
-        let unique = std::time::SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("time should move forward")
-            .as_nanos();
-        let temp = std::env::temp_dir().join(format!(
-            "krate-oversized-list-{}-{unique}",
-            std::process::id(),
-        ));
+        let temp =
+            std::env::temp_dir().join(format!("krate-big-list-{}-{unique}", std::process::id(),));
         let list_dir = temp.join("many");
         std::fs::create_dir_all(&list_dir).expect("create fixture directory");
-        for index in 0..=MAX_PHASE2_LIST_ENTRIES {
-            let path = list_dir.join(format!("f{index:04}.txt"));
+        for index in 0..5_000 {
+            let path = list_dir.join(format!("f{index:05}.md"));
             std::fs::write(path, b"x").expect("write fixture entry");
         }
 
@@ -5257,16 +5684,15 @@ mod tests {
             Default::default(),
         );
 
-        let err = adapter
-            .list("many")
-            .expect_err("oversized directory listing should be rejected");
-        match err {
-            AdapterError::Io(message) => assert!(
-                message.contains("directory listing exceeds limit"),
-                "unexpected message: {message}"
-            ),
-            other => panic!("unexpected error variant: {other:?}"),
-        }
+        let names = adapter.list("many").expect("a 5,000-entry folder lists");
+        assert_eq!(names.len(), 5_000);
+        assert_eq!(names.first().map(String::as_str), Some("f00000.md"));
+        assert_eq!(names.last().map(String::as_str), Some("f04999.md"));
+
+        // The ceiling still stands, by count and by bytes.
+        assert!(!listing_too_big(MAX_PHASE2_LIST_ENTRIES, 0));
+        assert!(listing_too_big(MAX_PHASE2_LIST_ENTRIES + 1, 0));
+        assert!(listing_too_big(1, MAX_PHASE2_LIST_NAME_BYTES + 1));
 
         drop(adapter);
         std::fs::remove_dir_all(temp).expect("remove fixture directory");
@@ -5824,7 +6250,7 @@ mod tests {
         let config = Config::default();
         let runtime = Runtime::new(&config).expect("runtime should initialize");
         let mut store = runtime
-            .new_store(&config, OutputMode::Sink)
+            .new_store(&runtime.engine, &config, OutputMode::Sink)
             .expect("store should initialize");
         let mut linker = wasmtime::component::Linker::new(&runtime.engine);
 
@@ -6139,6 +6565,777 @@ mod tests {
                 .expect("no trap"),
             Err(ProcessError::NotDeclared(_))
         ));
+    }
+
+    /// A serial device is reached only when the manifest declares
+    /// `device.serial` and the person allowed it (krate:serial, IC-985).
+    /// Refused, no list is shown and no port is touched, and the words name
+    /// the capability; every other call is refused the same way, so a
+    /// handle cannot be guessed past the gate either.
+    #[cfg(all(
+        feature = "phase2-bindings",
+        any(target_os = "macos", target_os = "linux", target_os = "windows")
+    ))]
+    #[test]
+    fn a_serial_device_needs_the_declaration_and_the_persons_yes() {
+        use phase2_bindings::krate::serial::ports::{
+            Host, Parity, SerialError, Settings, StopBits,
+        };
+        let sandbox = tempfile::tempdir().expect("sandbox");
+        let host_with = |grants: &[&str], declared: Option<&[&str]>| {
+            let grants: Vec<String> = grants.iter().map(|g| g.to_string()).collect();
+            phase2_host::Phase2Host::new(
+                UapiGuard::new(SessionPolicy::from_cli_grants(&grants).expect("grants")),
+                Box::new(LocalPhase2Adapter::new(
+                    Rc::new(RefCell::new(OutputMode::Sink)),
+                    None,
+                    None,
+                    None,
+                    None,
+                    Vec::new(),
+                    1024,
+                    sandbox.path().to_path_buf(),
+                    Default::default(),
+                )),
+            )
+            .with_declared(declared.map(|caps| {
+                caps.iter()
+                    .map(|c| c.parse::<krate_manifest::Capability>().expect(c))
+                    .collect()
+            }))
+        };
+        let settings = Settings {
+            baud_rate: 9_600,
+            data_bits: 8,
+            parity: Parity::None,
+            stop_bits: StopBits::One,
+            read_timeout_ms: 0,
+        };
+        let undeclared =
+            "this app did not ask for device.serial, so it cannot talk to a serial device";
+        let refused = "you did not allow this app to talk to a serial device (device.serial)";
+        for (mut host, words) in [
+            // Allowed on the command line, never declared.
+            (host_with(&["device.serial"], Some(&[])), undeclared),
+            // No manifest at all names nothing.
+            (host_with(&["device.serial"], None), undeclared),
+            // Declared, and the person said no.
+            (host_with(&[], Some(&["device.serial"])), refused),
+        ] {
+            let said = |err: SerialError| match err {
+                SerialError::NotAllowed(said) => said,
+                other => panic!("refused by name, got {other:?}"),
+            };
+            assert_eq!(
+                said(
+                    host.pick("Choose".into())
+                        .expect("no trap")
+                        .expect_err("pick")
+                ),
+                words
+            );
+            assert_eq!(
+                said(host.open(1, settings).expect("no trap").expect_err("open")),
+                words
+            );
+            assert_eq!(
+                said(
+                    host.read(1, 16, Some(0))
+                        .expect("no trap")
+                        .expect_err("read")
+                ),
+                words
+            );
+            assert_eq!(
+                said(
+                    host.write(1, b"x".to_vec())
+                        .expect("no trap")
+                        .expect_err("write")
+                ),
+                words
+            );
+        }
+
+        // Declared and allowed: past the gate, a handle the person never
+        // gave is no device.
+        let mut host = host_with(&["device.serial"], Some(&["device.serial"]));
+        assert!(matches!(
+            host.open(1, settings).expect("no trap"),
+            Err(SerialError::UnknownHandle)
+        ));
+    }
+
+    /// A USB device is reached only by the ids the manifest names, only when
+    /// the person allowed them, and never when the computer keeps the device
+    /// (krate:usb, IC-988). Refused, no list is shown and no device is
+    /// opened, and the words name the capability; every later call is held
+    /// to the same rule, so a handle cannot be guessed past it either.
+    #[cfg(all(
+        feature = "phase2-bindings",
+        any(target_os = "macos", target_os = "linux", target_os = "windows")
+    ))]
+    #[test]
+    fn a_usb_device_is_reached_only_by_the_ids_the_manifest_names() {
+        use phase2_bindings::krate::usb::devices::{
+            ControlSetup, Host, Recipient, RequestType, UsbError,
+        };
+        use usb_host::fake::FakeUsb;
+        let sandbox = tempfile::tempdir().expect("sandbox");
+        let host_with = |policy: SessionPolicy, declared: Option<&[&str]>| {
+            let fake = FakeUsb::standard();
+            let log = fake.log();
+            let host = phase2_host::Phase2Host::new(
+                UapiGuard::new(policy),
+                Box::new(LocalPhase2Adapter::new(
+                    Rc::new(RefCell::new(OutputMode::Sink)),
+                    None,
+                    None,
+                    None,
+                    None,
+                    Vec::new(),
+                    1024,
+                    sandbox.path().to_path_buf(),
+                    Default::default(),
+                )),
+            )
+            .with_declared(declared.map(|caps| {
+                caps.iter()
+                    .map(|c| c.parse::<krate_manifest::Capability>().expect(c))
+                    .collect()
+            }))
+            .with_usb_backend(Box::new(fake));
+            (host, log)
+        };
+        let grants = |list: &[&str]| {
+            SessionPolicy::from_cli_grants(&list.iter().map(|g| g.to_string()).collect::<Vec<_>>())
+                .expect("grants")
+        };
+        let pick = |host: &mut phase2_host::Phase2Host, ids: &str| {
+            usb_host::TEST_PICK.with(|pick| *pick.borrow_mut() = Some(ids.to_string()));
+            let picked = host.pick("Choose the dongle".into()).expect("no trap");
+            usb_host::TEST_PICK.with(|pick| *pick.borrow_mut() = None);
+            picked
+        };
+        let said = |err: UsbError| match err {
+            UsbError::NotAllowed(said) => said,
+            other => panic!("refused by name, got {other:?}"),
+        };
+        let setup = ControlSetup {
+            request_type: RequestType::Vendor,
+            recipient: Recipient::Interface,
+            request: 1,
+            value: 0,
+            index: 0,
+        };
+
+        let undeclared = "this app did not ask for device.usb, so it cannot talk to a USB device";
+        let refused =
+            "you did not allow this app to talk to the 1915:7777 USB device (device.usb:1915:7777)";
+        let organisation = "the organisation that manages this computer does not allow apps to \
+                            talk to USB devices (device.usb)";
+        let no_usb = krate_policy::OrgCeiling {
+            deny: vec![krate_policy::DenyRule::parse("device.usb").expect("a capability")],
+            network: None,
+            calls: Vec::new(),
+        };
+        for (allowed, declared, words) in [
+            // Allowed on the command line, never declared.
+            (grants(&["device.usb:1915:7777"]), Some(&[][..]), undeclared),
+            // No manifest at all names nothing.
+            (grants(&["device.usb:1915:7777"]), None, undeclared),
+            // Declared, and the person said no.
+            (grants(&[]), Some(&["device.usb:1915:7777"][..]), refused),
+            // Declared and allowed, and the organisation says no USB.
+            (
+                grants(&["device.usb:1915:7777"]).with_organisation(no_usb.clone()),
+                Some(&["device.usb:1915:7777"][..]),
+                organisation,
+            ),
+        ] {
+            let (mut host, log) = host_with(allowed, declared);
+            assert_eq!(said(pick(&mut host, "1915:7777").expect_err("pick")), words);
+            assert_eq!(
+                said(host.claim(1, 0).expect("no trap").expect_err("claim")),
+                words
+            );
+            assert_eq!(
+                said(
+                    host.bulk_in(1, 0x81, 64, 10)
+                        .expect("no trap")
+                        .expect_err("bulk in")
+                ),
+                words
+            );
+            assert_eq!(
+                said(
+                    host.interrupt_out(1, 0x02, b"x".to_vec(), 10)
+                        .expect("no trap")
+                        .expect_err("interrupt out")
+                ),
+                words
+            );
+            assert_eq!(
+                said(
+                    host.control_out(1, setup, b"x".to_vec(), 10)
+                        .expect("no trap")
+                        .expect_err("control out")
+                ),
+                words
+            );
+            assert!(
+                log.lock().expect("log").events.is_empty(),
+                "refused: nothing listed is opened"
+            );
+        }
+
+        // 7777 and 7778 both named; only 7777 allowed. A connected model the
+        // manifest never names is undeclared; a named one the person did not
+        // allow is theirs to refuse; a keyboard is the computer's even when
+        // named and allowed.
+        let (mut host, log) = host_with(
+            grants(&["device.usb:1915:7777", "device.usb:1915:0101"]),
+            Some(&[
+                "device.usb:1915:7777",
+                "device.usb:1915:7778",
+                "device.usb:1915:0101",
+            ]),
+        );
+        assert_eq!(
+            said(pick(&mut host, "1915:0202").expect_err("an unnamed thumb drive")),
+            "this app did not ask for device.usb:1915:0202, so it cannot talk to that USB device"
+        );
+        assert_eq!(
+            said(pick(&mut host, "1915:7778").expect_err("named, not allowed")),
+            "you did not allow this app to talk to the 1915:7778 USB device \
+             (device.usb:1915:7778)"
+        );
+        assert!(matches!(
+            pick(&mut host, "1915:0101"),
+            Err(UsbError::NotForApps(words)) if words.contains("keyboard")
+        ));
+        assert!(log.lock().expect("log").events.is_empty(), "nothing opened");
+        assert!(matches!(pick(&mut host, "cancel"), Ok(None)));
+
+        // The allowed one: picked, claimed, and spoken to byte for byte.
+        let device = pick(&mut host, "1915:7777")
+            .expect("pick")
+            .expect("a device");
+        assert_eq!((device.vendor_id, device.product_id), (0x1915, 0x7777));
+        assert_eq!(device.name, "Radio dongle (1915:7777)");
+        let h = device.handle;
+        assert!(matches!(
+            host.bulk_out(h, 0x01, b"x".to_vec(), 10).expect("no trap"),
+            Err(UsbError::NotClaimed)
+        ));
+        host.claim(h, 0).expect("no trap").expect("claim");
+        host.bulk_out(h, 0x01, vec![0x00, 0x01, 0xfe, 0xff], 1_000)
+            .expect("no trap")
+            .expect("bulk out");
+        assert_eq!(
+            host.bulk_in(h, 0x81, 64, 1_000)
+                .expect("no trap")
+                .expect("bulk in"),
+            vec![0x00, 0x01, 0xfe, 0xff]
+        );
+        // A handle the person never gave is no device.
+        assert!(matches!(
+            host.claim(h + 1, 0).expect("no trap"),
+            Err(UsbError::UnknownHandle)
+        ));
+        // The run ends: nothing left claimed or open.
+        drop(host);
+        let log = log.lock().expect("log");
+        assert!(log.claimed.is_empty(), "{:?}", log.claimed);
+        assert_eq!(log.open, 0);
+    }
+
+    /// Printing reaches a printer only when the manifest declares
+    /// `device.printer`, the person allowed it, and the organisation allows
+    /// printing (krate:print, IC-986). Refused, no list is shown and no job
+    /// is sent, and the words name the capability. Admitted, a job reaches
+    /// the backend with its bytes and options, a raw label stream byte for
+    /// byte, a cancelled pick answers none, and a remembered pick is found
+    /// again by the next run without asking.
+    #[cfg(all(
+        feature = "phase2-bindings",
+        any(target_os = "macos", target_os = "linux", target_os = "windows")
+    ))]
+    #[test]
+    fn printing_needs_the_declaration_the_persons_yes_and_the_organisation() {
+        use phase2_bindings::krate::print::printers::{
+            Document, DocumentFormat, Host, PaperMm, PaperSize, PrintError, PrintOutcome,
+        };
+        use printer_host::{FakeBackend, JobKind, Paper};
+        let sandbox = tempfile::tempdir().expect("sandbox");
+        let memory = sandbox
+            .path()
+            .join("grants")
+            .join("printers")
+            .join("app@k.json");
+        let fake = FakeBackend::with_printers(&["Office_Laser", "Zebra_ZD421"]);
+        let host_with = |policy: SessionPolicy, declared: Option<&[&str]>| {
+            phase2_host::Phase2Host::new(
+                UapiGuard::new(policy),
+                Box::new(LocalPhase2Adapter::new(
+                    Rc::new(RefCell::new(OutputMode::Sink)),
+                    None,
+                    None,
+                    None,
+                    None,
+                    Vec::new(),
+                    1024,
+                    sandbox.path().to_path_buf(),
+                    Default::default(),
+                )),
+            )
+            .with_declared(declared.map(|caps| {
+                caps.iter()
+                    .map(|c| c.parse::<krate_manifest::Capability>().expect(c))
+                    .collect()
+            }))
+            .with_printers(None, Some("Travellers"))
+            .with_print_backend(Box::new(fake.clone()), Some(memory.clone()))
+        };
+        let grants = |list: &[&str]| {
+            SessionPolicy::from_cli_grants(&list.iter().map(|g| g.to_string()).collect::<Vec<_>>())
+                .expect("grants")
+        };
+        let label = |copies: u32| Document {
+            format: DocumentFormat::Pdf,
+            bytes: b"%PDF-1.7\n".to_vec(),
+            copies,
+            paper: PaperSize::Custom(PaperMm {
+                width: 100,
+                height: 150,
+            }),
+            title: "Traveller WO-1042".to_string(),
+        };
+        let zpl = b"^XA^FO50,50^ADN,36,20^FDWO-1042\x00\xff^FS^XZ".to_vec();
+
+        let undeclared = "this app did not ask for device.printer, so it cannot print";
+        let refused = "you did not allow this app to print (device.printer)";
+        let organisation = "the organisation that manages this computer does not allow this \
+                            app to print (device.printer)";
+        let no_printing = krate_policy::OrgCeiling {
+            deny: Vec::new(),
+            network: None,
+            calls: vec![krate_policy::PRINT_CALL.to_string()],
+        };
+        for (mut host, words) in [
+            // Allowed on the command line, never declared.
+            (
+                host_with(grants(&["device.printer"]), Some(&[])),
+                undeclared,
+            ),
+            // No manifest at all names nothing.
+            (host_with(grants(&["device.printer"]), None), undeclared),
+            // Declared, and the person said no.
+            (host_with(grants(&[]), Some(&["device.printer"])), refused),
+            // Declared and allowed, and the organisation says no printing.
+            (
+                host_with(
+                    grants(&["device.printer"]).with_organisation(no_printing.clone()),
+                    Some(&["device.printer"]),
+                ),
+                organisation,
+            ),
+        ] {
+            let said = |err: PrintError| match err {
+                PrintError::NotAllowed(said) => said,
+                other => panic!("refused by name, got {other:?}"),
+            };
+            assert_eq!(
+                said(host.remembered().expect("no trap").expect_err("remembered")),
+                words
+            );
+            assert_eq!(
+                said(
+                    host.pick("Choose".into())
+                        .expect("no trap")
+                        .expect_err("pick")
+                ),
+                words
+            );
+            assert_eq!(
+                said(
+                    host.print_document(1, label(1))
+                        .expect("no trap")
+                        .expect_err("document")
+                ),
+                words
+            );
+            assert_eq!(
+                said(
+                    host.print_raw(1, zpl.clone(), 1, "Label".into())
+                        .expect("no trap")
+                        .expect_err("raw")
+                ),
+                words
+            );
+        }
+        assert!(fake.jobs.lock().unwrap().is_empty(), "nothing was sent");
+        assert!(!memory.exists(), "nothing was remembered");
+
+        // Declared and allowed. A handle the person never gave is no printer.
+        let allowed = || host_with(grants(&["device.printer"]), Some(&["device.printer"]));
+        let mut host = allowed();
+        assert!(matches!(
+            host.print_raw(1, zpl.clone(), 1, String::new())
+                .expect("no trap"),
+            Err(PrintError::UnknownHandle)
+        ));
+        // Nothing picked yet: nothing remembered, and nobody asked.
+        assert!(matches!(host.remembered().expect("no trap"), Ok(None)));
+        // Nobody there to choose (a headless run): none, and no memory.
+        host.set_nobody_to_ask(true);
+        assert!(matches!(
+            host.pick("Choose".into()).expect("no trap"),
+            Ok(None)
+        ));
+        assert!(!memory.exists());
+        drop(host);
+
+        // The person picks the label printer; it is remembered for the app.
+        let printers = || {
+            printer_host::Printers::new(Box::new(fake.clone())).with_memory(Some(memory.clone()))
+        };
+        let mut first = printers();
+        assert_eq!(
+            first.pick_scripted("Zebra_ZD421"),
+            Ok(Some((1, "Zebra ZD421".to_string())))
+        );
+        // A printer that is not set up is no pick, and a cancel keeps the
+        // earlier one.
+        assert!(matches!(
+            first.pick_scripted("Nowhere"),
+            Err(printer_host::Fault::Unavailable(words)) if words.contains("not a printer set up")
+        ));
+        assert_eq!(first.pick_scripted("cancel"), Ok(None));
+        assert_eq!(
+            printer_host::remembered_in(&memory),
+            Some(("Zebra_ZD421".into(), "Zebra ZD421".into()))
+        );
+
+        // The next run finds it with no dialog, and prints to it.
+        let mut host = allowed();
+        let printer = host
+            .remembered()
+            .expect("no trap")
+            .expect("allowed")
+            .expect("remembered");
+        assert_eq!(printer.name, "Zebra ZD421");
+        assert!(matches!(
+            host.print_document(printer.handle, label(2)).expect("no trap"),
+            Ok(PrintOutcome::Queued(job)) if job == "Zebra_ZD421-1"
+        ));
+        assert!(matches!(
+            host.print_raw(printer.handle, zpl.clone(), 1, String::new())
+                .expect("no trap"),
+            Ok(PrintOutcome::Queued(job)) if job == "Zebra_ZD421-2"
+        ));
+        {
+            let jobs = fake.jobs.lock().unwrap();
+            assert_eq!(jobs[0].0, "Zebra_ZD421");
+            assert_eq!(jobs[0].1.kind, JobKind::Pdf);
+            assert_eq!(jobs[0].1.copies, 2);
+            assert_eq!(
+                jobs[0].1.paper,
+                Paper::Custom {
+                    width_mm: 100,
+                    height_mm: 150
+                }
+            );
+            assert_eq!(jobs[0].1.title, "Traveller WO-1042");
+            assert_eq!(jobs[0].1.bytes, b"%PDF-1.7\n");
+            assert_eq!(jobs[1].1.kind, JobKind::Raw);
+            assert_eq!(jobs[1].1.bytes, zpl, "byte for byte");
+            assert_eq!(jobs[1].1.title, "Travellers", "named after the app");
+        }
+        // A job out of bounds is refused before the backend sees it.
+        assert!(matches!(
+            host.print_document(printer.handle, label(0)).expect("no trap"),
+            Err(PrintError::BadJob(words)) if words.contains("copies")
+        ));
+        assert_eq!(fake.jobs.lock().unwrap().len(), 2);
+
+        // Forgotten (the file deleted, as `krate permissions --forget`
+        // does): the next run has nothing remembered and must ask.
+        std::fs::remove_file(&memory).expect("forget");
+        let mut host = allowed();
+        assert!(matches!(host.remembered().expect("no trap"), Ok(None)));
+    }
+
+    /// Listening (IC-987) needs `net.listen:<port>` declared, always; for
+    /// other devices on the network it needs the person's yes too, and for
+    /// this computer alone it does not. Refused, nothing binds, and the
+    /// words name the capability.
+    #[cfg(all(
+        feature = "phase2-bindings",
+        any(target_os = "macos", target_os = "linux", target_os = "windows")
+    ))]
+    #[test]
+    fn listening_needs_the_declaration_and_for_the_network_the_persons_yes() {
+        use phase2_bindings::krate::net::sockets::{Host, ListenError, ListenScope};
+        let sandbox = tempfile::tempdir().expect("sandbox");
+        let host_with = |grants: &[&str], declared: Option<&[&str]>| {
+            let grants: Vec<String> = grants.iter().map(|g| g.to_string()).collect();
+            phase2_host::Phase2Host::new(
+                UapiGuard::new(SessionPolicy::from_cli_grants(&grants).expect("grants")),
+                Box::new(LocalPhase2Adapter::new(
+                    Rc::new(RefCell::new(OutputMode::Sink)),
+                    None,
+                    None,
+                    None,
+                    None,
+                    Vec::new(),
+                    1024,
+                    sandbox.path().to_path_buf(),
+                    Default::default(),
+                )),
+            )
+            .with_declared(declared.map(|caps| {
+                caps.iter()
+                    .map(|c| c.parse::<krate_manifest::Capability>().expect(c))
+                    .collect()
+            }))
+        };
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+            l.local_addr().expect("addr").port()
+        };
+        let cap = format!("net.listen:{port}");
+        let said = |answer: std::result::Result<u64, ListenError>| match answer {
+            Err(ListenError::NotAllowed(words)) => words,
+            other => panic!("refused by name, got {other:?}"),
+        };
+        let undeclared = format!(
+            "this app did not declare net.listen:{port}, so it cannot listen on port {port}"
+        );
+
+        // Allowed on the command line, never declared; and no manifest at
+        // all: neither scope.
+        for mut host in [
+            host_with(&[cap.as_str()], Some(&[])),
+            host_with(&[cap.as_str()], None),
+        ] {
+            for scope in [ListenScope::ThisComputer, ListenScope::LocalNetwork] {
+                assert_eq!(
+                    said(host.tcp_listen(port, scope).expect("no trap")),
+                    undeclared
+                );
+            }
+        }
+        // Another port than the one declared: refused by its own name.
+        let mut host = host_with(&[cap.as_str()], Some(&[cap.as_str()]));
+        let other = if port == u16::MAX { port - 1 } else { port + 1 };
+        assert!(said(
+            host.tcp_listen(other, ListenScope::ThisComputer)
+                .expect("no trap")
+        )
+        .contains(&format!("net.listen:{other}")));
+        // A system port, in words, before any declaration is looked at.
+        assert!(matches!(
+            host.tcp_listen(80, ListenScope::ThisComputer).expect("no trap"),
+            Err(ListenError::BadPort(words)) if words.contains("below 1024")
+        ));
+
+        // Declared, and the person said no: the network is refused by name,
+        // this computer alone still listens.
+        let mut host = host_with(&[], Some(&[cap.as_str()]));
+        assert_eq!(
+            said(
+                host.tcp_listen(port, ListenScope::LocalNetwork)
+                    .expect("no trap")
+            ),
+            format!(
+                "you did not let other devices on your network open this app on port {port} \
+                 (net.listen:{port}); it can still listen for this computer only"
+            )
+        );
+        let listener = host
+            .tcp_listen(port, ListenScope::ThisComputer)
+            .expect("no trap")
+            .expect("this computer needs only the declaration");
+        assert!(matches!(
+            host.tcp_local_port(listener).expect("no trap"),
+            Ok(at) if at == port
+        ));
+        host.close(listener).expect("no trap");
+
+        // Declared and allowed: the network too.
+        let mut host = host_with(&[cap.as_str()], Some(&[cap.as_str()]));
+        let listener = host
+            .tcp_listen(port, ListenScope::LocalNetwork)
+            .expect("no trap")
+            .expect("declared and allowed");
+        assert!(matches!(
+            host.tcp_accept(listener).expect("no trap"),
+            Ok(None)
+        ));
+        drop(host);
+        assert!(
+            std::net::TcpListener::bind(("127.0.0.1", port)).is_ok(),
+            "the host gone, its listener is gone"
+        );
+    }
+
+    /// A listener for the network says where it is reached and announces
+    /// itself (IC-990); one for this computer alone does neither, so the
+    /// person's yes for the port is what opens both. An announcement goes
+    /// when its listener closes, and the rest when the run ends.
+    #[cfg(all(
+        feature = "phase2-bindings",
+        any(target_os = "macos", target_os = "linux", target_os = "windows")
+    ))]
+    #[test]
+    fn a_network_listener_says_where_it_is_and_announces_itself_until_it_closes() {
+        use phase2_bindings::krate::net::sockets::{Host, ListenError, ListenScope};
+        let sandbox = tempfile::tempdir().expect("sandbox");
+        let heard = serve_discovery::tests::Heard::default();
+        let host_with = |grants: &[&str], declared: &[&str]| {
+            let grants: Vec<String> = grants.iter().map(|g| g.to_string()).collect();
+            phase2_host::Phase2Host::new(
+                UapiGuard::new(SessionPolicy::from_cli_grants(&grants).expect("grants")),
+                Box::new(LocalPhase2Adapter::new(
+                    Rc::new(RefCell::new(OutputMode::Sink)),
+                    None,
+                    None,
+                    None,
+                    None,
+                    Vec::new(),
+                    1024,
+                    sandbox.path().to_path_buf(),
+                    Default::default(),
+                )),
+            )
+            .with_declared(Some(
+                declared
+                    .iter()
+                    .map(|c| c.parse::<krate_manifest::Capability>().expect(c))
+                    .collect(),
+            ))
+            .with_printers(None, Some("Shop Floor"))
+            .with_announcer(Box::new(heard.clone()))
+        };
+        let free_port = || {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+            l.local_addr().expect("addr").port()
+        };
+        let (port, second) = (free_port(), free_port());
+        let cap = format!("net.listen:{port}");
+        let cap2 = format!("net.listen:{second}");
+
+        // Declared, never allowed: this computer alone. Neither call says
+        // anything about the network.
+        let mut host = host_with(&[], &[cap.as_str()]);
+        let alone = host
+            .tcp_listen(port, ListenScope::ThisComputer)
+            .expect("no trap")
+            .expect("this computer needs only the declaration");
+        let refused = format!(
+            "this app listens on port {port} for this computer only, so other devices on your \
+             network cannot open it"
+        );
+        assert!(matches!(
+            host.tcp_addresses(alone).expect("no trap"),
+            Err(ListenError::NotAllowed(words)) if words == refused
+        ));
+        assert!(matches!(
+            host.tcp_announce(alone, "_http._tcp".into()).expect("no trap"),
+            Err(ListenError::NotAllowed(words)) if words == refused
+        ));
+        // Not a listener at all.
+        assert!(matches!(
+            host.tcp_addresses(9_999).expect("no trap"),
+            Err(ListenError::UnknownHandle)
+        ));
+        drop(host);
+        assert!(heard.0.lock().unwrap().is_empty(), "nothing announced");
+
+        // Declared and allowed: the network.
+        let mut host = host_with(
+            &[cap.as_str(), cap2.as_str()],
+            &[cap.as_str(), cap2.as_str()],
+        );
+        let listener = host
+            .tcp_listen(port, ListenScope::LocalNetwork)
+            .expect("no trap")
+            .expect("declared and allowed");
+        let found = host
+            .tcp_addresses(listener)
+            .expect("no trap")
+            .expect("where it is reached");
+        let expected: Vec<String> = serve_discovery::local_network_addresses()
+            .iter()
+            .map(|ip| ip.to_string())
+            .collect();
+        assert_eq!(
+            found.iter().map(|a| a.ip.clone()).collect::<Vec<_>>(),
+            expected,
+            "this computer's own local-network addresses"
+        );
+        for a in &found {
+            let ip: std::net::Ipv4Addr = a.ip.parse().expect("an IPv4 address");
+            assert!(ip.is_private() || ip.is_link_local(), "{ip} is private");
+            assert_eq!(a.port, port);
+            assert_eq!(a.url, format!("http://{ip}:{port}/"));
+        }
+
+        // A service type that is not one: refused in words, nothing sent.
+        assert!(matches!(
+            host.tcp_announce(listener, "web pages".into()).expect("no trap"),
+            Err(ListenError::Failed(words)) if words.contains("_http._tcp for web pages")
+        ));
+        assert!(heard.0.lock().unwrap().is_empty());
+
+        let announced = host
+            .tcp_announce(listener, "_http._tcp".into())
+            .expect("no trap");
+        if expected.is_empty() {
+            // A computer on no local network has nothing to announce on.
+            assert!(matches!(
+                announced,
+                Err(ListenError::Failed(words)) if words.contains("not on a local network")
+            ));
+            return;
+        }
+        let announced = announced.expect("announced");
+        assert_eq!(announced.name, "Shop Floor");
+        assert_eq!(announced.host, "shop-floor.local");
+        assert_eq!(announced.url, format!("http://shop-floor.local:{port}/"));
+        let other = host
+            .tcp_listen(second, ListenScope::LocalNetwork)
+            .expect("no trap")
+            .expect("a second listener");
+        host.tcp_announce(other, "_shopfloor._tcp".into())
+            .expect("no trap")
+            .expect("announced");
+        let ips = format!(
+            "{:?}",
+            expected
+                .iter()
+                .map(|ip| ip.parse::<std::net::Ipv4Addr>().unwrap())
+                .collect::<Vec<_>>()
+        );
+        // The listener closes: its announcement goes, the other stays.
+        host.close(listener).expect("no trap");
+        assert_eq!(
+            *heard.0.lock().unwrap(),
+            [
+                format!("announce Shop Floor._http._tcp.local. shop-floor.local {port} {ips}"),
+                format!(
+                    "announce Shop Floor._shopfloor._tcp.local. shop-floor.local {second} {ips}"
+                ),
+                "withdraw Shop Floor._http._tcp.local.".to_string(),
+            ]
+        );
+        // The run ends: the rest go.
+        drop(host);
+        assert_eq!(
+            heard.0.lock().unwrap().last().map(String::as_str),
+            Some("withdraw Shop Floor._shopfloor._tcp.local.")
+        );
+        assert_eq!(heard.0.lock().unwrap().len(), 4);
     }
 
     /// RUSTSEC-2026-0269 is a filesystem sandbox escape through a trailing

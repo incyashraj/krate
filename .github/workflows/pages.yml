@@ -18,6 +18,9 @@ on:
       - "docs/pages/**"
       - "docs/answers/**"
       - "docs/public-facts.json"
+      - "docs/agents/**"
+      - "scripts/build-agent-files.py"
+      - "cloud/site/**"
       # The Krate Mode prompt, served at the site root. Without this a
       # regenerated prompt would sit in the repo while the live URL kept
       # handing models the old API.
@@ -212,6 +215,9 @@ jobs:
           # And that Plan mode cannot build: it is a promise to a new
           # person, and a mode that sometimes builds is not a mode.
           node docs/landing/studio/modes-test.mjs
+          # And that the workbench's label preview draws barcodes a scanner
+          # reads: its Code 128 table follows the symbology's own rules.
+          node docs/landing/studio/labels-test.mjs
           # And that the source download reads a real .krate and writes a
           # zip the rest of the world can open.
           node docs/landing/studio/source-test.mjs
@@ -259,6 +265,10 @@ jobs:
           # And that a phone or tablet ports from a .zip, read in the tab into
           # the same files a chosen folder gives (a phone cannot choose one).
           node docs/landing/studio/port-zip-test.mjs
+          # And that the IDE door on Home leads with the engine's starters and
+          # the person's projects, says no error before anything was tried, and
+          # opens the workbench from a card (the interface ships to desktops).
+          node docs/landing/studio/ide-home-test.mjs
           # And that a sign-in link from somebody else cannot sign this
           # browser in (K-909): /login/done keeps a session only when the
           # nonce this browser started with comes back beside it, and /make
@@ -533,6 +543,8 @@ jobs:
           # And every inline script parses: a syntax error leaves a page that
           # draws and does nothing (the support board, K-966).
           node scripts/test-inline-scripts.mjs
+          # krate.tech's Worker: the Claude Desktop downloads go to the hub (IC-1005).
+          node cloud/site/site-test.mjs
           node scripts/test-studio-redesign.mjs --self-test
           node scripts/test-studio-redesign.mjs
           python3 scripts/site_kit.py --self-test
@@ -551,6 +563,11 @@ jobs:
           python3 scripts/test-public-facts.py
           python3 scripts/public_facts.py --check
           python3 scripts/public_facts.py --output _site/llms.txt
+          # What AI agents look for (IC-997): the MCP server card, ARD and AI
+          # catalogs, the API catalog, the agent skill, and every page as
+          # markdown. After llms.txt, which the home page's markdown is.
+          python3 scripts/build-agent-files.py --self-test
+          python3 scripts/build-agent-files.py _site
           python3 scripts/test-site-seo.py
           python3 scripts/site-seo.py finalize _site
           python3 scripts/site-seo.py check _site --require-priority
@@ -622,3 +639,38 @@ jobs:
         id: deployment_retry
         if: ${{ steps.deployment.outcome == 'failure' }}
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+
+  # krate.tech on Cloudflare (IC-997): the same archive the Pages job
+  # publishes, uploaded to the cloud/site Worker, so whatever reaches main is
+  # live there too -- scripts/ship-site.sh is the fast way, this is the one
+  # that cannot be forgotten. Uploads only what changed. Skipped, not failed,
+  # until the repository holds CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
+  deploy-cloudflare:
+    name: Deploy to Cloudflare
+    runs-on: ubuntu-latest
+    needs: build
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Say why this is skipped
+        if: ${{ env.CLOUDFLARE_API_TOKEN == '' }}
+        run: echo "::notice::krate.tech on Cloudflare is not deployed from CI yet -- the CLOUDFLARE_API_TOKEN secret is not set"
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' }}
+        with:
+          sparse-checkout: cloud/site
+      - name: Fetch the site the build made
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}
+      - name: Upload it
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p cloud/site/.site
+          tar -xf "$RUNNER_TEMP/artifact.tar" -C cloud/site/.site
+          cp cloud/site/_headers cloud/site/.site/_headers
+          cd cloud/site && npx --yes wrangler@4.154.0 deploy
