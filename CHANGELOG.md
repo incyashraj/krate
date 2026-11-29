@@ -15,6 +15,8 @@ Pre-1.0: breaking changes may occur in any minor release.
 
 Contributors: add a line here with your change.
 
+- The CLI doctor test runs with an empty home and PATH, so it never starts the AI agents installed on the machine and does not depend on them.
+
 ## [0.6.2] - 2026-11-26
 
 - Krate in Claude Desktop: one file to open, one Install click, then Claude makes an app and it opens in its own window on your computer (krate.tech/claude).
