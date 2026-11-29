@@ -3079,6 +3079,7 @@ dependencies = [
  "ureq",
  "wasmparser 0.244.0",
  "wat",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

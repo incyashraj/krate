@@ -40,6 +40,11 @@ krate-http = { path = "../http", optional = true }
 wasmparser.workspace = true
 zip.workspace = true
 
+# The volume and file index of a held lock file, so a sweep that removed its
+# path is seen (opened.rs same_file). Already in the tree at this version.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
 # SHA-256 on the processor's own instructions on 64-bit ARM (K-1375). sha2
 # picks them by itself on x86_64, but on aarch64 only with `asm`, so every
 # Apple Silicon Mac hashed in software: a third of opening Vault's bundle

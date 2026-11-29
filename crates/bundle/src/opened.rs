@@ -211,9 +211,36 @@ fn same_file(file: &File, path: &Path) -> bool {
     }
 }
 
-/// On Windows an open file cannot be deleted, so a held lock file always
-/// still is the file at its path.
-#[cfg(not(unix))]
+/// Whether `path` still names the file whose volume serial and file index
+/// `GetFileInformationByHandle` reports for `file`. A path that is gone, or
+/// that cannot be opened, names no file.
+#[cfg(windows)]
+fn same_file(file: &File, path: &Path) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+
+    fn identity(file: &File) -> Option<(u32, u32, u32)> {
+        // SAFETY: the handle is open while `file` is, and `info` is a valid
+        // out-pointer of the size the call writes.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+        (ok != 0).then_some((
+            info.dwVolumeSerialNumber,
+            info.nFileIndexHigh,
+            info.nFileIndexLow,
+        ))
+    }
+
+    let Ok(named) = File::open(path) else {
+        return false;
+    };
+    matches!((identity(file), identity(&named)), (Some(held), Some(named)) if held == named)
+}
+
+/// Elsewhere, the path is taken to name the file it named when opened.
+#[cfg(not(any(unix, windows)))]
 fn same_file(_file: &File, _path: &Path) -> bool {
     true
 }
@@ -371,15 +398,13 @@ fn sweep_app(root: &Path, app_id: &str, keep: &str) {
         // Held through the removal, so no open can take the entry meanwhile;
         // the lock is not in the entry, so holding it does not pin it.
         remove_entry(&path);
-        // Its lock file goes too, while still held. On Windows an open file
-        // cannot be deleted, so this attempt fails; the lock is let go first
-        // and the file removed then. Not a second attempt on Unix: by then
-        // another run may have made a new lock file at the path.
+        // Its lock file goes too, while still held. Rust opens files so that
+        // they can be deleted while open (on Windows, FILE_SHARE_DELETE), so
+        // this works everywhere. It is not retried after the lock is dropped:
+        // by then another run may have made and locked a new file at the path.
         let lock_path = root.join(LOCKS).join(format!("{name}.lock"));
         let _ = fs::remove_file(&lock_path);
         drop(lock);
-        #[cfg(windows)]
-        let _ = fs::remove_file(&lock_path);
     }
 }
 
@@ -523,4 +548,35 @@ fn remember_seen(
 fn filetime_touch(path: &Path) -> io::Result<()> {
     let file = File::options().write(true).open(path)?;
     file.set_modified(std::time::SystemTime::now())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A held lock file names itself; once its path is removed, or another
+    /// file takes the path, the held file no longer is what the path names.
+    /// This holds on Windows too, where a removal happens while it is open.
+    #[test]
+    fn same_file_tells_a_replaced_path_apart() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let path = dir.path().join("digest.lock");
+        let held = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .expect("held");
+        assert!(same_file(&held, &path), "the held file names its path");
+
+        fs::remove_file(&path).expect("remove");
+        assert!(!same_file(&held, &path), "a removed path names no file");
+
+        let _new = File::create(&path).expect("new file at the path");
+        assert!(
+            !same_file(&held, &path),
+            "a new file at the path is not the held one"
+        );
+    }
 }
