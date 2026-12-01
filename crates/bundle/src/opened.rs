@@ -163,17 +163,86 @@ fn open_cached_here(bundle_path: &Path, root: &Path) -> Result<OpenBundle> {
     Ok(keep(root, &digest, unpacked))
 }
 
-/// The lock for the entry `digest`, opened (and made) beside the entries.
-fn open_lock(root: &Path, digest: &str) -> Option<File> {
+/// How often the lock for an entry is taken again when a sweep removed its
+/// lock file while this run waited for it.
+const LOCK_TRIES: usize = 8;
+
+/// The lock for the entry `digest`, opened (and made) beside the entries and
+/// taken: shared, or exclusive for a sweep that means to remove the entry.
+///
+/// A sweep removes the lock file while it holds the lock, so a handle opened
+/// before that may name a file the path no longer does. A taken lock is kept
+/// only while the path still names the same file; otherwise the path is
+/// opened again, so two runs never hold "the" lock of one digest apart.
+fn open_lock(root: &Path, digest: &str, exclusive: bool) -> Option<File> {
     let dir = root.join(LOCKS);
     fs::create_dir_all(&dir).ok()?;
-    File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(dir.join(format!("{digest}.lock")))
-        .ok()
+    let path = dir.join(format!("{digest}.lock"));
+    for _ in 0..LOCK_TRIES {
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .ok()?;
+        let taken = if exclusive {
+            file.try_lock().is_ok()
+        } else {
+            file.lock_shared().is_ok()
+        };
+        if !taken {
+            return None;
+        }
+        if same_file(&file, &path) {
+            return Some(file);
+        }
+    }
+    None
+}
+
+/// Whether `path` still names the file `file` is.
+#[cfg(unix)]
+fn same_file(file: &File, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (file.metadata(), fs::metadata(path)) {
+        (Ok(held), Ok(named)) => held.dev() == named.dev() && held.ino() == named.ino(),
+        _ => false,
+    }
+}
+
+/// Whether `path` still names the file whose volume serial and file index
+/// `GetFileInformationByHandle` reports for `file`. A path that is gone, or
+/// that cannot be opened, names no file.
+#[cfg(windows)]
+fn same_file(file: &File, path: &Path) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+
+    fn identity(file: &File) -> Option<(u32, u32, u32)> {
+        // SAFETY: the handle is open while `file` is, and `info` is a valid
+        // out-pointer of the size the call writes.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+        (ok != 0).then_some((
+            info.dwVolumeSerialNumber,
+            info.nFileIndexHigh,
+            info.nFileIndexLow,
+        ))
+    }
+
+    let Ok(named) = File::open(path) else {
+        return false;
+    };
+    matches!((identity(file), identity(&named)), (Some(held), Some(named)) if held == named)
+}
+
+/// Elsewhere, the path is taken to name the file it named when opened.
+#[cfg(not(any(unix, windows)))]
+fn same_file(_file: &File, _path: &Path) -> bool {
+    true
 }
 
 /// The entry for `digest`, if it is finished, made by these rules, and
@@ -183,10 +252,7 @@ fn reuse(root: &Path, digest: &str) -> Option<OpenBundle> {
     if !entry.exists() {
         return None;
     }
-    let lock = open_lock(root, digest);
-    if let Some(lock) = &lock {
-        let _ = lock.lock_shared();
-    }
+    let lock = open_lock(root, digest, false);
     let marker = fs::read(entry.join(MARKER))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Marker>(&bytes).ok())
@@ -284,10 +350,7 @@ fn keep(root: &Path, digest: &str, unpacked: OpenBundle) -> OpenBundle {
         Ok(rest) => entry.join(rest),
         Err(_) => path,
     };
-    let lock = open_lock(root, digest);
-    if let Some(lock) = &lock {
-        let _ = lock.lock_shared();
-    }
+    let lock = open_lock(root, digest, false);
     let kept = OpenBundle {
         _dir: BundleDir::Kept {
             path: entry.clone(),
@@ -327,16 +390,20 @@ fn sweep_app(root: &Path, app_id: &str, keep: &str) {
         if !same_app {
             continue;
         }
-        let Some(lock) = open_lock(root, name) else {
+        // Exclusive, or in use: a running copy of the older version keeps its
+        // files, and is skipped here.
+        let Some(lock) = open_lock(root, name, true) else {
             continue;
         };
-        // In use: a running copy of the older version keeps its files.
-        if lock.try_lock().is_err() {
-            continue;
-        }
         // Held through the removal, so no open can take the entry meanwhile;
         // the lock is not in the entry, so holding it does not pin it.
         remove_entry(&path);
+        // Its lock file goes too, while still held. Rust opens files so that
+        // they can be deleted while open (on Windows, FILE_SHARE_DELETE), so
+        // this works everywhere. It is not retried after the lock is dropped:
+        // by then another run may have made and locked a new file at the path.
+        let lock_path = root.join(LOCKS).join(format!("{name}.lock"));
+        let _ = fs::remove_file(&lock_path);
         drop(lock);
     }
 }
@@ -481,4 +548,35 @@ fn remember_seen(
 fn filetime_touch(path: &Path) -> io::Result<()> {
     let file = File::options().write(true).open(path)?;
     file.set_modified(std::time::SystemTime::now())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A held lock file names itself; once its path is removed, or another
+    /// file takes the path, the held file no longer is what the path names.
+    /// This holds on Windows too, where a removal happens while it is open.
+    #[test]
+    fn same_file_tells_a_replaced_path_apart() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let path = dir.path().join("digest.lock");
+        let held = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .expect("held");
+        assert!(same_file(&held, &path), "the held file names its path");
+
+        fs::remove_file(&path).expect("remove");
+        assert!(!same_file(&held, &path), "a removed path names no file");
+
+        let _new = File::create(&path).expect("new file at the path");
+        assert!(
+            !same_file(&held, &path),
+            "a new file at the path is not the held one"
+        );
+    }
 }
