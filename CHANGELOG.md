@@ -16,6 +16,7 @@ Pre-1.0: breaking changes may occur in any minor release.
 Contributors: add a line here with your change.
 
 - The app cache removes an old version's lock file along with its entry, so `.locks/` no longer piles up one file per version.
+- The CLI doctor test runs with an empty home and PATH, so it never starts the AI agents installed on the machine and does not depend on them.
 
 ## [0.6.2] - 2026-11-26
 
