@@ -17,6 +17,11 @@
 /CNAME
   Content-Type: application/octet-stream
 
+# The investor deck (scripts/fundraising-deck.py): open to anyone with the
+# link, never in a search index -- the page, its slide images and the PDF.
+/fundraising/*
+  X-Robots-Tag: noindex, nofollow
+
 # For AI agents (IC-997, scripts/build-agent-files.py). The home page names
 # where an agent finds Krate's API catalog, ARD catalog, MCP server card,
 # agent skills and the facts written for it (RFC 8288, RFC 9727).

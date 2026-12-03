@@ -22,7 +22,7 @@ ALIASES = {"/docs/introduction.html": "/docs/", **{
     f"/{name}.html": f"/{name}/" for name in ("faq", "reports", "progress")}}
 # These are interfaces, callbacks or authenticated shells, not help articles.
 # /support/ is the token-protected admin console (docs/support/index.html).
-UTILITY_ROOTS = {"app", "account", "login", "publish", "make", "support", "orgs", "org", "join"}
+UTILITY_ROOTS = {"app", "account", "login", "publish", "make", "support", "orgs", "org", "join", "fundraising"}
 UTILITY_PATHS = {"/cloud/app/", "/docs/print.html", "/404.html", "/docs/404.html"}
 # The "Phase Notes" part of the book is the project's engineering record
 # (phase plans, evidence logs, freeze packets). It stays public and linked,

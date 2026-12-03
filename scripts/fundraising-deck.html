@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="robots" content="noindex, nofollow" />
+<title>Krate · Investor deck</title>
+<meta name="description" content="Krate's investor deck: the making and distribution layer for software in the AI era.">
+<meta property="og:title" content="Krate · Investor deck" />
+<meta property="og:description" content="The making and distribution layer for software in the AI era." />
+<meta property="og:image" content="https://krate.tech/fundraising/slides/01.webp" />
+<meta name="twitter:card" content="summary_large_image" />
+<link rel="icon" href="/krate-favicon.png" />
+<meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#08080a" media="(prefers-color-scheme: dark)">
+<script>(() => { const d = document.documentElement; d.classList.add('js'); let t = null; try { t = localStorage.getItem('krate-theme'); } catch (e) {} if (t !== 'light' && t !== 'dark') t = null; d.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); })();</script>
+<link rel="preload" href="/fonts/geist-var-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" as="image" href="slides/01.webp" imagesrcset="slides/01-960.webp 960w, slides/01.webp 1920w" imagesizes="(max-width: 1180px) 100vw, 1120px">
+<link rel="stylesheet" href="/kit/site.css">
+<style>
+.deck-bar .fr { gap: 4px; }
+.deck-bar .count { min-width: 64px; text-align: center; font-size: 13.5px; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.ib { width: 40px; height: 40px; display: inline-grid; place-items: center; border-radius: 10px; color: var(--ink-2); }
+.ib:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.ib svg { width: 18px; height: 18px; }
+.ib[disabled] { opacity: .35; pointer-events: none; }
+.deck-bar .sep { width: 1px; height: 20px; margin: 0 6px; background: var(--line-2); }
+.deck-head { max-width: 1120px; margin: 28px auto 20px; padding: 0 20px; display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 16px; }
+.deck-head h1 { font-size: 28px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; }
+.deck-head p { margin-top: 6px; font-size: 14.5px; color: var(--mute); }
+.deck-head p a { color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }
+.deck-head .acts { display: flex; gap: 8px; }
+.deck { max-width: 1120px; margin: 0 auto; padding: 0 20px 96px; display: grid; gap: 22px; }
+.slide { position: relative; margin: 0; width: 100%; overflow: hidden; border-radius: 14px; background: #fff; box-shadow: 0 0 0 1px var(--line), 0 10px 30px -12px rgba(16, 24, 40, .18); scroll-margin-top: -12px; }
+.slide img { display: block; width: 100%; height: 100%; object-fit: contain; -webkit-user-drag: none; }
+.hot { position: absolute; border-radius: 6px; }
+.hot:hover, .hot:focus-visible { background: rgba(37, 99, 235, .10); outline: 2px solid rgba(37, 99, 235, .45); outline-offset: 0; }
+.deck-end { max-width: 1120px; margin: -64px auto 80px; padding: 0 20px; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+/* Present: one slide at a time, the whole screen. */
+.show { position: fixed; inset: 0; z-index: 100; display: none; background: #000; color: #fff; touch-action: pan-y pinch-zoom; }
+.show.on { display: grid; place-items: center; }
+.show .stage { position: relative; width: min(100vw, calc(100dvh * 16 / 9)); aspect-ratio: 16 / 9; background: #fff; }
+.show .stage img { display: block; width: 100%; height: 100%; }
+.show .zone { position: absolute; top: 0; bottom: 0; width: 30%; cursor: pointer; }
+.show .zone.prev { left: 0; } .show .zone.next { right: 0; }
+.show .stage .hot { z-index: 2; }
+.show .tools { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: 999px; background: rgba(20, 20, 22, .78); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); opacity: 1; transition: opacity .3s; }
+.show.idle .tools { opacity: 0; }
+.show .tools .ib { color: #e7e7ea; border-radius: 999px; }
+.show .tools .ib:hover { background: rgba(255, 255, 255, .12); color: #fff; }
+.show .tools .count { min-width: 60px; text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; color: #cfcfd4; }
+body.presenting { overflow: hidden; }
+@media (max-width: 640px) {
+  .deck-bar { padding: 0 10px; }
+  .deck-bar .brand span.t { display: none; }
+  .deck-bar .hide-s { display: none; }
+  .deck-head { margin: 18px auto 14px; padding: 0 14px; }
+  .deck-head h1 { font-size: 22px; }
+  .deck-head .acts { width: 100%; }
+  .deck-head .acts .btn { flex: 1; }
+  .deck { padding: 0 10px 88px; gap: 12px; }
+  .slide { border-radius: 8px; }
+}
+@media print { .deck-bar, .deck-head .acts, .deck-end, .show { display: none !important; } .slide { box-shadow: none; break-inside: avoid; } }
+</style>
+</head>
+<body data-kit="app">
+<header class="fbar deck-bar">
+  <a class="brand" href="/"><img src="/krate-mark-3d-96.png" alt="" width="24" height="24"><span class="t">Krate</span></a>
+  <div class="fr">
+    <button class="ib hide-s" id="prev" type="button" aria-label="Previous slide"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4L6 9l5 5"/></svg></button>
+    <span class="count" id="count" aria-live="polite">1 / {{COUNT}}</span>
+    <button class="ib hide-s" id="next" type="button" aria-label="Next slide"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4l5 5-5 5"/></svg></button>
+    <span class="sep hide-s"></span>
+    <button class="ib" id="present" type="button" aria-label="Present full screen" title="Present (P)"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5v-4h4M15.5 6.5v-4h-4M2.5 11.5v4h4M15.5 11.5v4h-4"/></svg></button>
+    <a class="ib" href="{{PDF}}" download aria-label="Download the PDF" title="Download the PDF"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5v9M5.5 8l3.5 3.5L12.5 8M3 15.5h12"/></svg></a>
+    <button class="ib thm" id="thm" type="button" aria-label="Switch between light and dark"><svg class="sun" width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="9" cy="9" r="3.4"/><path d="M9 1.8v1.6M9 14.6v1.6M1.8 9h1.6M14.6 9h1.6M3.9 3.9l1.1 1.1M13 13l1.1 1.1M3.9 14.1L5 13M13 5l1.1-1.1"/></svg><svg class="moon" width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M15.2 11.2A6.6 6.6 0 0 1 6.8 2.8a6.6 6.6 0 1 0 8.4 8.4z"/></svg></button>
+  </div>
+</header>
+
+<main>
+<section class="deck-head">
+  <div>
+    <h1>Krate · Investor deck</h1>
+    <p>{{COUNT}} slides · Yashraj Pardeshi, founder · <a href="mailto:yashraj@krate.tech">yashraj@krate.tech</a></p>
+  </div>
+  <div class="acts">
+    <button class="btn dark sm" id="present2" type="button">Present</button>
+    <a class="btn ghost sm" href="{{PDF}}" download>Download PDF · {{PDF_MB}} MB</a>
+  </div>
+</section>
+
+<div class="deck" id="deck">
+{{FIGURES}}
+</div>
+<div class="deck-end">
+  <a class="btn ghost sm" href="{{PDF}}" download>Download PDF</a>
+  <a class="btn ghost sm" href="mailto:yashraj@krate.tech">yashraj@krate.tech</a>
+  <a class="btn ghost sm" href="/">krate.tech</a>
+</div>
+</main>
+
+<div class="show" id="show" role="dialog" aria-modal="true" aria-label="Presenting the deck">
+  <div class="stage" id="stage"></div>
+  <div class="tools">
+    <button class="ib" id="sprev" type="button" aria-label="Previous slide"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4L6 9l5 5"/></svg></button>
+    <span class="count" id="scount">1 / {{COUNT}}</span>
+    <button class="ib" id="snext" type="button" aria-label="Next slide"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4l5 5-5 5"/></svg></button>
+    <button class="ib" id="sclose" type="button" aria-label="Stop presenting (Esc)"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5l9 9M13.5 4.5l-9 9"/></svg></button>
+  </div>
+</div>
+
+<script src="/kit/site.js"></script>
+<script>
+(() => {
+  const slides = [...document.querySelectorAll('.slide')];
+  const total = slides.length;
+  const $ = (id) => document.getElementById(id);
+  const count = $('count'), show = $('show'), stage = $('stage'), scount = $('scount');
+  let current = 1, presenting = false, idleTimer = 0;
+
+  const clamp = (n) => Math.min(total, Math.max(1, n));
+  const label = (n) => n + ' / ' + total;
+  const setCurrent = (n) => {
+    current = n;
+    count.textContent = label(n);
+    $('prev').disabled = n === 1;
+    $('next').disabled = n === total;
+    history.replaceState(null, '', n === 1 ? location.pathname : '#' + n);
+  };
+
+  // Which slide is on screen: the one crossing a line a third of the way down.
+  const watch = new IntersectionObserver((entries) => {
+    if (presenting) return;
+    for (const e of entries) if (e.isIntersecting) setCurrent(+e.target.dataset.n);
+  }, { rootMargin: '-33% 0px -66% 0px' });
+  slides.forEach((s) => watch.observe(s));
+
+  const go = (n, smooth = true) => {
+    n = clamp(n);
+    if (presenting) return paint(n);
+    slides[n - 1].scrollIntoView({ behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto', block: 'start' });
+    setCurrent(n);
+  };
+
+  // Present mode: the slide's image and its links, one at a time.
+  const paint = (n) => {
+    current = clamp(n);
+    const fig = slides[current - 1];
+    stage.replaceChildren();
+    const img = fig.querySelector('img').cloneNode();
+    img.loading = 'eager';
+    img.sizes = '100vw';
+    stage.append(img);
+    const prev = document.createElement('div'); prev.className = 'zone prev'; prev.onclick = () => paint(current - 1);
+    const next = document.createElement('div'); next.className = 'zone next'; next.onclick = () => paint(current + 1);
+    stage.append(prev, next, ...[...fig.querySelectorAll('.hot')].map((a) => a.cloneNode(true)));
+    scount.textContent = label(current);
+    $('sprev').disabled = current === 1;
+    $('snext').disabled = current === total;
+    // Warm the next slide so the step is instant.
+    if (current < total) { const nextImg = slides[current].querySelector('img'); const pre = new Image(); pre.srcset = nextImg.srcset; pre.sizes = '100vw'; }
+    wake();
+  };
+  const wake = () => { show.classList.remove('idle'); clearTimeout(idleTimer); idleTimer = setTimeout(() => show.classList.add('idle'), 2500); };
+  const present = () => {
+    presenting = true;
+    show.classList.add('on');
+    document.body.classList.add('presenting');
+    paint(current);
+    if (show.requestFullscreen) show.requestFullscreen().catch(() => {});
+  };
+  const stop = () => {
+    if (!presenting) return;
+    presenting = false;
+    show.classList.remove('on');
+    document.body.classList.remove('presenting');
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    go(current, false);
+  };
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && presenting) stop(); });
+
+  $('prev').onclick = () => go(current - 1);
+  $('next').onclick = () => go(current + 1);
+  $('present').onclick = present;
+  $('present2').onclick = present;
+  $('sprev').onclick = () => paint(current - 1);
+  $('snext').onclick = () => paint(current + 1);
+  $('sclose').onclick = stop;
+  show.addEventListener('pointermove', wake);
+
+  document.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key;
+    let to = 0;
+    if (k === 'ArrowRight' || k === 'ArrowDown' || k === 'PageDown' || k === 'j' || (k === ' ' && presenting)) to = current + 1;
+    else if (k === 'ArrowLeft' || k === 'ArrowUp' || k === 'PageUp' || k === 'k') to = current - 1;
+    else if (k === 'Home') to = 1;
+    else if (k === 'End') to = total;
+    else if (k === 'p' || k === 'f') { e.preventDefault(); return presenting ? stop() : present(); }
+    else if (k === 'Escape') return stop();
+    if (!to) return;
+    e.preventDefault();
+    go(to);
+  });
+
+  // Swipe while presenting.
+  let x0 = null, y0 = null;
+  show.addEventListener('touchstart', (e) => { if (e.touches.length === 1) { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; } }, { passive: true });
+  show.addEventListener('touchend', (e) => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+    x0 = null;
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) paint(current + (dx < 0 ? 1 : -1));
+    else wake();
+  });
+
+  // A link to #7 opens on slide 7.
+  const start = parseInt(location.hash.slice(1), 10);
+  if (start > 1 && start <= total) requestAnimationFrame(() => go(start, false));
+  else setCurrent(1);
+})();
+</script>
+</body>
+</html>
