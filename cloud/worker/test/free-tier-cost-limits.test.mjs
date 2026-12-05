@@ -106,4 +106,46 @@ const attempt = (e, id, outcome) => worker.fetch(new Request("https://hub.exampl
   }
 }
 
+/* ---- the shared free pool: all free people together, per UTC day -------- */
+{
+  const today = `pool:${new Date().toISOString().slice(0, 10)}`;
+  const spend = (e, usd, paid_by = "krate") => worker.fetch(new Request("https://hub.example/spend", {
+    method: "POST", headers: { authorization: "Bearer krs_pat", "content-type": "application/json" },
+    body: JSON.stringify({ usd, paid_by, model: "m", rounds: 1 }),
+  }), e);
+
+  // Krate-paid spend fills today's pool; own-key spend never does.
+  const e = env({ FREE_POOL_USD_PER_DAY: "5" });
+  assert.strictEqual((await spend(e, 1.25)).status, 200);
+  assert.strictEqual((await spend(e, 30, "own")).status, 200);
+  assert.strictEqual((await spend(e, 2.5)).status, 200);
+  assert.strictEqual(Number(e._kv.get(today)), 3.75, "only Krate-paid dollars count");
+  assert.strictEqual((await open(e)).status, 200, "under the pool, a free person still opens a case");
+
+  // Once the pool is spent, a free person who has used nothing is still refused, in words.
+  const full = env({ FREE_POOL_USD_PER_DAY: "5" });
+  full._kv.set(today, "5.01");
+  const r = await open(full);
+  assert.strictEqual(r.status, 429);
+  const body = await r.json();
+  assert.strictEqual(body.wall, true);
+  assert.strictEqual(body.pool, true);
+  assert.match(body.message, /Today's free building is used up for everyone/);
+  assert.match(body.message, /own API key/, "it names a way on");
+
+  // Yesterday's pool is not today's.
+  const y = env({ FREE_POOL_USD_PER_DAY: "5" });
+  y._kv.set(`pool:${new Date(Date.now() - 86400000).toISOString().slice(0, 10)}`, "50");
+  assert.strictEqual((await open(y)).status, 200, "yesterday's spending does not close today");
+
+  // Unset or 0 turns the pool off, and a person the desk granted is not held by it.
+  const off = env();
+  off._kv.set(today, "500");
+  assert.strictEqual((await open(off)).status, 200, "no setting, no pool");
+  const granted = env({ FREE_POOL_USD_PER_DAY: "5" });
+  granted._kv.set(today, "500");
+  granted._kv.set("ent:u1", JSON.stringify({ plan: "comp", active: true, until: Date.now() + 86400000 }));
+  assert.strictEqual((await open(granted)).status, 200, "the desk's override lifts the pool too");
+}
+
 console.log("free-tier cost limits: all checks passed");

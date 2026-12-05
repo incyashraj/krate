@@ -7109,6 +7109,18 @@ async function caseOpen(request, env) {
           message: "Today's free tries are used. Try again tomorrow, or keep going now: add your own API key in Settings, or use Krate Studio on your computer, free with your own AI.",
         }, 429);
       }
+      // FREE_POOL_USD_PER_DAY: what all free people together may spend of
+      // the Krate key in one UTC day (2026-12-05). One free app per account
+      // still leaves the key open to as many accounts as sign up, and the
+      // key holds about $100; this is the line that keeps a busy day from
+      // emptying it. "0" or unset turns it off.
+      const pool = Number(env.FREE_POOL_USD_PER_DAY || 0);
+      if (pool > 0 && (await freePoolSpent(env)) >= pool) {
+        return json({
+          wall: true, pool: true, edit: isEdit,
+          message: "Today's free building is used up for everyone. It comes back tomorrow. Keep going now: add your own API key in Settings, make it in Claude with the Krate connector, or use Krate Studio on your computer, free with your own AI.",
+        }, 429);
+      }
       if (user) {
         const log = JSON.parse((await env.APPS.get(`spend:${user.id}`)) || "[]");
         const ours = log.filter((r) => r.paid_by !== "own").reduce((t, r) => t + (r.usd || 0), 0);
@@ -7796,7 +7808,24 @@ async function recordSpend(request, env) {
   // than anyone scrolls, and an unbounded list in one KV value eventually
   // stops being writable at all.
   await env.APPS.put(`spend:${user.id}`, JSON.stringify(log.slice(0, 200)));
+  // Every Krate-paid dollar also counts toward today's shared free pool.
+  // KV is last-write-wins, so two builds ending in the same second can lose
+  // a few cents between them; the pool is a ceiling on a bad day, not a bill.
+  if (entry.paid_by === "krate" && entry.usd > 0) {
+    const key = freePoolKey();
+    const spent = Number((await env.APPS.get(key)) || 0);
+    await env.APPS.put(key, String(Math.round((spent + entry.usd) * 10000) / 10000), { expirationTtl: 8 * 86400 });
+  }
   return json({ ok: true });
+}
+
+/** Today's shared free pool, in the KV key of the UTC day. */
+function freePoolKey(now = Date.now()) {
+  return `pool:${new Date(now).toISOString().slice(0, 10)}`;
+}
+
+async function freePoolSpent(env) {
+  return Number((await env.APPS.get(freePoolKey())) || 0);
 }
 
 async function spendReport(request, env) {
