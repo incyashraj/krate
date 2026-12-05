@@ -1,0 +1,5 @@
+# The model weights are made by tools/convert.py from the published
+# checkpoint; they are too large for the repository.
+/assets/model.*
+/target/
+/tools/tab-bench/target/

@@ -1,0 +1,37 @@
+# Private AI: a chat with a small language model (Qwen3-0.6B, Apache-2.0)
+# that runs on this device. It asks for a window and room for the model in
+# memory, and nothing else: no network, no files, no microphone. What you
+# type and what it answers never leave the device, and the permission screen
+# is the proof.
+
+[app]
+id = "dev.krate.private-ai"
+name = "Private AI"
+version = "0.1.0"
+entry = "target/wasm32-wasip1/release/krate_private_ai.wasm"
+world = "krate:app/gui@0.2.0"
+
+[[capabilities]]
+cap = "ui.window:create"
+rationale = "Show the chat"
+required = true
+
+[[capabilities]]
+cap = "memory.budget:1024"
+rationale = "Hold the AI model on this device while you chat"
+required = true
+
+[[capabilities]]
+cap = "time.monotonic"
+rationale = "Measure how fast the answers come"
+required = true
+
+[[capabilities]]
+cap = "io.args"
+rationale = "Read the quick-run flag used by automated checks"
+required = true
+
+[[capabilities]]
+cap = "io.stdout"
+rationale = "Report the measured speed on a test run"
+required = true

@@ -1,0 +1,5 @@
+# The model's inner loops use WebAssembly SIMD (128-bit vectors): every
+# runtime Krate runs on and every current browser supports it.
+[build]
+target = "wasm32-wasip1"
+rustflags = ["-C", "target-feature=+simd128"]

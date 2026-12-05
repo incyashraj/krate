@@ -1,0 +1,21 @@
+# Private AI's job: answer on the device, and keep the conversation in mind.
+# The second question only makes sense with the first answer remembered.
+name = "ask, then ask a follow-up"
+[[step]]
+click = "Message"
+[[step]]
+type = "What is the capital of Australia? Answer in one sentence."
+[[step]]
+key = "Enter"
+[[step]]
+wait_ms = 6000
+[[step]]
+expect_text = "Canberra"
+[[step]]
+type = "And of New Zealand?"
+[[step]]
+key = "Enter"
+[[step]]
+wait_ms = 6000
+[[step]]
+expect_text = "Wellington"

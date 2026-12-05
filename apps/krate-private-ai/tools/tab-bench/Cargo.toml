@@ -1,0 +1,25 @@
+# The app's engine, alone, for a plain browser tab: the same model.rs,
+# kernels.rs, tokenizer.rs and letters.rs, built for wasm32-unknown-unknown
+# with SIMD, so its speed in a tab can be measured before the Krate tab
+# Player takes a model-sized app. bench.html drives it.
+[package]
+name = "private-ai-tab-bench"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+libm = "0.2.16"
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+opt-level = 3

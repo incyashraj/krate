@@ -1,0 +1,81 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Private AI tab bench</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 16px; max-width: 720px; }
+  pre { white-space: pre-wrap; background: #f4f4f6; padding: 12px; border-radius: 8px; }
+  #out { min-height: 6em; }
+</style>
+<h1 style="font-size:20px">Private AI: the engine in a browser tab (CPU, one thread, SIMD)</h1>
+<p id="status">Loading...</p>
+<pre id="out"></pre>
+<pre id="stats"></pre>
+<script type="module">
+// Serve this folder with private_ai_tab_bench.wasm beside it and the model
+// parts in ./model/ (model.index, model.000 ...). ?q= sets the question.
+const $ = (id) => document.getElementById(id);
+const q = new URLSearchParams(location.search).get('q') || 'Explain compound interest with a simple example.';
+const report = {};
+// Yield to the page without timer clamping (background and headless tabs
+// stretch setTimeout, which would be measured as engine time).
+const ch = new MessageChannel();
+const yieldNow = () => new Promise((r) => { ch.port1.onmessage = () => r(); ch.port2.postMessage(0); });
+const t0 = performance.now();
+const { instance } = await WebAssembly.instantiateStreaming(fetch('private_ai_tab_bench.wasm'), {});
+const w = instance.exports;
+const parts = Number((await (await fetch('model/model.index')).text()).trim());
+const blobs = [];
+let total = 0;
+for (let i = 0; i < parts; i++) {
+  $('status').textContent = `Reading part ${i + 1} of ${parts}`;
+  const b = new Uint8Array(await (await fetch(`model/model.${String(i).padStart(3, '0')}`)).arrayBuffer());
+  blobs.push(b); total += b.length;
+}
+const tRead = performance.now();
+const ptr = w.buf(total);
+let at = ptr;
+for (const b of blobs) { new Uint8Array(w.memory.buffer, at, b.length).set(b); at += b.length; }
+blobs.length = 0;
+if (w.load(ptr, total, (Math.random() * 2 ** 31) | 0) !== 0) throw new Error('model did not load');
+const tLoad = performance.now();
+report.model_bytes = total;
+report.read_s = (tRead - t0) / 1000;
+report.parse_s = (tLoad - tRead) / 1000;
+const qb = new TextEncoder().encode(q);
+const qp = w.buf(qb.length);
+new Uint8Array(w.memory.buffer, qp, qb.length).set(qb);
+const n = w.ask(qp, qb.length);
+$('status').textContent = `Thinking about ${n} prompt tokens...`;
+await yieldNow();
+const tAsk = performance.now();
+w.prefill();
+const dec = new TextDecoder();
+let text = '';
+let gen = 0;
+let tFirst = 0;
+let bytes = [];
+for (;;) {
+  const t = w.next();
+  if (gen === 0) tFirst = performance.now();
+  if (t === 0xffffffff || gen >= 200) break;
+  gen++;
+  const len = w.token_len(t);
+  const tb = new Uint8Array(w.memory.buffer, w.token_ptr(t), len);
+  bytes.push(...tb);
+  text = dec.decode(new Uint8Array(bytes));
+  if (gen % 8 === 0) { $('out').textContent = text; await yieldNow(); }
+}
+const tEnd = performance.now();
+$('out').textContent = text;
+report.prompt_tokens = n;
+report.prefill_s = (tFirst - tAsk) / 1000;
+report.prefill_tokens_per_s = n / report.prefill_s;
+report.generated = gen;
+report.tokens_per_s = gen > 1 ? (gen - 1) / ((tEnd - tFirst) / 1000) : 0;
+report.user_agent = navigator.userAgent;
+report.memory_mb = Math.round(w.memory.buffer.byteLength / 1048576);
+$('status').textContent = 'Done.';
+$('stats').textContent = JSON.stringify(report, null, 2);
+window.benchReport = report;
+</script>
