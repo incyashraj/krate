@@ -69,9 +69,6 @@ enum Command {
 struct Connection {
     reports: Receiver<Report>,
     commands: Sender<Command>,
-    /// A terminal report has been delivered; the handle is retired on the
-    /// next poll.
-    finished: bool,
 }
 
 /// The table of live connections, owned by the host.
@@ -122,7 +119,6 @@ impl AsyncWs {
             Connection {
                 reports: report_rx,
                 commands: command_tx,
-                finished: false,
             },
         );
         Ok(handle)
@@ -148,34 +144,31 @@ impl AsyncWs {
             .map_err(|_| "the connection is closed".to_string())
     }
 
-    /// The next event, or `Pending`. A terminal event retires the handle.
+    /// The next event, or `Pending`. A terminal event retires the handle:
+    /// it leaves the table the moment `Closed` or `Failed` is handed over,
+    /// as the WIT promises. It used to wait for one more poll of that same
+    /// handle, which an app that read the terminal event and moved on never
+    /// makes, so every dropped connection kept a slot and the sixteenth
+    /// left an app unable to open another, ever ("too many live
+    /// connections"), however long it retried (K-1396).
     pub fn poll(&mut self, handle: u64) -> WsEvent {
         let Some(connection) = self.connections.get_mut(&handle) else {
             return WsEvent::UnknownHandle;
         };
-        if connection.finished {
-            self.connections.remove(&handle);
-            return WsEvent::UnknownHandle;
-        }
-        match connection.reports.try_recv() {
-            Ok(Report::Opened) => WsEvent::Opened,
-            Ok(Report::Message(message)) => WsEvent::Message(message),
-            Ok(Report::Closed) => {
-                connection.finished = true;
-                WsEvent::Closed
-            }
-            Ok(Report::Failed(reason)) => {
-                connection.finished = true;
-                WsEvent::Failed(reason)
-            }
-            Err(TryRecvError::Empty) => WsEvent::Pending,
+        let event = match connection.reports.try_recv() {
+            Ok(Report::Opened) => return WsEvent::Opened,
+            Ok(Report::Message(message)) => return WsEvent::Message(message),
+            Err(TryRecvError::Empty) => return WsEvent::Pending,
+            Ok(Report::Closed) => WsEvent::Closed,
+            Ok(Report::Failed(reason)) => WsEvent::Failed(reason),
             // The worker is gone without a terminal report -- treat it as a
             // failure rather than pending forever.
             Err(TryRecvError::Disconnected) => {
-                connection.finished = true;
                 WsEvent::Failed("the connection ended unexpectedly".to_string())
             }
-        }
+        };
+        self.connections.remove(&handle);
+        event
     }
 
     /// Ask the worker to close. The final `Closed` still arrives via `poll`.
@@ -481,6 +474,41 @@ mod tests {
         assert!(relayed.is_some(), "the relay never delivered the message");
         table.close(a);
         table.close(b);
+    }
+
+    /// K-1396: an app that reads each dropped connection's terminal event
+    /// and opens a new one must be able to do that forever, not sixteen
+    /// times. Nothing listens on the port, so every connection fails.
+    #[test]
+    fn a_failed_connection_frees_its_slot_when_its_failure_is_read() {
+        use std::net::TcpListener;
+        let port = {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+            listener.local_addr().expect("addr").port()
+        };
+        let mut ws = AsyncWs::new();
+        for attempt in 0..(MAX_WS_CONNECTIONS * 2) {
+            let handle = ws
+                .open(format!("ws://127.0.0.1:{port}/gone"))
+                .unwrap_or_else(|e| panic!("attempt {attempt} could not open: {e}"));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                match ws.poll(handle) {
+                    WsEvent::Pending => {
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "attempt {attempt} never ended"
+                        );
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    WsEvent::Failed(_) | WsEvent::Closed => break,
+                    other => panic!("attempt {attempt}: expected a failure, got {other:?}"),
+                }
+            }
+            // Retired with its terminal event: the handle is unknown now.
+            assert!(matches!(ws.poll(handle), WsEvent::UnknownHandle));
+        }
+        assert!(ws.connections.is_empty());
     }
 
     #[test]
