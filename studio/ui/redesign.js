@@ -2169,10 +2169,17 @@
         <div class="kr-pv-c"><div class="kr-pv-app"><img src="cards/card3.jpg" alt=""></div><div class="kr-pv-file"><img src="krate-doc.png" alt=""><b>weather.krate</b><small>opens from a link</small></div></div>
       </div></div>
       <div class="kr-pv-d"><div class="kr-pv-dh">${ico("claude")}<b>In Claude</b><span>Krate connector</span></div>
-        <p class="kr-pv-u kr-pv-s1">make me an aurora tracker for tonight</p>
+        <p class="kr-pv-u kr-pv-s1">make a trip expense splitter my friends can open</p>
         <div class="kr-pv-tool kr-pv-s2">${ico("check")}<span>Krate built it and checked it</span></div>
-        <div class="kr-pv-lk kr-pv-s3"><img src="krate-doc.png" alt=""><span><b>Aurora</b><small>One link. Opens on any phone or computer.</small></span></div>
-        <div class="kr-pv-phone"><img src="cards/card1.jpg" alt=""></div>
+        <div class="kr-pv-lk kr-pv-s3"><img src="krate-doc.png" alt=""><span><b>Trip splitter</b><small>Send it to the group. Opens on any phone.</small></span></div>
+        <div class="kr-pv-phone"><div class="kr-ts">
+          <b class="kr-ts-t">Bali trip</b><small class="kr-ts-s">4 friends &middot; $1,284</small>
+          <div class="kr-ts-r"><i style="--c:#f59e0b"></i><span>Villa</span><em>$720</em></div>
+          <div class="kr-ts-r"><i style="--c:#3b82f6"></i><span>Scooters</span><em>$136</em></div>
+          <div class="kr-ts-r"><i style="--c:#10b981"></i><span>Dinner</span><em>$94</em></div>
+          <div class="kr-ts-r"><i style="--c:#a855f7"></i><span>Boat day</span><em>$334</em></div>
+          <div class="kr-ts-y">You get back <b>$86</b></div>
+        </div></div>
       </div></div>
     <div class="kr-ob-f"><button type="button" class="kr-plain kr-ob-skip">Skip</button><span class="kr-dots"><i class="on"></i><i></i><i></i><i></i></span><button type="button" class="kr-dark kr-ob-go">Take the tour</button></div>
   </div>`;

@@ -211,6 +211,36 @@
       "stale_after_days": 120,
       "evidence_run": "evidence/benchmarks/marktext-vs-krate/runs/20260825T085644Z",
       "seal": "evidence/benchmarks/marktext-vs-krate/runs/20260825T085644Z/seal.sha256"
+    },
+    {
+      "id": "cs16-file-size",
+      "metric": "Counter-Strike 1.6 as one .krate",
+      "workload": "CS.krate: Xash3D FWGS + cs16-client + bots, no game data",
+      "them": "no comparison: a file size",
+      "us": "2.2 MB",
+      "source": "evidence/benchmarks/2026-12-05-cs16.md",
+      "source_row": "stat -f %z CS.krate -> 2197642",
+      "scope": "CS.krate built 2026-10-08, sha256 3c00b262...1e83",
+      "confidence": "reproducible: byte count and checksum retained",
+      "caveat": "the player brings the game's own files from Steam; they are not in the file",
+      "owner": "lead",
+      "measured_on": "2026-12-05",
+      "stale_after_days": 120
+    },
+    {
+      "id": "cs16-play",
+      "metric": "Counter-Strike 1.6 frame rate and memory",
+      "workload": "de_dust2, ten bots, 1280 x 800 window",
+      "them": "no comparison: the app alone",
+      "us": "60 fps locked, 248 MB of memory",
+      "source": "evidence/benchmarks/2026-12-05-cs16.md",
+      "source_row": "60 fps, locked to the display -- 248 MB of memory",
+      "scope": "Apple M4 Mac, founder's measurement",
+      "confidence": "founder-measured on 2026-11-17; raw samples not retained",
+      "caveat": "one machine, one map; not a comparison with the original game",
+      "owner": "lead",
+      "measured_on": "2026-11-17",
+      "stale_after_days": 120
     }
   ],
   "forbidden": [

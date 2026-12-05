@@ -2071,11 +2071,11 @@ body:not(.light) .kr-pv { --g1: #2a2a2f; --g2: #232327; --g3: #1d1d21; }
 /* scene d: the same app, made in Claude with the Krate connector (2026-12-05) */
 .kr-pv-win { transition: opacity .4s var(--ease), transform .4s var(--ease); }
 .kr-pv[data-ph="d"] .kr-pv-win { opacity: 0; transform: translateY(-8px); }
-.kr-pv-d { position: absolute; left: 34px; top: 26px; right: 34px; bottom: -30px; display: flex; flex-direction: column; gap: 9px; padding: 12px 112px 12px 14px; border-radius: 14px;
+.kr-pv-d { position: absolute; left: 34px; top: 26px; right: 34px; bottom: -30px; display: flex; flex-direction: column; gap: 9px; padding: 12px 136px 12px 14px; border-radius: 14px;
   background: var(--surface); box-shadow: 0 0 0 1px var(--hair), 0 20px 40px -24px rgba(0, 0, 0, .45); opacity: 0; transform: translateY(10px); transition: opacity .45s var(--ease), transform .45s var(--ease); }
 body:not(.light) .kr-pv-d { background: #1b1b1f; }
 .kr-pv[data-ph="d"] .kr-pv-d { opacity: 1; transform: none; transition-delay: .15s; }
-.kr-pv-dh { display: flex; align-items: center; gap: 7px; margin-right: -98px; font-size: 12px; white-space: nowrap; color: var(--ink-2); }
+.kr-pv-dh { display: flex; align-items: center; gap: 7px; margin-right: -122px; font-size: 12px; white-space: nowrap; color: var(--ink-2); }
 .kr-pv-dh .kr-ico { width: 15px; height: 15px; color: #d97757; }
 .kr-pv-dh b { font-weight: 500; color: var(--ink); }
 .kr-pv-dh span { margin-left: auto; padding: 2px 8px; border-radius: 99px; font-size: 10.5px; color: var(--ink-3); box-shadow: inset 0 0 0 1px var(--hair); }
@@ -2090,14 +2090,22 @@ body:not(.light) .kr-pv-d { background: #1b1b1f; }
 .kr-pv[data-ph="d"] .kr-pv-s1 { opacity: 1; transform: none; transition-delay: .55s; }
 .kr-pv[data-ph="d"] .kr-pv-s2 { opacity: 1; transform: none; transition-delay: 1.45s; }
 .kr-pv[data-ph="d"] .kr-pv-s3 { opacity: 1; transform: none; transition-delay: 2.25s; }
-.kr-pv-phone { position: absolute; right: 26px; top: 40px; width: 60px; aspect-ratio: 9 / 18; border-radius: 13px; overflow: hidden; background: #0b1020;
-  box-shadow: 0 0 0 3px var(--ink), 0 18px 30px -14px rgba(0, 0, 0, .5); opacity: 0; transform: translateY(18px) rotate(4deg); transition: opacity .45s var(--ease), transform .6s var(--spring); }
-.kr-pv-phone img { width: 100%; height: 100%; object-fit: cover; object-position: 30% 0; display: block; }
-.kr-pv[data-ph="d"] .kr-pv-phone { opacity: 1; transform: rotate(4deg); transition-delay: 3s; }
+.kr-pv-phone { position: absolute; right: 18px; top: 34px; width: 108px; height: 214px; border-radius: 18px; overflow: hidden; background: #fbfbfd;
+  box-shadow: 0 0 0 3px #26262b, 0 0 0 4px rgba(255, 255, 255, .06), 0 22px 36px -16px rgba(0, 0, 0, .55); opacity: 0; transform: translateY(22px); transition: opacity .45s var(--ease), transform .6s var(--spring); }
+.kr-pv[data-ph="d"] .kr-pv-phone { opacity: 1; transform: none; transition-delay: 3s; }
+/* the trip splitter on the phone: a useful app, drawn, not a picture */
+.kr-ts { padding: 12px 9px 0; font-family: var(--sans); color: #17171a; }
+.kr-ts-t { display: block; font-size: 10.5px; font-weight: 600; letter-spacing: -.01em; }
+.kr-ts-s { display: block; margin: 1px 0 6px; font-size: 7.5px; color: #6b6b73; }
+.kr-ts-r { display: grid; grid-template-columns: 7px 1fr auto; align-items: center; gap: 5px; padding: 4px 0; border-top: 1px solid #ececf0; font-size: 8px; }
+.kr-ts-r i { width: 7px; height: 7px; border-radius: 99px; background: var(--c); }
+.kr-ts-r em { font-style: normal; font-variant-numeric: tabular-nums; color: #3a3a40; }
+.kr-ts-y { margin-top: 6px; padding: 6px 7px; border-radius: 8px; font-size: 7.5px; color: #0f5132; background: #dcf5e6; }
+.kr-ts-y b { font-weight: 600; }
 /* the day's free pot is empty */
 .kr-pool .kr-ob-s { max-width: 420px; }
 .kr-pool-ways { display: grid; gap: 8px; margin-top: 20px; text-align: left; }
-.kr-pool-way { display: grid; grid-template-columns: 22px 1fr 16px; align-items: center; gap: 12px; width: 100%; padding: 13px 14px; border: 0; border-radius: 16px; cursor: pointer; font: inherit; color: var(--ink);
+.kr-pool-way { display: grid; grid-template-columns: 22px 1fr 16px; align-items: center; gap: 12px; width: 100%; padding: 13px 14px; text-align: left; border: 0; border-radius: 16px; cursor: pointer; font: inherit; color: var(--ink);
   background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--hair); transition: background .2s, box-shadow .2s, transform .2s var(--ease); }
 .kr-pool-way:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
 .kr-pool-way:active { transform: scale(.99); }
