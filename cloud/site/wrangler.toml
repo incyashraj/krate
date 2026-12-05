@@ -18,6 +18,12 @@ routes = [
   { pattern = "krate.tech", custom_domain = true },
 ]
 
+# A cofounders invite link that should stop working: its name here, comma
+# separated. The secret that makes and checks invites is COFOUNDERS_SECRET
+# (wrangler secret put), never in this file.
+[vars]
+INVITES_REVOKED = ""
+
 [assets]
 directory = ".site"
 binding = "ASSETS"
@@ -26,4 +32,5 @@ not_found_handling = "none"
 # Page addresses run site.js: markdown for an agent that asks for it, and
 # /page.html served as itself. Everything else is a plain asset.
 # And the two Claude Desktop downloads, which redirect to the hub (IC-1005).
-run_worker_first = ["/", "/*/", "/*.html", "/claude/*.mcpb"]
+# And the invite-only page, without its slash too (invite.js).
+run_worker_first = ["/", "/*/", "/*.html", "/claude/*.mcpb", "/cofounders"]

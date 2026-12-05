@@ -13,8 +13,61 @@
 //    and krate-windows.mcpb redirect to the hub's stable address, which
 //    sends the newest release's file, or says it is coming.
 //
-// Only page addresses and those two reach this code (run_worker_first in
+// 4. Invite-only pages (invite.js): krate.tech/cofounders/ opens only from a
+//    link the founder sent; without one it answers like any missing address.
+//
+// Only page addresses and those reach this code (run_worker_first in
 // wrangler.toml).
+
+import { checkInvite, unseal } from "./invite.js";
+import { SEALED as COFOUNDERS } from "./cofounders.sealed.js";
+
+/// What any address that does not exist answers, so a private page is not
+/// told apart from nothing.
+async function notThere(env, url) {
+  return env.ASSETS.fetch(new Request(new URL("/__not-a-page__/", url)));
+}
+
+/// The site build renames kit/site.css and kit/site.js to fingerprinted
+/// names (scripts/fingerprint-css.py) and rewrites every built page. A sealed
+/// page is not built, so it borrows the names the live home page uses.
+export async function withLiveKit(env, url, html) {
+  try {
+    const home = await env.ASSETS.fetch(new Request(new URL("/", url)));
+    if (home.status !== 200) return html;
+    const text = await home.text();
+    for (const ext of ["css", "js"]) {
+      const live = new RegExp(`/kit/site\\.[0-9a-f]{6,}\\.${ext}`).exec(text);
+      if (live) html = html.split(`/kit/site.${ext}"`).join(`${live[0]}"`);
+    }
+  } catch {}
+  return html;
+}
+
+/// krate.tech/cofounders/: the page for a live invite, else not found.
+export async function invitePage(request, env, url, sealed = COFOUNDERS) {
+  const secret = env.COFOUNDERS_SECRET;
+  const name = await checkInvite(secret, url.searchParams.get("i"), env.INVITES_REVOKED);
+  if (!name || !sealed) return notThere(env, url);
+  let html;
+  try {
+    html = await unseal(secret, sealed);
+  } catch {
+    return notThere(env, url);
+  }
+  html = await withLiveKit(env, url, html);
+  return new Response(request.method === "HEAD" ? null : html, {
+    status: 200,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      // Never cached where another person could be served it, never indexed,
+      // and the invite in the address never leaves in a Referer.
+      "cache-control": "private, no-store",
+      "x-robots-tag": "noindex, nofollow, noarchive",
+      "referrer-policy": "no-referrer",
+    },
+  });
+}
 
 /// The hub address a /claude/<file>.mcpb download goes to, or null.
 export function desktopDownload(pathname) {
@@ -54,6 +107,9 @@ function withVary(response) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/cofounders" || url.pathname === "/cofounders/") {
+      return invitePage(request, env, url);
+    }
     const download = desktopDownload(url.pathname);
     if (download) {
       return new Response(null, { status: 302, headers: { location: download, "cache-control": "public, max-age=300" } });
