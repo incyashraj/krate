@@ -1035,6 +1035,10 @@ body:not(.light) .kr-pop { background: #1c1c1f; }
 .side-avatar > img, .side-avatar > #sideInitial { width: 28px; height: 28px; flex: none; border-radius: 50%; display: grid; place-items: center; object-fit: cover; }
 .side-avatar > #sideInitial { font-size: 12.5px; font-weight: 600; color: #fff; background: linear-gradient(140deg, #6c8cff, #9a6cf0); }
 .side-avatar > img:not(.hidden) + #sideInitial { display: none; }
+/* signed out, no name: a quiet person mark in the surface's own colours */
+.side-avatar > #sideInitial.anon, .kr-av.anon { color: var(--ink-3); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--hair); }
+.side-avatar:hover > #sideInitial.anon { color: var(--ink-2); }
+#sideInitial.anon svg, .kr-av.anon svg { display: block; }
 .kr-mt { min-width: 0; display: block; }
 .kr-mt b { display: block; font-size: 13px; font-weight: 500; line-height: 1.2; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kr-mt small { display: block; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

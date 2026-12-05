@@ -498,6 +498,9 @@ const state = {
  * the initial, ask for the photo, and only swap once it has actually
  * decoded. If it never does, nothing changes and nobody sees a failure.
  */
+/* The avatar for someone with no name yet: a person outline. */
+const ANON_AVATAR = '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true"><circle cx="8" cy="5.6" r="2.6" stroke="currentColor" stroke-width="1.4"/><path d="M3.2 13.4c.7-2.3 2.6-3.6 4.8-3.6s4.1 1.3 4.8 3.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+
 function setAvatar(img, initialEl, url) {
   const showInitial = () => {
     if (img) {
@@ -10842,7 +10845,13 @@ function paintGreeting() {
   const avatarInitial = $("sideInitial");
   const avatarImg = $("sideAvatarImg");
   const picture = (state.account && (state.account.avatar || state.account.avatar_url)) || "";
-  if (avatarInitial) avatarInitial.textContent = initial || "·";
+  // No name yet (signed out, nothing typed): a quiet person mark, not a
+  // gradient coin with a dot in it, which read as a broken avatar.
+  if (avatarInitial) {
+    avatarInitial.classList.toggle("anon", !initial);
+    if (initial) avatarInitial.textContent = initial;
+    else avatarInitial.innerHTML = ANON_AVATAR;
+  }
   // The initial stays until the photo has really loaded. Hiding it the
   // moment a src was set is what left a broken box on any machine the
   // avatar could not reach.

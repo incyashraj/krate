@@ -693,7 +693,9 @@
             const img = $("sideAvatarImg");
             return img && img.complete && img.naturalWidth > 0 && img.src && !img.classList.contains("hidden")
               ? `<img class="kr-av kr-av-img" src="${esc(img.src)}" alt="">`
-              : `<span class="kr-av">${esc((q(".kr-mn", mt).textContent || "Y").charAt(0).toUpperCase())}</span>`;
+              : ($("sideInitial") && $("sideInitial").classList.contains("anon") && typeof ANON_AVATAR === "string")
+                ? `<span class="kr-av anon">${ANON_AVATAR}</span>`
+                : `<span class="kr-av">${esc((q(".kr-mn", mt).textContent || "Y").charAt(0).toUpperCase())}</span>`;
           })()}<span><b>${esc(q(".kr-mn", mt).textContent)}</b><small>${esc(q(".kr-mp", mt).textContent)}</small></span>` },
         "sep",
         { icon: "user", label: "Profile", run: () => press(acct) },
