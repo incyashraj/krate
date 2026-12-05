@@ -39,9 +39,12 @@ export async function gpuPageFacts() {
   return { ok: true, preferredFormat: navigator.gpu.getPreferredCanvasFormat() };
 }
 
+/// [0]: the newest present the page has shown. [1]: how many maps the page
+/// has finished; then a ring of MAP_RING finished maps' handles, two words
+/// each (low, high), so the worker hears a map is ready without asking.
+export const MAP_RING = 256;
 export function makeGpuMemory() {
-  // [0]: the newest present the page has shown.
-  return new SharedArrayBuffer(4);
+  return new SharedArrayBuffer(4 * (2 + 2 * MAP_RING));
 }
 
 // --------------------------------------------------------------- names
@@ -85,6 +88,16 @@ export function workerGpu(ctx) {
   let seq = 0;
   let submissions = 0n;
   const done = new Int32Array(ctx.memory);
+  // Maps the page has finished, read off the shared ring (pageGpu `mapped`).
+  let mapsSeen = 0;
+  const finished = new Set();
+  const drainMaps = () => {
+    const total = Atomics.load(done, 1);
+    for (; mapsSeen < total; mapsSeen++) {
+      const at = 2 + 2 * (mapsSeen % MAP_RING);
+      finished.add((BigInt(done[at + 1] >>> 0) << 32n) | BigInt(done[at] >>> 0));
+    }
+  };
 
   const make = (kind, device, extra) => {
     const h = next;
@@ -199,7 +212,14 @@ export function workerGpu(ctx) {
       const o = get(b, 'buffer');
       if (o.mapped) return true;
       if (!o.pending) throw fail({ tag: 'validation', val: 'no map was begun on this buffer' });
-      const ready = ask('mapReady', { b, wait, device: o.device }).ok;
+      // Not waiting: the page's ring says whether it is done, so an app's
+      // wgpu (wgpu-krate polls every pending map at each poll and submit)
+      // never pays a round trip to the page to hear "not yet".
+      flush();
+      drainMaps();
+      if (!wait && !finished.has(b)) return false;
+      const ready = finished.has(b) || ask('mapReady', { b, wait, device: o.device }).ok;
+      finished.delete(b);
       if (ready) { o.mapped = o.pending; o.pending = null; }
       return ready;
     },
@@ -373,7 +393,10 @@ export function workerGpu(ctx) {
       get(s, 'surface');
       get(a, 'adapter');
       const preferred = ctx.facts.preferredFormat || 'bgra8unorm';
-      const formats = [preferred, preferred === 'bgra8unorm' ? 'rgba8unorm' : 'bgra8unorm', 'rgba16float'];
+      const other = preferred === 'bgra8unorm' ? 'rgba8unorm' : 'bgra8unorm';
+      // The sRGB forms too: the app draws into a texture of the format it
+      // asks for, and a present copies it onto the plain-format canvas.
+      const formats = [preferred, `${preferred}-srgb`, other, `${other}-srgb`, 'rgba16float'];
       return {
         formats,
         presentModes: ['fifo'],
@@ -443,22 +466,59 @@ export function workerGpu(ctx) {
 export function pageGpu({ facts, memory, host, under, report }) {
   const done = new Int32Array(memory);
   const objs = new Map(); // String(handle) -> GPU object or record
-  const stats = { commands: 0, presents: 0, errors: [], lost: null };
+  const stats = { commands: 0, presents: 0, errors: [], first: [], lost: null };
   if (report) report.gpu = stats;
   let chain = Promise.resolve();
-  let shown = 0;
   let pendingShow = false;
-  // At most one present a display refresh, in order: a batch that presents
-  // waits for the refresh after the last one. Without this two presents
-  // landed in one refresh and the probe counted 108 frames a second, half
-  // of them never seen.
-  let presentedThisFrame = false;
-  const refreshWaiters = [];
-  const nextRefresh = () => new Promise((resolve) => refreshWaiters.push(resolve));
+  // One frame a display refresh, per surface, in order: each refresh copies
+  // the oldest presented frame onto its canvas, in that task, where the
+  // canvas's texture is good (a copy may differ in sRGB-ness only), and
+  // tells the worker it is shown. The app's commands never wait for a
+  // refresh -- only this copy does. First the whole batch after a present
+  // waited for the refresh, and two measured costs came of it: a Bevy
+  // frame's buffer map waited for vsync (16.6 of its 19.8 ms), and without
+  // waiting at all two presents landed in one refresh (the probe counted
+  // 108 frames a second, half never seen).
+  function show() {
+    pendingShow = false;
+    let shownSeq = 0;
+    let more = false;
+    for (const sf of objs.values()) {
+      if (!sf || !sf.waiting || !sf.waiting.length) continue;
+      const w = sf.waiting.shift();
+      more = more || sf.waiting.length > 0;
+      place(sf.canvas, w.rect);
+      try {
+        const enc = sf.device.createCommandEncoder({ label: 'krate present' });
+        enc.copyTextureToTexture({ texture: w.frame }, { texture: sf.context.getCurrentTexture() }, [w.frame.width, w.frame.height, 1]);
+        sf.device.queue.submit([enc.finish()]);
+      } catch (e) { note(e); }
+      shownSeq = Math.max(shownSeq, w.seq);
+    }
+    if (shownSeq) { Atomics.store(done, 0, shownSeq); Atomics.notify(done, 0); }
+    if (more) { pendingShow = true; requestAnimationFrame(show); }
+  }
   const key = (h) => String(h);
   const obj = (h) => objs.get(key(h));
   const put = (h, v) => objs.set(key(h), v);
-  const note = (e) => { const m = String((e && e.message) || e); stats.errors.push(m); if (stats.errors.length > 50) stats.errors.shift(); };
+  // The first errors are kept as well as the latest: the first is usually
+  // the cause, and an app that then fails every frame would push it out.
+  const note = (e) => {
+    const m = String((e && e.message) || e);
+    if (stats.first.length < 10) stats.first.push(m);
+    stats.errors.push(m);
+    if (stats.errors.length > 50) stats.errors.shift();
+  };
+
+  /// Tell the worker a begun map is done (workerGpu `drainMaps`).
+  function mapped(h) {
+    const n = Atomics.load(done, 1);
+    const at = 2 + 2 * (n % MAP_RING);
+    const v = BigInt(h);
+    done[at] = Number(v & 0xffffffffn) | 0;
+    done[at + 1] = Number(v >> 32n) | 0;
+    Atomics.store(done, 1, n + 1);
+  }
 
   const devices = new Map();
   const deviceOf = (d) => devices.get(key(d));
@@ -555,7 +615,7 @@ export function pageGpu({ facts, memory, host, under, report }) {
       case 'beginMap': {
         const b = obj(a.b);
         b.krateMap = b.mapAsync(a.mode === 'write' ? GPUMapMode.WRITE : GPUMapMode.READ, a.offset, a.size)
-          .then(() => { b.krateMapped = { offset: a.offset, bytes: new Uint8Array(b.getMappedRange(a.offset, a.size)) }; return true; });
+          .then(() => { b.krateMapped = { offset: a.offset, bytes: new Uint8Array(b.getMappedRange(a.offset, a.size)) }; mapped(a.b); return true; });
         b.krateMap.catch(note);
         return;
       }
@@ -563,9 +623,13 @@ export function pageGpu({ facts, memory, host, under, report }) {
       case 'unmap': { const b = obj(a.b); b.unmap(); b.krateMapped = null; b.krateMap = null; return; }
       case 'destroy': { const o = obj(a.h); if (o && o.destroy) o.destroy(); objs.delete(key(a.h)); return; }
       case 'release': {
+        // Letting go of a handle is not destroying the object: a view or a
+        // bind group made from a texture keeps it alive, as wgpu's own
+        // handles do. Measured: wgpu 29's cube drops its texture handle once
+        // the bind group holds it, and destroying it there broke every
+        // later submit. Only destroy-texture and destroy-buffer destroy.
         const o = obj(a.h);
         if (o && o.canvas) o.canvas.remove();
-        else if (o && o.destroy && !(o instanceof GPUDevice)) o.destroy();
         objs.delete(key(a.h));
         return;
       }
@@ -616,28 +680,42 @@ export function pageGpu({ facts, memory, host, under, report }) {
         const c = a.config;
         s.canvas.width = c.width; s.canvas.height = c.height;
         place(s.canvas, a.rect);
-        s.context.configure({ device: dev, format: c.format, usage: bits(c.usage, TEXTURE()), viewFormats: c.viewFormats, alphaMode: ALPHA[c.alphaMode] || 'opaque' });
+        // A canvas takes no sRGB format: it takes the plain one and an sRGB
+        // view of it, which is what an app's frame is then seen through
+        // (wgpu's own web backend does the same). Measured: wgpu 29's cube
+        // asks for bgra8unorm-srgb, and the browser refused the configure.
+        const plain = c.format.replace(/-srgb$/, '');
+        s.context.configure({ device: dev, format: plain, usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT, alphaMode: ALPHA[c.alphaMode] || 'opaque' });
+        // The app draws into a texture of its own, the size and format it
+        // configured, and a present copies that onto the canvas. A canvas's
+        // own texture lasts one page task, and an app's frame can span
+        // several: Bevy takes the frame, then submits in several batches,
+        // and drew into an expired canvas texture on most frames ("Destroyed
+        // texture used in a submit"). The desktop host keeps an offscreen
+        // texture per surface for its own reasons; this is the same shape.
+        //
+        // Two of them, used in turn, as a swapchain does: the app draws the
+        // next frame into one while the other waits for the display.
+        for (const f of s.frames || []) f.destroy();
+        s.device = dev;
+        s.frames = [0, 1].map(() => dev.createTexture({ label: 'krate surface frame', size: [c.width, c.height], format: c.format,
+          usage: bits(c.usage, TEXTURE()) | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC, viewFormats: c.viewFormats }));
+        s.turn = 0;
+        s.waiting = [];
         return;
       }
-      case 'currentTexture': put(a.h, surfaceOf(a.s).context.getCurrentTexture()); return;
+      case 'currentTexture': {
+        const s = surfaceOf(a.s);
+        s.current = s.frames[s.turn];
+        s.turn ^= 1;
+        put(a.h, s.current);
+        return;
+      }
       case 'present': {
-        place(surfaceOf(a.s).canvas, a.rect);
+        const sf = surfaceOf(a.s);
+        sf.waiting.push({ frame: sf.current, seq: a.seq, rect: a.rect });
         stats.presents += 1;
-        shown = a.seq;
-        // Shown at this task's end; the worker hears it at the next refresh,
-        // and the next present waits for that refresh (onBatch).
-        presentedThisFrame = true;
-        if (!pendingShow) {
-          pendingShow = true;
-          requestAnimationFrame(() => {
-            pendingShow = false;
-            presentedThisFrame = false;
-            Atomics.store(done, 0, shown);
-            Atomics.notify(done, 0);
-            const wake = refreshWaiters.splice(0);
-            for (const w of wake) w();
-          });
-        }
+        if (!pendingShow) { pendingShow = true; requestAnimationFrame(show); }
         return;
       }
       default: throw new Error(`no gpu command ${op}`);
@@ -720,9 +798,7 @@ export function pageGpu({ facts, memory, host, under, report }) {
   /// Run one posted batch, in order. A command that throws is the app's
   /// error, reported and counted; the rest still run, as on a computer.
   function onBatch(cmds) {
-    const presents = cmds.some((c) => c[0] === 'present');
-    chain = chain.then(async () => {
-      if (presents && presentedThisFrame) await nextRefresh();
+    chain = chain.then(() => {
       for (const c of cmds) {
         try { run(c); } catch (e) { note(e); }
       }
@@ -798,6 +874,9 @@ export function pageGpu({ facts, memory, host, under, report }) {
       }
       case 'mapBuffer': {
         const b = obj(a.b);
+        stats.maps = stats.maps || {};
+        const mk = `${b.label || 'unlabeled'} ${b.size}`;
+        stats.maps[mk] = (stats.maps[mk] || 0) + 1;
         try {
           await b.mapAsync(a.mode === 'write' ? GPUMapMode.WRITE : GPUMapMode.READ, a.offset, a.size);
           b.krateMapped = { offset: a.offset, bytes: new Uint8Array(b.getMappedRange(a.offset, a.size)) };

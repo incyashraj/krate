@@ -1,11 +1,11 @@
 {
-  "measured": "2026-12-05T13:51:26.419Z",
+  "measured": "2026-12-05T14:47:44.403Z",
   "app": "apps/krate-gpu-probe",
   "hash": "a9fc80c293e3afc10486303008ed285b31eee07e494024484f4eeac01b97832e",
   "loadBefore": [
-    24.36,
-    27.42,
-    21.52
+    8.94,
+    18.73,
+    27.66
   ],
   "runs": [
     {
@@ -22,19 +22,36 @@
       ],
       "cube": {
         "lines": [
-          "frames=59 fps=58.6 frame-ms=16.15 size=1280x960",
-          "frames=60 fps=60.0 frame-ms=16.61 size=1280x960",
-          "frames=61 fps=60.1 frame-ms=16.61 size=1280x960",
-          "frames=60 fps=60.0 frame-ms=16.63 size=1280x960",
-          "frames=60 fps=60.0 frame-ms=16.63 size=1280x960",
-          "frames=61 fps=60.0 frame-ms=16.62 size=1280x960",
-          "frames=61 fps=60.0 frame-ms=16.61 size=1280x960"
+          "frames=59 fps=58.8 frame-ms=16.28 size=1280x960",
+          "frames=61 fps=60.1 frame-ms=16.49 size=1280x960",
+          "frames=61 fps=60.0 frame-ms=16.58 size=1280x960",
+          "frames=61 fps=60.0 frame-ms=16.56 size=1280x960",
+          "frames=61 fps=60.1 frame-ms=16.54 size=1280x960",
+          "frames=60 fps=59.9 frame-ms=16.64 size=1280x960",
+          "frames=61 fps=60.0 frame-ms=16.57 size=1280x960"
         ],
         "presents": 479,
         "errors": []
       },
       "fps": 60,
-      "colours": 3
+      "colours": 3,
+      "bevy": {
+        "fps": 44.8,
+        "lines": [
+          "frames=46 fps=45.9 frame-ms=21.78",
+          "frames=43 fps=42.3 frame-ms=23.64",
+          "frames=46 fps=45.9 frame-ms=21.75",
+          "frames=45 fps=45.0 frame-ms=22.22",
+          "frames=44 fps=43.4 frame-ms=23.01",
+          "frames=17 fps=14.4 frame-ms=69.48"
+        ],
+        "colours": 294,
+        "presents": 1726,
+        "maps": {
+          "clustering metadata staging buffer 48": 1724
+        },
+        "otherErrors": []
+      }
     },
     {
       "engine": "webkit",
@@ -50,24 +67,41 @@
       ],
       "cube": {
         "lines": [
-          "frames=61 fps=60.4 frame-ms=16.23 size=1280x960",
-          "frames=61 fps=60.0 frame-ms=16.57 size=1280x960",
-          "frames=61 fps=60.1 frame-ms=16.55 size=1280x960",
-          "frames=60 fps=59.9 frame-ms=16.61 size=1280x960",
-          "frames=60 fps=58.0 frame-ms=17.18 size=1280x960",
-          "frames=62 fps=61.1 frame-ms=16.31 size=1280x960",
-          "frames=61 fps=60.0 frame-ms=16.61 size=1280x960"
+          "frames=60 fps=59.6 frame-ms=16.15 size=1280x960",
+          "frames=61 fps=60.0 frame-ms=16.47 size=1280x960",
+          "frames=61 fps=60.0 frame-ms=16.52 size=1280x960",
+          "frames=61 fps=60.0 frame-ms=16.52 size=1280x960",
+          "frames=59 fps=57.8 frame-ms=17.16 size=1280x960",
+          "frames=62 fps=61.3 frame-ms=16.23 size=1280x960",
+          "frames=60 fps=60.0 frame-ms=16.57 size=1280x960"
         ],
-        "presents": 480,
+        "presents": 479,
         "errors": []
       },
       "fps": 59.9,
-      "colours": 3
+      "colours": 3,
+      "bevy": {
+        "fps": 39.5,
+        "lines": [
+          "frames=45 fps=44.3 frame-ms=22.52",
+          "frames=47 fps=46.2 frame-ms=21.57",
+          "frames=42 fps=41.9 frame-ms=23.79",
+          "frames=35 fps=34.5 frame-ms=28.87",
+          "frames=37 fps=36.8 frame-ms=27.08",
+          "frames=39 fps=38.5 frame-ms=25.89"
+        ],
+        "colours": 297,
+        "presents": 1497,
+        "maps": {
+          "clustering metadata staging buffer 48": 1495
+        },
+        "otherErrors": []
+      }
     }
   ],
   "loadAfter": [
-    19.59,
-    26.14,
-    21.2
+    6.25,
+    14.79,
+    24.99
   ]
 }

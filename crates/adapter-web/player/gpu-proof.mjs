@@ -14,6 +14,12 @@
 //   lost=yes recovered=yes               a destroyed device, then a new one
 // and the spinning cube (`seconds=8`): on screen through the frame's hole,
 // with the probe's own frames per second.
+//
+// BEVY_SCENE=<dir> adds a Bevy 0.19 app built for Krate (a folder with its
+// manifest.toml and app.wasm, ~/Projects/krate-bevy/bevy-scene): opened
+// through the tab's own file door (/run/file; the hub's publish door takes
+// 5 MiB on a normal account, this is 8.7 MB packed), run for 40 seconds,
+// its own frame rate read and the picture checked like the cube's.
 import http from 'node:http';
 import { readFile, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
@@ -141,6 +147,47 @@ for (const [engine, label, viewport, dpr] of RUNS) {
     check(distinct >= 2, `${tag} the cube shows through the frame (${distinct} colours in the middle)`, distinct);
     console.log(`     ${tag} ${run.fps} fps (the probe's own count), ${r.gpu && r.gpu.presents} presents`);
     check(errors.length === 0, `${tag} no console errors`, errors.slice(0, 3));
+    await context.close();
+  }
+  // A Bevy app, when one is named.
+  if (process.env.BEVY_SCENE) {
+    const dir = process.env.BEVY_SCENE;
+    const bevy = packKrate(readFileSync(join(dir, 'manifest.toml'), 'utf8'), readFileSync(join(dir, 'app.wasm')));
+    const context = await browser.newContext({ viewport, deviceScaleFactor: dpr });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('console', (m) => { if (consoleError(m) && !/Refused to apply a stylesheet/.test(m.text())) errors.push(m.text()); });
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.goto(`${base}/run/file?probe=1&arg=seconds%3D120`);
+    await page.waitForFunction(() => window.__krate && window.__krate.state === 'file', null, { timeout: 30000 }).catch(() => {});
+    await page.setInputFiles('#fileInput', { name: 'bevy-scene.krate', mimeType: 'application/octet-stream', buffer: Buffer.from(bevy) });
+    await page.waitForFunction(() => ['consent', 'app', 'refused'].includes(window.__krate.state), null, { timeout: 180000 }).catch(() => {});
+    // Its required 1 GB memory budget is one a tab gives; the optional
+    // "read files in assets" stays greyed (a tab has no folder of the app's).
+    const card = await page.evaluate(() => ({ state: window.__krate.state, allow: document.getElementById('consentAllow').textContent,
+      memory: [...document.querySelectorAll('#consentRows li')].filter((li) => /memory/.test(li.innerText)).map((li) => li.className) }));
+    check(card.state === 'app' || (card.allow === 'Allow and open' && card.memory.length === 1 && card.memory[0] !== 'away'),
+      `${tag} Bevy's consent card opens it here, its 1 GB memory budget not greyed`, card);
+    if (await page.evaluate(() => window.__krate.state) === 'consent') await page.click('#consentAllow');
+    await page.waitForTimeout(40000);
+    const frame = await page.evaluate(() => { const r = document.getElementById('screen').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; });
+    const shot = await page.screenshot(shots ? { path: join(shots, `bevy-${engine}-${label}.png`) } : {});
+    const r = await page.evaluate(() => ({ out: window.__krate.out, trap: window.__krate.trap, state: window.__krate.state, gpu: window.__krate.gpu }));
+    const lines = r.out.split('\n').filter((l) => /fps=/.test(l));
+    // The ten seconds before the screenshot; the second it was taken in (a
+    // stall of its own, 114 ms frames measured) is left out.
+    const rates = lines.slice(-11, -1).map((l) => Number(/fps=([\d.]+)/.exec(l)[1]));
+    const distinct = colours(readPng(shot), { x: frame.x + frame.width * 0.25, y: frame.y + frame.height * 0.25, width: frame.width * 0.5, height: frame.height * 0.5 }, dpr);
+    // The one shader the browser refuses is Bevy's optional subgroup path
+    // (K-1399): Bevy goes on without it, as on a computer without subgroups.
+    const others = (r.gpu ? r.gpu.first : []).filter((e) => !/subgroups/.test(e));
+    run.bevy = { fps: rates.length ? Number((rates.reduce((x, y) => x + y, 0) / rates.length).toFixed(1)) : 0, lines: lines.slice(-6), colours: distinct,
+      presents: r.gpu && r.gpu.presents, maps: r.gpu && r.gpu.maps, otherErrors: others.slice(0, 3) };
+    check(r.state === 'app' && !r.trap && lines.length >= 10, `${tag} the Bevy scene runs`, { state: r.state, trap: r.trap, lines: lines.slice(-3) });
+    check(others.length === 0 && !(r.gpu && r.gpu.lost), `${tag} no WebGPU error but the optional subgroup shader`, others.slice(0, 2));
+    check(distinct > 20, `${tag} the Bevy scene shows through the frame (${distinct} colours in the middle)`, distinct);
+    check(errors.length === 0, `${tag} no console errors`, errors.slice(0, 3));
+    console.log(`     ${tag} Bevy ${run.bevy.fps} fps (its own count, last 10 s)`);
     await context.close();
   }
   results.runs.push(run);

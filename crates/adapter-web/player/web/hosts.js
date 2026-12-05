@@ -1131,7 +1131,8 @@ export function buildImports(ctx) {
 }
 
 /// `?profile3d=1` (the proofs): every import's calls and time, written
-/// to stderr each 120 presents of a 3D scene, beside the whole loop's time.
+/// to stderr each 120 presents of a 3D scene or a GPU surface, beside the
+/// whole loop's time.
 function profileImports(imports, ctx) {
   const tally = {};
   let n = 0;
@@ -1148,7 +1149,7 @@ function profileImports(imports, ctx) {
           try { return fn(...a); } finally {
             const e = tally[key] || (tally[key] = [0, 0]);
             e[0] += 1; e[1] += performance.now() - t;
-            if (key === 'gfx/scene3d.present' && ++n % 120 === 0) {
+            if ((key === 'gfx/scene3d.present' || key === 'gpu/gpu.present') && ++n % 120 === 0) {
               const now = performance.now();
               const top = Object.entries(tally).sort((x, y) => y[1][1] - x[1][1]).slice(0, 8)
                 .map(([k, [c, ms]]) => `${k} x${(c / 120).toFixed(0)} ${(ms / 120).toFixed(2)}ms`);

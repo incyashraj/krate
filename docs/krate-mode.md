@@ -854,7 +854,7 @@ people can send. check-app ends with a note naming any it found.
 | `store.shared` | no | yes | share a key-value bucket with everyone holding its invite code |
 | `store.org` | no | yes | keep records for the whole team in its organisation's store, with no backend |
 | `store.group:<group-name>` | no | computer only | share a key-value store with the same publisher's other apps, in a named group its signed list admits |
-| `memory.budget:<MiB>` | no | computer only | more memory than the default, in MiB (up to 3584); the person sees it at consent |
+| `memory.budget:<MiB>` | no | yes | more memory than the default, in MiB (up to 3584); the person sees it at consent |
 | `random.bytes` | no | yes | entropy (also what getrandom/rand need) |
 | `process.run:<program>` | no | computer only | run one program on the computer, named bare (`process.run:cargo`): found on PATH or ~/.cargo/bin; it can do what the person can |
 | `process.terminal` | no | computer only | the person's own shell in a terminal the app draws |

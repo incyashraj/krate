@@ -657,6 +657,12 @@ pub fn works_in_a_tab(module: &str, action: &str) -> bool {
             // browser's own Web Serial and WebUSB and its own device picker,
             // which only some browsers have: see [`tab_needs`].
             | ("device", "serial" | "usb")
+            // More memory than apps normally get: a tab puts no Krate cap on
+            // an app's memory at all -- the browser's own limit is the one
+            // that holds -- so the grant asks nothing a tab cannot give. It
+            // was greyed, and its being required (a Bevy app asks for 1 GB)
+            // turned the whole card into "Open in Krate".
+            | ("memory", "budget")
     )
 }
 
@@ -1788,6 +1794,15 @@ mod tests {
     /// names flattening to one identifier would silently share a store that
     /// was never meant to be shared -- the exact collision the capability
     /// exists to replace with a deliberate act.
+    #[test]
+    fn a_memory_budget_works_in_a_tab() {
+        // A tab caps no app's memory, so asking for more is a yes there too;
+        // a required budget must not send a 3D app to "Open in Krate".
+        let cap: Capability = "memory.budget:1024".parse().unwrap();
+        assert!(cap.works_in_a_tab());
+        assert_eq!(cap.plain(), "use up to 1 GB of memory");
+    }
+
     #[test]
     fn a_memory_budget_is_whole_mib_within_the_address_space() {
         // K-416. The edges of what a 32-bit guest can be promised.

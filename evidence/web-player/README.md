@@ -159,10 +159,24 @@ wgpu runs on `crates/wgpu-krate`, which speaks `krate:gpu`.
   pipeline's validation (an error scope around its creation), a map, the
   mapped bytes, `poll(wait)`.
 - A surface is a canvas under the window's frame, a hole like a scene's
-  (`surface_hole`), sized by the widget at the tab's density. Presents are
-  paced like a scene's: one per display refresh, in order, the worker at
-  most one ahead. Before that rule two presents could land in one refresh
-  (the probe counted 108 a second, half never seen).
+  (`surface_hole`), sized by the widget at the tab's density. The app draws
+  into two textures of its own, in turn, the size and format it configured,
+  as a swapchain does; each display refresh copies the oldest presented one
+  onto the canvas (a copy may differ in sRGB-ness only, so an app may ask
+  for `bgra8unorm-srgb`, which a canvas itself refuses) and tells the
+  worker, which is at most one frame ahead. Three things were measured on
+  the way: a canvas's own texture lasts one page task, and Bevy, which
+  submits a frame in several batches, drew into an expired one on most
+  frames; with no pacing two presents landed in one refresh (the probe
+  counted 108 a second, half never seen); and holding the app's commands
+  for the refresh made Bevy's per-frame buffer map wait for vsync.
+- `map-buffer-ready` without waiting is answered from shared memory: the
+  page writes each finished map into a ring the worker reads, so
+  `wgpu-krate`, which polls every pending map at each poll and submit, never
+  pays a round trip to hear "not yet" (`player-gpu.test.mjs`).
+- Letting go of a handle never destroys the object; only `destroy-texture`
+  and `destroy-buffer` do. wgpu drops a texture's handle once a bind group
+  holds it, and the cube broke on every submit while release destroyed.
 - Not in WebGPU, refused `unsupported` in words: immediates (push
   constants), the counted multi-draws, a timestamp written between passes,
   binding arrays. `multi-draw-indirect` is drawn one by one.
@@ -196,12 +210,44 @@ test failed.
 ```
 cd crates/adapter-web/player
 (cd ../../../apps/krate-gpu-probe && cargo component build --release)
-node --experimental-wasm-modules gpu-proof.mjs ../../../evidence/web-player/gpu.json ../../../evidence/web-player/gpu
+BEVY_SCENE=~/Projects/krate-bevy/bevy-scene \
+  node --experimental-wasm-modules gpu-proof.mjs ../../../evidence/web-player/gpu.json ../../../evidence/web-player/gpu
 node --test ../../../cloud/worker/test/player-gpu.test.mjs
 ```
 
-Not proved yet: a real game through `wgpu-krate` in a tab (the probe is
-small), and a phone with WebGPU (iOS 26 Safari, a current Android Chrome).
+**wgpu's own cube and a Bevy game engine scene.** Through `wgpu-krate`
+(`~/Projects/krate-bevy`, built 2026-10-10):
+
+- wgpu 29.0.4's cube example, the upstream file unchanged: 60.0 fps in
+  Chromium and in WebKit, 2048x1368, no WebGPU error (run by hand, not in
+  the proof).
+- Bevy 0.19.1's PBR scene (metal sphere, glossy cube, torus, five
+  cylinders, a shadow-casting sun and point light; a 34 MB component, 8.7
+  MB packed): it runs and looks right in both engines (`gpu/bevy-*.jpg`).
+  Its own count over the ten seconds before the screenshot, at 1280x800
+  @2x (a 2496x1368 surface), load 6-9 from other sessions (`gpu.json`):
+  44.8 fps in Chromium, 39.5 in WebKit. On a computer the same build runs
+  57.5-60 at 2560x1440 (krate-bevy STATUS.md).
+  Opened through the tab's file door: the hub's publish door takes 5 MiB
+  on a normal account and the big tier needs the build service, which the
+  local hub does not run.
+- Two things it needed, both fixed here: the consent card greyed Bevy's
+  required `memory.budget:1024` ("Open in Krate"), though a tab caps no
+  app's memory (now `works_in_a_tab`, `a_memory_budget_works_in_a_tab`); and
+  the canvas texture lifetime above.
+- Where its frame goes (`?profile3d=1`, Chromium): of a ~20-23 ms loop,
+  16.6-18.9 ms is one blocking `map-buffer` a frame, Bevy's "clustering
+  metadata staging buffer" (48 bytes), which a browser resolves only when
+  the GPU is done. This October build's `wgpu-krate` mapped by blocking;
+  `wgpu-krate` on main begins the map and polls it, which the shared ring
+  above answers without a round trip. A Bevy rebuilt on main has not been
+  measured here.
+- One of Bevy's shaders is refused by both browsers: the WGSL `wgpu-krate`
+  writes uses subgroups without `enable subgroups;` (K-1399). Bevy goes on
+  without it.
+
+Not proved yet: the open-world game itself, and a phone with WebGPU
+(iOS 26 Safari, a current Android Chrome).
 
 ---
 

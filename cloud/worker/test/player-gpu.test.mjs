@@ -12,19 +12,19 @@
  */
 import { test } from "node:test";
 import assert from "node:assert";
-import { workerGpu, limitName, limitCamel, makeGpuMemory } from "../../../crates/adapter-web/player/web/gpu.js";
+import { workerGpu, limitName, limitCamel, makeGpuMemory, MAP_RING } from "../../../crates/adapter-web/player/web/gpu.js";
 
 class Fail extends Error {
   constructor(payload) { super(payload.tag); this.payload = payload; }
 }
 
-const gpu = ({ facts = { ok: true, preferredFormat: "bgra8unorm" } } = {}) => {
+const gpu = ({ facts = { ok: true, preferredFormat: "bgra8unorm" }, memory = makeGpuMemory() } = {}) => {
   const posted = [];
   const asked = [];
   const holes = [];
   const impl = workerGpu({
     facts,
-    memory: makeGpuMemory(),
+    memory,
     post: (m) => posted.push(...m.cmds),
     bridge: {
       call(op, { op: q, args }) {
@@ -38,7 +38,7 @@ const gpu = ({ facts = { ok: true, preferredFormat: "bgra8unorm" } } = {}) => {
     rect: (w, g) => (g === 2n ? [0, 0, 320, 200] : null),
     hole: (w, g, on) => holes.push([g, on]),
   });
-  return { impl, posted, asked, holes };
+  return { impl, posted, asked, holes, memory };
 };
 const device = (g) => {
   const a = g.impl.requestAdapter({ powerPreference: "high-performance", forceFallbackAdapter: false });
@@ -115,4 +115,24 @@ test("limit names are WebGPU's, spelled as krate:gpu spells them", () => {
     assert.equal(limitName(camel), name);
     assert.equal(limitCamel(name), camel);
   }
+});
+
+test("a begun map is polled from shared memory, with no round trip until it is done", () => {
+  const g = gpu();
+  const d = device(g);
+  const b = g.impl.createBuffer(d, { size: 48n, usage: { mapRead: true, copyDst: true }, mappedAtCreation: false });
+  g.impl.beginMapBuffer(b, "read", 0n, 48n);
+  const asked = g.asked.length;
+  assert.equal(g.impl.mapBufferReady(b, false), false);
+  assert.equal(g.impl.mapBufferReady(b, false), false);
+  assert.equal(g.asked.length, asked, "polling asked the page nothing");
+  assert.ok(g.posted.some((c) => c[0] === "beginMap"), "the map was sent before the first poll");
+  // The page finishes it: the handle on the ring, as pageGpu writes it.
+  const cells = new Int32Array(g.memory);
+  const n = Atomics.load(cells, 1);
+  cells[2 + 2 * (n % MAP_RING)] = Number(b & 0xffffffffn);
+  cells[3 + 2 * (n % MAP_RING)] = Number(b >> 32n);
+  Atomics.store(cells, 1, n + 1);
+  assert.equal(g.impl.mapBufferReady(b, false), true);
+  assert.equal(g.asked.length, asked, "and hearing it was done asked nothing either");
 });
