@@ -1,0 +1,26 @@
+[app]
+id = "dev.krate.tides"
+name = "Tides"
+version = "0.1.0"
+entry = "target/wasm32-wasip1/release/krate_tides.wasm"
+world = "krate:app/gui@0.2.0"
+
+[[capabilities]]
+cap = "ui.window:create"
+rationale = "Open the game"
+required = true
+
+[[capabilities]]
+cap = "net.connect:hub.krate.tech:443"
+rationale = "Join the live match everyone with this link is playing"
+required = true
+
+[[capabilities]]
+cap = "io.args"
+rationale = "Open as a big screen that only watches, when asked"
+required = true
+
+[[capabilities]]
+cap = "io.stdout"
+rationale = "Report the round trip and the crowd size for automated checks"
+required = true

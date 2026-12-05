@@ -664,6 +664,18 @@ export default {
         const id = env.ROOMS.idFromName(code);
         return env.ROOMS.get(id).fetch(request);
       }
+      if (request.method === "GET" && pathname.startsWith("/crowd/")) {
+        // A crowd room (IC-1006): one live match for everyone holding the
+        // link, run in memory by the Crowd object (src/crowd.js). A
+        // WebSocket joins it; `?stats` answers who is in it and what today
+        // has cost against its daily message budget.
+        const code = pathname.slice("/crowd/".length);
+        if (!/^[a-z0-9]{4,32}$/.test(code)) {
+          return cors(text("bad room code", 400));
+        }
+        const id = env.CROWDS.idFromName(code);
+        return env.CROWDS.get(id).fetch(request);
+      }
       if (request.method === "GET" && pathname.startsWith("/share/")) {
         return cors(await shareGet(pathname.slice(7), env));
       }
@@ -6722,6 +6734,8 @@ function cors(response) {
   return new Response(response.body, { status: response.status, headers });
 }
 
+
+export { Crowd } from "./crowd.js";
 
 // One live game room: up to two players, everything relayed to the other.
 //

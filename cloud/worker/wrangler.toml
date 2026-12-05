@@ -180,3 +180,15 @@ class_name = "SyncAccount"
 [[migrations]]
 tag = "v4-sync-accounts"
 new_sqlite_classes = ["SyncAccount"]
+
+# Crowd rooms (IC-1006): one live match for everyone holding a link, run in
+# memory, hundreds of players to a room. src/crowd.js says why it is not a
+# relay and how its daily message budget keeps the free plan's shared
+# Durable Object allowance for the rest of the hub.
+[[durable_objects.bindings]]
+name = "CROWDS"
+class_name = "Crowd"
+
+[[migrations]]
+tag = "v5-crowds"
+new_sqlite_classes = ["Crowd"]
