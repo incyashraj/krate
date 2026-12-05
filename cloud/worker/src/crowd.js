@@ -260,18 +260,22 @@ export class Crowd {
       return new Response("this endpoint speaks WebSocket", { status: 426 });
     }
     const now = Date.now();
-    if (!this.spend(now) || this.resting()) {
-      return Response.json({ t: "rest", until: "00:00 UTC" }, { status: 503 });
-    }
     const watch = url.searchParams.get("watch") === "1";
     const watchers = [...this.sockets.values()].filter((s) => s.id === null).length;
-    if (watch ? watchers >= MAX_WATCHERS : this.match.players.size >= MAX_PLAYERS) {
-      return Response.json({ t: "full" }, { status: 409 });
-    }
-
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     server.accept();
+    // Full or resting is said inside an accepted socket, then closed: a
+    // browser tab never sees the HTTP status of a refused WebSocket, so a
+    // 409 or 503 would look to a phone exactly like a dead network, and
+    // the app could neither try the next room nor stop knocking.
+    const refuse = (word, why) => {
+      server.send(JSON.stringify({ t: word, until: word === "rest" ? "00:00 UTC" : undefined }));
+      server.close(1013, why);
+      return new Response(null, { status: 101, webSocket: client });
+    };
+    if (!this.spend(now) || this.resting()) return refuse("rest", "resting until 00:00 UTC");
+    if (watch ? watchers >= MAX_WATCHERS : this.match.players.size >= MAX_PLAYERS) return refuse("full", "room is full");
     const session = { id: null, lastMove: 0, windowStart: now, windowCount: 0 };
     if (!watch) {
       const id = this.nextId;

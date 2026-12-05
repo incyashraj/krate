@@ -48,7 +48,19 @@ const POS_SCALE: f32 = 6.0;
 const HEADER: usize = 26;
 const SPEED: f32 = 7.0;
 const SEND_GAP_MS: u64 = 250;
-const PING_GAP_MS: u64 = 3_000;
+/// A ping every ten seconds is enough to show the round trip on screen,
+/// and keeps pings to about 3% of what a player sends.
+const PING_GAP_MS: u64 = 10_000;
+/// How long a resting match waits before looking again.
+const REST_GAP_MS: u64 = 600_000;
+
+/// First wait before joining again after the match is lost (doubles up to
+/// 30 s). A proof build shortens it with `TIDES_RETRY_MS` to walk the
+/// reconnect path many times in a minute.
+const RETRY_MS: u64 = match option_env!("TIDES_RETRY_MS") {
+    Some(_) => 50,
+    None => 1000,
+};
 
 const NAMES: [&str; 4] = ["CORAL", "LIME", "SKY", "GOLD"];
 
@@ -178,7 +190,11 @@ struct Layout {
 
 impl Layout {
     fn new(w: f32, h: f32, watch: bool) -> Layout {
-        let head = if watch { (h * 0.16).clamp(110.0, 170.0) } else { 104.0 };
+        let head = if watch {
+            (h * 0.16).clamp(110.0, 170.0)
+        } else {
+            104.0
+        };
         let foot = 40.0;
         let side = (w - 24.0).min(h - head - foot).max(80.0);
         Layout {
@@ -186,7 +202,10 @@ impl Layout {
             h,
             head,
             bx: (w - side) / 2.0,
-            by: head + ((h - head - foot - side) / 2.0).max(0.0),
+            // The map sits right under the score bar; on a tall phone the
+            // spare height goes below it, where the thumb rests, not
+            // between the bar and the map.
+            by: head + 6.0,
             side,
         }
     }
@@ -210,8 +229,8 @@ enum Link {
     Live,
     /// Waiting to try again, until this time.
     Retry(u64),
-    /// The hub rests this match until midnight UTC.
-    Resting,
+    /// The hub rests this match until midnight UTC; look again at this time.
+    Resting(u64),
 }
 
 struct Game {
@@ -220,6 +239,12 @@ struct Game {
     /// The room actually joined: `room`, or `room2`.. when the first is full.
     shard: u32,
     handle: Option<u64>,
+    /// Connections that ended, polled until the host forgets them. The WIT
+    /// says a terminal event retires the handle, but Players up to v0.5.5
+    /// keep it until one more poll (K-1396) and refuse a seventeenth
+    /// connection, so without this a phone that dropped sixteen times
+    /// could never rejoin.
+    retiring: Vec<u64>,
     link: Link,
     tries: u32,
     id: Option<u16>,
@@ -260,7 +285,10 @@ impl Game {
                 self.handle = Some(h);
                 self.link = Link::Connecting;
             }
-            Err(_) => self.retry_later(),
+            Err(why) => {
+                say(&format!("tides:open-failed {:?}", why));
+                self.retry_later();
+            }
         }
     }
 
@@ -269,11 +297,21 @@ impl Game {
         self.tries += 1;
         // 1 s, 2 s, 4 s ... capped at 30 s, so a hub that is down is not
         // hammered by every phone that has the game open.
-        let wait = (1000_u64 << self.tries.min(5)).min(30_000);
+        let wait = (RETRY_MS << self.tries.min(5)).min(30_000);
+        say(&format!(
+            "tides:retry in {} ms (attempt {})",
+            wait, self.tries
+        ));
         self.link = Link::Retry(now_ms() + wait);
     }
 
+    fn retire(&mut self) {
+        self.retiring
+            .retain(|&old| !matches!(ws::poll(old), WsEvent::UnknownHandle));
+    }
+
     fn pump(&mut self) {
+        self.retire();
         let Some(h) = self.handle else { return };
         // Drain everything that arrived; only the newest frame matters.
         for _ in 0..64 {
@@ -284,28 +322,18 @@ impl Game {
                     self.tries = 0;
                 }
                 WsEvent::Message(WsMessage::Binary(b)) => self.on_binary(&b),
-                WsEvent::Message(WsMessage::Text(t)) => self.on_text(&t),
-                WsEvent::Failed(why) if why.contains("409") => {
-                    // This room is full: the next one along takes the overflow.
-                    self.shard = (self.shard + 1) % 8;
-                    self.tries = 0;
-                    self.handle = None;
-                    self.link = Link::Retry(now_ms() + 300);
-                    break;
-                }
-                WsEvent::Failed(why) if why.contains("503") => {
-                    // Resting until midnight UTC; look again in ten minutes
-                    // rather than knocking every few seconds.
-                    self.handle = None;
-                    self.link = Link::Resting;
-                    self.tries = 0;
-                    break;
+                WsEvent::Message(WsMessage::Text(t)) => {
+                    self.on_text(&t);
+                    // A refusal already chose what happens next.
+                    if self.handle.is_none() {
+                        ws::close(h);
+                        self.retiring.push(h);
+                        break;
+                    }
                 }
                 WsEvent::Closed | WsEvent::Failed(_) | WsEvent::UnknownHandle => {
-                    if !matches!(self.link, Link::Resting) {
-                        self.retry_later();
-                    }
-                    self.handle = None;
+                    self.retiring.push(h);
+                    self.retry_later();
                     break;
                 }
             }
@@ -314,18 +342,33 @@ impl Game {
 
     fn on_text(&mut self, t: &str) {
         if t.contains("\"t\":\"hi\"") {
-            self.id = field(t, "\"id\":").and_then(|v| u16::try_from(v).ok()).filter(|v| *v > 0);
-            self.team = field(t, "\"team\":").and_then(|v| usize::try_from(v).ok()).filter(|v| *v < 4);
+            self.id = field(t, "\"id\":")
+                .and_then(|v| u16::try_from(v).ok())
+                .filter(|v| *v > 0);
+            self.team = field(t, "\"team\":")
+                .and_then(|v| usize::try_from(v).ok())
+                .filter(|v| *v < 4);
             if let Some(team) = self.team {
-                say(&format!("tides:joined team={} room={}", NAMES[team], self.url()));
+                say(&format!(
+                    "tides:joined team={} room={}",
+                    NAMES[team],
+                    self.url()
+                ));
             } else {
                 say(&format!("tides:watching room={}", self.url()));
             }
         } else if t.contains("\"t\":\"full\"") {
-            self.shard += 1;
-            self.retry_later();
+            // This room is full: the next one along takes the overflow.
+            self.shard = (self.shard + 1) % 8;
+            self.tries = 0;
+            self.handle = None;
+            self.link = Link::Retry(now_ms() + 300);
         } else if t.contains("\"t\":\"rest\"") {
-            self.link = Link::Resting;
+            // Resting until midnight UTC: look again in ten minutes rather
+            // than knocking every few seconds.
+            self.handle = None;
+            self.tries = 0;
+            self.link = Link::Resting(now_ms() + REST_GAP_MS);
         }
     }
 
@@ -367,10 +410,13 @@ impl Game {
     }
 
     fn send_aim(&mut self, now: u64) {
-        let (Some(h), Link::Live, Some(_)) = (self.handle, &self.link, self.id) else { return };
+        let (Some(h), Link::Live, Some(_)) = (self.handle, &self.link, self.id) else {
+            return;
+        };
         let ux = (self.aim.0 * POS_SCALE) as u8;
         let uy = (self.aim.1 * POS_SCALE) as u8;
-        let moved = (ux as i32 - self.last_sent.0 as i32).abs() + (uy as i32 - self.last_sent.1 as i32).abs();
+        let moved = (ux as i32 - self.last_sent.0 as i32).abs()
+            + (uy as i32 - self.last_sent.1 as i32).abs();
         if moved < 2 || now - self.last_send_at < SEND_GAP_MS {
             return;
         }
@@ -381,7 +427,9 @@ impl Game {
     }
 
     fn ping(&mut self, now: u64) {
-        let (Some(h), Link::Live) = (self.handle, &self.link) else { return };
+        let (Some(h), Link::Live) = (self.handle, &self.link) else {
+            return;
+        };
         if now - self.last_ping_at < PING_GAP_MS {
             return;
         }
@@ -391,7 +439,10 @@ impl Game {
     }
 
     fn players(&self) -> u32 {
-        self.frame.as_ref().map(|f| f.sizes.iter().map(|&s| s as u32).sum()).unwrap_or(0)
+        self.frame
+            .as_ref()
+            .map(|f| f.sizes.iter().map(|&s| s as u32).sum())
+            .unwrap_or(0)
     }
 }
 
@@ -399,7 +450,9 @@ impl Game {
 fn field(t: &str, key: &str) -> Option<i64> {
     let at = t.find(key)? + key.len();
     let rest = &t[at..];
-    let end = rest.find(|c: char| c != '-' && !c.is_ascii_digit()).unwrap_or(rest.len());
+    let end = rest
+        .find(|c: char| c != '-' && !c.is_ascii_digit())
+        .unwrap_or(rest.len());
     rest[..end].parse().ok()
 }
 
@@ -454,14 +507,33 @@ fn width(c: u64, s: &str, size: f32, weight: u16) -> f32 {
 }
 
 fn rect(c: u64, x: f32, y: f32, w: f32, h: f32, fill: gfx::Color) {
-    let _ = canvas2d::fill_rect(c, gfx::Rect { x, y, width: w, height: h }, fill);
+    let _ = canvas2d::fill_rect(
+        c,
+        gfx::Rect {
+            x,
+            y,
+            width: w,
+            height: h,
+        },
+        fill,
+    );
 }
 
 fn round_rect(c: u64, x: f32, y: f32, w: f32, h: f32, r: f32, fill: gfx::Color) {
     let _ = canvas2d::fill_round_rect(
         c,
-        gfx::Rect { x, y, width: w, height: h },
-        gfx::CornerRadii { top_left: r, top_right: r, bottom_right: r, bottom_left: r },
+        gfx::Rect {
+            x,
+            y,
+            width: w,
+            height: h,
+        },
+        gfx::CornerRadii {
+            top_left: r,
+            top_right: r,
+            bottom_right: r,
+            bottom_left: r,
+        },
         fill,
     );
 }
@@ -481,7 +553,15 @@ fn draw(c: u64, g: &Game, l: &Layout, now: u64) {
 }
 
 fn draw_board(c: u64, g: &Game, l: &Layout) {
-    round_rect(c, l.bx - 4.0, l.by - 4.0, l.side + 8.0, l.side + 8.0, 10.0, rgb(FIELD.0, FIELD.1, FIELD.2));
+    round_rect(
+        c,
+        l.bx - 4.0,
+        l.by - 4.0,
+        l.side + 8.0,
+        l.side + 8.0,
+        10.0,
+        rgb(FIELD.0, FIELD.1, FIELD.2),
+    );
     let Some(f) = &g.frame else { return };
     let cell = l.cell();
     // One rectangle per run of same-coloured ground in a row: a few hundred
@@ -496,7 +576,14 @@ fn draw_board(c: u64, g: &Game, l: &Layout) {
             }
             if team != 0 {
                 let (sx, sy) = l.to_screen(x as f32, y as f32);
-                rect(c, sx, sy, (end - x) as f32 * cell + 0.5, cell + 0.5, ground(team as usize - 1));
+                rect(
+                    c,
+                    sx,
+                    sy,
+                    (end - x) as f32 * cell + 0.5,
+                    cell + 0.5,
+                    ground(team as usize - 1),
+                );
             }
             x = end;
         }
@@ -510,9 +597,16 @@ fn draw_dots(c: u64, g: &Game, l: &Layout, now: u64) {
         if Some(id) == g.id {
             continue;
         }
-        let Some(&(x, y)) = g.shown.get(&id) else { continue };
+        let Some(&(x, y)) = g.shown.get(&id) else {
+            continue;
+        };
         let (sx, sy) = l.to_screen(x, y);
-        let _ = canvas2d::fill_circle(c, gfx::Point { x: sx, y: sy }, r + 1.2, rgba(10, 12, 20, 0.85));
+        let _ = canvas2d::fill_circle(
+            c,
+            gfx::Point { x: sx, y: sy },
+            r + 1.2,
+            rgba(10, 12, 20, 0.85),
+        );
         let _ = canvas2d::fill_circle(c, gfx::Point { x: sx, y: sy }, r, bright(team));
     }
     // Mine last, on top, larger, ringed in white and pulsing, so a person
@@ -522,12 +616,23 @@ fn draw_dots(c: u64, g: &Game, l: &Layout, now: u64) {
         let (ax, ay) = l.to_screen(g.aim.0, g.aim.1);
         let gap = ((ax - sx) * (ax - sx) + (ay - sy) * (ay - sy)).sqrt_approx();
         if gap > r * 2.0 {
-            let _ = canvas2d::stroke_circle(c, gfx::Point { x: ax, y: ay }, r * 1.2, 2.0, rgba(INK.0, INK.1, INK.2, 0.5));
+            let _ = canvas2d::stroke_circle(
+                c,
+                gfx::Point { x: ax, y: ay },
+                r * 1.2,
+                2.0,
+                rgba(INK.0, INK.1, INK.2, 0.5),
+            );
         }
         let pulse = ((now % 1200) as f32 / 1200.0) * 2.0;
         let wave = if pulse > 1.0 { 2.0 - pulse } else { pulse };
         let big = r * 1.9;
-        let _ = canvas2d::fill_circle(c, gfx::Point { x: sx, y: sy }, big + 5.0 + wave * 4.0, rgba(INK.0, INK.1, INK.2, 0.18));
+        let _ = canvas2d::fill_circle(
+            c,
+            gfx::Point { x: sx, y: sy },
+            big + 5.0 + wave * 4.0,
+            rgba(INK.0, INK.1, INK.2, 0.18),
+        );
         let _ = canvas2d::fill_circle(c, gfx::Point { x: sx, y: sy }, big + 2.5, ink());
         let _ = canvas2d::fill_circle(c, gfx::Point { x: sx, y: sy }, big, bright(team));
     }
@@ -541,7 +646,11 @@ fn clock_text(tenths: u16) -> String {
 fn draw_head(c: u64, g: &Game, l: &Layout) {
     let pad = 14.0_f32.max(l.bx.min(40.0));
     let right = l.w - pad;
-    let big = if g.watch { (l.head * 0.36).min(56.0) } else { 30.0 };
+    let big = if g.watch {
+        (l.head * 0.36).min(56.0)
+    } else {
+        30.0
+    };
     let base = if g.watch { l.head * 0.45 } else { 40.0 };
 
     // Left: who you are, or how to join.
@@ -561,9 +670,21 @@ fn draw_head(c: u64, g: &Game, l: &Layout) {
 
     // Right: the clock, and the crowd.
     if let Some(f) = &g.frame {
-        let t = if f.phase == 0 { clock_text(f.tenths_left) } else { String::from("0:00") };
+        let t = if f.phase == 0 {
+            clock_text(f.tenths_left)
+        } else {
+            String::from("0:00")
+        };
         let tw = width(c, &t, big, 700);
-        text(c, &t, right - tw, base + if g.watch { big * 0.35 } else { 8.0 }, big, ink(), 700);
+        text(
+            c,
+            &t,
+            right - tw,
+            base + if g.watch { big * 0.35 } else { 8.0 },
+            big,
+            ink(),
+            700,
+        );
         if !g.watch {
             let n = format!("{} playing", g.players());
             let nw = width(c, &n, 12.0, 600);
@@ -575,7 +696,15 @@ fn draw_head(c: u64, g: &Game, l: &Layout) {
     let bar_y = l.head - if g.watch { 34.0 } else { 38.0 };
     let bar_h = if g.watch { 22.0 } else { 18.0 };
     let bar_w = right - pad;
-    round_rect(c, pad, bar_y, bar_w, bar_h, bar_h / 2.0, rgb(FIELD.0, FIELD.1, FIELD.2));
+    round_rect(
+        c,
+        pad,
+        bar_y,
+        bar_w,
+        bar_h,
+        bar_h / 2.0,
+        rgb(FIELD.0, FIELD.1, FIELD.2),
+    );
     if let Some(f) = &g.frame {
         let total = (GRID * GRID) as f32;
         let mut x = pad;
@@ -586,7 +715,15 @@ fn draw_head(c: u64, g: &Game, l: &Layout) {
                 rect(c, x, bar_y, w, bar_h, bright(t));
                 if w > 34.0 {
                     let pct = format!("{}%", (share * 100.0 + 0.5) as u32);
-                    text(c, &pct, x + 6.0, bar_y + bar_h * 0.74, bar_h * 0.62, rgb(12, 14, 22), 800);
+                    text(
+                        c,
+                        &pct,
+                        x + 6.0,
+                        bar_y + bar_h * 0.74,
+                        bar_h * 0.62,
+                        rgb(12, 14, 22),
+                        800,
+                    );
                 }
             }
             x += w;
@@ -599,7 +736,7 @@ fn draw_foot(c: u64, g: &Game, l: &Layout) {
     let line: String = match &g.link {
         Link::Connecting => String::from("Joining the match..."),
         Link::Retry(_) => String::from("Lost the match. Joining again..."),
-        Link::Resting => String::from("The match is resting until 00:00 UTC. Come back then."),
+        Link::Resting(_) => String::from("The match is resting until 00:00 UTC. Come back then."),
         Link::Live => {
             let rtt = g.rtt.map(|r| format!("  ·  {} ms", r)).unwrap_or_default();
             if g.watch {
@@ -617,7 +754,15 @@ fn draw_foot(c: u64, g: &Game, l: &Layout) {
 fn draw_banner(c: u64, f: &Frame, l: &Layout) {
     let h = (l.side * 0.26).clamp(90.0, 180.0);
     let y = l.by + (l.side - h) / 2.0;
-    round_rect(c, l.bx + 10.0, y, l.side - 20.0, h, 16.0, rgba(10, 12, 20, 0.88));
+    round_rect(
+        c,
+        l.bx + 10.0,
+        y,
+        l.side - 20.0,
+        h,
+        16.0,
+        rgba(10, 12, 20, 0.88),
+    );
     let (line, color) = if (f.winner as usize) < 4 {
         let t = f.winner as usize;
         let pct = (f.cells[t] as u32 * 100 + (GRID * GRID) as u32 / 2) / (GRID * GRID) as u32;
@@ -627,10 +772,26 @@ fn draw_banner(c: u64, f: &Frame, l: &Layout) {
     };
     let size = (l.side * 0.075).clamp(20.0, 52.0);
     let w = width(c, &line, size, 800);
-    text(c, &line, l.bx + (l.side - w) / 2.0, y + h * 0.5, size, color, 800);
+    text(
+        c,
+        &line,
+        l.bx + (l.side - w) / 2.0,
+        y + h * 0.5,
+        size,
+        color,
+        800,
+    );
     let next = format!("Next round in {}", (f.tenths_left as u32 + 9) / 10);
     let nw = width(c, &next, size * 0.42, 500);
-    text(c, &next, l.bx + (l.side - nw) / 2.0, y + h * 0.78, size * 0.42, muted(), 500);
+    text(
+        c,
+        &next,
+        l.bx + (l.side - nw) / 2.0,
+        y + h * 0.78,
+        size * 0.42,
+        muted(),
+        500,
+    );
 }
 
 fn node(id: u64, parent: Option<u64>, kind: types::WidgetKind) -> types::WidgetNode {
@@ -665,27 +826,46 @@ impl krate::Guest for Component {
         let room = raw
             .split_whitespace()
             .find_map(|w| w.strip_prefix("room="))
-            .filter(|r| r.len() >= 4 && r.len() <= 30 && r.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
+            .filter(|r| {
+                r.len() >= 4
+                    && r.len() <= 30
+                    && r.bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            })
             .unwrap_or(DEFAULT_ROOM);
 
         let title = if watch { "Tides - big screen" } else { "Tides" };
         let size = if watch {
-            types::WindowSize { width: 1280, height: 800 }
+            types::WindowSize {
+                width: 1280,
+                height: 800,
+            }
         } else {
-            types::WindowSize { width: 560, height: 800 }
+            types::WindowSize {
+                width: 560,
+                height: 800,
+            }
         };
-        let Ok(win) = window::create(title, size) else { return 1 };
+        let Ok(win) = window::create(title, size) else {
+            return 1;
+        };
         if tree::set_root(win, &node(ROOT_ID, None, types::WidgetKind::Stack)).is_err() {
             return 1;
         }
-        let _ = tree::upsert_node(win, &node(CANVAS_ID, Some(ROOT_ID), types::WidgetKind::Canvas));
-        let Ok(canvas) = canvas2d::bind(win, CANVAS_ID) else { return 1 };
+        let _ = tree::upsert_node(
+            win,
+            &node(CANVAS_ID, Some(ROOT_ID), types::WidgetKind::Canvas),
+        );
+        let Ok(canvas) = canvas2d::bind(win, CANVAS_ID) else {
+            return 1;
+        };
 
         let mut g = Game {
             watch,
             room: String::from(room),
             shard: 0,
             handle: None,
+            retiring: Vec::new(),
             link: Link::Connecting,
             tries: 0,
             id: None,
@@ -710,14 +890,17 @@ impl krate::Guest for Component {
             let dt = ((now.saturating_sub(last)) as f32 / 1000.0).min(0.1);
             last = now;
 
-            if let Link::Retry(at) = g.link {
+            if let Link::Retry(at) | Link::Resting(at) = g.link {
                 if now >= at {
                     g.connect();
                 }
             }
             g.pump();
 
-            let size = canvas2d::canvas_size(canvas).unwrap_or(gfx::Size { width: 560.0, height: 800.0 });
+            let size = canvas2d::canvas_size(canvas).unwrap_or(gfx::Size {
+                width: 560.0,
+                height: 800.0,
+            });
             let layout = Layout::new(size.width, size.height, watch);
 
             // The thumb: held anywhere, the dot walks toward it on the map.
@@ -761,8 +944,16 @@ impl krate::Guest for Component {
             // A line every five seconds for the automated checks.
             if now - g.said_at >= 5_000 && g.frames_seen > 0 {
                 g.said_at = now;
-                let rtt = g.rtt.map(|r| format!("{}", r)).unwrap_or_else(|| String::from("-"));
-                say(&format!("tides:players={} rtt_ms={} frames={}", g.players(), rtt, g.frames_seen));
+                let rtt = g
+                    .rtt
+                    .map(|r| format!("{}", r))
+                    .unwrap_or_else(|| String::from("-"));
+                say(&format!(
+                    "tides:players={} rtt_ms={} frames={}",
+                    g.players(),
+                    rtt,
+                    g.frames_seen
+                ));
             }
 
             let _ = window::request_redraw(win);
