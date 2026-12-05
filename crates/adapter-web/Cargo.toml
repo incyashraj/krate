@@ -21,6 +21,7 @@ krate-layout = { path = "../layout" }
 krate-lowering = { path = "../lowering" }
 krate-manifest = { path = "../manifest" }
 krate-policy = { path = "../policy" }
+krate-scene3d-frame = { path = "../scene3d-frame" }
 serde.workspace = true
 serde_json.workspace = true
 # Only the pulley-in-a-tab probe needs the engine. IC-956 Phase 0 measured

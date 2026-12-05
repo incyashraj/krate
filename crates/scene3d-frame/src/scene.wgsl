@@ -41,6 +41,14 @@ struct Camera {
     shadow: vec4<f32>,
 };
 
+// Every sample names its level (textureSampleLevel, level 0) rather than
+// leaving it to screen derivatives. The atlas and the shadow map have one
+// level each, so the picture is the same; what changes is that the shader is
+// valid WGSL everywhere. Implicit-level sampling is only allowed in uniform
+// control flow, and these samples sit under per-vertex flags: wgpu's naga
+// let that through, a browser's WebGPU refuses the whole shader (measured in
+// Chromium's Tint: "'textureSample' must only be called from uniform control
+// flow"), and the browser Player draws with this same file.
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(0) @binding(1) var atlas: texture_2d_array<f32>;
 @group(0) @binding(2) var atlas_sampler: sampler;
@@ -196,7 +204,7 @@ fn shadow_factor(world: vec3<f32>, n: vec3<f32>) -> f32 {
 
     let softness = camera.shadow.y;
     if (softness <= 0.0) {
-        return textureSampleCompare(shadow_map, shadow_sampler, uv, reference);
+        return textureSampleCompareLevel(shadow_map, shadow_sampler, uv, reference);
     }
     // Percentage-closer filtering: several taps around the point, averaged.
     // The comparison sampler already blends each tap, so a 3x3 here is really
@@ -206,7 +214,7 @@ fn shadow_factor(world: vec3<f32>, n: vec3<f32>) -> f32 {
     for (var y = -1; y <= 1; y = y + 1) {
         for (var x = -1; x <= 1; x = x + 1) {
             let offset = vec2<f32>(f32(x), f32(y)) * step;
-            total = total + textureSampleCompare(
+            total = total + textureSampleCompareLevel(
                 shadow_map, shadow_sampler, uv + offset, reference);
         }
     }
@@ -222,7 +230,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     // choose, and before this the racing game's white HUD came out grey.
     if (in.unlit_flag > 0.5) {
         let layer = i32(round(in.layer));
-        let sampled = textureSample(atlas, atlas_sampler, in.uv, layer);
+        let sampled = textureSampleLevel(atlas, atlas_sampler, in.uv, layer, 0.0);
         let rgb = clamp(sampled.rgb * in.tint.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
         return vec4<f32>(rgb, sampled.a * clamp(in.tint.a, 0.0, 1.0));
     }
@@ -243,7 +251,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         let t = normalize(in.tangent - n * dot(n, in.tangent));
         let b = cross(n, t);
         let layer = i32(round(in.normal_layer));
-        let sampled_n = textureSample(atlas, atlas_sampler, in.uv, layer).rgb;
+        let sampled_n = textureSampleLevel(atlas, atlas_sampler, in.uv, layer, 0.0).rgb;
         // 0..1 back to -1..1. Flat is (0.5, 0.5, 1.0), which is why an unused
         // normal map reads as pale blue.
         let tangent_space = sampled_n * 2.0 - 1.0;
@@ -288,7 +296,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     }
 
     let layer = i32(round(in.layer));
-    let sampled = textureSample(atlas, atlas_sampler, in.uv, layer);
+    let sampled = textureSampleLevel(atlas, atlas_sampler, in.uv, layer, 0.0);
 
     // The two CPU paths clamp the tint differently, and the difference is
     // load-bearing rather than an oversight to tidy away:

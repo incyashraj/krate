@@ -797,6 +797,75 @@ export function buildImports(ctx) {
       lastPresent = performance.now();
     },
   };
+  // ------------------------------------------------------------- scene3d
+  // krate:gfx/scene3d (scene3d.js): the scene is the desktop GPU backend's
+  // own (crates/scene3d-frame in the Player module); present() hands the
+  // finished vertices to the page, whose WebGPU draws them under the
+  // window's frame, and waits for the frame before last to be drawn.
+  // Without WebGPU, bind says so in words and the app takes its own path.
+  const f32 = (v) => (v instanceof Float32Array ? v : Float32Array.from(v));
+  const tint = (c) => new Float32Array([c.r, c.g, c.b, c.a]);
+  // The app's own time between two presents, for the page's numbers.
+  let lastPresent3d = 0;
+  const sinceLast = (t) => { const d = lastPresent3d ? t - lastPresent3d : 0; lastPresent3d = t; return d; };
+  impl['krate:gfx/scene3d'] = {
+    bind(w, widget) {
+      if (!ctx.scenes || !ctx.scenes.gpu) {
+        const why = (ctx.scenes && ctx.scenes.why) || 'This tab cannot draw 3D. Open the app in Krate on a computer.';
+        // The person hears it too: an app refused here often just stops.
+        if (ctx.scenes) ctx.scenes.refused(why);
+        throw new HostError({ tag: 'unsupported', val: why });
+      }
+      return BigInt(unwrap(ui.s_bind(w.toString(), widget.toString())));
+    },
+    clear: (s, c) => g(ui.s_clear(s, new Float32Array([c.r, c.g, c.b, c.a]))),
+    camera: (s, eye, at, fov) => g(ui.s_camera(s, f32(eye), f32(at), fov)),
+    light: (s, d) => g(ui.s_light(s, f32(d))),
+    // The two calls an app makes thousands of a frame write their vertices
+    // straight into the Player module's memory and cross with numbers only
+    // (web_scene3d.rs, `scratch`).
+    triangles(s, v, c) {
+      new Float32Array(ctx.memory(), ui.s_scratch(v.length), v.length).set(v);
+      if (!ui.s_triangles_scratch(s, c.r, c.g, c.b, c.a)) throw new HostError({ tag: 'invalid-target' });
+    },
+    place(s, v, t, r, scale, c) {
+      if (t.length !== 3 || r.length !== 3) return g(ui.s_place(s, f32(v), f32(t), f32(r), scale, tint(c)));
+      new Float32Array(ctx.memory(), ui.s_scratch(v.length), v.length).set(v);
+      if (!ui.s_place_scratch(s, t[0], t[1], t[2], r[0], r[1], r[2], scale, c.r, c.g, c.b, c.a)) throw new HostError({ tag: 'invalid-target' });
+    },
+    uploadTexture(s, width, height, rgba) {
+      const handle = BigInt(unwrap(ui.s_upload(s, width, height, rgba)));
+      const pixels = ui.s_take_texture(s, handle);
+      if (pixels) ctx.scenes.texture(s.toString(), Number(handle) - 1, pixels);
+      return handle;
+    },
+    textured: (s, v, uv, t, c) => g(ui.s_textured(s, f32(v), f32(uv), t, tint(c))),
+    smooth: (s, v, n, uv, t, c) => g(ui.s_smooth(s, f32(v), f32(n), f32(uv), t, tint(c))),
+    normalMapped: (s, v, n, tg, uv, t, nt, c) => g(ui.s_normal_mapped(s, f32(v), f32(n), f32(tg), f32(uv), t, nt, tint(c))),
+    unlit: (s, v, uv, t, c) => g(ui.s_unlit(s, f32(v), f32(uv), t, tint(c))),
+    cullBackFaces: (s, on) => g(ui.s_cull(s, on)),
+    setLighting: (s, l) => g(ui.s_lighting(s,
+      new Float32Array([l.ambient, l.specular, l.shininess, l.fogDensity, l.shadowRadius, l.shadowSoftness, l.exposure]),
+      new Float32Array([l.fogColor.r, l.fogColor.g, l.fogColor.b]),
+      f32(l.fillDirection),
+      new Float32Array([l.fillColor.r, l.fillColor.g, l.fillColor.b]))),
+    present(s) {
+      const t0 = performance.now();
+      g(ui.s_present(s));
+      const frame = ui.s_frame(s);
+      const [ptr, len] = ui.s_vertices(s);
+      // One copy out of the module's memory, handed to the page whole.
+      const verts = new Uint8Array(ctx.memory(), ptr, len).slice();
+      const key = s.toString();
+      // The window's frame first (the hole and the HUD over it), then the
+      // scene, so the two land together.
+      const t1 = performance.now();
+      drain();
+      ctx.present();
+      const t2 = performance.now();
+      ctx.scenes.frame({ scene: key, frame, verts: verts.buffer, spent: [t1 - t0, t2 - t1, sinceLast(t0)] }, [verts.buffer, frame.buffer]);
+    },
+  };
   // --------------------------------------------------------------- audio
   // Sound out (K-1134): audio.js converts and queues, the page's
   // AudioWorklet plays, from the person's first tap or key.
@@ -1037,7 +1106,41 @@ export function buildImports(ctx) {
     });
     imports[name] = iface;
   }
+  if (ctx.meta && ctx.meta.profile3d) profileImports(imports, ctx);
   return imports;
+}
+
+/// `?profile3d=1` (the proofs): every import's calls and time, written
+/// to stderr each 120 presents of a 3D scene, beside the whole loop's time.
+function profileImports(imports, ctx) {
+  const tally = {};
+  let n = 0;
+  let since = performance.now();
+  for (const [iname, iface] of Object.entries(imports)) {
+    const short = iname.replace(/^krate:/, '').replace(/@.*$/, '');
+    imports[iname] = new Proxy(iface, {
+      get(target, prop) {
+        const fn = target[prop];
+        if (typeof fn !== 'function' || typeof prop !== 'string' || /^[A-Z]/.test(prop)) return fn;
+        const key = `${short}.${prop}`;
+        return (...a) => {
+          const t = performance.now();
+          try { return fn(...a); } finally {
+            const e = tally[key] || (tally[key] = [0, 0]);
+            e[0] += 1; e[1] += performance.now() - t;
+            if (key === 'gfx/scene3d.present' && ++n % 120 === 0) {
+              const now = performance.now();
+              const top = Object.entries(tally).sort((x, y) => y[1][1] - x[1][1]).slice(0, 8)
+                .map(([k, [c, ms]]) => `${k} x${(c / 120).toFixed(0)} ${(ms / 120).toFixed(2)}ms`);
+              ctx.output(2, `profile3d loop ${((now - since) / 120).toFixed(2)}ms: ${top.join(', ')}\n`);
+              since = now;
+              for (const k in tally) delete tally[k];
+            }
+          }
+        };
+      },
+    });
+  }
 }
 
 // ------------------------------------------------------------ devices

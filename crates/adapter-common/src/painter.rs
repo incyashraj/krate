@@ -490,6 +490,36 @@ pub fn paint_placements(
     paint_placements_bitmap(buffer, width, height, scale, placements, interaction);
 }
 
+/// [`paint_placements`], with the canvas widgets in `holes` left transparent
+/// for a surface drawn beneath the frame (a browser tab's WebGPU canvas):
+/// see `vector_text::try_paint_placements_with_holes`. The bitmap painter
+/// has no holes; a host that needs them builds with `vector-text`.
+#[cfg(feature = "vector-text")]
+pub fn paint_placements_with_holes(
+    buffer: &mut [u32],
+    width: u32,
+    height: u32,
+    scale: f32,
+    placements: &[WidgetPlacement],
+    interaction: PaintInteraction,
+    holes: &[crate::ui::WidgetId],
+) {
+    if holes.is_empty() {
+        return paint_placements(buffer, width, height, scale, placements, interaction);
+    }
+    if !crate::vector_text::try_paint_placements_with_holes(
+        buffer,
+        width,
+        height,
+        scale,
+        placements,
+        interaction,
+        holes,
+    ) {
+        paint_placements_bitmap(buffer, width, height, scale, placements, interaction);
+    }
+}
+
 /// The zero-dependency painter: flat fills plus 5x7 bitmap-font labels.
 pub fn paint_placements_bitmap(
     buffer: &mut [u32],

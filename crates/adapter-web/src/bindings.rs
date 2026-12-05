@@ -695,6 +695,221 @@ impl Ui {
     pub fn c_present(&mut self, canvas: u64) -> Option<String> {
         fail(self.inner.canvas_present(canvas))
     }
+
+    // ------------------------------------------------------------ scene3d
+    // krate:gfx/scene3d (web_scene3d.rs): the desktop GPU backend's rules;
+    // the page's WebGPU draws what `s_present` leaves ready.
+
+    pub fn s_bind(&mut self, window: &str, widget: &str) -> String {
+        answer(
+            self.inner
+                .scene_bind(id(window), id(widget))
+                .map(|s| Value::String(s.to_string())),
+        )
+    }
+
+    pub fn s_clear(&mut self, scene: u64, sky: &[f32]) -> Option<String> {
+        let c = |i: usize| sky.get(i).copied().unwrap_or(0.0);
+        fail(self.inner.scene_clear(scene, [c(0), c(1), c(2), c(3)]))
+    }
+
+    pub fn s_camera(&mut self, scene: u64, eye: &[f32], at: &[f32], fov: f32) -> Option<String> {
+        fail(self.inner.scene_camera(scene, eye, at, fov))
+    }
+
+    pub fn s_light(&mut self, scene: u64, direction: &[f32]) -> Option<String> {
+        fail(self.inner.scene_light(scene, direction))
+    }
+
+    pub fn s_triangles(&mut self, scene: u64, v: &[f32], tint: &[f32]) -> Option<String> {
+        fail(self.inner.scene_triangles(scene, v, tint))
+    }
+
+    pub fn s_place(
+        &mut self,
+        scene: u64,
+        v: &[f32],
+        translate: &[f32],
+        rotate: &[f32],
+        scale: f32,
+        tint: &[f32],
+    ) -> Option<String> {
+        fail(
+            self.inner
+                .scene_place(scene, v, translate, rotate, scale, tint),
+        )
+    }
+
+    /// Room for `len` floats of vertices in this module's memory, for the
+    /// next `*_scratch` call: the worker writes them there itself.
+    pub fn s_scratch(&mut self, len: usize) -> u32 {
+        self.inner.scene_scratch(len) as u32
+    }
+
+    /// `place` with its vertices in the scratch. False: no such scene.
+    #[allow(clippy::too_many_arguments)]
+    pub fn s_place_scratch(
+        &mut self,
+        scene: u64,
+        tx: f32,
+        ty: f32,
+        tz: f32,
+        rx: f32,
+        ry: f32,
+        rz: f32,
+        scale: f32,
+        r: f32,
+        g: f32,
+        b: f32,
+        a: f32,
+    ) -> bool {
+        self.inner
+            .scene_place_scratch(scene, [tx, ty, tz], [rx, ry, rz], scale, [r, g, b, a])
+            .is_ok()
+    }
+
+    /// `triangles` with its vertices in the scratch. False: no such scene.
+    pub fn s_triangles_scratch(&mut self, scene: u64, r: f32, g: f32, b: f32, a: f32) -> bool {
+        self.inner
+            .scene_triangles_scratch(scene, [r, g, b, a])
+            .is_ok()
+    }
+
+    /// `{"ok":"<handle>"}`.
+    pub fn s_upload(&mut self, scene: u64, width: u32, height: u32, rgba: &[u8]) -> String {
+        answer(
+            self.inner
+                .scene_upload(scene, width, height, rgba)
+                .map(|h| Value::String(h.to_string())),
+        )
+    }
+
+    /// The scaled pixels of a texture just uploaded, once.
+    pub fn s_take_texture(&mut self, scene: u64, handle: u64) -> Option<Vec<u8>> {
+        self.inner.scene_take_texture(scene, handle)
+    }
+
+    pub fn s_textured(
+        &mut self,
+        scene: u64,
+        v: &[f32],
+        uv: &[f32],
+        texture: u64,
+        tint: &[f32],
+    ) -> Option<String> {
+        fail(self.inner.scene_textured(scene, v, uv, texture, tint))
+    }
+
+    pub fn s_smooth(
+        &mut self,
+        scene: u64,
+        v: &[f32],
+        n: &[f32],
+        uv: &[f32],
+        texture: u64,
+        tint: &[f32],
+    ) -> Option<String> {
+        fail(self.inner.scene_smooth(scene, v, n, uv, texture, tint))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn s_normal_mapped(
+        &mut self,
+        scene: u64,
+        v: &[f32],
+        n: &[f32],
+        t: &[f32],
+        uv: &[f32],
+        texture: u64,
+        normal_texture: u64,
+        tint: &[f32],
+    ) -> Option<String> {
+        fail(
+            self.inner
+                .scene_normal_mapped(scene, v, n, t, uv, texture, normal_texture, tint),
+        )
+    }
+
+    pub fn s_unlit(
+        &mut self,
+        scene: u64,
+        v: &[f32],
+        uv: &[f32],
+        texture: u64,
+        tint: &[f32],
+    ) -> Option<String> {
+        fail(self.inner.scene_unlit(scene, v, uv, texture, tint))
+    }
+
+    pub fn s_cull(&mut self, scene: u64, enabled: bool) -> Option<String> {
+        fail(self.inner.scene_cull(scene, enabled))
+    }
+
+    /// `numbers`: ambient, specular, shininess, fog density, shadow radius,
+    /// shadow softness, exposure.
+    pub fn s_lighting(
+        &mut self,
+        scene: u64,
+        numbers: &[f32],
+        fog_color: &[f32],
+        fill_direction: &[f32],
+        fill_color: &[f32],
+    ) -> Option<String> {
+        let n = |i: usize| numbers.get(i).copied().unwrap_or(0.0);
+        fail(self.inner.scene_lighting(
+            scene,
+            n(0),
+            n(1),
+            n(2),
+            n(3),
+            fog_color,
+            fill_direction,
+            fill_color,
+            n(4),
+            n(5),
+            n(6),
+        ))
+    }
+
+    pub fn s_present(&mut self, scene: u64) -> Option<String> {
+        fail(self.inner.scene_present(scene))
+    }
+
+    /// The presented frame: rect, device size, counts, clear colour and the
+    /// uniform block (`WebUi::scene_frame`).
+    pub fn s_frame(&mut self, scene: u64) -> Vec<f32> {
+        self.inner.scene_frame(scene)
+    }
+
+    /// `[pointer, bytes]` of the presented vertices in this module's memory.
+    pub fn s_vertices(&mut self, scene: u64) -> Vec<u32> {
+        let (ptr, len) = self.inner.scene_vertices(scene);
+        vec![ptr as u32, len as u32]
+    }
+
+    /// `[window, widget]` as strings.
+    pub fn s_target(&mut self, scene: u64) -> Vec<String> {
+        self.inner
+            .scene_target(scene)
+            .map(|(w, g)| vec![w.to_string(), g.to_string()])
+            .unwrap_or_default()
+    }
+}
+
+/// What the page's WebGPU needs to draw a scene exactly as the desktop's
+/// wgpu does: the two shaders and the sizes their buffers assume.
+#[wasm_bindgen]
+pub fn scene3d_gpu() -> String {
+    json!({
+        "scene": krate_scene3d_frame::SCENE_WGSL,
+        "shadow": krate_scene3d_frame::SHADOW_WGSL,
+        "stride": core::mem::size_of::<krate_scene3d_frame::Vertex>(),
+        "uniformBytes": core::mem::size_of::<krate_scene3d_frame::CameraUniform>(),
+        "layerEdge": krate_scene3d_frame::LAYER_EDGE,
+        "shadowEdge": krate_scene3d_frame::SHADOW_EDGE,
+        "maxEdge": krate_scene3d_frame::MAX_EDGE,
+    })
+    .to_string()
 }
 
 fn fail(result: Result<(), Value>) -> Option<String> {

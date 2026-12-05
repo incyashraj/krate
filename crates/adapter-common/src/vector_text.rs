@@ -21,7 +21,7 @@ use vello_cpu::{Glyph, Pixmap, RenderContext, Resources};
 use crate::painter::{
     button_fill_color, button_interaction_wash, intersect_rects, PaintInteraction,
 };
-use crate::ui::{kind_is_selectable, ImagePixels, WidgetKind, WidgetPlacement};
+use crate::ui::{kind_is_selectable, ImagePixels, WidgetId, WidgetKind, WidgetPlacement};
 
 /// Logical font size for widget labels; multiplied by the scale factor
 /// through parley's display scale.
@@ -29,10 +29,13 @@ const LABEL_FONT_SIZE: f32 = 13.0;
 
 /// One image or canvas queued to blit over the finished vello frame.
 /// `rect` and `clip` are in physical pixels, ready for `draw_image`.
+/// An `image` of `None` is a hole: the rect is cleared to transparent, for a
+/// surface that shows through the frame from underneath it (a browser tab's
+/// 3D canvas, `paint_placements_with_holes`).
 struct ImageBlit<'a> {
     rect: (f32, f32, f32, f32),
     clip: Option<(f32, f32, f32, f32)>,
-    image: &'a ImagePixels,
+    image: Option<&'a ImagePixels>,
 }
 
 thread_local! {
@@ -1249,6 +1252,29 @@ pub fn try_paint_placements(
     placements: &[WidgetPlacement],
     interaction: PaintInteraction,
 ) -> bool {
+    try_paint_placements_with_holes(buffer, width, height, scale, placements, interaction, &[])
+}
+
+/// [`try_paint_placements`], with the canvas widgets in `holes` left
+/// transparent rather than painted: alpha 0 in their rect, and anything
+/// placed above them (a HUD's text over a 3D scene) composited onto that
+/// transparency with its own alpha, so whatever is behind the frame shows
+/// through the hole and around the text's edges.
+///
+/// For a host that draws a surface UNDER the frame rather than into it -- a
+/// browser tab puts its WebGPU canvas beneath the page's 2D one. Every other
+/// host passes no holes and paints exactly as before: alpha below 255 never
+/// reaches the buffer without one.
+#[allow(clippy::too_many_arguments)]
+pub fn try_paint_placements_with_holes(
+    buffer: &mut [u32],
+    width: u32,
+    height: u32,
+    scale: f32,
+    placements: &[WidgetPlacement],
+    interaction: PaintInteraction,
+    holes: &[WidgetId],
+) -> bool {
     let (Ok(w16), Ok(h16)) = (u16::try_from(width), u16::try_from(height)) else {
         return false;
     };
@@ -1688,6 +1714,18 @@ pub fn try_paint_placements(
                     }
                     continue;
                 }
+                WidgetKind::Canvas if holes.contains(&placement.widget) => {
+                    // A hole travels like an image: with the layer below
+                    // it, so the next layer's text lands on top (K-401).
+                    blits.push(ImageBlit {
+                        rect: (px, py, pw, ph),
+                        clip: clip_px,
+                        image: None,
+                    });
+                    let done = core::mem::replace(&mut ctx, RenderContext::new(w16, h16));
+                    layers.push((done, core::mem::take(&mut blits)));
+                    continue;
+                }
                 WidgetKind::Image | WidgetKind::Canvas => {
                     // A backdrop under an image (so a picture that does not
                     // fill its rect sits on a panel, matching the bitmap
@@ -1701,7 +1739,7 @@ pub fn try_paint_placements(
                         blits.push(ImageBlit {
                             rect: (px, py, pw, ph),
                             clip: clip_px,
-                            image,
+                            image: Some(image),
                         });
                         // Close the layer this image sits above, so anything
                         // drawn after it -- a HUD label, a caption -- lands on
@@ -1810,9 +1848,17 @@ pub fn try_paint_placements(
                     continue;
                 }
                 let inv = 255 - src.a as u32;
+                let da = *dst >> 24;
                 let dr = (*dst >> 16) & 0xFF;
                 let dg = (*dst >> 8) & 0xFF;
                 let db = *dst & 0xFF;
+                if da != 255 {
+                    // Over a hole: the destination is straight alpha, maybe
+                    // none, so the result keeps an alpha of its own rather
+                    // than turning the text's soft edge into dark fringe.
+                    *dst = over_translucent([src.r, src.g, src.b, src.a], *dst);
+                    continue;
+                }
                 let r = (src.r as u32 + (dr * inv + 127) / 255).min(255);
                 let g = (src.g as u32 + (dg * inv + 127) / 255).min(255);
                 let b = (src.b as u32 + (db * inv + 127) / 255).min(255);
@@ -1822,11 +1868,107 @@ pub fn try_paint_placements(
             // rasterizer so a scene or canvas lands with the same scaling and
             // alpha blending on every host.
             for blit in layer_blits {
-                crate::painter::draw_image(buffer, width, height, blit.rect, blit.image, blit.clip);
+                match blit.image {
+                    Some(image) => crate::painter::draw_image(
+                        buffer, width, height, blit.rect, image, blit.clip,
+                    ),
+                    None => punch_hole(buffer, width, height, blit.rect, blit.clip),
+                }
             }
         }
         true
     })
+}
+
+/// Clear `rect` (inside `clip`) to transparent, in physical pixels.
+fn punch_hole(
+    buffer: &mut [u32],
+    width: u32,
+    height: u32,
+    rect: (f32, f32, f32, f32),
+    clip: Option<(f32, f32, f32, f32)>,
+) {
+    let rect = match clip {
+        Some(clip) => match intersect_rects(rect, clip) {
+            Some(r) => r,
+            None => return,
+        },
+        None => rect,
+    };
+    let (x0, y0) = (
+        rect.0.round().max(0.0) as u32,
+        rect.1.round().max(0.0) as u32,
+    );
+    let x1 = ((rect.0 + rect.2).round().max(0.0) as u32).min(width);
+    let y1 = ((rect.1 + rect.3).round().max(0.0) as u32).min(height);
+    if x0 >= x1 {
+        return;
+    }
+    for y in y0..y1 {
+        let row = (y * width) as usize;
+        buffer[row + x0 as usize..row + x1 as usize].fill(0);
+    }
+}
+
+/// Premultiplied `src` over a straight-alpha `dst` (`0xAARRGGBB`) that is
+/// not opaque, giving straight alpha back.
+fn over_translucent(src: [u8; 4], dst: u32) -> u32 {
+    let [sr, sg, sb, sa] = src.map(u32::from);
+    let inv = 255 - sa;
+    let da = dst >> 24;
+    // The destination's own coverage, after the source covers part of it.
+    let keep = (da * inv + 127) / 255;
+    let out_a = sa + keep;
+    if out_a == 0 {
+        return 0;
+    }
+    let channel = |s: u32, shift: u32| {
+        let d = (dst >> shift) & 0xFF;
+        // Premultiplied sum, back to straight.
+        let premul = s + (d * keep + 127) / 255;
+        ((premul * 255 + out_a / 2) / out_a).min(255)
+    };
+    (out_a << 24) | (channel(sr, 16) << 16) | (channel(sg, 8) << 8) | channel(sb, 0)
+}
+
+#[cfg(test)]
+mod hole_tests {
+    use super::*;
+
+    #[test]
+    fn over_a_hole_a_pixel_keeps_the_alpha_it_was_drawn_with() {
+        // Nothing over nothing is nothing.
+        assert_eq!(over_translucent([0, 0, 0, 0], 0), 0);
+        // Opaque white ink over a hole is opaque white.
+        assert_eq!(over_translucent([255, 255, 255, 255], 0), 0xFFFF_FFFF);
+        // Half-covered white ink (premultiplied 128) over a hole: half alpha,
+        // full white -- not the dark grey a blend with "black" would give.
+        let half = over_translucent([128, 128, 128, 128], 0);
+        assert_eq!(half >> 24, 128);
+        assert_eq!((half >> 16) & 0xFF, 255);
+        // Over something half there, both count.
+        let both = over_translucent([0, 0, 128, 128], 0x80FF_0000);
+        assert!((both >> 24) > 128, "coverage adds up: {both:08x}");
+    }
+
+    #[test]
+    fn a_hole_clears_its_rect_inside_its_clip_and_nothing_else() {
+        let (w, h) = (10u32, 10u32);
+        let mut buffer = vec![0xFF11_2233u32; (w * h) as usize];
+        punch_hole(
+            &mut buffer,
+            w,
+            h,
+            (2.0, 2.0, 6.0, 6.0),
+            Some((0.0, 0.0, 5.0, 10.0)),
+        );
+        let at = |x: u32, y: u32| buffer[(y * w + x) as usize];
+        assert_eq!(at(2, 2), 0);
+        assert_eq!(at(4, 7), 0);
+        assert_eq!(at(5, 3), 0xFF11_2233, "outside the clip stays");
+        assert_eq!(at(1, 3), 0xFF11_2233, "outside the rect stays");
+        assert_eq!(at(3, 8), 0xFF11_2233);
+    }
 }
 
 #[cfg(test)]

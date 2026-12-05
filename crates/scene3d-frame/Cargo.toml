@@ -1,0 +1,14 @@
+[package]
+name = "krate-scene3d-frame"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# What `gfx.scene3d` on a GPU does before the GPU: vertices, lighting, the
+# uniform block and the shaders. Shared by the desktop's wgpu backend
+# (crates/scene3d-gpu) and the browser Player (crates/adapter-web), so a
+# scene in a tab is drawn by the same rules as on a computer.
+
+[dependencies]
+bytemuck = { version = "1", features = ["derive"] }

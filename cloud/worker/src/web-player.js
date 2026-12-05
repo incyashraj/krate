@@ -154,6 +154,9 @@ const PLAYER_FILES = new Set([
   "devices.js",
   // Video and sound files an app plays (K-1348): the page's half.
   "media.js",
+  // 3D (krate:gfx/scene3d): the page's WebGPU half, fetched by both the
+  // page and the app's worker.
+  "scene3d.js",
   // A .krate file opened in the tab (/run/file): the transpiler the hub
   // makes each release's web pack with, run in the page instead, so the file
   // never leaves the browser; and the service worker that takes a file

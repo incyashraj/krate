@@ -14,7 +14,7 @@
 // Nothing here decides a rule; the Player module (crates/adapter-web) and the
 // validator do. window.__krate carries the timings the proofs read.
 
-import init, { consent, Grants } from './krate_web.js';
+import init, { consent, Grants, scene3d_gpu } from './krate_web.js';
 import { makeBridgeMemory, pageBridge } from './bridge.js';
 import { makeRing, pageRing, browserKeepsKey } from './ring.js';
 import { makeAudioMemory, pageAudio } from './audio.js';
@@ -24,6 +24,7 @@ import { SecretStore, SecretFail } from './secret-store.js';
 import { pageSenses, primeSpeech } from './senses.js';
 import { pageDevices, pagePrint, browserHas } from './devices.js';
 import { pageVideo } from './media.js';
+import { gpuFacts, makeSceneMemory, pageScenes } from './scene3d.js';
 // The browser as an organisation's device (window.KrateSigning): the same
 // file the console uses on krate.tech, served here beside the Player.
 import './org-device.js';
@@ -145,7 +146,6 @@ function openInKrate() {
 const WHAT = {
   'krate:gfx/canvas2d': 'drawing its own screen',
   'krate:gfx/canvas-images': 'drawing pictures',
-  'krate:gfx/scene3d': '3D drawing',
   'krate:gpu/gpu': 'your graphics card',
   'krate:speech/transcription': 'speech',
   'krate:fs/files': 'your files',
@@ -1190,8 +1190,17 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   // Sound (K-1134): heard from the person's first tap or key.
   const audioMem = makeAudioMemory();
   const audio = pageAudio({ memory: audioMem, probe: params.get('probe') === '1', report });
+  // 3D (krate:gfx/scene3d, scene3d.js): only for an app that imports it,
+  // so no other app asks the browser for its graphics card.
+  const wantsScene = (meta.imports || []).some((n) => /^krate:gfx\/scene3d(@|$)/.test(n));
+  const sceneFacts = wantsScene ? await gpuFacts() : null;
+  const sceneMem = wantsScene ? makeSceneMemory() : null;
+  if (sceneFacts) report.webgpu = { ok: sceneFacts.ok, why: sceneFacts.why };
   const worker = new Worker('/player/app-worker.js', { type: 'module' });
   const canvas = $('screen');
+  const scenes = wantsScene
+    ? pageScenes({ facts: sceneFacts, memory: sceneMem, host: $('frame'), under: canvas, report, info: JSON.parse(scene3d_gpu()) })
+    : null;
   const ctx2d = canvas.getContext('2d');
   const term = $('term');
   const windows = new Map();
@@ -1683,6 +1692,14 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
         break;
       }
       case 'audio': audio.onMessage(data); break;
+      case 'scene-frame':
+      case 'scene-texture':
+        if (scenes) scenes.onMessage(data);
+        break;
+      case 'scene-refused':
+        report.sceneRefused = data.why;
+        notice(`${name} draws in 3D. ${data.why}`);
+        break;
       case 'text-entry': if (data.on) $('ime').focus({ preventScroll: true }); else canvas.focus(); break;
       case 'marks': report.workerMarks = data.marks; break;
       case 'closed': windows.delete(data.id); break;
@@ -1904,11 +1921,13 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     dark: dark(),
     touch: matchMedia('(pointer: coarse)').matches,
     probe: params.get('probe') === '1',
+    profile3d: params.get('profile3d') === '1',
     avail: room(),
     ring: ringBuf,
     signal: signalBuf,
     bridge: bridgeMem,
     audio: audioMem,
+    scene3d: wantsScene ? { ok: sceneFacts.ok, why: sceneFacts.why, memory: sceneMem } : null,
   });
 }
 

@@ -4,6 +4,7 @@ members = [
     "crates/adapter-common",
     "crates/presenter-gpu",
     "crates/scene3d-gpu",
+    "crates/scene3d-frame",
     "crates/gpu-names",
     "crates/wasi-fold",
     "crates/adapter-android",

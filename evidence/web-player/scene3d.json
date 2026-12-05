@@ -1,0 +1,109 @@
+{
+  "measured": "2026-12-05T13:44:37.482Z",
+  "app": "apps/krate-drift (auto)",
+  "hash": "dd494cb1e210d3e027bec5ee01c778535c09129d9692af4fcd3f4ab234ccb183",
+  "seconds": 10,
+  "loadBefore": [
+    4.83,
+    14.05,
+    14.75
+  ],
+  "runs": [
+    {
+      "engine": "chromium",
+      "label": "desktop",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "deviceScaleFactor": 2,
+      "fps": 44,
+      "triangles": 33666,
+      "sceneSize": [
+        2496,
+        1368
+      ],
+      "pageDrawMs": {
+        "p50": 0.65,
+        "p95": 1.455
+      },
+      "colours": 232
+    },
+    {
+      "engine": "chromium",
+      "label": "android",
+      "viewport": {
+        "width": 412,
+        "height": 915
+      },
+      "deviceScaleFactor": 2.625,
+      "fps": 39.2,
+      "triangles": 34266,
+      "sceneSize": [
+        1040,
+        2129
+      ],
+      "pageDrawMs": {
+        "p50": 0.55,
+        "p95": 1.88
+      },
+      "colours": 213
+    },
+    {
+      "engine": "webkit",
+      "label": "desktop",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "deviceScaleFactor": 2,
+      "fps": 27.5,
+      "triangles": 33218,
+      "sceneSize": [
+        2496,
+        1368
+      ],
+      "pageDrawMs": {
+        "p50": 2.08,
+        "p95": 3.22
+      },
+      "colours": 223
+    },
+    {
+      "engine": "webkit",
+      "label": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "deviceScaleFactor": 3,
+      "fps": 35.9,
+      "triangles": 33176,
+      "sceneSize": [
+        1122,
+        2220
+      ],
+      "pageDrawMs": {
+        "p50": 1.92,
+        "p95": 2.96
+      },
+      "colours": 139
+    }
+  ],
+  "noWebgpu": {
+    "webgpu": {
+      "ok": false,
+      "why": "This browser has no WebGPU, which 3D in a tab needs. Open the app in a current Chrome, Edge or Safari, or in Krate on a computer."
+    },
+    "exit": 1,
+    "out": "drift: failed at scene3d::bind\n",
+    "notice": "Drift draws in 3D. This browser has no WebGPU, which 3D in a tab needs. Open the app in a current Chrome, Edge or Safari, or in Krate on a computer.\nOpen in Krate\n×"
+  },
+  "loadAfter": [
+    11.46,
+    14.15,
+    14.73
+  ],
+  "chromiumVersion": "153.0.8010.12",
+  "webkitVersion": "26.6"
+}

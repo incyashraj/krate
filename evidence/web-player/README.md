@@ -7,6 +7,139 @@ headless Playwright 1.63.0 browsers only, against the real hub Worker code
 run in Node (`crates/adapter-web/player/hub-local.mjs`). Raw:
 `phase1.json`; screenshots: `phase1/`.
 
+## 3D in a tab (krate:gfx/scene3d), 2026-12-05
+
+A Krate app that draws through `gfx.scene3d` opens from its link and runs
+in a browser tab on the browser's WebGPU, with the same rules and shaders
+as on a computer. Proof app: `apps/krate-drift`, the racing game (~34,000
+triangles a frame after culling, five lit and textured materials, cast
+shadows, fog, a fill light, text HUD widgets over the race), published
+through the hub's own door and opened at `/run/<hash>`.
+
+**How it works.**
+
+- The scene is the desktop GPU backend's: `crates/scene3d-frame` is the
+  wgpu-free half of `crates/scene3d-gpu` (camera basis, projection and
+  culling, `place`'s transform, the vertex layout, lighting and its
+  sanitising, the opaque-then-blended sort, the uniform block, and the two
+  WGSL shaders), split out so the Player module compiles it too
+  (`crates/adapter-web/src/web_scene3d.rs`). `scene3d-gpu` now holds one
+  `Frame` and only its GPU objects; its 19 GPU tests and 7 CPU-vs-GPU
+  parity tests pass on this Mac's GPU after the split.
+- The app's worker builds each frame's vertices there; `present` hands the
+  page one copy of them (transferred, not cloned) with the uniform block.
+  The page draws them with WebGPU (`player/web/scene3d.js`): the same
+  pipelines, samplers, shadow map and texture array the desktop builds, on
+  a canvas laid under the window's 2D frame. WebGPU runs on the page, not
+  in the worker: a Krate app's worker never returns to its event loop, and
+  WebGPU needs one (Phase 0 measured a blocked worker's OffscreenCanvas
+  never reaching the page).
+- The window's frame is transparent over the scene's widget: the painter
+  leaves a hole there (`paint_placements_with_holes`, vector painter), and
+  anything an Overlay places above the scene is still painted, with its
+  own alpha over the hole, so the HUD's soft text edges stay soft.
+- A scene is sized to its widget at the tab's pixel density, up to the GPU
+  backend's 4096 a side (`scene3d_frame::MAX_EDGE`).
+- Pacing is a double-buffered vsynced present: the worker may be one frame
+  ahead, the page draws one frame per display refresh in order. Drawing
+  only the newest frame was measured first and threw away a third of the
+  app's frames (WebKit, 242 of 839); allowing none in flight cost the
+  deadline now and then (58.2 fps WebKit).
+- The calls an app makes thousands of times a frame (`place`,
+  `triangles`) write their vertices straight into the Player module's
+  memory and cross with numbers only: drift's 2,610 `place` calls a frame
+  went from 5.5 ms to 3.3 ms.
+- No WebGPU (`navigator.gpu` missing, or no adapter): `bind` refuses with
+  `unsupported` in words, and the page tells the person why ("Drift draws
+  in 3D. This browser has WebGPU but no graphics adapter for it here...")
+  instead of leaving a blank window.
+
+**Found on the way.** `scene.wgsl` called `textureSample` and
+`textureSampleCompare` under per-vertex flags. wgpu's naga accepted that;
+Chromium's WebGPU refused the whole shader ("'textureSample' must only be
+called from uniform control flow"). Both now name their level
+(`textureSampleLevel`, `textureSampleCompareLevel`): the atlas and the
+shadow map have one level each, so the picture is unchanged (the parity
+tests pass), and the shader is now valid WGSL everywhere (K-1388 for the
+app-shader side of this).
+
+**Proof** (`player/scene3d-proof.mjs`, raw `scene3d.json`, screenshots
+`scene3d/`, saved as JPEG for size; the proof writes PNG). Headless Playwright 1.63.0 on this Mac (M-series, macOS 27.0
+beta): Chromium 153 in its own new headless mode (the default headless
+shell has no WebGPU adapter) and WebKit 26.6, each as a computer (1280x800
+at 2x) and as a phone (Chromium as an Android phone, 412x915 at 2.625x;
+WebKit as an iPhone, 390x844 at 3x). Per run it checks: the page found
+WebGPU; the scene drew with no WebGPU error; the pixels in the middle of
+the window are a picture (148-228 distinct colours; 1 when sabotaged);
+the HUD's words are on screen; no trap, notice or console error; and the
+frame rate over 10 seconds. Then a Chromium with `navigator.gpu` removed:
+the page says why in words and the app ends rather than hangs.
+
+Measured 2026-12-05, Chromium 153.0.8010.12 and WebKit 26.6, drift
+`auto`, about 33,000-34,000 triangles a frame after culling, frames per
+second over 10 seconds. The Mac was shared with other sessions' builds, so
+each run is given with its one-minute load average; the frame rate is
+capped by the display at 60.
+
+| Run | Scene, device pixels | First run | Load 4.8 to 11.5 (`scene3d.json`) | Page draw p50 / p95 |
+|---|---|---|---|---|
+| Chromium, computer 1280x800 @2x | 2496x1368 | 59.4 fps | 44.0 fps | 0.65 / 1.46 ms |
+| Chromium, Android phone 412x915 @2.625x | 1040x2129 | 60.0 fps | 39.2 fps | 0.55 / 1.88 ms |
+| WebKit, computer 1280x800 @2x | 2496x1368 | 59.6 fps | 27.5 fps | 2.08 / 3.22 ms |
+| WebKit, iPhone 390x844 @3x | 1122x2220 | 57.5 fps | 35.9 fps | 1.92 / 2.96 ms |
+
+The page's own work per frame stays at 0.5-2 ms in every run; what falls
+with load is the app's side. Profiled (`?profile3d=1`, Chromium, 2x, load
+~4): the worker's loop is 16.7 ms, held to the display; of it `place`
+x2,610 is 3.3 ms, `smooth` (the 32,768-triangle ground) 0.9 ms, building
+and handing over the frame 1.5 ms, and the page never kept the worker
+waiting (0.00 ms). Before the scratch path `place` alone was 5.5 ms.
+
+The first-run column (`scene3d-first-run.json`, 13:03 UTC) is from before
+the scratch path (`place`, `triangles`) landed and before the proof recorded
+load; the uptime read just after it gave a five-minute load of 5.6.
+
+Sabotage, each run and watched failing, then restored: the hole wiring
+removed (`holes` empty) failed `a_scene_s_canvas_is_a_hole_the_hud_still_
+paints_over`; the 3D canvas hidden in the page's CSS failed the proof's
+"the race shows through the frame" in all four runs (1 colour where the
+race is).
+
+**Android emulator** (`krate-test`, Android 14): its Chrome is 113, and
+Android's Chrome shipped WebGPU in 121. `navigator.gpu` is there but gives
+no adapter, so the Player refuses at bind and the person reads the notice
+(`scene3d/scene3d-android-emulator-chrome113.jpg`). Updating that Chrome
+needs a Google account on the emulator's Play Store; not done here. A real
+Android phone with a current Chrome, and an iPhone on iOS 26, have not been
+run yet.
+
+**Not done yet.**
+
+- `krate:gpu/gpu` (an app's own GPU device) is still answered "open it in
+  Krate" in a tab, and `gfx.gpu:basic` stays greyed on the consent card.
+- No WebGL2 fallback: a browser without WebGPU (Safari before 26, Chrome
+  on Android before 121, and others) cannot draw a scene. The scene's vertex buffer and uniform block would serve a
+  WebGL2 renderer unchanged; the shaders would need GLSL from the same
+  WGSL (naga's GLSL backend at build time) to stay one source.
+- The app's own calls cost more in a tab than natively: jco's glue lifts
+  every list an app passes (K-1389). Drift's loop is ~17 ms on this Mac
+  with ~9 ms of it in calls; a phone CPU is slower.
+
+Rebuild and re-run:
+
+```
+scripts/build-hub-validator.sh && scripts/build-web-player.sh
+(cd apps/krate-drift && cargo component build --release)
+cd crates/adapter-web/player
+node --experimental-wasm-modules scene3d-proof.mjs ../../../evidence/web-player/scene3d.json ../../../evidence/web-player/scene3d 10
+node --test ../../../cloud/worker/test/player-scene3d.test.mjs
+```
+
+`?profile3d=1` on a Player link writes every import's calls and time to
+the app's stderr each 120 frames, for finding where a 3D app's frame goes.
+
+---
+
 ## Phase 1: what runs
 
 A link `https://hub.krate.tech/run/<hash>` opens the app in the tab, nothing
@@ -151,7 +284,7 @@ under the 3 MB free-plan and 10 MB paid limits.
   released OS.
 - Interfaces answered "open it in Krate" in a tab: the microphone (sound
   out plays since K-1134, `player/audio-proof.mjs`), camera, speech,
-  gpu, scene3d, video, files (fs), store.sql/secret/shared/group/org,
+  gpu, scene3d (runs since 2026-12-05: "3D in a tab" above), video, files (fs), store.sql/secret/shared/group/org,
   net/ws and sockets, resources/assets, dialogs, notifications, reminders,
   print, menus, location, bluetooth, photos, share, sign-in, web-page.
 - Text entry is keyboard events plus a hidden field for phone keyboards;

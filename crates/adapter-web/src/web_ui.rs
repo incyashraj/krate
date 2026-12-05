@@ -547,6 +547,7 @@ fn repaint(
     scale: f32,
     placements: Vec<WidgetPlacement>,
     interaction: PaintInteraction,
+    holes: &[WidgetId],
 ) -> Painted {
     let (width, height) = (frame.width, frame.height);
     if frame
@@ -580,17 +581,26 @@ fn repaint(
             let rows = bottom - top;
             frame.band.clear();
             frame.band.resize(width as usize * rows as usize, 0);
-            painter::paint_placements(&mut frame.band, width, rows, scale, &local, interaction);
+            painter::paint_placements_with_holes(
+                &mut frame.band,
+                width,
+                rows,
+                scale,
+                &local,
+                interaction,
+                holes,
+            );
             let start = top as usize * width as usize;
             frame.argb[start..start + frame.band.len()].copy_from_slice(&frame.band);
         }
-        None => painter::paint_placements(
+        None => painter::paint_placements_with_holes(
             &mut frame.argb,
             width,
             height,
             scale,
             &placements,
             interaction,
+            holes,
         ),
     }
     frame.shown = Some((placements, interaction));
@@ -614,6 +624,8 @@ pub struct WebUi {
     /// The size each window asked for, before the tab fitted it.
     requested: BTreeMap<WindowId, (f32, f32)>,
     pub(crate) canvas: crate::web_canvas::Canvases,
+    /// `gfx.scene3d` scenes, drawn by the page's WebGPU under the frame.
+    pub(crate) scenes: crate::web_scene3d::Scenes,
     /// The finger being followed on a touch screen, if any.
     touch: Option<TouchGesture>,
     /// An event taken off the queue while gathering scroll steps, handed
@@ -664,6 +676,7 @@ impl WebUi {
             pressed: None,
             requested: BTreeMap::new(),
             canvas: crate::web_canvas::Canvases::new(),
+            scenes: crate::web_scene3d::Scenes::default(),
             touch: None,
             held_back: None,
         }
@@ -725,6 +738,16 @@ impl WebUi {
         ((logical as f32) * self.scale).round().max(1.0) as u32
     }
 
+    /// Paint all of `window` next time, even if nothing it shows changed:
+    /// a scene bound to a canvas changes the frame (its hole) without
+    /// changing a placement.
+    pub(crate) fn repaint_whole(&mut self, window: WindowId) {
+        if let Some(frame) = self.frames.get_mut(&window) {
+            frame.shown = None;
+            frame.dirty = true;
+        }
+    }
+
     fn mark(&mut self, window: WindowId) {
         if let Some(frame) = self.frames.get_mut(&window) {
             frame.dirty = true;
@@ -772,6 +795,7 @@ impl WebUi {
         self.frames.remove(&id);
         self.requested.remove(&id);
         self.canvas.surfaces.retain(|_, (w, _, _)| *w != id);
+        self.scenes.forget_window(id);
         Ok(())
     }
 
@@ -1354,11 +1378,12 @@ impl WebUi {
             pressed: self.pressed,
         };
         let scale = self.scale;
+        let holes = self.scenes.holes(id);
         let Some(frame) = self.frames.get_mut(&id) else {
             return false;
         };
         frame.dirty = false;
-        let (top, bottom) = match repaint(frame, scale, placements, interaction) {
+        let (top, bottom) = match repaint(frame, scale, placements, interaction, &holes) {
             Painted::Nothing => return false,
             Painted::Direct => return true,
             Painted::Rows(top, bottom) => (top, bottom),
@@ -1481,6 +1506,90 @@ mod tests {
     /// test that switches it and a test that compares pixels must not run at
     /// once: they did, and the pixel test failed at random.
     static LOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// A 3D scene draws under the frame (scene3d.js), so the frame must be
+    /// see-through exactly where the scene is, and the HUD an Overlay puts
+    /// above the scene must still be painted, keeping its own soft edges.
+    #[test]
+    fn a_scene_s_canvas_is_a_hole_the_hud_still_paints_over() {
+        let _look = LOOK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ui = WebUi::new(2.0, false);
+        let win = ui.create_window("Race", 200, 120, (200, 120)).unwrap();
+        ui.show_window(win).unwrap();
+        ui.set_root(
+            win,
+            &node(
+                1,
+                None,
+                "overlay",
+                json!({ "style": { "grow": 1.0, "padding": 0.0 } }),
+            ),
+        )
+        .unwrap();
+        ui.upsert(
+            win,
+            &node(
+                2,
+                Some(1),
+                "canvas",
+                json!({ "style": { "grow": 1.0, "padding": 0.0 } }),
+            ),
+        )
+        .unwrap();
+        ui.upsert(
+            win,
+            &node(
+                3,
+                Some(1),
+                "text",
+                json!({ "label": "LAP 1 / 3", "style": { "grow": 0.0, "padding": 0.0 } }),
+            ),
+        )
+        .unwrap();
+        assert!(ui.render(win));
+        let id = ui.window_id(win).unwrap();
+        let alpha =
+            |ui: &WebUi| -> Vec<u8> { ui.frames[&id].rgba.chunks_exact(4).map(|p| p[3]).collect() };
+        assert!(
+            alpha(&ui).iter().all(|a| *a == 255),
+            "before a scene, the frame is opaque"
+        );
+
+        ui.scene_bind(win, 2).unwrap();
+        assert!(
+            ui.render(win),
+            "binding a scene repaints though no placement changed"
+        );
+        let a = alpha(&ui);
+        let clear = a.iter().filter(|a| **a == 0).count();
+        let inked = a.iter().filter(|a| **a > 0).count();
+        assert!(
+            clear > a.len() * 9 / 10,
+            "the scene's widget is see-through: {clear} of {}",
+            a.len()
+        );
+        assert!(
+            inked > 50,
+            "the HUD's text is still painted over it: {inked} pixels"
+        );
+        assert!(
+            a.iter().any(|a| *a > 0 && *a < 255),
+            "the text's soft edge keeps its own alpha rather than going opaque"
+        );
+        // Every inked pixel came from the text, inside its row.
+        let (w, _) = ui.frame_size(win).unwrap();
+        let rows: Vec<usize> = a
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| **a > 0)
+            .map(|(i, _)| i / w as usize)
+            .collect();
+        let (top, bottom) = (*rows.iter().min().unwrap(), *rows.iter().max().unwrap());
+        assert!(
+            bottom - top < 80,
+            "nothing but the label is drawn: rows {top}..{bottom}"
+        );
+    }
 
     /// A window of many rows, so one row's change is a small band of it.
     fn rows_window(ui: &mut WebUi) -> u64 {

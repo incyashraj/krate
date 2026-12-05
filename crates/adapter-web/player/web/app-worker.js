@@ -12,6 +12,7 @@ import { buildImports, AppStopped } from './hosts.js';
 import { workerBridge } from './bridge.js';
 import { workerRing } from './ring.js';
 import { openSqlDatabase } from './sqldb.js';
+import { workerScenes } from './scene3d.js';
 
 const post = (msg, transfer) => self.postMessage(msg, transfer || []);
 const now = () => performance.timeOrigin + performance.now();
@@ -180,7 +181,15 @@ self.onmessage = async ({ data }) => {
         return { width: size[2] || data.avail.width, height: size[3] || data.avail.height, touch: data.touch };
       },
       textEntry: (on) => post({ t: 'text-entry', on }),
+      // The Player module's memory, for handing a scene's vertices over.
+      memory: () => player.memory.buffer,
+      // krate:gfx/scene3d: whether the page has WebGPU, and the way to it.
+      scenes: data.scene3d
+        ? { gpu: data.scene3d.ok, why: data.scene3d.why, ...workerScenes({ memory: data.scene3d.memory, post }) }
+        : null,
     };
+    // ?profile3d=1 (the proofs): every import timed (hosts.js profileImports).
+    if (data.profile3d) host.meta = { ...host.meta, profile3d: true };
     const imports = buildImports(host);
 
     // The glue the hub made at publish, and the core modules the page

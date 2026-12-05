@@ -1,0 +1,96 @@
+{
+  "measured": "2026-12-05T13:03:23.231Z",
+  "app": "apps/krate-drift (auto)",
+  "hash": "dd494cb1e210d3e027bec5ee01c778535c09129d9692af4fcd3f4ab234ccb183",
+  "seconds": 10,
+  "runs": [
+    {
+      "engine": "chromium",
+      "label": "desktop",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "deviceScaleFactor": 2,
+      "fps": 59.4,
+      "triangles": 34013,
+      "sceneSize": [
+        2496,
+        1368
+      ],
+      "pageDrawMs": {
+        "p50": 0.705,
+        "p95": 1.315
+      },
+      "colours": 223
+    },
+    {
+      "engine": "chromium",
+      "label": "android",
+      "viewport": {
+        "width": 412,
+        "height": 915
+      },
+      "deviceScaleFactor": 2.625,
+      "fps": 60,
+      "triangles": 34408,
+      "sceneSize": [
+        1040,
+        2129
+      ],
+      "pageDrawMs": {
+        "p50": 0.7,
+        "p95": 1.305
+      },
+      "colours": 216
+    },
+    {
+      "engine": "webkit",
+      "label": "desktop",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "deviceScaleFactor": 2,
+      "fps": 59.6,
+      "triangles": 34065,
+      "sceneSize": [
+        2496,
+        1368
+      ],
+      "pageDrawMs": {
+        "p50": 1.02,
+        "p95": 1.52
+      },
+      "colours": 228
+    },
+    {
+      "engine": "webkit",
+      "label": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "deviceScaleFactor": 3,
+      "fps": 57.5,
+      "triangles": 34205,
+      "sceneSize": [
+        1122,
+        2220
+      ],
+      "pageDrawMs": {
+        "p50": 1.12,
+        "p95": 1.62
+      },
+      "colours": 148
+    }
+  ],
+  "noWebgpu": {
+    "webgpu": {
+      "ok": false,
+      "why": "This browser has no WebGPU, which 3D in a tab needs. Open the app in a current Chrome, Edge or Safari, or in Krate on a computer."
+    },
+    "exit": 1,
+    "out": "drift: failed at scene3d::bind\n"
+  }
+}

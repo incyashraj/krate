@@ -3014,6 +3014,7 @@ dependencies = [
  "krate-manifest",
  "krate-policy",
  "krate-runtime",
+ "krate-scene3d-frame",
  "serde",
  "serde_json",
  "wasm-bindgen",
@@ -3397,6 +3398,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "krate-scene3d-frame"
+version = "0.6.2"
+dependencies = [
+ "bytemuck",
+]
+
+[[package]]
 name = "krate-scene3d-gpu"
 version = "0.6.2"
 dependencies = [
@@ -3404,6 +3412,7 @@ dependencies = [
  "krate-adapter-common",
  "krate-presenter-gpu",
  "krate-runtime",
+ "krate-scene3d-frame",
  "pollster",
  "vello",
 ]

@@ -24,6 +24,7 @@
 pub mod web_canvas;
 pub mod web_kv;
 pub mod web_policy;
+pub mod web_scene3d;
 pub mod web_ui;
 
 #[cfg(target_arch = "wasm32")]
