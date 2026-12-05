@@ -2167,8 +2167,14 @@
         <div class="kr-pv-b"><div class="kr-pv-card"><div class="kr-pv-th"><svg viewBox="14 30 132 126">${[1, 2, 3].map((n) => { const y = [0, 104, 84, 64][n]; return `<g class="kr-sl kr-s${n}"><path class="l" d="M28 ${y} L80 ${y + 26} L80 ${y + 41} L28 ${y + 15}Z"/><path class="r" d="M80 ${y + 26} L132 ${y} L132 ${y + 15} L80 ${y + 41}Z"/><path class="t" d="M28 ${y} L80 ${y - 26} L132 ${y} L80 ${y + 26}Z"/></g>`; }).join("")}</svg></div>
           <div class="kr-pv-nm"><b>Weather</b><small>Writing the app</small></div></div></div>
         <div class="kr-pv-c"><div class="kr-pv-app"><img src="cards/card3.jpg" alt=""></div><div class="kr-pv-file"><img src="krate-doc.png" alt=""><b>weather.krate</b><small>opens from a link</small></div></div>
-      </div></div></div>
-    <div class="kr-ob-f"><button type="button" class="kr-plain kr-ob-skip">Skip</button><span class="kr-dots"><i class="on"></i><i></i><i></i></span><button type="button" class="kr-dark kr-ob-go">Take the tour</button></div>
+      </div></div>
+      <div class="kr-pv-d"><div class="kr-pv-dh">${ico("claude")}<b>In Claude</b><span>Krate connector</span></div>
+        <p class="kr-pv-u kr-pv-s1">make me an aurora tracker for tonight</p>
+        <div class="kr-pv-tool kr-pv-s2">${ico("check")}<span>Krate built it and checked it</span></div>
+        <div class="kr-pv-lk kr-pv-s3"><img src="krate-doc.png" alt=""><span><b>Aurora</b><small>One link. Opens on any phone or computer.</small></span></div>
+        <div class="kr-pv-phone"><img src="cards/card1.jpg" alt=""></div>
+      </div></div>
+    <div class="kr-ob-f"><button type="button" class="kr-plain kr-ob-skip">Skip</button><span class="kr-dots"><i class="on"></i><i></i><i></i><i></i></span><button type="button" class="kr-dark kr-ob-go">Take the tour</button></div>
   </div>`;
   document.body.appendChild(obWrap);
   const tourEl = document.createElement("div");
@@ -2192,7 +2198,9 @@
       for (let i = 1; i <= s.length; i++) { tx.textContent = s.slice(0, i); await sleep(42); if (my !== pvRun) return; }
       await sleep(500); if (my !== pvRun) return;
       pv.dataset.ph = "b"; pvDot(1); await sleep(2600); if (my !== pvRun) return;
-      pv.dataset.ph = "c"; pvDot(2); await sleep(3000);
+      pv.dataset.ph = "c"; pvDot(2); await sleep(3000); if (my !== pvRun) return;
+      // The same thing without Studio: ask Claude, get the link (2026-12-05).
+      pv.dataset.ph = "d"; pvDot(3); await sleep(4600);
     }
   }
   // On the web a note about what is free also opens on a first visit.
@@ -2235,6 +2243,47 @@
   q(".kr-ob-skip", obWrap).addEventListener("click", () => obClose(false));
   q(".kr-ob-go", obWrap).addEventListener("click", () => obClose(true));
   obWrap.addEventListener("click", (e) => { if (e.target === obWrap) obClose(false); });
+
+  /* ---- the day's free pot is empty: say so kindly, offer the ways on ----- */
+  // The hub refuses a free build once all free people together have spent
+  // the day's pot (FREE_POOL_USD_PER_DAY). Not this person's fault and not
+  // their allowance: a popup thanks them and gives three ways to keep going.
+  const poolWrap = document.createElement("div");
+  poolWrap.className = "kr-ob kr-pool"; poolWrap.id = "krPool";
+  poolWrap.setAttribute("role", "dialog"); poolWrap.setAttribute("aria-modal", "true"); poolWrap.setAttribute("aria-labelledby", "krPoolT");
+  poolWrap.innerHTML = `<div class="kr-ob-card" tabindex="-1">
+    <button type="button" class="kr-x kr-ob-x" aria-label="Close">${ico("x")}</button>
+    <img class="kr-ob-mk" src="krate-logo.png" alt="">
+    <h2 id="krPoolT">Thanks for making<br>with Krate</h2>
+    <p class="kr-ob-s">So many people made apps in Studio on the web today that today's free building is used up. It comes back tomorrow. Keep going now, with no limit:</p>
+    <div class="kr-pool-ways">
+      <button type="button" class="kr-pool-way" data-way="claude">${ico("claude")}<span><b>Make it in Claude</b><small>Say what you want in a Claude chat. The Krate connector builds it and gives you the link.</small></span>${ico("right")}</button>
+      <button type="button" class="kr-pool-way" data-way="key">${ico("key")}<span><b>Use your own API key</b><small>Keep going here in Studio on the web.</small></span>${ico("right")}</button>
+      <button type="button" class="kr-pool-way" data-way="studio">${ico("down")}<span><b>Get Krate Studio for your computer</b><small>Connect the AI you already have and make apps without a limit.</small></span>${ico("right")}</button>
+    </div>
+  </div>`;
+  document.body.appendChild(poolWrap);
+  const poolClose = () => {
+    if (!poolWrap.classList.contains("on")) return;
+    poolWrap.classList.add("out");
+    setTimeout(() => poolWrap.classList.remove("on", "out"), reduce ? 0 : 280);
+  };
+  const openOut = (url) => { try { invoke("open_external", { url }).catch(() => window.open(url, "_blank", "noopener")); } catch (e) { window.open(url, "_blank", "noopener"); } };
+  q(".kr-ob-x", poolWrap).addEventListener("click", poolClose);
+  poolWrap.addEventListener("click", (e) => { if (e.target === poolWrap) poolClose(); });
+  poolWrap.addEventListener("keydown", (e) => { if (e.key === "Escape") poolClose(); });
+  qa(".kr-pool-way", poolWrap).forEach((b) => b.addEventListener("click", () => {
+    const way = b.dataset.way;
+    poolClose();
+    if (way === "claude") openOut("https://krate.tech/claude/");
+    else if (way === "studio") openOut("https://krate.tech/studio/");
+    else if (typeof openKeyPane === "function") setTimeout(openKeyPane, reduce ? 0 : 300);
+  }));
+  window.krPoolWall = () => {
+    closePop();
+    poolWrap.classList.remove("out"); poolWrap.classList.add("on");
+    setTimeout(() => { const c = q(".kr-ob-card", poolWrap); if (c) c.focus({ preventScroll: true }); }, 300);
+  };
 
   const firstVisible = (...els) => els.find((el) => el && el.offsetParent !== null && el.getBoundingClientRect().width > 0) || null;
   const TOUR = [

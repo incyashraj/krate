@@ -2847,6 +2847,15 @@ function resumeWhenKeyed(run) {
 /* What the wall offers: the key, here, and Studio on your own machine. */
 function wallActions(err) {
   const actions = [{ label: "Add my API key", primary: true, run: openKeyPane }];
+  // The day's shared free pot is empty: Claude is a free way on today.
+  if (err && err.pool) {
+    actions.unshift({
+      label: "Make it in Claude",
+      primary: true,
+      run: () => invoke("open_external", { url: "https://krate.tech/claude/" }).catch(() => {}),
+    });
+    actions[1].primary = false;
+  }
   if (err && err.download) {
     actions.push({
       label: "Get Krate Studio",
@@ -3758,6 +3767,7 @@ async function runPlanInner() {
     // a wall. Say the true thing once instead.
     if (err && err.wall) {
       const paused = err.status === 503;
+      if (err.pool && typeof window.krPoolWall === "function") window.krPoolWall();
       say(
         "KRATE",
         `${String(err.message || "Making apps in the browser is paused.")}\n\n${
@@ -4150,6 +4160,7 @@ async function buildNow(request, files, revising, planSession, starterShape, por
       // that they had used up their free app. The server's own sentence is
       // correct and kind; only the fallback and the framing were wrong.
       const paused = err.status === 503;
+      if (err.pool && typeof window.krPoolWall === "function") window.krPoolWall();
       say(
         "KRATE",
         `${String(

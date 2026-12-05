@@ -130,7 +130,7 @@ const attempt = (e, id, outcome) => worker.fetch(new Request("https://hub.exampl
   const body = await r.json();
   assert.strictEqual(body.wall, true);
   assert.strictEqual(body.pool, true);
-  assert.match(body.message, /Today's free building is used up for everyone/);
+  assert.match(body.message, /today's free building is used up/);
   assert.match(body.message, /own API key/, "it names a way on");
 
   // Yesterday's pool is not today's.

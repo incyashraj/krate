@@ -2041,6 +2041,9 @@ const COMMANDS = {
         const wall = new Error(parsed.message || "You have made your app.");
         wall.wall = true;
         wall.download = Boolean(parsed.download);
+        // The shared daily pot is empty (not this person's allowance): Studio
+        // shows the popup that says so and offers the ways on.
+        wall.pool = Boolean(parsed.pool);
         // The STATUS travels too. 503 is the build service being switched
         // off and 402 is the allowance being spent, and both arrive here as
         // `wall: true` -- so without this the UI cannot tell "we are paused"
@@ -2086,6 +2089,9 @@ const COMMANDS = {
         const wall = new Error(parsed.message || "You have made your app.");
         wall.wall = true;
         wall.download = Boolean(parsed.download);
+        // The shared daily pot is empty (not this person's allowance): Studio
+        // shows the popup that says so and offers the ways on.
+        wall.pool = Boolean(parsed.pool);
         // The STATUS travels too. 503 is the build service being switched
         // off and 402 is the allowance being spent, and both arrive here as
         // `wall: true` -- so without this the UI cannot tell "we are paused"
@@ -2145,6 +2151,9 @@ const COMMANDS = {
         const wall = new Error(parsed.message || "Making apps in the browser is paused.");
         wall.wall = true;
         wall.download = Boolean(parsed.download);
+        // The shared daily pot is empty (not this person's allowance): Studio
+        // shows the popup that says so and offers the ways on.
+        wall.pool = Boolean(parsed.pool);
         if (err && err.status) wall.status = err.status;
         throw wall;
       }
@@ -2450,6 +2459,9 @@ const COMMANDS = {
         const wall = new Error(parsed.message || "You have made your app.");
         wall.wall = true;
         wall.download = Boolean(parsed.download);
+        // The shared daily pot is empty (not this person's allowance): Studio
+        // shows the popup that says so and offers the ways on.
+        wall.pool = Boolean(parsed.pool);
         if (err && err.status) wall.status = err.status;
         throw wall;
       }

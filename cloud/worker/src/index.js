@@ -7118,7 +7118,7 @@ async function caseOpen(request, env) {
       if (pool > 0 && (await freePoolSpent(env)) >= pool) {
         return json({
           wall: true, pool: true, edit: isEdit,
-          message: "Today's free building is used up for everyone. It comes back tomorrow. Keep going now: add your own API key in Settings, make it in Claude with the Krate connector, or use Krate Studio on your computer, free with your own AI.",
+          message: "Thanks for making with Krate. So many people made apps in Studio on the web today that today's free building is used up; it comes back tomorrow. You can keep going now, with no limit: make your app in Claude by saying what you want, with the Krate connector; use Studio here with your own API key; or get Krate Studio for your computer and connect the AI you already have.",
         }, 429);
       }
       if (user) {
