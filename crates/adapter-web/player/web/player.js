@@ -25,6 +25,7 @@ import { pageSenses, primeSpeech } from './senses.js';
 import { pageDevices, pagePrint, browserHas } from './devices.js';
 import { pageVideo } from './media.js';
 import { gpuFacts, makeSceneMemory, pageScenes } from './scene3d.js';
+import { gpuPageFacts, makeGpuMemory, pageGpu } from './gpu.js';
 // The browser as an organisation's device (window.KrateSigning): the same
 // file the console uses on krate.tech, served here beside the Player.
 import './org-device.js';
@@ -146,7 +147,6 @@ function openInKrate() {
 const WHAT = {
   'krate:gfx/canvas2d': 'drawing its own screen',
   'krate:gfx/canvas-images': 'drawing pictures',
-  'krate:gpu/gpu': 'your graphics card',
   'krate:speech/transcription': 'speech',
   'krate:fs/files': 'your files',
   'krate:fs/watch': 'your files',
@@ -1201,6 +1201,11 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   const scenes = wantsScene
     ? pageScenes({ facts: sceneFacts, memory: sceneMem, host: $('frame'), under: canvas, report, info: JSON.parse(scene3d_gpu()) })
     : null;
+  // An app's own GPU device (krate:gpu, gpu.js), likewise only when imported.
+  const wantsGpu = (meta.imports || []).some((n) => /^krate:gpu\/gpu(@|$)/.test(n));
+  const gpuFactsHere = wantsGpu ? await gpuPageFacts() : null;
+  const gpuMem = wantsGpu ? makeGpuMemory() : null;
+  const gpu = wantsGpu ? pageGpu({ facts: gpuFactsHere, memory: gpuMem, host: $('frame'), under: canvas, report }) : null;
   const ctx2d = canvas.getContext('2d');
   const term = $('term');
   const windows = new Map();
@@ -1429,6 +1434,8 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   const media = pageVideo({ bundle, report });
 
   const bridge = pageBridge(bridgeMem, {
+    // krate:gpu's questions (gpu.js), answered after every command before.
+    gpu: (args) => (gpu ? gpu.answer(args) : { json: { err: { tag: 'unsupported', val: 'this app did not import krate:gpu' } } }),
     ...devices.handlers,
     ...picked.handlers,
     ...media.handlers,
@@ -1696,6 +1703,9 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
       case 'scene-texture':
         if (scenes) scenes.onMessage(data);
         break;
+      case 'gpu':
+        if (gpu) gpu.onBatch(data.cmds);
+        break;
       case 'scene-refused':
         report.sceneRefused = data.why;
         notice(`${name} draws in 3D. ${data.why}`);
@@ -1928,6 +1938,7 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     bridge: bridgeMem,
     audio: audioMem,
     scene3d: wantsScene ? { ok: sceneFacts.ok, why: sceneFacts.why, memory: sceneMem } : null,
+    gpu: wantsGpu ? { facts: gpuFactsHere, memory: gpuMem } : null,
   });
 }
 

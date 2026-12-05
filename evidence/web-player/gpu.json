@@ -1,0 +1,73 @@
+{
+  "measured": "2026-12-05T13:51:26.419Z",
+  "app": "apps/krate-gpu-probe",
+  "hash": "a9fc80c293e3afc10486303008ed285b31eee07e494024484f4eeac01b97832e",
+  "loadBefore": [
+    24.36,
+    27.42,
+    21.52
+  ],
+  "runs": [
+    {
+      "engine": "chromium",
+      "label": "desktop",
+      "version": "153.0.8010.12",
+      "check": [
+        "adapter=apple metal-3 backend=WebGPU (browser)",
+        "shader=refused line=4 column=9 message=cannot initialize 'let' of type 'vec3<f32>' with value of type 'f32'",
+        "pixel=255,0,0,255",
+        "compute=2,4,6,8",
+        "invalid-handle=refused oversized-buffer=refused",
+        "lost=yes recovered=yes"
+      ],
+      "cube": {
+        "lines": [
+          "frames=59 fps=58.6 frame-ms=16.15 size=1280x960",
+          "frames=60 fps=60.0 frame-ms=16.61 size=1280x960",
+          "frames=61 fps=60.1 frame-ms=16.61 size=1280x960",
+          "frames=60 fps=60.0 frame-ms=16.63 size=1280x960",
+          "frames=60 fps=60.0 frame-ms=16.63 size=1280x960",
+          "frames=61 fps=60.0 frame-ms=16.62 size=1280x960",
+          "frames=61 fps=60.0 frame-ms=16.61 size=1280x960"
+        ],
+        "presents": 479,
+        "errors": []
+      },
+      "fps": 60,
+      "colours": 3
+    },
+    {
+      "engine": "webkit",
+      "label": "desktop",
+      "version": "26.6",
+      "check": [
+        "adapter=apple backend=WebGPU (browser)",
+        "shader=refused line=4 column=5 message=cannot initialize var of type 'vec3<f32>' with value of type 'f32'",
+        "pixel=255,0,0,255",
+        "compute=2,4,6,8",
+        "invalid-handle=refused oversized-buffer=refused",
+        "lost=yes recovered=yes"
+      ],
+      "cube": {
+        "lines": [
+          "frames=61 fps=60.4 frame-ms=16.23 size=1280x960",
+          "frames=61 fps=60.0 frame-ms=16.57 size=1280x960",
+          "frames=61 fps=60.1 frame-ms=16.55 size=1280x960",
+          "frames=60 fps=59.9 frame-ms=16.61 size=1280x960",
+          "frames=60 fps=58.0 frame-ms=17.18 size=1280x960",
+          "frames=62 fps=61.1 frame-ms=16.31 size=1280x960",
+          "frames=61 fps=60.0 frame-ms=16.61 size=1280x960"
+        ],
+        "presents": 480,
+        "errors": []
+      },
+      "fps": 59.9,
+      "colours": 3
+    }
+  ],
+  "loadAfter": [
+    19.59,
+    26.14,
+    21.2
+  ]
+}

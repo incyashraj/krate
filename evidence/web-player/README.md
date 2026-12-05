@@ -115,8 +115,6 @@ run yet.
 
 **Not done yet.**
 
-- `krate:gpu/gpu` (an app's own GPU device) is still answered "open it in
-  Krate" in a tab, and `gfx.gpu:basic` stays greyed on the consent card.
 - No WebGL2 fallback: a browser without WebGPU (Safari before 26, Chrome
   on Android before 121, and others) cannot draw a scene. The scene's vertex buffer and uniform block would serve a
   WebGL2 renderer unchanged; the shaders would need GLSL from the same
@@ -137,6 +135,73 @@ node --test ../../../cloud/worker/test/player-scene3d.test.mjs
 
 `?profile3d=1` on a Player link writes every import's calls and time to
 the app's stderr each 120 frames, for finding where a 3D app's frame goes.
+
+---
+
+## An app's own GPU in a tab (krate:gpu), 2026-12-05
+
+`krate:gpu` is WebGPU's object model (on a computer, `gpu_host.rs` keeps
+it over wgpu), so in a tab it maps almost call for call onto the browser's
+WebGPU: `player/web/gpu.js`. This is the road a ported game takes: its
+wgpu runs on `crates/wgpu-krate`, which speaks `krate:gpu`.
+
+- The calls run on the page, for the same reason as a scene: the app's
+  worker never returns to its event loop. The worker's half makes every
+  handle itself and checks it at the call, in the desktop's words ("57005
+  is not a live texture"); a destroyed device answers `lost`; a buffer past
+  the device's `maxBufferSize` is refused `validation`. Everything else is
+  a command, posted to the page in order at the next submit, present or
+  question.
+- What must answer blocks on the bridge until the page has run every
+  command before it: the adapter and its facts, the device, a shader's
+  compile messages (a refused shader comes back as the desktop's
+  `shader-error`, line and column from the browser's compiler), a
+  pipeline's validation (an error scope around its creation), a map, the
+  mapped bytes, `poll(wait)`.
+- A surface is a canvas under the window's frame, a hole like a scene's
+  (`surface_hole`), sized by the widget at the tab's density. Presents are
+  paced like a scene's: one per display refresh, in order, the worker at
+  most one ahead. Before that rule two presents could land in one refresh
+  (the probe counted 108 a second, half never seen).
+- Not in WebGPU, refused `unsupported` in words: immediates (push
+  constants), the counted multi-draws, a timestamp written between passes,
+  binding arrays. `multi-draw-indirect` is drawn one by one.
+- Validation errors other than a shader's or a pipeline's reach the app
+  later than on a computer: the browser reports them asynchronously, so
+  they are logged and counted (`__krate.gpu.errors`) rather than returned
+  by the call that caused them.
+
+**Proof** (`player/gpu-proof.mjs`, raw `gpu.json`, screenshots `gpu/`):
+`apps/krate-gpu-probe` through the hub's own door, Chromium 153.0.8010.12
+and WebKit 26.6 at 1280x800 @2x. Its own checks print, in both engines,
+what they print on a computer:
+
+```
+adapter=apple metal-3 backend=WebGPU (browser)      (WebKit: adapter=apple)
+shader=refused line=4 column=9 message=cannot initialize 'let' of type 'vec3<f32>' with value of type 'f32'
+pixel=255,0,0,255
+compute=2,4,6,8
+invalid-handle=refused oversized-buffer=refused
+lost=yes recovered=yes
+```
+
+and its lit cube spins at 60.0 fps in Chromium and 59.9 in WebKit (the
+probe's own count, 1280x960 device pixels), with the machine's load at
+19-27 from other sessions. The cube is on screen through the frame's hole
+(3 colours in the window's middle; 1 with the canvas hidden: sabotaged
+and watched failing, then restored). `cloud/worker/test/player-gpu.test.mjs`
+pins the worker's own answers; with the buffer-size check removed, its
+test failed.
+
+```
+cd crates/adapter-web/player
+(cd ../../../apps/krate-gpu-probe && cargo component build --release)
+node --experimental-wasm-modules gpu-proof.mjs ../../../evidence/web-player/gpu.json ../../../evidence/web-player/gpu
+node --test ../../../cloud/worker/test/player-gpu.test.mjs
+```
+
+Not proved yet: a real game through `wgpu-krate` in a tab (the probe is
+small), and a phone with WebGPU (iOS 26 Safari, a current Android Chrome).
 
 ---
 
@@ -284,7 +349,7 @@ under the 3 MB free-plan and 10 MB paid limits.
   released OS.
 - Interfaces answered "open it in Krate" in a tab: the microphone (sound
   out plays since K-1134, `player/audio-proof.mjs`), camera, speech,
-  gpu, scene3d (runs since 2026-12-05: "3D in a tab" above), video, files (fs), store.sql/secret/shared/group/org,
+  gpu and scene3d (run since 2026-12-05: "3D in a tab" above), video, files (fs), store.sql/secret/shared/group/org,
   net/ws and sockets, resources/assets, dialogs, notifications, reminders,
   print, menus, location, bluetooth, photos, share, sign-in, web-page.
 - Text entry is keyboard events plus a hidden field for phone keyboards;

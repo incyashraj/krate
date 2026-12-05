@@ -31,13 +31,13 @@
 import http from 'node:http';
 import { readFile, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
-import { inflateSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { loadavg } from 'node:os';
 import { join, normalize } from 'node:path';
 import { orgEnv, call, worker } from '../../../cloud/worker/test/org-tools.mjs';
 import { consoleError } from './engine-abilities.mjs';
 import { packKrate } from './pack.mjs';
+import { readPng, colours } from './png-read.mjs';
 
 const engines = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -87,56 +87,6 @@ const check = (ok, what, detail) => {
   if (!ok) failed += 1;
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}${ok ? '' : ` ${JSON.stringify(detail).slice(0, 600)}`}`);
 };
-
-/// An 8-bit RGB or RGBA PNG, as Playwright writes them: [width, height,
-/// channels, pixels].
-function readPng(buf) {
-  let at = 8;
-  let width = 0, height = 0, type = 0;
-  const idat = [];
-  while (at < buf.length) {
-    const len = buf.readUInt32BE(at);
-    const kind = buf.toString('latin1', at + 4, at + 8);
-    const data = buf.subarray(at + 8, at + 8 + len);
-    if (kind === 'IHDR') { width = data.readUInt32BE(0); height = data.readUInt32BE(4); type = data[9]; }
-    if (kind === 'IDAT') idat.push(data);
-    at += 12 + len;
-  }
-  const ch = type === 6 ? 4 : 3;
-  const raw = inflateSync(Buffer.concat(idat));
-  const stride = width * ch;
-  const px = Buffer.alloc(height * stride);
-  for (let y = 0; y < height; y++) {
-    const f = raw[y * (stride + 1)];
-    const row = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
-    for (let x = 0; x < stride; x++) {
-      const a = x >= ch ? px[y * stride + x - ch] : 0;
-      const b = y > 0 ? px[(y - 1) * stride + x] : 0;
-      const c = x >= ch && y > 0 ? px[(y - 1) * stride + x - ch] : 0;
-      let v = row[x];
-      if (f === 1) v += a;
-      else if (f === 2) v += b;
-      else if (f === 3) v += (a + b) >> 1;
-      else if (f === 4) { const p = a + b - c; const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c); v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
-      px[y * stride + x] = v & 255;
-    }
-  }
-  return { width, height, ch, px };
-}
-
-/// Distinct colours (to 4 bits a channel) in a box, in CSS pixels.
-function colours(png, box, dpr) {
-  const seen = new Set();
-  const x0 = Math.round(box.x * dpr), y0 = Math.round(box.y * dpr);
-  const x1 = Math.round((box.x + box.width) * dpr), y1 = Math.round((box.y + box.height) * dpr);
-  for (let y = y0; y < y1; y += 3) {
-    for (let x = x0; x < x1; x += 3) {
-      const i = (y * png.width + x) * png.ch;
-      seen.add(((png.px[i] >> 4) << 8) | ((png.px[i + 1] >> 4) << 4) | (png.px[i + 2] >> 4));
-    }
-  }
-  return seen.size;
-}
 
 const ANDROID = 'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36';
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1';

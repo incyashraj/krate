@@ -53,6 +53,9 @@ pub struct Scenes {
     /// every list crossed as its own wasm-bindgen slice (an allocation, a
     /// copy and a free per list, four lists a call), 5.5 ms of a frame.
     scratch: Vec<f32>,
+    /// Canvases a `krate:gpu` surface draws under (gpu.js): holes in the
+    /// frame like a scene's, kept by the surface rather than by a scene.
+    surfaces: std::collections::BTreeSet<(WindowId, WidgetId)>,
 }
 
 impl Default for Scenes {
@@ -61,6 +64,7 @@ impl Default for Scenes {
             scenes: BTreeMap::new(),
             next: 1,
             scratch: Vec::new(),
+            surfaces: std::collections::BTreeSet::new(),
         }
     }
 }
@@ -72,11 +76,18 @@ impl Scenes {
             .values()
             .filter(|s| s.window == window)
             .map(|s| s.widget)
+            .chain(
+                self.surfaces
+                    .iter()
+                    .filter(|(w, _)| *w == window)
+                    .map(|(_, g)| *g),
+            )
             .collect()
     }
 
     pub fn forget_window(&mut self, window: WindowId) {
         self.scenes.retain(|_, s| s.window != window);
+        self.surfaces.retain(|(w, _)| *w != window);
     }
 
     fn get(&mut self, scene: u64) -> Result<&mut Scene, Value> {
@@ -125,6 +136,36 @@ impl WebUi {
         let rect =
             krate_layout::absolute_rect(&tree, &layout, widget).ok_or_else(invalid_target)?;
         Ok((rect.x, rect.y, rect.width, rect.height))
+    }
+
+    /// Where canvas `widget` is in `window`, logical pixels: what a
+    /// `krate:gpu` surface is placed and sized by. `None` for anything that
+    /// is not a canvas of a live window.
+    pub fn canvas_rect_of(&self, window: u64, widget: u64) -> Option<(f32, f32, f32, f32)> {
+        let window = self.window_id_of(window).ok()?;
+        let widget = WidgetId::new(widget).ok()?;
+        self.scene_rect(window, widget).ok()
+    }
+
+    /// Make canvas `widget` a hole in its window's frame (`on`), or paint
+    /// it again: a `krate:gpu` surface draws under it. False when it is not
+    /// a canvas of a live window.
+    pub fn surface_hole(&mut self, window: u64, widget: u64, on: bool) -> bool {
+        let (Ok(window), Ok(widget)) = (self.window_id_of(window), WidgetId::new(widget)) else {
+            return false;
+        };
+        if on && self.scene_rect(window, widget).is_err() {
+            return false;
+        }
+        let changed = if on {
+            self.scenes.surfaces.insert((window, widget))
+        } else {
+            self.scenes.surfaces.remove(&(window, widget))
+        };
+        if changed {
+            self.repaint_whole(window);
+        }
+        true
     }
 
     /// `scene3d.bind`.
@@ -563,6 +604,20 @@ mod tests {
             .collect();
         assert!(!frames[0].is_empty());
         assert_eq!(frames[0], frames[1]);
+    }
+
+    #[test]
+    fn a_gpu_surface_s_canvas_is_a_hole_until_it_is_let_go() {
+        let mut ui = WebUi::new(2.0, false);
+        let win = race_window(&mut ui);
+        let id = ui.window_id_of(win).unwrap();
+        assert!(!ui.surface_hole(win, 3, true), "a button is not a canvas");
+        assert_eq!(ui.canvas_rect_of(win, 3), None);
+        assert_eq!(ui.canvas_rect_of(win, 2), Some((0.0, 0.0, 320.0, 200.0)));
+        assert!(ui.surface_hole(win, 2, true));
+        assert_eq!(ui.scenes.holes(id), vec![WidgetId::new(2).unwrap()]);
+        assert!(ui.surface_hole(win, 2, false));
+        assert!(ui.scenes.holes(id).is_empty());
     }
 
     #[test]

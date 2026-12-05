@@ -187,6 +187,8 @@ self.onmessage = async ({ data }) => {
       scenes: data.scene3d
         ? { gpu: data.scene3d.ok, why: data.scene3d.why, ...workerScenes({ memory: data.scene3d.memory, post }) }
         : null,
+      // krate:gpu: what the page found, its pacing cell, and the way to it.
+      gpu: data.gpu ? { facts: data.gpu.facts, memory: data.gpu.memory, post } : null,
     };
     // ?profile3d=1 (the proofs): every import timed (hosts.js profileImports).
     if (data.profile3d) host.meta = { ...host.meta, profile3d: true };

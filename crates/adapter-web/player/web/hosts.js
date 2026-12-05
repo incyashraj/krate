@@ -17,6 +17,7 @@
 // line saying so, once per thing.
 
 import { workerAudio, makeAudioMemory } from './audio.js';
+import { workerGpu } from './gpu.js';
 
 export class HostError extends Error {
   constructor(payload, words) {
@@ -866,6 +867,25 @@ export function buildImports(ctx) {
       ctx.scenes.frame({ scene: key, frame, verts: verts.buffer, spent: [t1 - t0, t2 - t1, sinceLast(t0)] }, [verts.buffer, frame.buffer]);
     },
   };
+  // ----------------------------------------------------------------- gpu
+  // krate:gpu (gpu.js): the app's own device, on the page's WebGPU. Handles
+  // and their checks are here; the GPU work is the page's.
+  if (ctx.gpu) {
+    impl['krate:gpu/types'] = {};
+    impl['krate:gpu/gpu'] = workerGpu({
+      facts: ctx.gpu.facts,
+      memory: ctx.gpu.memory,
+      post: ctx.gpu.post,
+      bridge,
+      scale: ui.scale ? ui.scale() : 1,
+      fail: (payload) => new HostError(payload),
+      rect: (w, widget) => { const r = ui.canvas_rect(w.toString(), widget.toString()); return r.length ? Array.from(r) : null; },
+      hole: (w, widget, on) => ui.surface_hole(w.toString(), widget.toString(), on),
+      // The window's frame (the hole, and anything over the surface) lands
+      // with the frame the surface presents.
+      beforePresent: () => { drain(); ctx.present(); },
+    });
+  }
   // --------------------------------------------------------------- audio
   // Sound out (K-1134): audio.js converts and queues, the page's
   // AudioWorklet plays, from the person's first tap or key.

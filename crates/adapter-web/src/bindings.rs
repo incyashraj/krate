@@ -887,6 +887,20 @@ impl Ui {
         vec![ptr as u32, len as u32]
     }
 
+    /// `[x, y, width, height]` of a canvas widget, logical pixels; empty
+    /// when it is not a canvas of a live window (krate:gpu surfaces).
+    pub fn canvas_rect(&self, window: &str, widget: &str) -> Vec<f32> {
+        self.inner
+            .canvas_rect_of(id(window), id(widget))
+            .map(|(x, y, w, h)| vec![x, y, w, h])
+            .unwrap_or_default()
+    }
+
+    /// A krate:gpu surface draws under this canvas (`on`), or no longer.
+    pub fn surface_hole(&mut self, window: &str, widget: &str, on: bool) -> bool {
+        self.inner.surface_hole(id(window), id(widget), on)
+    }
+
     /// `[window, widget]` as strings.
     pub fn s_target(&mut self, scene: u64) -> Vec<String> {
         self.inner
