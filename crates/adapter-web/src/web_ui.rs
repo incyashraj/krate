@@ -727,11 +727,27 @@ impl WebUi {
 
     /// Whether `widget` is a canvas drawn at a design size: a game, whose
     /// finger presses and drags rather than scrolls.
+    /// A game's canvas: drawn at a design size, or drawn by the GPU (a
+    /// `gfx.scene3d` scene or the app's own `krate:gpu` surface). A 3D view
+    /// is steered, not scrolled: before this, a finger dragged on a
+    /// krate:gpu game in a tab scrolled and the game never saw a press.
     fn drawn_at_design(&self, window: WindowId, widget: WidgetId) -> bool {
         self.canvas
             .surfaces
             .values()
             .any(|(w, c, surface)| *w == window && *c == widget && surface.design_size().is_some())
+            || self.scenes.holes(window).contains(&widget)
+    }
+
+    /// `krate:ui/touch.touches`: the finger the page follows on `window`,
+    /// as (finger, x, y) in logical pixels. The tab follows one finger, so
+    /// this is empty or one long.
+    pub fn touches(&self, window: u64) -> Vec<(u64, f32, f32)> {
+        self.touch
+            .filter(|g| g.window == window)
+            .map(|g| (g.finger, g.last.0, g.last.1))
+            .into_iter()
+            .collect()
     }
 
     fn physical(&self, logical: u32) -> u32 {
@@ -2019,6 +2035,57 @@ mod tests {
                 assert_eq!(presses, 0, "a scroll pressed the document: {events:?}");
             }
         }
+    }
+
+    /// A krate:gpu game draws its canvas through a hole in the frame and
+    /// never sets a design size: the finger still presses and steers it,
+    /// and `touches` says where the finger is while it is down.
+    #[test]
+    fn a_finger_steers_a_gpu_drawn_canvas_and_touches_reports_it() {
+        let mut ui = WebUi::new(1.0, false);
+        let win = ui.create_window("Glide", 390, 844, (390, 844)).unwrap();
+        ui.show_window(win).unwrap();
+        ui.set_root(
+            win,
+            &node(
+                1,
+                None,
+                "canvas",
+                json!({ "style": { "grow": 1.0, "padding": 0.0 } }),
+            ),
+        )
+        .unwrap();
+        drain(&mut ui);
+        assert!(
+            ui.surface_hole(win, 1, true),
+            "the canvas becomes a GPU hole"
+        );
+        assert!(ui.touches(win).is_empty(), "no finger yet");
+        ui.touch(win, "start", 4, 195.0, 600.0);
+        for step in 1..=10 {
+            ui.touch(win, "move", 4, 195.0 + step as f32 * 9.0, 600.0);
+        }
+        assert_eq!(
+            ui.touches(win),
+            vec![(4, 285.0, 600.0)],
+            "the finger, where it is now"
+        );
+        let held = ui.button_held(0);
+        ui.touch(win, "end", 4, 285.0, 600.0);
+        let events = drain(&mut ui);
+        let wheel: f64 = events
+            .iter()
+            .filter(|e| e["tag"] == "wheel")
+            .filter_map(|e| e["val"]["dx"].as_f64())
+            .sum();
+        let presses = events
+            .iter()
+            .filter(|e| e["tag"] == "pointer" && e["val"]["pressed"] == json!(true))
+            .count();
+        assert_eq!(wheel, 0.0, "a drag on a GPU canvas scrolled: {events:?}");
+        assert_eq!(presses, 1, "the finger presses at once: {events:?}");
+        assert!(held, "the press is held while the finger is down");
+        assert!(ui.touches(win).is_empty(), "the finger lifted");
     }
 
     /// Scroll steps queued behind each other reach the app as one, summed,

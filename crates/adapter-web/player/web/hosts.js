@@ -698,6 +698,17 @@ export function buildImports(ctx) {
       gamepadHeld: () => false,
       gamepadAxis: () => 0,
     },
+    // The finger the page follows (a tab follows one), so a game that asks
+    // for touches gets it instead of a notice that it needs a computer.
+    'krate:ui/touch': {
+      touches: (w) => {
+        drain();
+        const f = ui.touches(w.toString());
+        const out = [];
+        for (let i = 0; i + 2 < f.length; i += 3) out.push({ id: BigInt(f[i]), x: f[i + 1], y: f[i + 2] });
+        return out;
+      },
+    },
     'krate:ui/pointer': {
       position: (w) => { drain(); const p = ui.position(w.toString()); return p ? [p[0], p[1]] : undefined; },
       buttonHeld: (b) => { drain(); return ui.button_held({ primary: 0, middle: 1, secondary: 2 }[b] ?? 3); },

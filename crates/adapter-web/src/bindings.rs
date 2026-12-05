@@ -896,6 +896,15 @@ impl Ui {
             .unwrap_or_default()
     }
 
+    /// `krate:ui/touch.touches`, flat: finger, x, y for each finger down.
+    pub fn touches(&self, window: &str) -> Vec<f64> {
+        self.inner
+            .touches(id(window))
+            .into_iter()
+            .flat_map(|(f, x, y)| [f as f64, f64::from(x), f64::from(y)])
+            .collect()
+    }
+
     /// A krate:gpu surface draws under this canvas (`on`), or no longer.
     pub fn surface_hole(&mut self, window: &str, widget: &str, on: bool) -> bool {
         self.inner.surface_hole(id(window), id(widget), on)
