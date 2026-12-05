@@ -914,6 +914,97 @@ in Chrome or Edge, or in Krate: show `serial::words(&err)` or `usb::words(&err)`
 Printing what the window shows (`ui::print`) uses the browser's print dialog.
 
 
+## Your own GPU renderer: krate:gpu (a modern-looking 3D game)
+
+`scene3d` and `canvas2d` cover almost every app. Reach for `krate::gpu` when the
+app IS a renderer: a 3D game that should look current (a real sky, volumetric
+clouds, sun shadows, PBR materials, bloom), a shader piece, a compute job. It
+needs no capability -- declare no `gfx.gpu:*` -- and the same app runs on a
+computer (Metal, Vulkan, Direct3D 12) and from a link in a browser tab on the
+page's WebGPU (Safari 26+, Chrome 121+, Chrome on Android).
+
+It is WebGPU's object model with host handles. `use krate::gpu::gpu as g;` and
+`use krate::bindings::krate::gpu::types as t;`. Put a `canvas` widget in the
+tree, then `g::create_surface(win, canvas_id)`, `g::request_adapter`,
+`g::request_device`, `g::get_surface_capabilities` and pick a format ending in
+`-srgb` (otherwise encode sRGB in your last shader). Each frame:
+`g::surface_pixel_size` (configure the surface again when it changes),
+`g::current_texture` (skip the frame on `Outdated` or `Occluded`), one
+`g::create_command_encoder`, one `g::encode_render_pass(enc, &desc, &commands)`
+per pass with every draw of that pass in the one list, `g::finish_encoder`,
+`g::submit`, `g::present`, and `g::release` the frame's view. `present` paces to
+the display.
+
+The rules that decide whether it runs everywhere:
+
+- Shaders are WGSL only. `create_shader_module` returns `Err(ShaderError)` with
+  the line, column and message: print them. A browser compiles your WGSL itself
+  and is stricter than a computer. Sample with `textureSampleLevel(tex, samp, uv,
+  0.0)` (and `textureSampleCompareLevel` for shadows): a plain `textureSample`
+  inside an `if` or a loop that depends on a value is refused in a tab and
+  accepted on a computer. Never name a variable with a reserved word: `patch`,
+  `filter`, `target`, `sample`, `ref`, `type`, `mod`, `self`, `set`, `shared`,
+  `smooth`, `layout`, `meta` and `pass` are all refused.
+- No push constants (immediates), binding arrays, counted multi-draws or
+  timestamps between passes: a tab answers `unsupported`. Per-frame values go in
+  one uniform buffer written once a frame with `g::write_buffer`.
+- Every host call costs microseconds in a tab. Build every pipeline, buffer,
+  texture, sampler and bind group once at start; per frame write the uniforms,
+  encode the passes and submit once: a few dozen calls. Thousands of small calls
+  a frame run on a computer and crawl on a phone.
+- Make the bind group layouts yourself (`create_bind_group_layout`) and share one
+  across the pipelines that use it. `layout: None` drops every binding a shader
+  does not use, and a bind group with an extra entry is then refused.
+- `r32float` textures cannot be filtered: read them with `textureLoad`, and bind
+  them as `TextureSampleType::Float(false)`.
+- Draw the 3D into a float target (`rgba16float`) capped at about 2 million
+  pixels, then tone-map onto the window in the last pass. A Retina or phone
+  screen at full size is several times the work for no visible gain.
+- Reversed depth (clear 0, compare `Greater`, a projection with the near plane at
+  1 and infinity at 0) keeps distant hills from flickering into each other.
+- Touch: a finger on a GPU-drawn canvas is a held primary press. Each frame read
+  `pointer::button_held(PointerButton::Primary)` and `pointer::position(win)`,
+  and steer by how far the finger moved from where it landed, like a stick.
+  Take where it landed from the press event (`Event::Pointer` with `pressed`,
+  its `x` and `y`), not from the first frame that sees the button held: a quick
+  press and drag can both happen between two frames.
+- One-shot keys (restart, a toggle) come from `events::poll()` key events, not
+  `key_held`, which misses a tap that starts and ends between two frames.
+
+The `quick` check run has no window. Open the device, build every pipeline (a
+shader or pipeline mistake shows here, with its line), draw a few frames into a
+texture of your own (`RENDER_ATTACHMENT | COPY_SRC`), read it back
+(`copy_texture_to_buffer`, `map_buffer`, `read_mapped`) and print its mean
+brightness, then drive the game's own controls in code and print what each did
+(`climbed:`, `turned_left:`, `rings:`, `crashed:`).
+
+What looks modern, in techniques that fit in one app with no asset files:
+
+- Sky: Hillaire's atmosphere (2020). A 256x64 transmittance table once and a
+  ~200x120 sky-view table each frame, both drawn as full-screen passes. Sample
+  them for the sky, the sun's colour at any height, sky light on surfaces, and
+  haze with distance.
+- Clouds: ray-march a slab of air at half resolution through a tiling 3D noise
+  texture (64x64x64 rgba8 made at start: value noise carved by Worley cells),
+  shaped by a 2D weather map. Five steps toward the sun per sample, Beer's law
+  with a powder term, a two-lobe Henyey-Greenstein phase; jitter the start per
+  pixel and frame.
+- Shadows: two cascades in one 2048x2048, 2-layer `depth32float` texture, a near
+  box around the player and a far one for the hills, each snapped to whole
+  texels; 3x3 `textureSampleCompareLevel` taps.
+- Materials: GGX with Smith visibility and Schlick Fresnel. Terrain coloured by
+  height and slope; water as Fresnel between the sky's reflection and a sea bed
+  seen through absorbing water, with the sun's highlight on the waves.
+- Terrain: a height grid as an `r32float` texture and one index buffer. The
+  vertex shader reads the height by `vertex_index`, so there is no vertex buffer.
+- Bloom: a 13-tap downsample to 1/32 size and a tent upsample added back, mixed
+  in at about 4%, then an ACES curve.
+
+`apps/krate-longlight` in Krate's repository does all of this in about 3,500
+lines (a quarter of them shaders), a 280 KB component and a 750 KB .krate, at 58
+to 60 fps on an M4 Mac natively and in Chromium and WebKit tabs.
+`apps/krate-gpu-probe` is the smallest: one lit cube.
+
 ---
 
 # 4. The GUI world: ui / gfx / audio / speech

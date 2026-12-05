@@ -1,0 +1,21 @@
+[app]
+id = "dev.krate.longlight"
+name = "Long Light"
+version = "0.1.0"
+entry = "target/wasm32-wasip1/release/krate_longlight.wasm"
+world = "krate:app/gui@0.2.0"
+
+[[capabilities]]
+cap = "ui.window:create"
+rationale = "A window to fly in"
+required = true
+
+[[capabilities]]
+cap = "io.stdout"
+rationale = "Print the frame rate and the score"
+required = true
+
+[[capabilities]]
+cap = "io.args"
+rationale = "Read how long to run and whether to fly by itself"
+required = true

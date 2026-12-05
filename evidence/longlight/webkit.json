@@ -1,0 +1,191 @@
+{
+  "measured": "2026-12-05T18:05:46.782Z",
+  "engine": "webkit",
+  "version": "26.6",
+  "bundleBytes": 745679,
+  "hash": "bcbb9496a61d4a1d62a451fc243a5ae1c4a5989bdeb8006a2c59caf1b1bafa61",
+  "loadBefore": [
+    3.74,
+    3.89,
+    3.43
+  ],
+  "quick": [
+    "pipelines:17",
+    "frames:3",
+    "picture:64,79,71",
+    "brightness:71",
+    "climbed:6.0",
+    "dived:9.5",
+    "dive_speed:32.3",
+    "turned_right:0.28",
+    "turned_left:-0.28",
+    "rings:3",
+    "score:3",
+    "best:0",
+    "crashed:yes",
+    "crashes:1",
+    "altitude:-0",
+    "trees:400",
+    "ms:63"
+  ],
+  "shots": [
+    {
+      "at": 12,
+      "path": "longlight-webkit-12s.png",
+      "colours": 225
+    },
+    {
+      "at": 30,
+      "path": "longlight-webkit-30s.png",
+      "colours": 191
+    },
+    {
+      "at": 48,
+      "path": "longlight-webkit-48s.png",
+      "colours": 193
+    }
+  ],
+  "auto": {
+    "seconds": 49,
+    "fps": 59.7,
+    "min": 52.1,
+    "max": 60.4,
+    "frameMs": 16.24,
+    "size": "2496x1368",
+    "render": "1957x1072",
+    "rings": "4",
+    "crashes": "0",
+    "presents": 2972,
+    "errors": []
+  },
+  "manual": {
+    "right": 42,
+    "left": -40,
+    "dive": [
+      {
+        "fps": "60.0",
+        "frame-ms": "16.05",
+        "size": "2496x1368",
+        "render": "1957x1072",
+        "rings": "0",
+        "best": "0",
+        "alt": "200",
+        "speed": "99",
+        "auto": "no",
+        "yaw": "3",
+        "sun": "6.0",
+        "x": "-143",
+        "z": "2063",
+        "crashes": "0",
+        "fpsshown": "no",
+        "held": "no"
+      },
+      {
+        "fps": "60.0",
+        "frame-ms": "16.12",
+        "size": "2496x1368",
+        "render": "1957x1072",
+        "rings": "0",
+        "best": "0",
+        "alt": "175",
+        "speed": "121",
+        "auto": "no",
+        "yaw": "1",
+        "sun": "6.0",
+        "x": "-141",
+        "z": "1978",
+        "crashes": "0",
+        "fpsshown": "no",
+        "held": "no"
+      }
+    ],
+    "climb": {
+      "fps": "60.1",
+      "frame-ms": "16.10",
+      "size": "2496x1368",
+      "render": "1957x1072",
+      "rings": "0",
+      "best": "0",
+      "alt": "189",
+      "speed": "97",
+      "auto": "no",
+      "yaw": "1",
+      "sun": "6.0",
+      "x": "-139",
+      "z": "1886",
+      "crashes": "0",
+      "fpsshown": "no",
+      "held": "no"
+    },
+    "drag": [
+      {
+        "fps": "60.1",
+        "frame-ms": "15.98",
+        "size": "2496x1368",
+        "render": "1957x1072",
+        "rings": "0",
+        "best": "0",
+        "alt": "187",
+        "speed": "94",
+        "auto": "no",
+        "yaw": "41",
+        "sun": "6.0",
+        "x": "-114",
+        "z": "1814",
+        "crashes": "0",
+        "fpsshown": "no",
+        "held": "no"
+      },
+      {
+        "fps": "60.6",
+        "frame-ms": "16.10",
+        "size": "2496x1368",
+        "render": "1957x1072",
+        "rings": "0",
+        "best": "0",
+        "alt": "185",
+        "speed": "93",
+        "auto": "no",
+        "yaw": "89",
+        "sun": "6.0",
+        "x": "-46",
+        "z": "1785",
+        "crashes": "0",
+        "fpsshown": "no",
+        "held": "no"
+      }
+    ],
+    "sun": [
+      "6.0",
+      "15.0",
+      "-0.0"
+    ],
+    "restart": {
+      "fps": "51.2",
+      "frame-ms": "19.14",
+      "size": "2496x1368",
+      "render": "1957x1072",
+      "rings": "0",
+      "best": "0",
+      "alt": "209",
+      "speed": "108",
+      "auto": "no",
+      "yaw": "-9",
+      "sun": "-0.0",
+      "x": "-202",
+      "z": "2290",
+      "crashes": "0",
+      "fpsshown": "yes",
+      "held": "no"
+    },
+    "crashes": [
+      0,
+      1
+    ]
+  },
+  "loadAfter": [
+    3.71,
+    3.79,
+    3.44
+  ]
+}

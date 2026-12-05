@@ -53,6 +53,7 @@ pub fn generate() -> String {
     out.push_str(&authoring_context::sdk_surface_section());
     out.push_str(&authoring_context::capability_catalog_section());
     out.push_str(DEVICES_FROM_A_LINK);
+    out.push_str(authoring_context::GPU_SECTION);
     out.push_str(&authoring_context::gui_world_section());
     // The design guidance, which this prompt shipped without.
     //
@@ -585,6 +586,31 @@ mod tests {
         assert!(prompt.contains("# 4. The GUI world"), "generated GUI WIT");
         assert!(prompt.contains("# Worked examples"), "examples");
         assert!(prompt.contains("The handoff"), "handoff");
+    }
+
+    /// The connector's guide teaches an app its own GPU (IC-1009): before,
+    /// it carried one Cargo line for `krate:gpu`, so a game asked for in a
+    /// chat could not be told it may have a real sky, clouds and shadows,
+    /// nor the rules a browser tab holds its shaders to.
+    #[test]
+    fn the_prompt_teaches_the_app_s_own_gpu_and_the_tab_s_rules() {
+        let prompt = generate();
+        for needle in [
+            "## Your own GPU renderer: krate:gpu",
+            "g::encode_render_pass",
+            "textureSampleLevel",
+            "`patch`",
+            "create_bind_group_layout",
+            "Hillaire",
+            "Event::Pointer",
+        ] {
+            assert!(prompt.contains(needle), "Krate Mode is missing {needle:?}");
+        }
+        let pack = crate::authoring_context::generate(std::path::Path::new("."));
+        assert!(
+            pack.contains(crate::authoring_context::GPU_SECTION),
+            "the authoring pack carries the same GPU section"
+        );
     }
 
     /// The load-bearing facts, each from its real source. If the SDK, the
