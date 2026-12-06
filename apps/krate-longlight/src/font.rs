@@ -1,10 +1,18 @@
 // A 5x7 pixel font for the few words on screen, baked into a texture at
 // start. Glyphs sit in 6x8 cells, ASCII 32 to 95; lower case draws as upper.
 use alloc::vec::Vec;
+use krate::prelude::*;
 
 pub const CELL_W: u32 = 6;
 pub const CELL_H: u32 = 8;
 pub const GLYPHS: u32 = 64;
+
+/// Arrow glyphs and the solid block live on characters no word on screen uses.
+pub const LEFT: u8 = b'<';
+pub const RIGHT: u8 = b'>';
+pub const UP: u8 = b'^';
+pub const DOWN: u8 = b'\\';
+pub const BLOCK: u8 = b'#';
 
 fn rows(c: u8) -> [u8; 7] {
     match c {
@@ -55,6 +63,14 @@ fn rows(c: u8) -> [u8; 7] {
         b'+' => [0, 0x04, 0x04, 0x1F, 0x04, 0x04, 0],
         b'(' => [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
         b')' => [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
+        b'=' => [0, 0, 0x1F, 0, 0x1F, 0, 0],
+        // Pictures, not letters: the HUD's arrows to the next ring, and a
+        // solid block that `rect` stretches into panels and bars.
+        LEFT => [0x02, 0x06, 0x0E, 0x1E, 0x0E, 0x06, 0x02],
+        RIGHT => [0x08, 0x0C, 0x0E, 0x0F, 0x0E, 0x0C, 0x08],
+        UP => [0, 0x04, 0x0E, 0x1F, 0x1F, 0, 0],
+        DOWN => [0, 0, 0x1F, 0x1F, 0x0E, 0x04, 0],
+        BLOCK => [0x1F; 7],
         _ => [0; 7],
     }
 }
@@ -86,7 +102,15 @@ pub fn index(c: char) -> u32 {
 }
 
 /// Six vertices per glyph: x, y in clip space, u, v, then r, g, b, a.
-pub fn layout(out: &mut Vec<f32>, text: &str, x: f32, y: f32, px: f32, screen: (f32, f32), col: [f32; 4]) {
+pub fn layout(
+    out: &mut Vec<f32>,
+    text: &str,
+    x: f32,
+    y: f32,
+    px: f32,
+    screen: (f32, f32),
+    col: [f32; 4],
+) {
     let w = CELL_W * GLYPHS;
     let mut cx = x;
     for ch in text.chars() {
@@ -98,7 +122,14 @@ pub fn layout(out: &mut Vec<f32>, text: &str, x: f32, y: f32, px: f32, screen: (
         let (bx, by) = to_clip(x1, y1);
         let u0 = g * CELL_W as f32 / w as f32;
         let u1 = (g + 1.0) * CELL_W as f32 / w as f32;
-        let quad = [(ax, ay, u0, 0.0), (bx, ay, u1, 0.0), (bx, by, u1, 1.0), (ax, ay, u0, 0.0), (bx, by, u1, 1.0), (ax, by, u0, 1.0)];
+        let quad = [
+            (ax, ay, u0, 0.0),
+            (bx, ay, u1, 0.0),
+            (bx, by, u1, 1.0),
+            (ax, ay, u0, 0.0),
+            (bx, by, u1, 1.0),
+            (ax, by, u0, 1.0),
+        ];
         for (qx, qy, u, v) in quad {
             out.extend_from_slice(&[qx, qy, u, v, col[0], col[1], col[2], col[3]]);
         }
@@ -108,4 +139,27 @@ pub fn layout(out: &mut Vec<f32>, text: &str, x: f32, y: f32, px: f32, screen: (
 
 pub fn width(text: &str, px: f32) -> f32 {
     text.chars().count() as f32 * px * CELL_W as f32
+}
+
+/// A filled rectangle in screen pixels: one quad that samples the middle of
+/// the solid block, so it costs one glyph.
+pub fn rect(out: &mut Vec<f32>, x: f32, y: f32, w: f32, h: f32, screen: (f32, f32), col: [f32; 4]) {
+    let atlas_w = (CELL_W * GLYPHS) as f32;
+    let u = ((BLOCK - 32) as f32 * CELL_W as f32 + 2.5) / atlas_w;
+    let v = 3.5 / CELL_H as f32;
+    let to_clip = |sx: f32, sy: f32| (sx / screen.0 * 2.0 - 1.0, 1.0 - sy / screen.1 * 2.0);
+    let (ax, ay) = to_clip(x, y);
+    let (bx, by) = to_clip(x + w, y + h);
+    for (qx, qy) in [(ax, ay), (bx, ay), (bx, by), (ax, ay), (bx, by), (ax, by)] {
+        out.extend_from_slice(&[qx, qy, u, v, col[0], col[1], col[2], col[3]]);
+    }
+}
+
+/// The largest pixel size, up to `px`, at which `text` fits in `room`.
+pub fn fit(text: &str, px: f32, room: f32) -> f32 {
+    let w = width(text, 1.0);
+    if w <= 0.0 {
+        return px;
+    }
+    (room / w).floor().clamp(1.0, px)
 }

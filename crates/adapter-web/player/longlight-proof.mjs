@@ -75,8 +75,8 @@ const tag = `[${engine}]`;
 const results = { measured: new Date().toISOString(), engine, version: browser.version(), bundleBytes: bytes.length, hash, loadBefore: loadavg().map((n) => Number(n.toFixed(2))) };
 console.log(`${tag} ${browser.version()}, bundle ${bytes.length} bytes, published as ${hash}`);
 
-async function open(args) {
-  const context = await browser.newContext({ viewport, deviceScaleFactor: dpr });
+async function open(args, reuse) {
+  const context = reuse || await browser.newContext({ viewport, deviceScaleFactor: dpr });
   const page = await context.newPage();
   const errors = [];
   page.on('console', (m) => { if (consoleError(m) && !/Refused to apply a stylesheet/.test(m.text())) errors.push(m.text()); });
@@ -100,6 +100,15 @@ if (!only || only === 'quick') {
   check(r.exit === 0 && !r.trap, `${tag} the check run passes in the tab: every pipeline, every control`, { exit: r.exit, trap: r.trap, out: results.quick });
   check(r.gpu && r.gpu.errors.length === 0, `${tag} no WebGPU error in the check run`, r.gpu && r.gpu.errors.slice(0, 3));
   check(errors.length === 0, `${tag} no console errors`, errors.slice(0, 3));
+  // The saved data outlives the run: a second check run in the same browser
+  // reads the counter the first one wrote, plus one.
+  const runs = (out) => Number((/saved:yes runs:(\d+)/.exec(out.join('\n')) || [])[1] || 0);
+  const first = runs(results.quick);
+  await page.close();
+  const again = await open(['quick'], context);
+  await again.page.waitForFunction(() => window.__krate.exit !== undefined || window.__krate.trap, null, { timeout: 120000 }).catch(() => {});
+  const second = runs((await again.page.evaluate(() => window.__krate.out)).split('\n'));
+  check(first >= 1 && second === first + 1, `${tag} the store keeps what a run saved (${first} then ${second})`, { first, second });
   await context.close();
 }
 
@@ -119,8 +128,12 @@ if (!only || only === 'auto') {
     last = await page.screenshot(path ? { path } : {});
     results.shots.push({ at, path, colours: colours(readPng(last), { x: frame.x + frame.width * 0.2, y: frame.y + frame.height * 0.2, width: frame.width * 0.6, height: frame.height * 0.6 }, dpr) });
   }
-  const r = await page.evaluate(() => ({ trap: window.__krate.trap, gpu: window.__krate.gpu, notices: window.__krate.notices }));
+  const r = await page.evaluate(() => ({ trap: window.__krate.trap, gpu: window.__krate.gpu, notices: window.__krate.notices, audio: window.__krate.audio }));
   check(r.notices.length === 0, `${tag} no notice that something needs a computer`, r.notices);
+  // The wind is a stream and every other sound is loaded once: a bell for
+  // each streak step, a miss, a crash, a splash, a click, a warning, a best.
+  results.audio = r.audio;
+  check(r.audio && r.audio.streams >= 1 && r.audio.sounds >= 11, `${tag} the sound reaches the tab (${r.audio && r.audio.streams} stream, ${r.audio && r.audio.sounds} sounds, ${r.audio && r.audio.state})`, r.audio);
   const all = await lines(page);
   // Leave out the first five seconds (shaders compiling) and the seconds a
   // screenshot was taken in.
@@ -150,6 +163,8 @@ if (!only || only === 'manual') {
   const hold = async (key, ms) => { await page.keyboard.down(key); await page.waitForTimeout(ms); await page.keyboard.up(key); await page.waitForTimeout(1100); };
   const before0 = await now();
   check(before0 && before0.auto === 'yes', `${tag} it flies itself until touched`, before0);
+  const titlePath = shots ? join(shots, `longlight-${engine}-title.png`) : undefined;
+  await page.screenshot(titlePath ? { path: titlePath } : {});
   // Focus the canvas with a click, as a person would.
   await page.mouse.click(box.x, box.y);
   const turn = async (key) => { const a = await now(); await hold(key, 1800); const b = await now(); return Number(b.yaw) - Number(a.yaw); };
@@ -183,6 +198,40 @@ if (!only || only === 'manual') {
   check(Number(s2.sun) > Number(s1.sun) && Number(s3.sun) < Number(s2.sun), `${tag} E raises the sun and Q lowers it (${s1.sun} -> ${s2.sun} -> ${s3.sun} degrees)`, { s1, s2, s3 });
   const shotPath = shots ? join(shots, `longlight-${engine}-manual.png`) : undefined;
   await page.screenshot(shotPath ? { path: shotPath } : {});
+  // Pause: the glider stops where it is, and goes on from there.
+  await page.keyboard.press('Escape'); await page.waitForTimeout(1300);
+  const p1 = await now(); await page.waitForTimeout(1100); const p2 = await now();
+  check(p1.paused === 'yes' && p1.x === p2.x && p1.z === p2.z && p1.alt === p2.alt, `${tag} Esc pauses: the glider holds still (x=${p1.x} z=${p1.z})`, { p1, p2 });
+  const pausePath = shots ? join(shots, `longlight-${engine}-paused.png`) : undefined;
+  await page.screenshot(pausePath ? { path: pausePath } : {});
+  await page.keyboard.press('Escape'); await page.waitForTimeout(1300);
+  const p3 = await now();
+  check(p3.paused === 'no' && (p3.x !== p2.x || p3.z !== p2.z), `${tag} Esc again flies on from there`, p3);
+  await page.keyboard.press('h'); await page.waitForTimeout(1100);
+  const h1 = await now(); await page.keyboard.press('h'); await page.waitForTimeout(1100); const h2 = await now();
+  check(h1.paused === 'yes' && h2.paused === 'no', `${tag} H shows the controls and hides them`, { h1, h2 });
+  // The camera: C steps through its places, the wheel moves it in and out.
+  const k0 = await now(); await page.keyboard.press('c'); await page.waitForTimeout(1600); const k1 = await now();
+  check(k1.cam !== k0.cam && Math.abs(Number(k1.zoom) - Number(k0.zoom)) > 0.2, `${tag} C moves the camera (${k0.cam}/${k0.zoom} -> ${k1.cam}/${k1.zoom})`, { k0, k1 });
+  await page.keyboard.press('c'); await page.keyboard.press('c'); await page.waitForTimeout(1600);
+  const z0 = await now();
+  for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, 120); await page.waitForTimeout(60); }
+  await page.waitForTimeout(1500);
+  const z1 = await now();
+  check(Number(z1.zoom) > Number(z0.zoom) + 0.15, `${tag} the wheel pulls the camera back (${z0.zoom} -> ${z1.zoom})`, { z0, z1 });
+  await page.keyboard.press('m'); await page.waitForTimeout(1100); const m1 = await now();
+  await page.keyboard.press('m'); await page.waitForTimeout(1100); const m2 = await now();
+  check(m1.muted === 'yes' && m2.muted === 'no', `${tag} M turns the sound off and on`, { m1, m2 });
+  await page.keyboard.press('i'); await page.waitForTimeout(1100);
+  const i1 = await now(); await hold('ArrowUp', 1800); const i2 = await now();
+  check(i1.invert === 'yes' && Number(i2.alt) < Number(i1.alt) && Number(i2.speed) > Number(i1.speed), `${tag} I inverts the pitch: then up dives (${i1.alt}->${i2.alt} m)`, { i1, i2 });
+  await page.keyboard.press('i'); await page.waitForTimeout(400);
+  await page.keyboard.press('u'); await page.waitForTimeout(1100); const u1 = await now();
+  const cleanPath = shots ? join(shots, `longlight-${engine}-nohud.png`) : undefined;
+  await page.screenshot(cleanPath ? { path: cleanPath } : {});
+  await page.keyboard.press('u'); await page.waitForTimeout(1100); const u2 = await now();
+  check(u1.hud === 'no' && u2.hud === 'yes', `${tag} U hides the words and brings them back`, { u1, u2 });
+  check(u2.saved === 'yes', `${tag} the settings were saved`, u2);
   await page.keyboard.press('r'); await page.waitForTimeout(1200);
   const rr = await now();
   check(Math.abs(Number(rr.z) - 2300) < 120 && Math.abs(Number(rr.x) + 200) < 120, `${tag} R starts again from the start (x=${rr.x} z=${rr.z})`, rr);
@@ -192,7 +241,16 @@ if (!only || only === 'manual') {
   await page.waitForFunction((c) => { const l = window.__krate.out.trim().split('\n').filter((x) => /^fps=/.test(x)).at(-1) || ''; const m = /crashes=(\d+)/.exec(l); return m && Number(m[1]) > c; }, c0, { timeout: 40000 }).catch(() => {});
   await page.keyboard.up('ArrowDown');
   const c1 = Number((await now()).crashes);
-  check(c1 > c0, `${tag} diving into the sea crashes (${c0} -> ${c1}) and it carries on`, { c0, c1 });
+  check(c1 > c0, `${tag} diving into the sea crashes (${c0} -> ${c1})`, { c0, c1 });
+  // The run's summary waits for the person, then a key flies again.
+  await page.waitForTimeout(2600);
+  const sm = await now();
+  check(sm.phase === 'summary', `${tag} after a crash the summary waits (phase ${sm.phase})`, sm);
+  const sumPath = shots ? join(shots, `longlight-${engine}-summary.png`) : undefined;
+  await page.screenshot(sumPath ? { path: sumPath } : {});
+  await page.keyboard.press('Space'); await page.waitForTimeout(1300);
+  const sg = await now();
+  check(sg.phase === 'flying' && sg.score === '0' && Math.abs(Number(sg.z) - 2300) < 200, `${tag} Space flies again from the start`, sg);
   const r = await page.evaluate(() => ({ trap: window.__krate.trap, gpu: window.__krate.gpu }));
   check(!r.trap && r.gpu && r.gpu.errors.length === 0, `${tag} no trap and no WebGPU error by hand`, r);
   check(errors.length === 0, `${tag} no console errors`, errors.slice(0, 3));
@@ -230,6 +288,25 @@ if (engine === 'chromium' && (!only || only === 'phone')) {
   await page.waitForTimeout(1100);
   const t2 = await now();
   const turned = (((Number(t2.yaw) - Number(t1.yaw)) + 540) % 360) - 180;
+  // The II button: a tap pauses, a tap anywhere goes on.
+  const frame = await page.evaluate(() => { const r = document.getElementById('screen').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; });
+  const [sw, sh] = t2.size.split('x').map(Number);
+  // Where the app draws II (lib.rs pause_box): a thumb wide on a touch screen.
+  const dens = sw / frame.width;
+  const hpx = Math.round(Math.max(Math.min(6, Math.max(2, Math.min(sh, sw * 0.62) / 290)), dens * 1.9));
+  const side = Math.max(hpx * 11, dens * 44);
+  const bx = frame.x + (sw - hpx * 5 - side / 2) * frame.width / sw;
+  const by = frame.y + (hpx * 5 + side / 2) * frame.height / sh;
+  await touch('touchStart', bx, by); await page.waitForTimeout(80); await touch('touchEnd', 0, 0);
+  await page.waitForTimeout(1300);
+  const tp = await now();
+  const phonePause = shots ? join(shots, `longlight-${engine}-phone-paused.png`) : undefined;
+  await page.screenshot(phonePause ? { path: phonePause } : {});
+  await touch('touchStart', box.x, box.y); await page.waitForTimeout(80); await touch('touchEnd', 0, 0);
+  await page.waitForTimeout(1300);
+  const tg = await now();
+  check(tp.paused === 'yes' && tg.paused === 'no', `${tag} phone: II pauses and a tap goes on`, { tp, tg, bx, by });
+  check(tp.touch === 'yes', `${tag} phone: it knows a finger is flying (touch words)`, tp);
   const r = await page.evaluate(() => ({ trap: window.__krate.trap, gpu: window.__krate.gpu, notices: window.__krate.notices }));
   const rates = (await lines(page)).slice(4).map((l) => Number(l.fps));
   results.phone = { turned, t1, t2, fps: rates.length ? Number((rates.reduce((a, b) => a + b, 0) / rates.length).toFixed(1)) : 0, size: t2 && t2.size, render: t2 && t2.render };

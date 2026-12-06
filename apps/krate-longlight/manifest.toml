@@ -19,3 +19,13 @@ required = true
 cap = "io.args"
 rationale = "Read how long to run and whether to fly by itself"
 required = true
+
+[[capabilities]]
+cap = "audio.playback"
+rationale = "The wind, and a bell for every ring"
+required = false
+
+[[capabilities]]
+cap = "store.kv"
+rationale = "Remember your best score and your settings"
+required = false

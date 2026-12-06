@@ -144,3 +144,51 @@ krate run longlight.krate                  # play
 krate run longlight.krate -- auto          # it flies itself
 node --experimental-wasm-modules crates/adapter-web/player/longlight-proof.mjs chromium longlight.krate out.json shots/
 ```
+
+## 2026-12-06: a game to play, not only to look at
+
+What a first-time player meets now:
+
+- A title while it flies itself ("LONG LIGHT", the goal, your best), and the
+  first touch, key or drag takes over with a fresh score.
+- An arrow at the screen's edge pointing to the next ring when it is off
+  screen or behind, with its distance; the distance under the ring when it
+  is in view.
+- Streaks: each ring in a row pays one more point, up to five ("X3" beside
+  the score, "+3" as it lands); a missed ring says so and breaks the streak.
+- Warnings while you fly: "PULL UP!" when the ground is under three seconds
+  ahead, "TOO SLOW - LOWER THE NOSE" near a stall; a climb-rate needle
+  (M/S) that turns green in rising air.
+- A crash waits for you: score, rings, longest streak, distance flown, best,
+  "NEW BEST!", and Space, a click, a tap or the pad's A flies again.
+- Pause (Esc, P, the pad's Start, or the II button, a thumb wide on a phone)
+  with the goal and every control; a tap goes on.
+- Sound, all synthesised: wind that rises with airspeed, a bell per ring
+  that climbs a pentatonic scale with the streak, a miss, a crash, a splash,
+  a warning beep and a fanfare for a new best. M mutes.
+- The keyboard eases like a stick instead of slamming to full bank; I
+  inverts the pitch; C cycles the camera (behind, close, far) and the wheel
+  moves it in and out; U hides every word (for filming); `nohud` starts so.
+- The best score and the settings are kept in the app's own store (an
+  optional consent line); without it everything works and nothing is kept.
+- Words size to the screen's density, and panels shrink to fit a phone.
+
+Found on the way, fixed in the Player: a tab smaller than the window an app
+asks for fitted the window silently, so the app never learned its size and a
+phone's tap on a button the app drew landed a window's width away. The tab
+now tells the app its size when it fits the window
+(`a_window_the_tab_fits_tells_the_app_its_size`, which fails with the fix
+switched off).
+
+Measured on the M4 with `longlight-proof.mjs` (chromium.json, webkit.json):
+every check passes in Chromium 153 and WebKit 26.6, 30 new ones included:
+pause holds the glider still, H, C, the wheel, M, I, U, the saved settings,
+the crash summary and Space, the phone's II and tap, the store keeping a
+counter across two runs, and the sound reaching the tab (1 stream, 11
+sounds, running). 58.4 fps in Chromium and 59.6 in WebKit at 2496x1368,
+56.8 in a phone-shaped touch tab. `quick` (the check run) now also proves
+three rings in a row pay 1+2+3, the crash holds, a new run starts clean,
+the ring pointer projects, and the store keeps its counter. check-app: all
+eight stages. Not yet run: natively in a window with sound, a real phone.
+Shots: `shots/chromium-tab-{title,paused,summary,nohud,phone-paused}.jpg`,
+`shots/webkit-tab-summary.jpg`.

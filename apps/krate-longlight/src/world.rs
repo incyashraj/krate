@@ -15,7 +15,9 @@ pub const WIND: V3 = v3(0.8, 0.0, 0.6);
 // ---- noise ------------------------------------------------------------------
 
 fn hash2(x: i32, y: i32, seed: u32) -> f32 {
-    let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ seed.wrapping_mul(0xcb1a_b31f);
+    let mut h = (x as u32).wrapping_mul(0x8da6_b343)
+        ^ (y as u32).wrapping_mul(0xd816_3841)
+        ^ seed.wrapping_mul(0xcb1a_b31f);
     h ^= h >> 13;
     h = h.wrapping_mul(0x5bd1_e995);
     h ^= h >> 15;
@@ -23,7 +25,10 @@ fn hash2(x: i32, y: i32, seed: u32) -> f32 {
 }
 
 fn hash3(x: i32, y: i32, z: i32, seed: u32) -> u32 {
-    let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ (z as u32).wrapping_mul(0xcb1a_b31f) ^ seed.wrapping_mul(0x1656_67b1);
+    let mut h = (x as u32).wrapping_mul(0x8da6_b343)
+        ^ (y as u32).wrapping_mul(0xd816_3841)
+        ^ (z as u32).wrapping_mul(0xcb1a_b31f)
+        ^ seed.wrapping_mul(0x1656_67b1);
     h ^= h >> 13;
     h = h.wrapping_mul(0x5bd1_e995);
     h ^= h >> 15;
@@ -102,8 +107,18 @@ fn islands(seed: u32) -> Vec<Island> {
     // A main island with a long ridge, and smaller ones around it, placed
     // by hand-tuned rules (not by hand): the start looks at a coast.
     let mut list = Vec::new();
-    list.push(Island { x: 300.0, z: -200.0, radius: 1500.0, peak: 430.0 });
-    list.push(Island { x: -900.0, z: 700.0, radius: 1100.0, peak: 300.0 });
+    list.push(Island {
+        x: 300.0,
+        z: -200.0,
+        radius: 1500.0,
+        peak: 430.0,
+    });
+    list.push(Island {
+        x: -900.0,
+        z: 700.0,
+        radius: 1100.0,
+        peak: 300.0,
+    });
     let mut k = 0u32;
     while list.len() < 9 && k < 200 {
         let a = hash2(k as i32, 3, seed) * core::f32::consts::TAU;
@@ -116,7 +131,12 @@ fn islands(seed: u32) -> Vec<Island> {
         if x.abs() + r > WORLD * 0.47 || z.abs() + r > WORLD * 0.47 {
             continue;
         }
-        list.push(Island { x, z, radius: r, peak: p });
+        list.push(Island {
+            x,
+            z,
+            radius: r,
+            peak: p,
+        });
     }
     list
 }
@@ -182,7 +202,11 @@ impl Terrain {
                 normals.push((green * 255.0) as u8);
             }
         }
-        Terrain { n, heights, normals }
+        Terrain {
+            n,
+            heights,
+            normals,
+        }
     }
 
     /// The same surface the GPU draws: two triangles per cell, so the glider
@@ -224,7 +248,8 @@ impl Terrain {
                 if !(9.0..260.0).contains(&h) {
                     continue;
                 }
-                let slope = (self.height(x + 6.0, z) - self.height(x - 6.0, z)).abs() + (self.height(x, z + 6.0) - self.height(x, z - 6.0)).abs();
+                let slope = (self.height(x + 6.0, z) - self.height(x - 6.0, z)).abs()
+                    + (self.height(x, z + 6.0) - self.height(x, z - 6.0)).abs();
                 if slope > 7.0 {
                     continue;
                 }
@@ -254,7 +279,12 @@ fn worley3(x: f32, y: f32, z: f32, cells: i32, seed: u32) -> f32 {
         for dy in -1..=1 {
             for dx in -1..=1 {
                 let (gx, gy, gz) = (cx + dx, cy + dy, cz + dz);
-                let h = hash3(gx.rem_euclid(cells), gy.rem_euclid(cells), gz.rem_euclid(cells), seed);
+                let h = hash3(
+                    gx.rem_euclid(cells),
+                    gy.rem_euclid(cells),
+                    gz.rem_euclid(cells),
+                    seed,
+                );
                 let fx = gx as f32 + (h & 0x3ff) as f32 / 1023.0;
                 let fy = gy as f32 + ((h >> 10) & 0x3ff) as f32 / 1023.0;
                 let fz = gz as f32 + ((h >> 20) & 0x3ff) as f32 / 1023.0;
@@ -272,7 +302,12 @@ fn vnoise3(x: f32, y: f32, z: f32, period: i32, seed: u32) -> f32 {
     let (xi, yi, zi) = (x.floor(), y.floor(), z.floor());
     let (fx, fy, fz) = (fade(x - xi), fade(y - yi), fade(z - zi));
     let c = |a: i32, b: i32, d: i32| -> f32 {
-        let h = hash3((xi as i32 + a).rem_euclid(period), (yi as i32 + b).rem_euclid(period), (zi as i32 + d).rem_euclid(period), seed);
+        let h = hash3(
+            (xi as i32 + a).rem_euclid(period),
+            (yi as i32 + b).rem_euclid(period),
+            (zi as i32 + d).rem_euclid(period),
+            seed,
+        );
         (h & 0xffff) as f32 / 65535.0
     };
     let l = |a: f32, b: f32, t: f32| a + (b - a) * t;
@@ -368,16 +403,46 @@ pub enum Phase {
     Crashed(f32),
 }
 
+/// What happened this step, for the sounds and the words on screen.
+pub const HEARD_RING: u32 = 1;
+pub const HEARD_MISS: u32 = 2;
+pub const HEARD_CRASH: u32 = 4;
+pub const HEARD_SPLASH: u32 = 8;
+
+/// The most a single ring is worth: a streak of five and on pays five.
+pub const STREAK_CAP: u32 = 5;
+
 pub struct Game {
     pub glider: Glider,
     pub rings: Vec<Ring>,
+    /// Points this run: each ring pays the streak it extends, up to five.
     pub score: u32,
     pub best: u32,
+    /// Rings flown through in a row without missing one.
+    pub streak: u32,
+    /// The longest streak this run.
+    pub longest: u32,
+    /// Rings flown through this run.
+    pub run_rings: u32,
+    /// Metres flown this run.
+    pub run_flown: f32,
+    /// What the last ring paid, for the "+3" beside the score.
+    pub last_gain: u32,
+    /// The last crash beat the best score.
+    pub new_best: bool,
     pub passed: u32,
     pub missed: u32,
     pub crashes: u32,
     pub phase: Phase,
     pub ring_flash: f32,
+    /// Seconds left of the "missed" word.
+    pub miss_flash: f32,
+    /// After a crash, wait for the person instead of starting again by itself.
+    pub hold: bool,
+    /// HEARD_* bits since the app last cleared them.
+    pub heard: u32,
+    /// Whether this run's score can be a best: not while the autopilot flies.
+    pub counts: bool,
     path_seed: u32,
     pub flown: f32,
 }
@@ -391,7 +456,11 @@ pub struct Stick {
 
 pub fn forward(yaw: f32, pitch: f32) -> V3 {
     // yaw 0 looks down -z; positive yaw turns right (toward +x).
-    v3(yaw.sin() * pitch.cos(), pitch.sin(), -yaw.cos() * pitch.cos())
+    v3(
+        yaw.sin() * pitch.cos(),
+        pitch.sin(),
+        -yaw.cos() * pitch.cos(),
+    )
 }
 
 pub const START: V3 = v3(-200.0, 210.0, 2300.0);
@@ -399,15 +468,32 @@ pub const START: V3 = v3(-200.0, 210.0, 2300.0);
 impl Game {
     pub fn new(seed: u32, terrain: &Terrain) -> Game {
         let mut g = Game {
-            glider: Glider { pos: START, yaw: 0.0, pitch: -0.05, roll: 0.0, speed: 30.0, lift: 0.0 },
+            glider: Glider {
+                pos: START,
+                yaw: 0.0,
+                pitch: -0.05,
+                roll: 0.0,
+                speed: 30.0,
+                lift: 0.0,
+            },
             rings: Vec::new(),
             score: 0,
             best: 0,
+            streak: 0,
+            longest: 0,
+            run_rings: 0,
+            run_flown: 0.0,
+            last_gain: 0,
+            new_best: false,
             passed: 0,
             missed: 0,
             crashes: 0,
             phase: Phase::Flying,
             ring_flash: 0.0,
+            miss_flash: 0.0,
+            hold: false,
+            heard: 0,
+            counts: true,
             path_seed: seed,
             flown: 0.0,
         };
@@ -415,8 +501,42 @@ impl Game {
         g
     }
 
+    /// A fresh run from the start: the score goes into the best first.
+    pub fn new_run(&mut self, terrain: &Terrain) {
+        if self.counts {
+            self.best = self.best.max(self.score);
+        }
+        self.score = 0;
+        self.streak = 0;
+        self.longest = 0;
+        self.run_rings = 0;
+        self.run_flown = 0.0;
+        self.last_gain = 0;
+        self.new_best = false;
+        self.miss_flash = 0.0;
+        self.respawn(terrain);
+    }
+
+    /// The run so far stops counting (the autopilot flew it): keep where the
+    /// glider is, start the score from nothing.
+    pub fn reset_score(&mut self) {
+        self.score = 0;
+        self.streak = 0;
+        self.longest = 0;
+        self.run_rings = 0;
+        self.run_flown = 0.0;
+        self.last_gain = 0;
+    }
+
     pub fn respawn(&mut self, terrain: &Terrain) {
-        self.glider = Glider { pos: START, yaw: -0.15, pitch: -0.05, roll: 0.0, speed: 30.0, lift: 0.0 };
+        self.glider = Glider {
+            pos: START,
+            yaw: -0.15,
+            pitch: -0.05,
+            roll: 0.0,
+            speed: 30.0,
+            lift: 0.0,
+        };
         self.rings.clear();
         self.path_seed = self.path_seed.wrapping_add(1);
         self.fill_rings(terrain);
@@ -437,7 +557,10 @@ impl Game {
         let step = 230.0 + hash2(k as i32, 2, self.path_seed) * 150.0;
         let drift = (hash2(k as i32, 3, self.path_seed) - 0.6) * 70.0;
         let mut best: Option<(f32, Ring)> = None;
-        for (i, off) in [0.0f32, 0.55, -0.55, 1.1, -1.1, 1.7, -1.7].iter().enumerate() {
+        for (i, off) in [0.0f32, 0.55, -0.55, 1.1, -1.1, 1.7, -1.7]
+            .iter()
+            .enumerate()
+        {
             let yaw = base + off;
             let dir = v3(yaw.sin(), 0.0, -yaw.cos());
             // The highest ground under the whole leg, not just at its end.
@@ -450,7 +573,10 @@ impl Game {
             let y = (from.y + drift).max(floor).min(720.0).max(60.0);
             let climb = y - from.y;
             let p = from.add(dir.scale(step));
-            let ring = Ring { pos: v3(p.x, y, p.z), yaw };
+            let ring = Ring {
+                pos: v3(p.x, y, p.z),
+                yaw,
+            };
             let cost = climb.max(0.0) + i as f32 * 4.0;
             if climb <= 25.0 {
                 return ring;
@@ -469,7 +595,10 @@ impl Game {
                 Some(r) => (r.pos, r.yaw),
                 None => {
                     let g = &self.glider;
-                    (g.pos.add(v3(g.yaw.sin() * 60.0, 0.0, -g.yaw.cos() * 60.0)), g.yaw)
+                    (
+                        g.pos.add(v3(g.yaw.sin() * 60.0, 0.0, -g.yaw.cos() * 60.0)),
+                        g.yaw,
+                    )
                 }
             };
             let r = self.next_ring_after(from, yaw, k, terrain);
@@ -481,14 +610,12 @@ impl Game {
     /// One step of flight. Returns true when a ring was passed this step.
     pub fn step(&mut self, dt: f32, stick: &Stick, terrain: &Terrain) -> bool {
         self.ring_flash = (self.ring_flash - dt * 1.5).max(0.0);
+        self.miss_flash = (self.miss_flash - dt).max(0.0);
         if let Phase::Crashed(t) = self.phase {
             let t = t + dt;
-            if t > 2.2 {
-                self.best = self.best.max(self.score);
-                self.score = 0;
-                self.respawn(terrain);
-            } else {
-                self.phase = Phase::Crashed(t);
+            self.phase = Phase::Crashed(t);
+            if t > 2.2 && !self.hold {
+                self.new_run(terrain);
             }
             return false;
         }
@@ -507,21 +634,32 @@ impl Game {
         g.speed = clamp(g.speed + (-9.81 * g.pitch.sin() - drag) * dt, 11.0, 75.0);
         // Ridge lift: air pushed up a slope that faces the wind.
         let ground = terrain.height(g.pos.x, g.pos.z);
-        let gx = (terrain.height(g.pos.x + 8.0, g.pos.z) - terrain.height(g.pos.x - 8.0, g.pos.z)) / 16.0;
-        let gz = (terrain.height(g.pos.x, g.pos.z + 8.0) - terrain.height(g.pos.x, g.pos.z - 8.0)) / 16.0;
+        let gx = (terrain.height(g.pos.x + 8.0, g.pos.z) - terrain.height(g.pos.x - 8.0, g.pos.z))
+            / 16.0;
+        let gz = (terrain.height(g.pos.x, g.pos.z + 8.0) - terrain.height(g.pos.x, g.pos.z - 8.0))
+            / 16.0;
         let facing = -(gx * WIND.x + gz * WIND.z);
         let agl = g.pos.y - ground.max(0.0);
         let ridge = clamp(facing * 9.0, 0.0, 4.5) * (1.0 - sstep(30.0, 220.0, agl));
         g.lift += (ridge - g.lift) * (1.5 * dt).min(1.0);
-        let v = forward(g.yaw, g.pitch).scale(g.speed).add(v3(0.0, g.lift, 0.0));
+        let v = forward(g.yaw, g.pitch)
+            .scale(g.speed)
+            .add(v3(0.0, g.lift, 0.0));
         let before = g.pos;
         g.pos = g.pos.add(v.scale(dt));
         g.pos.y = g.pos.y.min(1500.0);
         self.flown += v.len() * dt;
+        self.run_flown += v.len() * dt;
         let ground = terrain.height(g.pos.x, g.pos.z);
         if g.pos.y < ground + 1.2 || g.pos.y < 0.4 {
+            let splash = g.pos.y < 2.0 && ground < 0.5;
             self.phase = Phase::Crashed(0.0);
             self.crashes += 1;
+            self.new_best = self.counts && self.score > self.best;
+            if self.counts {
+                self.best = self.best.max(self.score);
+            }
+            self.heard |= if splash { HEARD_SPLASH } else { HEARD_CRASH };
             return false;
         }
         // Rings: crossing the plane of the next one, inside its radius.
@@ -535,18 +673,23 @@ impl Game {
                 let cross = before.lerp(self.glider.pos, t);
                 if cross.sub(r.pos).len() < RING_RADIUS + 1.5 {
                     hit = true;
-                    self.score += 1;
+                    self.streak += 1;
+                    self.longest = self.longest.max(self.streak);
+                    self.last_gain = self.streak.min(STREAK_CAP);
+                    self.score += self.last_gain;
+                    self.run_rings += 1;
+                    self.heard |= HEARD_RING;
                     self.passed += 1;
                     self.ring_flash = 1.0;
                     self.glider.speed = (self.glider.speed + 7.0).min(75.0);
                     self.glider.lift += 3.0;
                 } else {
-                    self.missed += 1;
+                    self.missed();
                 }
                 self.rings.remove(0);
             } else if self.glider.pos.sub(r.pos).len() > 1400.0 {
                 // Flown off somewhere else: lay a fresh path from here.
-                self.missed += 1;
+                self.missed();
                 self.rings.clear();
             }
         }
@@ -554,11 +697,23 @@ impl Game {
         hit
     }
 
+    fn missed(&mut self) {
+        self.missed += 1;
+        if self.streak > 0 || self.score > 0 {
+            self.miss_flash = 1.6;
+            self.heard |= HEARD_MISS;
+        }
+        self.streak = 0;
+    }
+
     /// The autopilot: what a person would do to fly the rings.
     pub fn autopilot(&self, terrain: &Terrain) -> Stick {
         let g = &self.glider;
         let Some(r) = self.rings.first() else {
-            return Stick { roll: 0.0, pitch: 0.0 };
+            return Stick {
+                roll: 0.0,
+                pitch: 0.0,
+            };
         };
         let to = r.pos.sub(g.pos);
         let want = to.x.atan2(-to.z);
@@ -570,6 +725,9 @@ impl Game {
         if g.pos.y - terrain.height(ahead.x, ahead.z).max(0.0) < 40.0 {
             pitch = 1.0;
         }
-        Stick { roll: clamp(err * 2.2, -1.0, 1.0), pitch }
+        Stick {
+            roll: clamp(err * 2.2, -1.0, 1.0),
+            pitch,
+        }
     }
 }

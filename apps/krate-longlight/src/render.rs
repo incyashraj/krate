@@ -28,7 +28,7 @@ const FRAME_BYTES: u64 = 448;
 const HDR: &str = "rgba16float";
 const DEPTH: &str = "depth32float";
 const BLOOM_LEVELS: usize = 5;
-const MAX_GLYPHS: usize = 600;
+const MAX_GLYPHS: usize = 2400;
 
 pub type R<T> = Result<T, String>;
 
