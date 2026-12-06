@@ -792,6 +792,15 @@ impl WebUi {
         // Build the font stack before the app can draw anything (K-414).
         krate_adapter_common::vector_text::warm_text_engine();
         let id = self.adapter.create_window(options).map_err(adapter_error)?;
+        // A tab smaller than the window asked for fits it to the tab. The
+        // app hears its real size, as it would after any resize: an app that
+        // draws its own buttons maps a touch onto its picture with it, and
+        // without it a phone's taps landed a window's width away.
+        if (width, height) != asked {
+            self.adapter
+                .queue_host_resize(id, size)
+                .map_err(adapter_error)?;
+        }
         self.windows.push(id);
         self.requested.insert(id, (asked.0 as f32, asked.1 as f32));
         let frame = Frame::new(self.physical(width), self.physical(height));
@@ -1862,6 +1871,30 @@ mod tests {
             out.push(serde_json::from_str(&e).unwrap());
         }
         out
+    }
+
+    /// A phone-sized tab fits a 1280x720 window to itself; the app is told
+    /// the size it got, the way a resize tells it, or a tap on a button it
+    /// drew lands somewhere else (Long Light's pause button, IC-1009).
+    #[test]
+    fn a_window_the_tab_fits_tells_the_app_its_size() {
+        let mut ui = WebUi::new(3.0, false);
+        let win = ui.create_window("Glide", 812, 300, (1280, 720)).unwrap();
+        ui.show_window(win).unwrap();
+        let heard = drain(&mut ui);
+        let resized: Vec<&Value> = heard.iter().filter(|e| e["tag"] == "resized").collect();
+        assert_eq!(resized.len(), 1, "one resized event: {heard:?}");
+        assert_eq!(resized[0]["val"]["width"], 812, "{:?}", resized[0]);
+        assert_eq!(resized[0]["val"]["height"], 300, "{:?}", resized[0]);
+
+        // A window that fits as asked hears nothing new.
+        let mut ui = WebUi::new(2.0, false);
+        let win = ui.create_window("Notes", 640, 480, (640, 480)).unwrap();
+        ui.show_window(win).unwrap();
+        assert!(
+            drain(&mut ui).iter().all(|e| e["tag"] != "resized"),
+            "no resize for a window that got its size"
+        );
     }
 
     fn form(ui: &mut WebUi) -> u64 {
