@@ -2,6 +2,7 @@
 """Put the investor deck on krate.tech/fundraising/.
 
     python3 scripts/fundraising-deck.py ~/Downloads/Krate.pdf
+    python3 scripts/fundraising-deck.py --page-only   (page text changed, deck did not)
 
 Renders every page of the PDF to two WebP sizes (pdftoppm + cwebp), copies
 the PDF beside them for download, and writes docs/landing/fundraising/
@@ -96,10 +97,15 @@ def figure(n, facts, eager):
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
-    pdf = Path(sys.argv[1]).expanduser()
+    # --page-only: the deck has not changed, only the page around it (the
+    # quick answers, the round, the signals). Rebuild index.html from the PDF
+    # already published, without re-rendering or re-copying the slides.
+    page_only = sys.argv[1] == "--page-only"
+    pdf = OUT / PDF_NAME if page_only else Path(sys.argv[1]).expanduser()
     facts = page_facts(pdf)
-    render(pdf, len(facts))
-    shutil.copyfile(pdf, OUT / PDF_NAME)
+    if not page_only:
+        render(pdf, len(facts))
+        shutil.copyfile(pdf, OUT / PDF_NAME)
     size_mb = (OUT / PDF_NAME).stat().st_size / 1e6
     figures = "\n".join(figure(n, f, n <= 2) for n, f in enumerate(facts, 1))
     page = (Path(__file__).with_name("fundraising-deck.html").read_text()

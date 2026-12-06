@@ -61,7 +61,63 @@ body.presenting { overflow: hidden; }
   .deck { padding: 0 10px 88px; gap: 12px; }
   .slide { border-radius: 8px; }
 }
-@media print { .deck-bar, .deck-head .acts, .deck-end, .show { display: none !important; } .slide { box-shadow: none; break-inside: avoid; } }
+/* Quick answers for angels, under the deck. */
+.ir { max-width: 820px; margin: 0 auto; padding: 0 20px 96px; scroll-margin-top: 60px; }
+.ir-nav { position: sticky; top: 60px; z-index: 5; display: flex; gap: 4px; overflow-x: auto; margin: 0 -20px 8px; padding: 10px 20px; background: color-mix(in srgb, var(--bg, #fbfbfd) 88%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); scrollbar-width: none; }
+.ir-nav::-webkit-scrollbar { display: none; }
+.ir-nav a { flex: none; padding: 6px 12px; border-radius: 999px; font-size: 13.5px; color: var(--ink-2); }
+.ir-nav a:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.ir-sec { padding-top: 64px; scroll-margin-top: 112px; }
+.ir-sec h2 { font-size: clamp(24px, 2.6vw, 32px); }
+.ir-sec .eye { margin-bottom: 4px; }
+.ir-lede { margin-top: 12px; font-size: 17px; line-height: 1.55; color: var(--mute); max-width: 620px; }
+.ir-text { margin-top: 16px; display: grid; gap: 12px; font-size: 16.5px; line-height: 1.7; color: var(--ink-2); max-width: 680px; }
+.ir-text b { color: var(--ink); font-weight: 600; }
+.ir-text code { font-size: .92em; padding: 1px 6px; border-radius: 6px; background: var(--soft); }
+.ir-stats { margin-top: 28px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.ir-stats .stat b { font-size: clamp(26px, 2.6vw, 34px); }
+.ir-try { margin-top: 24px; display: flex; flex-wrap: wrap; gap: 8px; }
+.ir-note { margin-top: 12px; font-size: 14px; line-height: 1.6; color: var(--mute); max-width: 640px; }
+.ir-cards { margin: 20px 0 8px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.ir-cards .card { padding: 22px; }
+.ir-math { padding: 14px 16px; border-radius: 14px; background: var(--soft); font-size: 15px; color: var(--ink-2); }
+.ir-list { margin-top: 16px; display: grid; gap: 12px; padding: 0; list-style: none; max-width: 700px; }
+.ir-list li { position: relative; padding-left: 20px; font-size: 16px; line-height: 1.65; color: var(--ink-2); }
+.ir-list li::before { content: ""; position: absolute; left: 2px; top: .7em; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.ir-list b { color: var(--ink); font-weight: 600; }
+.ir-fine { margin-top: 18px; font-size: 12.5px; line-height: 1.6; color: var(--ink-3); max-width: 700px; }
+.ir-terms { margin-top: 20px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.ir-terms div { padding: 18px; border-radius: 16px; background: var(--soft); }
+.ir-terms span { display: block; font-size: 13px; color: var(--mute); }
+.ir-terms b { display: block; margin-top: 6px; font-size: 20px; font-weight: 600; letter-spacing: -.02em; }
+.ir-qa { margin-top: 16px; }
+.ir-qa summary .n { flex: none; width: 28px; font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.ir-qa .ans { padding-left: 46px; }
+.ir-signals { margin-top: 20px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.ir-q { margin: 0; padding: 20px; border-radius: 18px; background: var(--soft); display: grid; gap: 10px; }
+.ir-q blockquote { margin: 0; font-size: 16px; line-height: 1.55; color: var(--ink); letter-spacing: -.01em; }
+.ir-q figcaption { font-size: 13px; color: var(--mute); }
+.ir-q figcaption a { color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }
+.ir-q .k { font-size: 13.5px; line-height: 1.55; color: var(--ink-2); padding-top: 10px; border-top: 1px solid var(--line); }
+.ir-q .k b { color: var(--accent); font-weight: 600; }
+.ir-h3 { margin-top: 36px; font-size: 19px; font-weight: 600; }
+.ir-stats .stat span a, .ir-list a { color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }
+.ir-end { text-align: center; }
+.ir-end .ir-lede { margin-left: auto; margin-right: auto; }
+.ir-end .ir-try { justify-content: center; }
+@media (max-width: 820px) {
+  .ir-stats, .ir-terms { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ir-cards, .ir-signals { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .ir { padding: 0 14px 80px; }
+  .ir-nav { margin: 0 -14px 4px; padding: 8px 14px; }
+  .ir-sec { padding-top: 48px; }
+  .ir-text { font-size: 16px; }
+  .ir-qa .ans { padding-left: 2px; }
+  .ir-try .btn { flex: 1 1 auto; }
+}
+@media print { .deck-bar, .deck-head .acts, .deck-end, .show, .ir-nav { display: none !important; } .slide { box-shadow: none; break-inside: avoid; } }
 </style>
 </head>
 <body data-kit="app">
@@ -82,7 +138,7 @@ body.presenting { overflow: hidden; }
 <section class="deck-head">
   <div>
     <h1>Krate · Investor deck</h1>
-    <p>{{COUNT}} slides · Yashraj Pardeshi, founder · <a href="mailto:yashraj@krate.tech">yashraj@krate.tech</a></p>
+    <p>{{COUNT}} slides · Yashraj Pardeshi, founder · <a href="mailto:yashraj@krate.tech">yashraj@krate.tech</a> · <a href="#answers">Short on time? Quick answers</a></p>
   </div>
   <div class="acts">
     <button class="btn dark sm" id="present2" type="button">Present</button>
@@ -97,6 +153,154 @@ body.presenting { overflow: hidden; }
   <a class="btn ghost sm" href="{{PDF}}" download>Download PDF</a>
   <a class="btn ghost sm" href="mailto:yashraj@krate.tech">yashraj@krate.tech</a>
   <a class="btn ghost sm" href="/">krate.tech</a>
+</div>
+
+<div class="ir" id="answers">
+<nav class="ir-nav" aria-label="On this page">
+  <a href="#answers">Quick answers</a><a href="#why-now">Why now</a><a href="#signals">Signals</a><a href="#earn">How we earn</a><a href="#where">Where we are</a><a href="#round">The round</a><a href="#faq">FAQ</a>
+</nav>
+
+<section class="ir-sec">
+  <p class="eye">For angels</p>
+  <h2>Everything you'd ask me on a call, answered here first</h2>
+  <p class="ir-lede">Five minutes of reading, then you decide if we should talk. If something's missing, just email me and I'll add it here.</p>
+  <div class="ir-stats">
+    <div class="stat"><b>2.2 MB</b><span>Counter-Strike 1.6 as one Krate file, 60 fps</span></div>
+    <div class="stat"><b>~13x</b><span>less memory than the same notes app on Electron, same Mac</span></div>
+    <div class="stat"><b>10/10</b><span>ported apps passed on Windows, macOS and Ubuntu, same file</span></div>
+    <div class="stat"><b>1 file</b><span>opens from a link on any phone, runs natively on every desktop</span></div>
+  </div>
+  <div class="ir-try">
+    <a class="btn dark sm" href="https://hub.krate.tech/run/v5bb680ba590" target="_blank" rel="noopener">Play Long Light in your browser</a>
+    <a class="btn ghost sm" href="https://youtu.be/No0Cu8dAewg" target="_blank" rel="noopener">67 sec demo</a>
+    <a class="btn ghost sm" href="https://github.com/incyashraj/krate" target="_blank" rel="noopener">GitHub</a>
+  </div>
+  <p class="ir-note">Long Light is a 775 KB game with a real sky, clouds and sun shadows. It runs at close to 60 fps in Safari and Chrome, from a link, nothing to install. Same file runs natively on a Mac or PC.</p>
+</section>
+
+<section class="ir-sec" id="what">
+  <h2>What Krate is, in plain words</h2>
+  <div class="ir-text">
+    <p>Krate makes software as easy to share as a photo.</p>
+    <p>You make an app: ask Claude, use Krate Studio, or write the code yourself. It becomes one small <code>.krate</code> file. Send it as a link and it opens in any browser, phones too, nothing to install. Open the same file on Mac, Windows or Linux and it runs as a real native app, no browser inside.</p>
+    <p>And it can't touch your files, your network or your camera until you say yes. The app asks in plain words before it opens.</p>
+  </div>
+</section>
+
+<section class="ir-sec" id="why-now">
+  <h2>Why now</h2>
+  <div class="ir-text">
+    <p>AI made writing software basically free. Millions of people are making apps now, and most of them never wrote code before.</p>
+    <p>But once the app is made, then what? You still can't send someone an app the way you send a photo. You need a store, a server, a separate build for every system, and the person on the other side has to trust it with their whole computer.</p>
+    <p>Making software got solved. Sharing it didn't. That's the part Krate does.</p>
+  </div>
+</section>
+
+<section class="ir-sec" id="signals">
+  <h2>What the people building the future are saying</h2>
+  <p class="ir-lede">None of these people are talking about Krate. They're talking about the exact problems Krate solves.</p>
+  <div class="ir-signals">
+    <figure class="ir-q"><blockquote>&ldquo;A bit of a painful slog as a deployed, real app.&rdquo;</blockquote><figcaption>Andrej Karpathy, on the app he vibe coded, <a href="https://karpathy.bearblog.dev/vibe-coding-menugen/" target="_blank" rel="noopener">27 Apr 2025</a></figcaption><p class="k"><b>Krate:</b> making it was easy, shipping it was the slog. With Krate the app is one file you send as a link. No servers, no app stores.</p></figure>
+    <figure class="ir-q"><blockquote>&ldquo;Programming is not strictly reserved for highly trained professionals, it is something anyone can do.&rdquo;</blockquote><figcaption>Andrej Karpathy, <a href="https://karpathy.bearblog.dev/year-in-review-2025/" target="_blank" rel="noopener">2025 year in review</a></figcaption><p class="k"><b>Krate:</b> when anyone can make an app, everyone needs a way to share one. That's us.</p></figure>
+    <figure class="ir-q"><blockquote>&ldquo;Safe vibe coding for complete beginners starts with a sandbox.&rdquo;</blockquote><figcaption>Simon Willison, <a href="https://simonwillison.net/2025/Mar/19/vibe-coding/" target="_blank" rel="noopener">19 Mar 2025</a></figcaption><p class="k"><b>Krate:</b> every Krate app is sandboxed by default. It can't touch anything until you say yes.</p></figure>
+    <figure class="ir-q"><blockquote>&ldquo;WebAssembly is a much better candidate.&rdquo;</blockquote><figcaption>Simon Willison, on how to safely run untrusted code, <a href="https://simonwillison.net/2026/Jun/6/micropython-in-a-sandbox/" target="_blank" rel="noopener">6 Jun 2026</a></figcaption><p class="k"><b>Krate:</b> built on WebAssembly from day one, with Wasmtime underneath.</p></figure>
+    <figure class="ir-q"><blockquote>&ldquo;Effective sandboxing requires both filesystem and network isolation.&rdquo;</blockquote><figcaption>Anthropic, <a href="https://www.anthropic.com/engineering/claude-code-sandboxing" target="_blank" rel="noopener">on sandboxing Claude Code</a>, Oct 2025</figcaption><p class="k"><b>Krate:</b> exactly the two things a Krate app can't reach without asking: your files and the network.</p></figure>
+    <figure class="ir-q"><blockquote>&ldquo;Language models will create a golden age of local, home-cooked software and barefoot developers.&rdquo;</blockquote><figcaption>Maggie Appleton, <a href="https://maggieappleton.com/home-cooked-software" target="_blank" rel="noopener">Local-first Conference, May 2024</a></figcaption><p class="k"><b>Krate:</b> home-cooked apps need a plate to be served on. One small file, works offline, keeps its data on your device.</p></figure>
+    <figure class="ir-q"><blockquote>&ldquo;API-wise, native apps lost to web apps a long time ago.&rdquo;</blockquote><figcaption>Nikita Prokopov, <a href="https://tonsky.me/blog/fall-of-native/" target="_blank" rel="noopener">&ldquo;Claude is an Electron App because we've lost native&rdquo;</a>, 3 Mar 2026</figcaption><p class="k"><b>Krate:</b> one API, real native apps on every desktop, and the same file still opens from a link like a website.</p></figure>
+    <figure class="ir-q"><blockquote>&ldquo;Millions of users have created over half a billion artifacts.&rdquo;</blockquote><figcaption>Anthropic, <a href="https://claude.com/blog/build-artifacts" target="_blank" rel="noopener">on apps made inside Claude</a>, Jun 2025</figcaption><p class="k"><b>Krate:</b> our Claude connector turns what Claude makes into a real app you can send to anyone, on any device.</p></figure>
+  </div>
+
+  <h3 class="ir-h3">The numbers</h3>
+  <div class="ir-stats">
+    <div class="stat"><b>60M+</b><span>projects made on Lovable alone, apps built there get 900M+ visits a month (<a href="https://lovable.dev/en/blog/series-c" target="_blank" rel="noopener">Aug 2026</a>)</span></div>
+    <div class="stat"><b>$400M</b><span>Lovable's yearly revenue in Feb 2026, after adding $100M in one month (<a href="https://techcrunch.com/2026/03/11/lovable-says-it-added-100m-in-revenue-last-month-alone-with-just-146-employees/" target="_blank" rel="noopener">TechCrunch</a>)</span></div>
+    <div class="stat"><b>180M+</b><span>developers on GitHub, 36M joined in one year (<a href="https://github.blog/news-insights/octoverse/octoverse-a-new-developer-joins-github-every-second-as-ai-leads-typescript-to-1/" target="_blank" rel="noopener">Octoverse 2025</a>)</span></div>
+    <div class="stat"><b>97%</b><span>of people use a browser that runs WebAssembly, so a Krate link opens for almost everyone (<a href="https://caniuse.com/wasm" target="_blank" rel="noopener">caniuse</a>)</span></div>
+  </div>
+
+  <h3 class="ir-h3">Money is already moving here</h3>
+  <ul class="ir-list">
+    <li><b>Making apps with AI:</b> Lovable raised $400M at $13.3B (<a href="https://lovable.dev/en/blog/series-c" target="_blank" rel="noopener">Aug 2026</a>). Replit raised $400M at $9B (<a href="https://techcrunch.com/2026/03/11/replit-snags-9b-valuation-6-months-after-hitting-3b" target="_blank" rel="noopener">Mar 2026</a>). All those apps need somewhere to go.</li>
+    <li><b>Sandboxes for AI-written code:</b> Daytona raised $60M at a $1B valuation with revenue up about 25x (<a href="https://www.daytona.io/dotfiles/daytona-raises-60m-series-b-to-build-the-agent-cloud" target="_blank" rel="noopener">Oct 2026</a>). E2B says 88% of the Fortune 100 signed up (<a href="https://e2b.dev/blog/series-a" target="_blank" rel="noopener">Jul 2025</a>). Krate is the sandbox on the person's own device.</li>
+    <li><b>WebAssembly apps:</b> Akamai bought Fermyon, a WebAssembly company, in <a href="https://www.akamai.com/newsroom/press-release/akamai-announces-acquisition-of-function-as-a-service-company-fermyon" target="_blank" rel="noopener">Dec 2025</a>. WASI 0.3, a big step for the WebAssembly component model that Krate apps use, went stable in <a href="https://bytecodealliance.org/articles/WASI-0.3" target="_blank" rel="noopener">Jun 2026</a>.</li>
+    <li><b>Lighter apps:</b> Tauri, a lighter way to build desktop apps, has 113k stars on <a href="https://github.com/tauri-apps/tauri" target="_blank" rel="noopener">GitHub</a>, almost as many as Electron's 124k. People clearly want lighter apps.</li>
+  </ul>
+  <p class="ir-note">Everyone above is working on one piece: making apps, sandboxing them, or running WebAssembly. Krate puts the pieces together for the part none of them do: sending an app to another person.</p>
+</section>
+
+<section class="ir-sec" id="earn">
+  <h2>How we'll earn</h2>
+  <div class="ir-text">
+    <p>Short answer: the way Adobe did with PDF. Opening and sharing a PDF is free, and that's why it's everywhere. The money is in the tools around it.</p>
+    <p>Same with Krate. Running and sharing apps stays free, that's what makes Krate spread. Once people depend on it, we charge for:</p>
+  </div>
+  <div class="ir-cards">
+    <div class="card soft"><h3>Teams and companies</h3><p>Private app catalogs for a company, approval before an app goes out, end-to-end encrypted team data, single sign-on, and control over company computers. A lot of this is already built. This is where the first money comes from.</p></div>
+    <div class="card soft"><h3>Pro makers</h3><p>Better building and debugging tools, managed publishing and updates, and knowing who opened what you made.</p></div>
+    <div class="card soft"><h3>Hosting and sync</h3><p>Storage and sync for apps with a lot of data, across every device a person uses.</p></div>
+  </div>
+  <div class="ir-text">
+    <p>We're not charging anyone this year, on purpose. Every paywall right now slows down the one thing that makes Krate valuable: people sending apps to each other.</p>
+    <p class="ir-math">Simple math, not a forecast: 1M monthly users with 1% paying $20 a month is $2.4M a year. 10M users with 2% paying is $48M a year. Company plans come on top.</p>
+  </div>
+</section>
+
+<section class="ir-sec" id="where">
+  <h2>Where we are</h2>
+  <ul class="ir-list">
+    <li><b>Live and working.</b> krate.tech, the app gallery, Krate Studio on the web and the desktop, and a Krate connector so Claude can make an app right in the chat.</li>
+    <li><b>Real users.</b> Passed our first 30 users in November, with no paid ads. Shared Krate links have been opened 521 times.</li>
+    <li><b>Heavy things run.</b> Counter-Strike 1.6 with bots as one 2.2 MB file. Long Light, a modern-graphics game, in a browser tab at close to 60 fps. The Bevy game engine running in a browser tab. A private AI chat that runs fully offline inside one file, no network at all.</li>
+    <li><b>For companies too.</b> Teams can make internal apps, keep team data end-to-end encrypted, approve releases and hand apps to staff by link.</li>
+    <li><b>Open source.</b> The runtime is MIT or Apache-2.0, built in Rust on WebAssembly, on GitHub.</li>
+    <li><b>Built solo since April 2026.</b> Every line of it, with AI doing a lot of the typing.</li>
+  </ul>
+  <p class="ir-fine">Benchmarks: Krate Benchmark Register, 26 Sep 2026, Apple M4, 50,000-line notes workload, Krate vs MarkText 0.17.1 (178.5 MiB vs 2,299.4 MiB). Counter-Strike is a trademark of Valve Corporation; Krate is not affiliated with Valve. It runs on the open-source Xash3D engine, and you bring your own game files.</p>
+</section>
+
+<section class="ir-sec" id="round">
+  <h2>The round</h2>
+  <div class="ir-terms">
+    <div><span>Raising</span><b>$380,000</b></div>
+    <div><span>Instrument</span><b>Post-money SAFE</b></div>
+    <div><span>Cap</span><b>$8M</b></div>
+    <div><span>Checks</span><b>From $10k</b></div>
+  </div>
+  <div class="ir-text">
+    <p>It's an angel round. I'd rather have a handful of people who build things on the cap table than one big fund this early.</p>
+    <p><b>Where the money goes:</b> people and reach. Three cofounders (distribution, systems and security, product and AI) and $100,000 just for getting Krate in front of people. That's 12 months, with no revenue assumed.</p>
+    <p><b>What we aim for in those 12 months:</b> 2,000 active makers, 10,000 published apps and 25,000 people a month opening apps someone else made. That last one is the number I care about most.</p>
+    <p><b>The company:</b> Krate Labs, Inc., a US company (being incorporated this month).</p>
+  </div>
+</section>
+
+<section class="ir-sec" id="faq">
+  <h2>FAQ</h2>
+  <div class="qa ir-qa">
+    <details open><summary><span class="n">01</span>Does it actually work?</summary><div class="ans"><p>Yes. Open <a href="https://hub.krate.tech/run/v5bb680ba590" target="_blank" rel="noopener">Long Light</a> on your phone or laptop right now, it takes a few seconds. Or watch the <a href="https://youtu.be/No0Cu8dAewg" target="_blank" rel="noopener">67 sec demo</a>. On a call I make an app live and send it to your phone.</p></div></details>
+    <details><summary><span class="n">02</span>Who is it for first?</summary><div class="ans"><p>Two groups. People making apps with AI, who now have an app and no easy way to get it to anyone. And teams that need internal tools: web app builders get stuck when the tool has to work offline, print, read a scale or a USB device, or open on a phone. Krate does all of that from one file.</p></div></details>
+    <details><summary><span class="n">03</span>Why not just make a website?</summary><div class="ans"><p>A Krate app is a website when you want one: send the link and it opens in the browser. But it's also a real app when you want that: offline, native on Mac, Windows and Linux, with access to files and devices the person approves. And you don't run a server for it. One file, both ways.</p></div></details>
+    <details><summary><span class="n">04</span>How is this different from Electron, Tauri or Flutter?</summary><div class="ans"><p>Those help you build a separate app for each system, and each one gets installed on its own. Krate is one file for every system that also opens from a link, and the runtime enforces what the app can touch. It's built for sharing the app as much as making it.</p></div></details>
+    <details><summary><span class="n">05</span>What about phones?</summary><div class="ans"><p>Any Krate app opens from a link in the phone's browser today, iPhone and Android, nothing to install. Native phone apps are planned next.</p></div></details>
+    <details><summary><span class="n">06</span>It's open source. Can't someone just copy it?</summary><div class="ans"><p>They can copy the runtime, and that's fine, it helps the format spread. The value is in everything around it: the gallery, the hub, the tools for makers, the company features, and the network of people sending apps to each other. That's much harder to copy.</p></div></details>
+    <details><summary><span class="n">07</span>What if Apple, Google or OpenAI build this?</summary><div class="ans"><p>The AI companies are building the making part, and that's great for us, every app they help make needs to get to people. A platform company makes things that work best on its own platform. Krate works on all of them, from one file. That's not a position any of them can take.</p></div></details>
+    <details><summary><span class="n">08</span>Is it safe to open an app someone sent me?</summary><div class="ans"><p>That's the whole point. An app starts with no access to anything. It shows what it wants in plain words before it opens, and the runtime blocks everything else. Apps can be signed, so you know who made them and that nobody changed them.</p></div></details>
+    <details><summary><span class="n">09</span>Why is it free?</summary><div class="ans"><p>Because spreading is the product right now. Every app someone sends brings Krate to new people for free. We'll charge for the tools around it later, see <a href="#earn">How we'll earn</a>.</p></div></details>
+    <details><summary><span class="n">10</span>Why are you solo?</summary><div class="ans"><p>I built the product first, alone, to prove it works. Now I'm adding three cofounders: distribution, systems and security, and product and AI. This round pays for them. I'd rather leave a seat empty than fill it with someone ordinary.</p></div></details>
+    <details><summary><span class="n">11</span>Who are you?</summary><div class="ans"><p>Yashraj Pardeshi. MSc in Blockchain at NTU Singapore, research at the University of Zurich, before that production engineering at VJTI Mumbai. I built Bouclier (permissions for AI agents) and Karana (an experimental OS) before Krate. I'm in India now and moving to San Francisco.</p></div></details>
+    <details><summary><span class="n">12</span>What's the smallest check?</summary><div class="ans"><p>$10k. If you want to come in smaller, still talk to me.</p></div></details>
+    <details><summary><span class="n">13</span>What happens on the call?</summary><div class="ans"><p>20 minutes. I show you Krate live, make an app and send it to your phone, and answer anything this page didn't.</p></div></details>
+  </div>
+</section>
+
+<section class="ir-sec ir-end">
+  <h2>Want in?</h2>
+  <p class="ir-lede">Email me and we'll find 20 minutes.</p>
+  <div class="ir-try">
+    <a class="btn dark sm" href="mailto:yashraj@krate.tech?subject=Krate%20round">yashraj@krate.tech</a>
+    <a class="btn ghost sm" href="https://hub.krate.tech/run/v5bb680ba590" target="_blank" rel="noopener">Try Long Light</a>
+  </div>
+</section>
 </div>
 </main>
 
@@ -126,7 +330,8 @@ body.presenting { overflow: hidden; }
     count.textContent = label(n);
     $('prev').disabled = n === 1;
     $('next').disabled = n === total;
-    history.replaceState(null, '', n === 1 ? location.pathname : '#' + n);
+    // Keep a section link (#answers, #faq) as it is; only slide numbers move.
+    if (/^#?\d*$/.test(location.hash)) history.replaceState(null, '', n === 1 ? location.pathname : '#' + n);
   };
 
   // Which slide is on screen: the one crossing a line a third of the way down.
@@ -191,6 +396,9 @@ body.presenting { overflow: hidden; }
 
   document.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    // Below the deck (reading the answers), the keys scroll the page as usual.
+    const answers = document.getElementById('answers');
+    if (!presenting && answers && answers.getBoundingClientRect().top < innerHeight * 0.6) return;
     const k = e.key;
     let to = 0;
     if (k === 'ArrowRight' || k === 'ArrowDown' || k === 'PageDown' || k === 'j' || (k === ' ' && presenting)) to = current + 1;
