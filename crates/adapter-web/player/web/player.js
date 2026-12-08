@@ -89,6 +89,36 @@ function show(state) {
   for (const s of STATES) $(s).hidden = s !== state;
 }
 function say(words) { $('loadingWords').textContent = words; }
+// An app's tab bytes, kept by the page itself (K-1406). A public app's
+// answer carries a version tag (its hash and the pack version); the kept
+// copy is asked about each time with it, and when the hub says "not
+// changed" -- after its takedown and access checks -- the copy is used and
+// nothing is downloaded. Kept in Cache Storage, not left to the browser's
+// HTTP cache, which WebKit did not keep it in. A team's private app has no
+// tag and is never kept.
+const APP_CACHE = 'krate-app-bytes-v1';
+async function appBytes(url, headers) {
+  let store = null, kept = null;
+  try { store = await caches.open(APP_CACHE); kept = await store.match(url); } catch { store = null; }
+  const tag = kept && kept.headers.get('etag');
+  const res = await fetch(url, { headers: tag ? { ...headers, 'if-none-match': tag } : headers, cache: 'no-store' });
+  if (res.status === 304 && kept) { report.appBytes = 'kept'; return kept; }
+  if (store && res.ok && res.headers.get('etag')) {
+    report.appBytes = 'downloaded';
+    // Written beside the page's own read of the same download, not before it.
+    store.put(url, res.clone()).catch(() => { /* no room: downloaded again next time */ });
+  }
+  return res;
+}
+
+// The app's worker, started while the person reads the permission card: it
+// only loads its own scripts (~0.3 s, more on a slow line) and waits for
+// 'start', so nothing of the app runs before Allow (K-1406).
+let earlyWorker = null;
+function warmWorker() {
+  if (earlyWorker || typeof Worker !== 'function') return;
+  try { earlyWorker = new Worker('/player/app-worker.js', { type: 'module' }); } catch { earlyWorker = null; }
+}
 function refuse(title, words, { act = 'krate', detail } = {}) {
   $('refusedTitle').textContent = title;
   $('refusedWords').textContent = words;
@@ -844,7 +874,7 @@ async function main() {
   const [playerModule, validatorModule, res] = await Promise.all([
     WebAssembly.compileStreaming(fetch('/player/krate_web_bg.wasm')),
     WebAssembly.compileStreaming(fetch('/player/validator.wasm')),
-    fetch(`/a/${HASH}/web`, { headers, cache: 'no-store' }),
+    appBytes(`/a/${HASH}/web`, headers),
   ]);
   mark('fetched');
   clearTimeout(slow);
@@ -1028,7 +1058,11 @@ async function openChecked(buf, { told, validatorModule, playerModule, me }) {
     if (FILE) {
       $('consentFine').textContent = `Opened from the file “${report.file.name}” on this device. Nothing was uploaded. It gets nothing else, runs in this tab and stops when you close it.`;
     }
-    $('consentCancel').onclick = () => refuse('Not opened', `${name} did not open. Nothing was allowed.`, { act: 'home' });
+    $('consentCancel').onclick = () => {
+      if (earlyWorker) { earlyWorker.terminate(); earlyWorker = null; }
+      refuse('Not opened', `${name} did not open. Nothing was allowed.`, { act: 'home' });
+    };
+    if (!blocked.length) warmWorker();
     show('consent');
     mark('consent');
     if (blocked.length) return;
@@ -1196,7 +1230,8 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   const sceneFacts = wantsScene ? await gpuFacts() : null;
   const sceneMem = wantsScene ? makeSceneMemory() : null;
   if (sceneFacts) report.webgpu = { ok: sceneFacts.ok, why: sceneFacts.why };
-  const worker = new Worker('/player/app-worker.js', { type: 'module' });
+  const worker = earlyWorker || new Worker('/player/app-worker.js', { type: 'module' });
+  earlyWorker = null;
   const canvas = $('screen');
   const scenes = wantsScene
     ? pageScenes({ facts: sceneFacts, memory: sceneMem, host: $('frame'), under: canvas, report, info: JSON.parse(scene3d_gpu()) })
@@ -1206,6 +1241,33 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   const gpuFactsHere = wantsGpu ? await gpuPageFacts() : null;
   const gpuMem = wantsGpu ? makeGpuMemory() : null;
   const gpu = wantsGpu ? pageGpu({ facts: gpuFactsHere, memory: gpuMem, host: $('frame'), under: canvas, report }) : null;
+  // The frame comes up with the app's window, and its first picture after:
+  // for a 3D or GPU app, after the graphics card is set up. Until then the
+  // frame keeps the loading words over it, never an empty box (K-1406).
+  // It lifts at the first picture -- the window's and, for an app that
+  // draws on the GPU, the GPU's too -- or 1.5 s after the window's first
+  // frame if the GPU has not drawn yet (an app may open on a 2D menu), and
+  // never later than 20 s after it went up.
+  let veiled = false;
+  const unveil = () => { veiled = false; $('veil').hidden = true; report.marks.unveiled = report.marks.unveiled ?? performance.now(); };
+  const veil = () => {
+    if (veiled) return;
+    veiled = true;
+    $('veilWords').textContent = `Starting ${name}...`;
+    $('veil').hidden = false;
+    const up = performance.now();
+    const look = () => {
+      if (!veiled) return;
+      const at = performance.now();
+      const first = report.marks.firstFrame;
+      const drew = first !== undefined
+        && (!wantsGpu || (report.gpu && report.gpu.presents > 0))
+        && (!wantsScene || (report.scene3d && report.scene3d.frames > 0));
+      if (drew || (first !== undefined && at - first > 1500) || at - up > 20000) unveil();
+      else requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  };
   const ctx2d = canvas.getContext('2d');
   const term = $('term');
   const windows = new Map();
@@ -1664,7 +1726,7 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
         canvas.style.width = `${data.lw}px`;
         canvas.style.height = `${data.lh}px`;
         scratch = new Uint8ClampedArray(data.pw * data.ph * 4);
-        if (report.state !== 'app') { show('app'); $('frame').hidden = false; $('closeApp').hidden = false; canvas.focus(); }
+        if (report.state !== 'app') { show('app'); $('frame').hidden = false; $('closeApp').hidden = false; veil(); canvas.focus(); }
         break;
       }
       case 'frame': {
@@ -1726,6 +1788,7 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   };
   worker.onerror = (e) => { report.trap = `worker: ${e.message}`; finish(`${name} stopped: ${e.message}`); };
   function finish(words, crashed) {
+    unveil();
     $('closeApp').hidden = true;
     if (report.state !== 'app') show('app');
     $('frame').hidden = !gui || windows.size === 0;

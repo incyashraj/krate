@@ -139,6 +139,11 @@ img { display: block; }
    transparent over the scene's widget. */
 .frame #screen { position: relative; z-index: 1; }
 .frame canvas.scene3d { position: absolute; z-index: 0; pointer-events: none; }
+/* Over the app's frame from its window until its first picture: the
+   loading card's words in place of an empty box (K-1406). */
+.veil { position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center; gap: 12px; background: var(--s1); }
+.veil[hidden] { display: none; }
+.veil .say { margin: 0; color: var(--ink-2); }
 .ime { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; resize: none; border: 0; }
 .term { width: min(760px, 100%); max-height: 100%; overflow: auto; padding: 16px 18px; border-radius: 14px; background: var(--s1); box-shadow: var(--sh-2); font: 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .term .err { color: var(--warn); }

@@ -1031,6 +1031,7 @@ export default {
           lookup: (h) => bundleObject(h, env),
           access: (object, slug) => privateRefusal(request, hash, object, slug, env),
           judgedComponent,
+          ifNoneMatch: request.headers.get("if-none-match"),
           storeTag: async () => {
             const raw = (await env.APPS.get(`app:${hash}`)) || (await env.APPS.get(`owner:${hash}`));
             return storeTagOf(raw ? ownerOfRecord(JSON.parse(raw)) : null);

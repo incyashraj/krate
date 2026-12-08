@@ -178,14 +178,20 @@ const PLAYER_FILES = new Set([
   "krate-card.png",
 ]);
 
-async function asset(env, url, name) {
+async function asset(env, url, name, request) {
   if (!env.ASSETS || !PLAYER_FILES.has(name)) return null;
-  const res = await env.ASSETS.fetch(new Request(new URL(`/${name}`, url)));
-  if (!res || res.status !== 200) return null;
+  // The file's version tag goes out with it, and a browser that has it asks
+  // with If-None-Match: once the five minutes are up it hears "not changed"
+  // instead of downloading the Player again (1.6 MB of wasm, K-1406).
+  const ask = request && request.headers.get("if-none-match");
+  const res = await env.ASSETS.fetch(new Request(new URL(`/${name}`, url), ask ? { headers: { "if-none-match": ask } } : undefined));
+  if (!res || (res.status !== 200 && res.status !== 304)) return null;
   const ext = name.slice(name.lastIndexOf(".") + 1);
-  return new Response(res.body, {
-    status: 200,
+  const etag = res.headers.get("etag");
+  return new Response(res.status === 304 ? null : res.body, {
+    status: res.status,
     headers: {
+      ...(etag ? { etag } : {}),
       "content-type": TYPES[ext] || "application/octet-stream",
       "cache-control": name === "run.html" ? "no-cache" : "public, max-age=300",
       ...ISOLATED,
@@ -338,7 +344,7 @@ export async function playerPage(request, url, env) {
 /// GET /player/<file>.
 export async function playerAsset(request, url, env) {
   const name = url.pathname.slice("/player/".length);
-  const res = await asset(env, url, name);
+  const res = await asset(env, url, name, request);
   return res || new Response("not found", { status: 404, headers: { "content-type": "text/plain", ...ISOLATED } });
 }
 
@@ -363,7 +369,7 @@ export async function validatorFile(request, url, env) {
 
 /// GET /a/<hash>/web. `access(object)` applies /a/<hash>'s own checks and
 /// answers null (go ahead) or the refusal Response.
-export async function webPackRoute(env, hash, { lookup, access, judgedComponent, storeTag }) {
+export async function webPackRoute(env, hash, { lookup, access, judgedComponent, storeTag, ifNoneMatch }) {
   const found = await lookup(hash);
   if (found.response) return found.response;
   const { object, privateOrg } = found;
@@ -373,6 +379,16 @@ export async function webPackRoute(env, hash, { lookup, access, judgedComponent,
   }
   const noStore = { "cache-control": "private, no-store", vary: "authorization" };
   const cache = privateOrg ? noStore : { "cache-control": "public, max-age=300" };
+  // A public app's bytes here are named by its hash and the pack version,
+  // so they carry that as their version tag. The browser keeps them and asks
+  // each time; the answer comes after the takedown and access checks above,
+  // and is "not changed" with no body when it has them (K-1406): an app
+  // opened again downloads nothing, and a taken-down one still stops.
+  const etag = privateOrg ? null : `"${hash}.${WEB_PACK_TAG}"`;
+  if (etag && ifNoneMatch && ifNoneMatch.split(",").some((t) => t.trim().replace(/^W\//, "") === etag)) {
+    try { if (object.body && object.body.cancel) await object.body.cancel(); } catch (_) {}
+    return new Response(null, { status: 304, headers: { etag, "cache-control": "public, no-cache", "cross-origin-resource-policy": "same-origin" } });
+  }
   if (object.size > MAX_PACK_SOURCE_BYTES) {
     try { if (object.body && object.body.cancel) await object.body.cancel(); } catch (_) {}
     return webJson({ error: "no-tab", message: "This app is too big to open in a tab. It opens in Krate on a computer." }, 422, cache);
@@ -397,7 +413,7 @@ export async function webPackRoute(env, hash, { lookup, access, judgedComponent,
       "cross-origin-resource-policy": "same-origin",
       "x-krate-web-pack": WEB_PACK_TAG,
       ...(tag ? { "x-krate-store": tag } : {}),
-      ...cache,
+      ...(etag ? { etag, "cache-control": "public, no-cache" } : cache),
     },
   });
 }

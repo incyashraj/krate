@@ -237,3 +237,58 @@ test("an org app's link opened by a browser goes to the app's page; the CLI and 
     assert.notStrictEqual(res.status, 303, other);
   }
 });
+
+// K-1406: a public app's tab bytes carry a version tag; a browser that
+// has them is told "not changed" with no body -- after the takedown and
+// access checks, so a taken-down app still stops. A team's private app
+// is never kept.
+test("an app opened again in a tab is not downloaded again, and a takedown still stops it", async () => {
+  const env = withAssets(orgEnv());
+  env.KRATE_ADMINS = "root";
+  const hash = await sha256Hex(BOUNCE);
+  assert.strictEqual((await call(env, "alice", "POST", "/publish", { bytes: BOUNCE })).status, 200);
+  const first = await call(env, null, "GET", `/a/${hash}/web`);
+  assert.strictEqual(first.status, 200);
+  const etag = first.headers.get("etag");
+  assert.strictEqual(etag, `"${hash}.${WEB_PACK_TAG}"`, "named by the bundle and the pack version");
+  assert.strictEqual(first.headers.get("cache-control"), "public, no-cache", "kept, and asked about each time");
+
+  const again = await call(env, null, "GET", `/a/${hash}/web`, { headers: { "if-none-match": etag } });
+  assert.strictEqual(again.status, 304, "not changed");
+  assert.strictEqual(again.bytes.length, 0, "no body");
+  assert.strictEqual(again.headers.get("etag"), etag);
+  const other = await call(env, null, "GET", `/a/${hash}/web`, { headers: { "if-none-match": `"${hash}.an-older-pack"` } });
+  assert.strictEqual(other.status, 200, "an older pack version gets the new bytes");
+
+  assert.strictEqual((await call(env, "root", "POST", `/admin/takedown/${hash}`, { json: { reason: "test" } })).status, 200);
+  const down = await call(env, null, "GET", `/a/${hash}/web`, { headers: { "if-none-match": etag } });
+  assert.strictEqual(down.status, 451, "a taken-down app is refused, not told it has not changed");
+});
+
+test("a team's private app in a tab carries no version tag and is never kept", async () => {
+  const env = withAssets(orgEnv());
+  await acme(env);
+  const up = await call(env, "carol", "POST", "/orgs/acme/candidates", { bytes: fixture("candidate-v1.krate") });
+  const digest = up.body.digest;
+  assert.strictEqual((await call(env, "bob", "POST", `/orgs/acme/candidates/${digest}/approve`)).status, 200);
+  const res = await call(env, "carol", "GET", `/a/${digest}/web`, { headers: { "if-none-match": `"${digest}.${WEB_PACK_TAG}"` } });
+  assert.strictEqual(res.status, 200, "a member gets the bytes, never a 304");
+  assert.strictEqual(res.headers.get("etag"), null);
+  assert.match(res.headers.get("cache-control"), /no-store/);
+});
+
+test("the Player's files carry their version tag and answer not-changed", async () => {
+  const env = withAssets(orgEnv());
+  env.ASSETS = {
+    fetch: async (request) => {
+      if (request.headers.get("if-none-match") === '"v1"') return new Response(null, { status: 304, headers: { etag: '"v1"' } });
+      return new Response("export {}", { headers: { etag: '"v1"' } });
+    },
+  };
+  const first = await call(env, null, "GET", "/player/player.js");
+  assert.strictEqual(first.status, 200);
+  assert.strictEqual(first.headers.get("etag"), '"v1"');
+  const again = await call(env, null, "GET", "/player/player.js", { headers: { "if-none-match": '"v1"' } });
+  assert.strictEqual(again.status, 304);
+  assert.strictEqual(again.bytes.length, 0);
+});
