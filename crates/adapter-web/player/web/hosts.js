@@ -377,8 +377,137 @@ export function buildImports(ctx) {
       bridge.call('file.close', { token: this.token, data, offer: this.dirty || this.kind === 'save' }, [data.buffer]);
     }
   }
+  // ------------------------------------------------- the app's own files
+  // Paths (IC-1010): the app's own folder, kept in the browser's private
+  // storage for this site, and folders the person picked (`picked/<token>/`),
+  // read only. Every path is judged here first by the desktop's own rule
+  // (WebGrants::check_fs: the grant for the path the app named, then
+  // LogicalPath), and only a judged, normalized path goes on to the file
+  // worker (fs-worker.js), which does the browser's async file work while
+  // this worker waits, as it waits on the page.
+  const fsJudged = (op, path) => {
+    const answer = JSON.parse(grants.check_fs(op, String(path)));
+    if (Object.prototype.hasOwnProperty.call(answer, 'err')) throw fsFail(answer.err);
+    return answer.ok;
+  };
+  // What a stat or a list answered, kept until this app changes anything:
+  // only this app writes its folder, and a picked folder is only read. An
+  // engine looking for its files asks the same questions tens of thousands
+  // of times (measured: a game's map load made 152,208 stats and 8,639
+  // lists, 12 s of the file worker's time in Chromium and 35 s in WebKit).
+  const fsMeta = new Map();
+  const MUTATES = new Set(['fs.write', 'fs.remove-file', 'fs.remove-dir', 'fs.mkdir', 'fs.rename']);
+  const fsCall = (op, args, transfer) => {
+    if (!ctx.fs) throw fsFail({ tag: 'io', val: 'this browser keeps no files for this tab' });
+    if (MUTATES.has(op) || (op === 'fs.open' && args.mode !== 'read') || (op === 'fs.close' && args.wrote)) fsMeta.clear();
+    const key = op === 'fs.stat' || op === 'fs.list' ? `${op}\n${args.path}` : null;
+    const known = key && fsMeta.get(key);
+    if (known) {
+      if (known.err) throw fsFail(known.err);
+      return { ok: known.ok };
+    }
+    const { json, body } = ctx.fs.call(op, args, transfer);
+    if (key && (!json.err || json.err.tag === 'not-found')) {
+      if (fsMeta.size >= 65536) fsMeta.clear();
+      fsMeta.set(key, json.err ? { err: json.err } : { ok: json.ok });
+    }
+    if (json.err) throw fsFail(json.err);
+    return { ok: json.ok, body };
+  };
+  // Reads come from storage a window at a time, so an engine reading a
+  // file in small pieces asks the worker once per window; writes in a row
+  // go together, at most a window's worth (a big write goes at once, so an
+  // error such as a full disk is said by the write that met it).
+  const PATH_WINDOW = 512 * 1024;
+  const WRITE_BATCH = 1 << 20;
+  const pathFiles = new Set();
+  class PathFile extends File {
+    constructor(id, mode, size, modified) {
+      super(null, 'read', { kind: 'path', size, modified }, null);
+      this.id = id;
+      this.mode = mode;
+      this.writes = mode !== 'read';
+      this.size = Number(size);
+      this.modified = modified;
+      this.pend = null;
+      pathFiles.add(this);
+    }
+    flush() {
+      const p = this.pend;
+      if (!p) return;
+      this.pend = null;
+      let data = p.parts[0];
+      if (p.parts.length > 1) {
+        data = new Uint8Array(p.len);
+        let at = 0;
+        for (const part of p.parts) { data.set(part, at); at += part.length; }
+      }
+      fsCall('fs.write', { id: this.id, at: p.at, data }, [data.buffer]);
+    }
+    read(n) {
+      if (this.closed) throw fsFail({ tag: 'io', val: 'the file is closed' });
+      if (this.mode !== 'read' && this.mode !== 'read-write') throw fsFail({ tag: 'permission-denied' });
+      this.flush();
+      n = Math.min(Number(n), MAX_IO);
+      const want = Math.min(n, Math.max(0, this.size - this.pos));
+      if (want === 0) return new Uint8Array(0);
+      const c = this.cache;
+      if (!c || this.pos < c.at || this.pos + want > c.at + c.bytes.length) {
+        // A read as big as a window is not kept: it is never asked again.
+        const len = want >= PATH_WINDOW ? want : PATH_WINDOW;
+        const { body } = fsCall('fs.read', { id: this.id, at: this.pos, len });
+        if (want >= PATH_WINDOW) {
+          const out = body.slice(0, want);
+          this.pos += out.length;
+          return out;
+        }
+        this.cache = { at: this.pos, bytes: body };
+      }
+      const from = this.pos - this.cache.at;
+      const out = this.cache.bytes.slice(from, from + want);
+      this.pos += out.length;
+      return out;
+    }
+    write(bytes) {
+      if (this.closed) throw fsFail({ tag: 'io', val: 'the file is closed' });
+      if (!this.writes) throw fsFail({ tag: 'permission-denied' });
+      if (bytes.length > MAX_IO) bytes = bytes.subarray(0, MAX_IO);
+      const at = this.mode === 'append' ? this.size : this.pos;
+      const p = this.pend;
+      if (p && p.at + p.len === at && p.len + bytes.length <= WRITE_BATCH) {
+        p.parts.push(bytes.slice());
+        p.len += bytes.length;
+      } else {
+        this.flush();
+        this.pend = { at, parts: [bytes.slice()], len: bytes.length };
+      }
+      if (this.pend.len >= WRITE_BATCH) this.flush();
+      this.pos = at + bytes.length;
+      this.size = Math.max(this.size, this.pos);
+      this.modified = Date.now();
+      this.cache = null;
+      return bytes.length;
+    }
+    seekSet(pos) { this.pos = Number(pos); return pos; }
+    seekEnd() { this.pos = this.size; return BigInt(this.pos); }
+    stat() {
+      return { size: BigInt(this.size), modifiedMillis: BigInt(Math.floor(this.modified || 0)), isDir: false };
+    }
+    [DISPOSE]() {
+      if (this.closed) return;
+      try { this.flush(); } finally {
+        this.closed = true;
+        pathFiles.delete(this);
+        this.cache = null;
+        fsCall('fs.close', { id: this.id, wrote: this.writes });
+      }
+    }
+  }
   // An app that ends while still holding a file it wrote has let go of it.
-  ctx.closeFiles = () => { for (const f of [...writers]) f[DISPOSE](); };
+  ctx.closeFiles = () => {
+    for (const f of [...writers]) f[DISPOSE]();
+    for (const f of [...pathFiles]) { try { f[DISPOSE](); } catch (e) { /* the app has ended */ } }
+  };
   const dialogCall = (cap, op, args) => {
     if (!allows(cap)) throw new HostError({ tag: 'permission-denied' });
     // What the app drew last is on screen while the person answers.
@@ -612,17 +741,41 @@ export function buildImports(ctx) {
     },
     'krate:fs/files': {
       File,
-      // Only a token opens a file here; a path is answered by the hub's
-      // refusal, as before, because a tab has no folder of the app's.
+      // A file the person chose, by its token.
       openChosen(token, mode) {
         const { json, body } = bridge.call('file.open', { token: String(token), mode: mode.tag });
         if (json.err) throw fsFail(json.err);
         return new File(String(token), mode.tag, json.ok, mode.tag === 'read-write' || mode.tag === 'append' ? body : null);
       },
+      // A path (IC-1010): judged as on a computer, opened in storage.
+      // read-write needs both grants, as on a computer.
+      open(path, mode) {
+        const m = mode.tag;
+        if (m === 'read-write') fsJudged('read', path);
+        const p = fsJudged(m === 'read' ? 'read' : 'write', path);
+        const { ok } = fsCall('fs.open', { path: p, mode: m });
+        return new PathFile(ok.id, m, ok.size, ok.modified);
+      },
+      stat(path) {
+        const { ok } = fsCall('fs.stat', { path: fsJudged('read', path) });
+        return { size: BigInt(ok.size), modifiedMillis: BigInt(Math.floor(ok.modified || 0)), isDir: ok.dir };
+      },
+      list: (path) => fsCall('fs.list', { path: fsJudged('list', path) }).ok.slice(),
+      removeFile(path) { fsCall('fs.remove-file', { path: fsJudged('remove', path) }); },
+      removeDir(path) { fsCall('fs.remove-dir', { path: fsJudged('remove', path) }); },
+      mkdir(path) { fsCall('fs.mkdir', { path: fsJudged('mkdir', path) }); },
+      rename(from, to) {
+        const f = fsJudged('rename-from', from);
+        fsCall('fs.rename', { from: f, to: fsJudged('rename-to', to) });
+      },
     },
-    // The folder dialog is not here: a tab answers it with the hub's
-    // refusal ("works in Krate on a computer").
     'krate:ui/dialog': {
+      // The folder dialog (IC-1010): the browser's folder picker, or a .zip
+      // of the folder, read in place for this run (player.js folders).
+      openFolder(w, title) {
+        const chosen = dialogCall('ui.dialog:open-folder', 'dialog.folder', { title });
+        return chosen ? { name: chosen.name, token: chosen.token } : undefined;
+      },
       message(w, title, body) { dialogCall('ui.dialog:message', 'dialog.ask', { kind: 'message', title, body }); },
       // Dismissed counts as no, as on desktop.
       confirm: (w, title, body) => dialogCall('ui.dialog:confirm', 'dialog.ask', { kind: 'confirm', title, body }) === true,
@@ -712,10 +865,25 @@ export function buildImports(ctx) {
     'krate:ui/pointer': {
       position: (w) => { drain(); const p = ui.position(w.toString()); return p ? [p[0], p[1]] : undefined; },
       buttonHeld: (b) => { drain(); return ui.button_held({ primary: 0, middle: 1, secondary: 2 }[b] ?? 3); },
-      takeMotion: () => [0, 0],
-      capture: () => { throw new HostError({ tag: 'unsupported', val: OPEN_IN_KRATE }); },
-      release: () => {},
-      captured: () => false,
+      // Mouse-look (IC-1010): the page's Pointer Lock, which a browser
+      // gives only inside the person's click, so capture asks the page to
+      // take it now if it can and on the next click if not. The mouse's
+      // motion adds up in shared memory (fixed point, 1/64 of a pixel)
+      // until the app takes it; while held it does not stop at the edge.
+      // Escape gives it back, as on a computer.
+      takeMotion: () => {
+        const m = ctx.pointerLock;
+        if (!m) return [0, 0];
+        return [Atomics.exchange(m, 0, 0) / 64, Atomics.exchange(m, 1, 0) / 64];
+      },
+      capture: () => {
+        if (!ctx.pointerLock) throw new HostError({ tag: 'unsupported', val: OPEN_IN_KRATE });
+        if (Atomics.exchange(ctx.pointerLock, 3, 1) !== 1) ctx.lockPointer(true);
+      },
+      release: () => {
+        if (ctx.pointerLock && Atomics.exchange(ctx.pointerLock, 3, 0) !== 0) ctx.lockPointer(false);
+      },
+      captured: () => Boolean(ctx.pointerLock && Atomics.load(ctx.pointerLock, 2) === 1),
     },
     'krate:ui/text-entry': {
       start: (w) => { ctx.textEntry(true); return true; },

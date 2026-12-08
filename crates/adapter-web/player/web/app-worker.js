@@ -189,6 +189,12 @@ self.onmessage = async ({ data }) => {
         : null,
       // krate:gpu: what the page found, its pacing cell, and the way to it.
       gpu: data.gpu ? { facts: data.gpu.facts, memory: data.gpu.memory, post } : null,
+      // The app's own files and the folders the person picks (IC-1010):
+      // the file worker, called over its own bridge on a port of its own.
+      fs: data.fs ? workerBridge(data.fs.memory, (msg, transfer) => data.fs.port.postMessage(msg, transfer || [])) : null,
+      // Mouse-look (IC-1010): motion, held and wanted, shared with the page.
+      pointerLock: data.pointerLock ? new Int32Array(data.pointerLock) : null,
+      lockPointer: (on) => post({ t: 'pointer-lock', on }),
     };
     // ?profile3d=1 (the proofs): every import timed (hosts.js profileImports).
     if (data.profile3d) host.meta = { ...host.meta, profile3d: true };

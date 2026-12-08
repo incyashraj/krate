@@ -26,8 +26,8 @@ const SEQ = 1;
 const LEN = 2;
 const DONE = 3;
 
-export function makeBridgeMemory() {
-  return { ctrl: new SharedArrayBuffer(16), data: new SharedArrayBuffer(CHUNK) };
+export function makeBridgeMemory(chunk = CHUNK) {
+  return { ctrl: new SharedArrayBuffer(16), data: new SharedArrayBuffer(chunk) };
 }
 
 const enc = new TextEncoder();
@@ -92,7 +92,9 @@ export function pageBridge({ ctrl, data }, handlers, onError) {
   const d = new Uint8Array(data);
   const pending = new Map();
   const send = (seq, bytes, from) => {
-    const len = Math.min(CHUNK, bytes.length - from);
+    // A chunk is the shared buffer's size: CHUNK for the page's bridge, more
+    // for the file worker's (IC-1010), whose reads are a window at a time.
+    const len = Math.min(d.length, bytes.length - from);
     d.set(bytes.subarray(from, from + len), 0);
     Atomics.store(c, SEQ, seq);
     Atomics.store(c, LEN, len);

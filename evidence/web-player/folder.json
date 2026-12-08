@@ -1,0 +1,362 @@
+{
+ "measured": "2026-12-08T09:20:19.790Z",
+ "runs": [
+  {
+   "engine": "chromium",
+   "version": "153.0.8010.12",
+   "first": {
+    "fc": {
+     "kept": "not-found",
+     "saved": "run 1",
+     "tmp-gone": "not-found",
+     "big-write": "ok",
+     "big-read": "size=3145728 same=true seek=true",
+     "mkdir": "ok",
+     "list": "data,kept.txt,sub",
+     "rmdir-full": "io",
+     "parent": "permission-denied",
+     "outside": "permission-denied",
+     "missing": "not-found",
+     "folder": "Test Folder",
+     "folder-list": "a.txt,big.bin,sub",
+     "folder-a": "hello from a",
+     "folder-nested": "nested b",
+     "folder-sub": "dir=true",
+     "folder-big": "len=2097152 fnv=59da7d10f0e22325 at1500000=7518b6b5a1f30e79",
+     "folder-write": "permission-denied",
+     "folder-escape": "invalid-path",
+     "done": "yes"
+    },
+    "dialogs": [
+     {
+      "kind": "folder",
+      "how": "files",
+      "ms": 1
+     }
+    ],
+    "space": {
+     "kept": {
+      "t": "usage",
+      "bytes": 3145733,
+      "files": 2
+     },
+     "words": "3 MB kept"
+    },
+    "consent": [
+     {
+      "away": false,
+      "text": "read files in **Read what it saved"
+     },
+     {
+      "away": false,
+      "text": "see the list of files in **See what it saved"
+     },
+     {
+      "away": false,
+      "text": "save files in notesSave notes"
+     },
+     {
+      "away": false,
+      "text": "create folders in notesMake folders for notes"
+     },
+     {
+      "away": false,
+      "text": "delete files in notesRemove old notes"
+     },
+     {
+      "away": false,
+      "text": "use a folder you chooseRead a folder you choose"
+     }
+    ]
+   },
+   "second": {
+    "fc": {
+     "kept": "run 1",
+     "saved": "run 2",
+     "tmp-gone": "not-found",
+     "big-write": "ok",
+     "big-read": "size=3145728 same=true seek=true",
+     "mkdir": "already-exists",
+     "list": "data,kept.txt,sub",
+     "rmdir-full": "io",
+     "parent": "permission-denied",
+     "outside": "permission-denied",
+     "missing": "not-found",
+     "folder": "Test Folder",
+     "folder-list": "a.txt,big.bin,sub",
+     "folder-a": "hello from a",
+     "folder-nested": "nested b",
+     "folder-sub": "dir=true",
+     "folder-big": "len=2097152 fnv=59da7d10f0e22325 at1500000=7518b6b5a1f30e79",
+     "folder-write": "permission-denied",
+     "folder-escape": "invalid-path",
+     "done": "yes"
+    },
+    "dialogs": [
+     {
+      "kind": "folder",
+      "how": "zip",
+      "ms": 2
+     }
+    ]
+   },
+   "removeSheet": {
+    "title": "Folder Check keeps 3 MB here",
+    "body": "What it saved in this browser, 2 files, so it opens without asking again. Nothing of it was uploaded. Removing it closes Folder Check; the next time it opens it starts afresh.",
+    "yes": "Remove it"
+   },
+   "picker": {
+    "fc": {
+     "kept": "not-found",
+     "saved": "run 1",
+     "tmp-gone": "not-found",
+     "big-write": "ok",
+     "big-read": "size=3145728 same=true seek=true",
+     "mkdir": "ok",
+     "list": "data,kept.txt,sub",
+     "rmdir-full": "io",
+     "parent": "permission-denied",
+     "outside": "permission-denied",
+     "missing": "not-found",
+     "folder": "picker-fixture",
+     "folder-list": "a.txt,big.bin,sub",
+     "folder-a": "hello from a",
+     "folder-nested": "nested b",
+     "folder-sub": "dir=true",
+     "folder-big": "len=2097152 fnv=59da7d10f0e22325 at1500000=7518b6b5a1f30e79",
+     "folder-write": "permission-denied",
+     "folder-escape": "invalid-path",
+     "done": "yes"
+    },
+    "dialogs": [
+     {
+      "kind": "folder",
+      "how": "handle",
+      "ms": 2
+     }
+    ]
+   },
+   "phone": {
+    "sheet": {
+     "yes": "Choose the .zip",
+     "alt": "Choose a folder",
+     "body": "Folder Check reads only what you choose, on this device, and never changes it. Nothing is uploaded. On a phone, choose a .zip of the folder."
+    },
+    "fc": {
+     "kept": "not-found",
+     "saved": "run 1",
+     "tmp-gone": "not-found",
+     "big-write": "ok",
+     "big-read": "size=3145728 same=true seek=true",
+     "mkdir": "ok",
+     "list": "data,kept.txt,sub",
+     "rmdir-full": "io",
+     "parent": "permission-denied",
+     "outside": "permission-denied",
+     "missing": "not-found",
+     "folder": "Test Folder",
+     "folder-list": "a.txt,big.bin,sub",
+     "folder-a": "hello from a",
+     "folder-nested": "nested b",
+     "folder-sub": "dir=true",
+     "folder-big": "len=2097152 fnv=59da7d10f0e22325 at1500000=7518b6b5a1f30e79",
+     "folder-write": "permission-denied",
+     "folder-escape": "invalid-path",
+     "done": "yes"
+    }
+   },
+   "private": {
+    "files": {
+     "ok": true,
+     "why": ""
+    },
+    "notice": null,
+    "fc": {
+     "kept": "not-found",
+     "saved": "run 1",
+     "tmp-gone": "not-found",
+     "big-write": "ok",
+     "big-read": "size=3145728 same=true seek=true",
+     "mkdir": "ok",
+     "list": "data,kept.txt,sub",
+     "rmdir-full": "io",
+     "parent": "permission-denied",
+     "outside": "permission-denied",
+     "missing": "not-found",
+     "folder": "Test Folder",
+     "folder-list": "a.txt,big.bin,sub",
+     "folder-a": "hello from a",
+     "folder-nested": "nested b",
+     "folder-sub": "dir=true",
+     "folder-big": "len=2097152 fnv=59da7d10f0e22325 at1500000=7518b6b5a1f30e79",
+     "folder-write": "permission-denied",
+     "folder-escape": "invalid-path",
+     "done": "yes"
+    }
+   }
+  },
+  {
+   "engine": "webkit",
+   "version": "26.6",
+   "first": {
+    "fc": {
+     "kept": "not-found",
+     "saved": "run 1",
+     "tmp-gone": "not-found",
+     "big-write": "ok",
+     "big-read": "size=3145728 same=true seek=true",
+     "mkdir": "ok",
+     "list": "data,kept.txt,sub",
+     "rmdir-full": "io",
+     "parent": "permission-denied",
+     "outside": "permission-denied",
+     "missing": "not-found",
+     "folder": "Test Folder",
+     "folder-list": "a.txt,big.bin,sub",
+     "folder-a": "hello from a",
+     "folder-nested": "nested b",
+     "folder-sub": "dir=true",
+     "folder-big": "len=2097152 fnv=59da7d10f0e22325 at1500000=7518b6b5a1f30e79",
+     "folder-write": "permission-denied",
+     "folder-escape": "invalid-path",
+     "done": "yes"
+    },
+    "dialogs": [
+     {
+      "kind": "folder",
+      "how": "files",
+      "ms": 3
+     }
+    ],
+    "space": {
+     "kept": {
+      "t": "usage",
+      "bytes": 3145733,
+      "files": 2
+     },
+     "words": "3 MB kept"
+    },
+    "consent": [
+     {
+      "away": false,
+      "text": "read files in **Read what it saved"
+     },
+     {
+      "away": false,
+      "text": "see the list of files in **See what it saved"
+     },
+     {
+      "away": false,
+      "text": "save files in notesSave notes"
+     },
+     {
+      "away": false,
+      "text": "create folders in notesMake folders for notes"
+     },
+     {
+      "away": false,
+      "text": "delete files in notesRemove old notes"
+     },
+     {
+      "away": false,
+      "text": "use a folder you chooseRead a folder you choose"
+     }
+    ]
+   },
+   "second": {
+    "fc": {
+     "kept": "run 1",
+     "saved": "run 2",
+     "tmp-gone": "not-found",
+     "big-write": "ok",
+     "big-read": "size=3145728 same=true seek=true",
+     "mkdir": "already-exists",
+     "list": "data,kept.txt,sub",
+     "rmdir-full": "io",
+     "parent": "permission-denied",
+     "outside": "permission-denied",
+     "missing": "not-found",
+     "folder": "Test Folder",
+     "folder-list": "a.txt,big.bin,sub",
+     "folder-a": "hello from a",
+     "folder-nested": "nested b",
+     "folder-sub": "dir=true",
+     "folder-big": "len=2097152 fnv=59da7d10f0e22325 at1500000=7518b6b5a1f30e79",
+     "folder-write": "permission-denied",
+     "folder-escape": "invalid-path",
+     "done": "yes"
+    },
+    "dialogs": [
+     {
+      "kind": "folder",
+      "how": "zip",
+      "ms": 4
+     }
+    ]
+   },
+   "removeSheet": {
+    "title": "Folder Check keeps 3 MB here",
+    "body": "What it saved in this browser, 2 files, so it opens without asking again. Nothing of it was uploaded. Removing it closes Folder Check; the next time it opens it starts afresh.",
+    "yes": "Remove it"
+   },
+   "phone": {
+    "sheet": {
+     "yes": "Choose the .zip",
+     "alt": "Choose a folder",
+     "body": "Folder Check reads only what you choose, on this device, and never changes it. Nothing is uploaded. On a phone, choose a .zip of the folder."
+    },
+    "fc": {
+     "kept": "run 1",
+     "saved": "run 2",
+     "tmp-gone": "not-found",
+     "big-write": "ok",
+     "big-read": "size=3145728 same=true seek=true",
+     "mkdir": "already-exists",
+     "list": "data,kept.txt,sub",
+     "rmdir-full": "io",
+     "parent": "permission-denied",
+     "outside": "permission-denied",
+     "missing": "not-found",
+     "folder": "Test Folder",
+     "folder-list": "a.txt,big.bin,sub",
+     "folder-a": "hello from a",
+     "folder-nested": "nested b",
+     "folder-sub": "dir=true",
+     "folder-big": "len=2097152 fnv=59da7d10f0e22325 at1500000=7518b6b5a1f30e79",
+     "folder-write": "permission-denied",
+     "folder-escape": "invalid-path",
+     "done": "yes"
+    }
+   },
+   "private": {
+    "files": {
+     "ok": false,
+     "why": "this browser window keeps no files (a private window keeps none); open the app in an ordinary window"
+    },
+    "notice": "Folder Check keeps its files in this browser, and this window keeps none (a private window does not). Open it in an ordinary window, or in Krate on a computer.",
+    "fc": {
+     "kept": "io",
+     "saved": "io",
+     "tmp-gone": "io",
+     "big-write": "io",
+     "big-read": "io",
+     "mkdir": "io",
+     "list": "io",
+     "rmdir-full": "io",
+     "parent": "permission-denied",
+     "outside": "permission-denied",
+     "missing": "io",
+     "folder": "Test Folder",
+     "folder-list": "a.txt,big.bin,sub",
+     "folder-a": "hello from a",
+     "folder-nested": "nested b",
+     "folder-sub": "dir=true",
+     "folder-big": "len=2097152 fnv=59da7d10f0e22325 at1500000=7518b6b5a1f30e79",
+     "folder-write": "permission-denied",
+     "folder-escape": "invalid-path",
+     "done": "yes"
+    }
+   }
+  }
+ ]
+}

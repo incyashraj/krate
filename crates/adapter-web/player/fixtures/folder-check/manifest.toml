@@ -1,0 +1,41 @@
+[app]
+id = "dev.krate.folder-check"
+name = "Folder Check"
+version = "0.1.0-dev"
+entry = "target/wasm32-wasip1/release/krate_folder_check.wasm"
+world = "krate:app/gui@0.2.0"
+
+[[capabilities]]
+cap = "ui.window:create"
+rationale = "Open the window"
+required = true
+
+[[capabilities]]
+cap = "fs.read:./**"
+rationale = "Read what it saved"
+required = true
+
+[[capabilities]]
+cap = "fs.list:./**"
+rationale = "See what it saved"
+required = true
+
+[[capabilities]]
+cap = "fs.write:notes/**"
+rationale = "Save notes"
+required = true
+
+[[capabilities]]
+cap = "fs.mkdir:notes/**"
+rationale = "Make folders for notes"
+required = true
+
+[[capabilities]]
+cap = "fs.remove:notes/**"
+rationale = "Remove old notes"
+required = true
+
+[[capabilities]]
+cap = "ui.dialog:open-folder"
+rationale = "Read a folder you choose"
+required = true

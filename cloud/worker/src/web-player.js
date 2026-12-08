@@ -159,6 +159,10 @@ const PLAYER_FILES = new Set([
   "scene3d.js",
   // An app's own GPU device (krate:gpu): both halves.
   "gpu.js",
+  // An app's own folder and the folders the person picks (IC-1010): the
+  // page's half and the worker that keeps the files in the browser's storage.
+  "folders.js",
+  "fs-worker.js",
   // A .krate file opened in the tab (/run/file): the transpiler the hub
   // makes each release's web pack with, run in the page instead, so the file
   // never leaves the browser; and the service worker that takes a file

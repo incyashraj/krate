@@ -7,6 +7,68 @@ headless Playwright 1.63.0 browsers only, against the real hub Worker code
 run in Node (`crates/adapter-web/player/hub-local.mjs`). Raw:
 `phase1.json`; screenshots: `phase1/`.
 
+## An app's own folder and the person's folders in a tab (IC-1010), 2026-12-08
+
+A Krate app that reads and writes files in its own folder, and asks for a
+folder with `ui.dialog:open-folder`, opens from its link in a tab, with the
+desktop's grants and path rules. Proof app: `fixtures/folder-check`
+(`folder-check.krate`), run by `crates/adapter-web/player/folder-proof.mjs`
+through the hub's own publish door; raw: `folder.json`.
+
+**How it works.**
+
+- The app's own folder is the browser's private storage for the site (the
+  Origin Private File System), one folder per app under its storage key
+  (`krate-apps/<key>`). A file worker (`player/web/fs-worker.js`) does the
+  browser's async file work; the app's worker, blocked in `run()`, calls it
+  over its own bridge (`bridge.js`, a MessageChannel and shared memory, no
+  hop through the page) and waits on Atomics. Every path is judged in the
+  app's worker first by the desktop's rule, compiled into the Player module
+  (`WebGrants::check_fs`: the grant for the path the app named -- a
+  `picked/` path rides the folder dialog's grant -- then `LogicalPath`).
+- Files are read a 512 KB window at a time and written through the
+  browser's synchronous access handle, so data never has to fit in memory
+  or meet the 16 MB door a .krate file meets (K-1391).
+- The folder dialog asks in the page's sheet, because a browser opens a
+  picker only inside a tap: the browser's folder picker
+  (`showDirectoryPicker`) where it exists, `<input webkitdirectory>`
+  elsewhere, and a `.zip` of the folder -- the first choice on a phone. A
+  picked folder is read in place, never written, for this run.
+- What an app keeps is said in the bar ("807 MB kept"), and one tap there
+  removes all of it (it closes the app first).
+- A stat or a list is remembered in the app's worker until the app changes
+  anything (only it writes its folder). Measured on a large game engine
+  opening a map: 152,208 stats and 8,639 lists, which took 12.4 s of the
+  file worker's time in Chromium and 34.9 s in WebKit; with the cache,
+  5,763 and 97, and the map is playing 4.3 s (Chromium) and 7.3 s (WebKit)
+  after the tab opens instead of 20.6 s and 54.5 s.
+- `krate:ui/pointer`: `take-motion` reports the mouse's motion (it was
+  always zero in a tab), and `capture` takes Pointer Lock on the person's
+  next click. `krate:ui/touch` reports every finger (the desktop's
+  `FingerTracker`), so a game's stick and look are two thumbs at once.
+- A C++ app built with wasm exceptions now transpiles (it was refused,
+  "exceptions proposal not enabled"): exception handling is turned on only
+  for a component that declares tags, so no other app's glue changes.
+
+**Measured** (this Mac, headless Playwright 1.63.0; Chromium 153 with the
+GPU, WebKit 26.6; load averages 2.2-4.7 from other sessions):
+
+| | Chromium | WebKit |
+|---|---|---|
+| folder-proof.mjs: own folder, folder input, .zip, picker, Remove, phone, private window | all passed | all passed |
+| large private app, 807 MB / 5,407 files picked and copied into its folder | 12.3 s | 12.0 s |
+| same, next open with no pick: playing after | 4.3 s | 7.3 s |
+| frames a second (capped at 60 by the app's present) | 59-61 | 50-58 |
+| the app's own time per frame | 4.3-6.1 ms | 5.4-10.7 ms |
+| the app's wasm memory | 215-222 MB | 213-220 MB |
+| the tab's content process | 0.66-1.3 GB | 1.5-2.3 GB (K-1408) |
+| as a phone (Pixel 7 / iPhone 13 landscape), fps | 53-54 | 54 |
+
+Not provable headless: Pointer Lock (both engines refuse it without a
+focused window: "The root document of this element is not valid for
+pointer lock", "Pointer lock requires the window to have focus") -- the
+motion itself was proved with the pointer free; and a real phone.
+
 ## 3D in a tab (krate:gfx/scene3d), 2026-12-05
 
 A Krate app that draws through `gfx.scene3d` opens from its link and runs

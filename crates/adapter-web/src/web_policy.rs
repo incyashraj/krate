@@ -15,6 +15,7 @@ use krate_adapter_common::net::{
     check_app_http_header, parse_url_endpoint, PlainHttpError, MAX_APP_HTTP_BODY_BYTES,
     MAX_APP_HTTP_HEADERS,
 };
+use krate_adapter_common::path::{FsOperation, LogicalPath};
 use krate_manifest::Capability;
 use krate_policy::SessionPolicy;
 use serde::Deserialize;
@@ -160,6 +161,49 @@ impl WebGrants {
         }
         Ok((endpoint.host, endpoint.port))
     }
+
+    /// Judge one `krate:fs` path call before the tab's file worker touches
+    /// anything (IC-1010), as the desktop does: the grant first, by the path
+    /// the app named (`UapiGuard` with `FsCall::to_capability_string` -- a
+    /// `picked/` path rides the folder dialog's grant, every other path its
+    /// `fs.<action>:<path>` scope), then the path rules (`LogicalPath`, and
+    /// no removing or renaming the root). `op` is read, write, list, mkdir,
+    /// remove, rename-from or rename-to. `Ok` is the normalized path with no
+    /// leading `/` or `./`, `.` for the app's root; `Err` the `fs-error`.
+    pub fn check_fs(&self, op: &str, path: &str) -> Result<String, Value> {
+        let (action, operation) = match op {
+            "read" | "list" => (op, FsOperation::Existing),
+            "write" | "mkdir" => (op, FsOperation::CreateLeaf),
+            "remove" => ("remove", FsOperation::RemoveLeaf),
+            "rename-from" => ("remove", FsOperation::RenameSource),
+            "rename-to" => ("write", FsOperation::RenameDestination),
+            _ => return Err(json!({ "tag": "io", "val": format!("unknown file operation {op}") })),
+        };
+        let trimmed = path
+            .strip_prefix("./")
+            .or_else(|| path.strip_prefix('/'))
+            .unwrap_or(path);
+        let cap = if trimmed == "picked" || trimmed.starts_with("picked/") {
+            "ui.dialog:open-folder".parse::<Capability>()
+        } else {
+            Capability::new("fs", action, Some(path))
+        };
+        match cap {
+            Ok(cap) if self.policy.allows(&cap) => {}
+            _ => return Err(json!({ "tag": "permission-denied" })),
+        }
+        let logical = LogicalPath::parse(path).map_err(|_| json!({ "tag": "invalid-path" }))?;
+        operation
+            .validate_target(&logical)
+            .map_err(|_| json!({ "tag": "invalid-path" }))?;
+        let normalized = logical.as_str();
+        let relative = normalized.strip_prefix('/').unwrap_or(normalized);
+        Ok(if relative.is_empty() {
+            ".".to_string()
+        } else {
+            relative.to_string()
+        })
+    }
 }
 
 /// The largest response body a tab hands an app, the desktop's limit.
@@ -296,8 +340,77 @@ mod tests {
         let open: Capability = "ui.dialog:file-open".parse().unwrap();
         let save: Capability = "ui.dialog:file-save".parse().unwrap();
         assert!(works_in_a_tab(&open) && works_in_a_tab(&save));
-        // The folder dialog is not promised in a tab.
+        // The folder dialog too, read only (IC-1010).
         let folder: Capability = "ui.dialog:open-folder".parse().unwrap();
-        assert!(!works_in_a_tab(&folder));
+        assert!(works_in_a_tab(&folder));
+    }
+
+    /// IC-1010: a path call in a tab is judged as on desktop. The app's own
+    /// paths need their fs scope; a picked folder needs the dialog's grant
+    /// and no fs scope at all; `..`, a drive prefix and removing the root
+    /// are refused; the answer is the normalized path.
+    #[test]
+    fn a_path_call_is_judged_as_the_desktop_judges_it() {
+        let app = WebGrants::new(&[
+            "fs.read:./**".to_string(),
+            "fs.write:./**".to_string(),
+            "fs.list:./**".to_string(),
+            "fs.remove:./**".to_string(),
+        ]);
+        assert_eq!(
+            app.check_fs("read", "game/data//base.pak"),
+            Ok("game/data/base.pak".to_string())
+        );
+        assert_eq!(
+            app.check_fs("read", "./notes/a.txt"),
+            Ok("notes/a.txt".to_string())
+        );
+        assert_eq!(app.check_fs("list", "."), Ok(".".to_string()));
+        assert_eq!(
+            app.check_fs("write", "out/new.txt"),
+            Ok("out/new.txt".to_string())
+        );
+        // Outside every grant, so refused by the grant first, as on desktop.
+        assert_eq!(
+            app.check_fs("read", "../escape"),
+            Err(json!({ "tag": "permission-denied" }))
+        );
+        assert!(app.check_fs("read", "C:/Windows").is_err());
+        assert_eq!(
+            app.check_fs("remove", "."),
+            Err(json!({ "tag": "invalid-path" }))
+        );
+        assert_eq!(
+            app.check_fs("rename-from", "./"),
+            Err(json!({ "tag": "invalid-path" }))
+        );
+        // No mkdir grant: refused before anything is touched.
+        assert_eq!(
+            app.check_fs("mkdir", "saves"),
+            Err(json!({ "tag": "permission-denied" }))
+        );
+        // A picked folder is the dialog's grant, not an fs scope.
+        assert_eq!(
+            app.check_fs("read", "picked/folder-1/a.txt"),
+            Err(json!({ "tag": "permission-denied" }))
+        );
+        let folder = WebGrants::new(&["ui.dialog:open-folder".to_string()]);
+        assert_eq!(
+            folder.check_fs("read", "picked/folder-1/data/base.pak"),
+            Ok("picked/folder-1/data/base.pak".to_string())
+        );
+        assert_eq!(
+            folder.check_fs("list", "./picked/folder-1"),
+            Ok("picked/folder-1".to_string())
+        );
+        assert_eq!(
+            folder.check_fs("read", "picked/folder-1/../../x"),
+            Err(json!({ "tag": "invalid-path" }))
+        );
+        assert_eq!(
+            folder.check_fs("read", "notes.txt"),
+            Err(json!({ "tag": "permission-denied" }))
+        );
+        assert!(folder.check_fs("chmod", "picked/folder-1").is_err());
     }
 }

@@ -628,6 +628,10 @@ pub struct WebUi {
     pub(crate) scenes: crate::web_scene3d::Scenes,
     /// The finger being followed on a touch screen, if any.
     touch: Option<TouchGesture>,
+    /// Every finger on each window, for `krate:ui/touch` (IC-1010): a game
+    /// holds its stick with one thumb and looks with the other. The
+    /// desktop's own tracker, so a quick tap is still seen once.
+    fingers: BTreeMap<u64, krate_adapter_common::ui::FingerTracker>,
     /// An event taken off the queue while gathering scroll steps, handed
     /// out next.
     held_back: Option<UiEvent>,
@@ -678,6 +682,7 @@ impl WebUi {
             canvas: crate::web_canvas::Canvases::new(),
             scenes: crate::web_scene3d::Scenes::default(),
             touch: None,
+            fingers: BTreeMap::new(),
             held_back: None,
         }
     }
@@ -739,15 +744,14 @@ impl WebUi {
             || self.scenes.holes(window).contains(&widget)
     }
 
-    /// `krate:ui/touch.touches`: the finger the page follows on `window`,
-    /// as (finger, x, y) in logical pixels. The tab follows one finger, so
-    /// this is empty or one long.
-    pub fn touches(&self, window: u64) -> Vec<(u64, f32, f32)> {
-        self.touch
-            .filter(|g| g.window == window)
-            .map(|g| (g.finger, g.last.0, g.last.1))
-            .into_iter()
-            .collect()
+    /// `krate:ui/touch.touches`: every finger on `window`, as (finger, x, y)
+    /// in logical pixels, as the phone adapters report them (IC-1010; it
+    /// was only the one finger the page follows for taps and scrolling).
+    pub fn touches(&mut self, window: u64) -> Vec<(u64, f32, f32)> {
+        self.fingers
+            .get_mut(&window)
+            .map(|f| f.read())
+            .unwrap_or_default()
     }
 
     fn physical(&self, logical: u32) -> u32 {
@@ -1049,6 +1053,11 @@ impl WebUi {
         let Ok(id) = self.window_id(window) else {
             return;
         };
+        let fingers = self.fingers.entry(window).or_default();
+        match phase {
+            "start" | "move" => fingers.touch(finger, x, y),
+            _ => fingers.lift(finger),
+        }
         match phase {
             "start" => {
                 if self.touch.is_some() {
@@ -2119,6 +2128,37 @@ mod tests {
         assert_eq!(presses, 1, "the finger presses at once: {events:?}");
         assert!(held, "the press is held while the finger is down");
         assert!(ui.touches(win).is_empty(), "the finger lifted");
+    }
+
+    /// IC-1010: a game's stick and look are two thumbs at once. Every
+    /// finger is reported, each where it is, and a second finger's tap that
+    /// lands and lifts between two reads is still seen once.
+    #[test]
+    fn touches_reports_every_finger() {
+        let mut ui = WebUi::new(1.0, false);
+        let win = ui.create_window("Thumbs", 844, 390, (844, 390)).unwrap();
+        ui.show_window(win).unwrap();
+        ui.set_root(
+            win,
+            &node(1, None, "canvas", json!({ "style": { "grow": 1.0 } })),
+        )
+        .unwrap();
+        drain(&mut ui);
+        ui.touch(win, "start", 1, 100.0, 300.0);
+        ui.touch(win, "start", 2, 700.0, 200.0);
+        ui.touch(win, "move", 1, 120.0, 280.0);
+        ui.touch(win, "move", 2, 650.0, 210.0);
+        assert_eq!(
+            ui.touches(win),
+            vec![(1, 120.0, 280.0), (2, 650.0, 210.0)],
+            "both thumbs, each where it is"
+        );
+        ui.touch(win, "start", 3, 760.0, 60.0);
+        ui.touch(win, "end", 3, 760.0, 60.0);
+        assert_eq!(ui.touches(win).len(), 3, "a quick tap is seen once");
+        assert_eq!(ui.touches(win).len(), 2, "and then it is gone");
+        ui.touch(win, "end", 2, 650.0, 210.0);
+        assert_eq!(ui.touches(win), vec![(1, 120.0, 280.0)]);
     }
 
     /// Scroll steps queued behind each other reach the app as one, summed,

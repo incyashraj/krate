@@ -646,10 +646,14 @@ pub fn works_in_a_tab(module: &str, action: &str) -> bool {
             // The dialogs (IC-974): message and confirm as a sheet in the
             // page, open-file through the browser's file picker, save-file
             // as a download once the app lets go of what it wrote
-            // (player/web/hosts.js, player.js). The folder dialog is the one
-            // a tab still answers with "works in Krate on a computer"
-            // (Capability::works_in_a_tab, which knows the resource).
+            // (player/web/hosts.js, player.js). The folder dialog through
+            // the browser's folder picker, or a .zip of the folder where a
+            // browser has none (a phone), read only (IC-1010).
             | ("ui", "dialog")
+            // The app's own folder (IC-1010): the browser's private storage
+            // for the site, one folder per app, with the desktop's path rules
+            // and grants (player/web/fs-worker.js).
+            | ("fs", "read" | "write" | "list" | "mkdir" | "remove")
             // A file dropped on the app, judged by the desktop's own media
             // type table (krate_adapter_common::mime).
             | ("ui", "dropzone")
@@ -822,12 +826,6 @@ impl Capability {
     /// The rest work in Krate on a computer; the Player says so in those
     /// words rather than pretending, and a call to one is refused the same way.
     pub fn works_in_a_tab(&self) -> bool {
-        // The folder dialog is the one dialog a tab cannot give: a browser
-        // hands a page files, not a folder it can write into.
-        if (self.module(), self.action(), self.resource()) == ("ui", "dialog", Some("open-folder"))
-        {
-            return false;
-        }
         works_in_a_tab(self.module(), self.action())
     }
 
@@ -1794,6 +1792,27 @@ mod tests {
     /// names flattening to one identifier would silently share a store that
     /// was never meant to be shared -- the exact collision the capability
     /// exists to replace with a deliberate act.
+    /// IC-1010: the app's own folder and the folder dialog work in a tab,
+    /// so an app whose files live beside it (a game reading hundreds of MB
+    /// of data the person picked once) opens from a link.
+    #[test]
+    fn an_apps_own_folder_and_the_folder_dialog_work_in_a_tab() {
+        for cap in [
+            "fs.read:./**",
+            "fs.write:./**",
+            "fs.list:./**",
+            "fs.mkdir:./**",
+            "fs.remove:./**",
+            "ui.dialog:open-folder",
+        ] {
+            let cap: Capability = cap.parse().unwrap();
+            assert!(cap.works_in_a_tab(), "{cap}");
+        }
+        // Still the computer's alone: running a program on it.
+        let run: Capability = "process.run:cargo".parse().unwrap();
+        assert!(!run.works_in_a_tab());
+    }
+
     #[test]
     fn a_memory_budget_works_in_a_tab() {
         // A tab caps no app's memory, so asking for more is a yes there too;

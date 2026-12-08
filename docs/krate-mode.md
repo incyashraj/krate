@@ -845,9 +845,9 @@ people can send. check-app ends with a note naming any it found.
 | `io.stderr` | yes | yes | print to stderr |
 | `io.args` | yes | yes | read command-line args |
 | `io.log` | yes | yes | structured logging |
-| `fs.read:<path-glob>` | no | computer only | read files under a folder |
-| `fs.write:<path-glob>` | no | computer only | write files under a folder |
-| `fs.list:<path-glob>` | no | computer only | list a folder |
+| `fs.read:<path-glob>` | no | yes | read files under a folder |
+| `fs.write:<path-glob>` | no | yes | write files under a folder |
+| `fs.list:<path-glob>` | no | yes | list a folder |
 | `store.kv` | no | yes | the app's own key-value store: keys up to 256 bytes, values up to 1 MiB, 16 MiB per app; set returns an error past these, so check it. Settings and lists go here; a document goes in a file |
 | `store.sql` | no | yes | the app's own SQL database |
 | `store.secret` | no | yes | secrets encrypted at rest (passwords, tokens); not the OS keychain |
@@ -861,8 +861,8 @@ people can send. check-app ends with a note naming any it found.
 | `device.serial` | no | in Chrome and Edge | a serial device the person picks from the computer's own list (an instrument, a sensor, a board); only the picked one is reachable |
 | `device.printer` | no | computer only | print documents and labels to a printer the person picks from the computer's own list, remembered for the app so later prints ask nothing |
 | `device.usb:<vendor-id>:<product-id>` | no | in Chrome and Edge | a USB device the person picks, of a model named by its vendor and product ids in hex (`device.usb:1915:7777`, one entry a model); raw bulk, interrupt and class or vendor control transfers, never keyboards, mice, storage, audio, video or hubs |
-| `fs.remove:<path-glob>` | no | computer only | delete under a folder |
-| `fs.mkdir:<path-glob>` | no | computer only | make folders |
+| `fs.remove:<path-glob>` | no | yes | delete under a folder |
+| `fs.mkdir:<path-glob>` | no | yes | make folders |
 | `net.connect:<host>:<port>` | no | yes | reach a host and port |
 | `net.listen:<port>` | no | computer only | let other devices on the network open the app on one port, 1024 or above (`net.listen:8080`); this computer alone needs only the declaration; the same yes lets the app show its network address and be found by name (`net::listen::Listener`: `open`, `accept`, `addresses`, `announce`) |
 | `net.connection:<connection-name>` | no | computer only | an organisation's company connection by name: its API, with a credential Krate adds and the app never sees (section 2c, rule 8) |
@@ -886,10 +886,10 @@ people can send. check-app ends with a note naming any it found.
 | `ui.dropzone:<mime-type>` | no | yes | accept dragged files |
 | `ui.dialog:message` | yes | yes | a message box (no file access; default-granted) |
 | `ui.dialog:confirm` | yes | yes | a yes/no question box (no file access; default-granted) |
-| `ui.dialog:*` | no | yes, except `open-folder` | system file dialogs (open a file or folder, save a file); the person's pick is the grant |
+| `ui.dialog:*` | no | yes | system file dialogs (open a file or folder, save a file); the person's pick is the grant |
 | `ui.dialog:file-open` | no | yes | system file dialogs (open a file or folder, save a file); the person's pick is the grant |
 | `ui.dialog:file-save` | no | yes | system file dialogs (open a file or folder, save a file); the person's pick is the grant |
-| `ui.dialog:open-folder` | no | computer only | system file dialogs (open a file or folder, save a file); the person's pick is the grant |
+| `ui.dialog:open-folder` | no | yes, to read it | system file dialogs (open a file or folder, save a file); the person's pick is the grant |
 | `gfx.gpu:basic` | yes | computer only | GPU drawing (canvas2d present today) |
 | `gfx.gpu:compute` | no | computer only | GPU compute -- NOT implemented yet; do not declare it |
 | `audio.playback` | yes | yes | play sound |

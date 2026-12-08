@@ -1291,7 +1291,8 @@ fn capability_row(spec: &krate_manifest::CapabilitySpec) -> String {
     // which Chrome and Edge have (IC-992).
     let chromium = krate_manifest::tab_needs(spec.module(), spec.action()).is_some();
     let link = match (tab, pattern.as_str()) {
-        (true, "ui.dialog:*") => "yes, except `open-folder`",
+        // A folder picked in a tab is read, never written (IC-1010).
+        (true, "ui.dialog:open-folder") => "yes, to read it",
         (true, _) if chromium => "in Chrome and Edge",
         (true, _) => "yes",
         (false, _) => "computer only",

@@ -66,6 +66,18 @@ pub fn core_module_digests(component: &[u8]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// Whether any core module of the component throws or catches: a C++ app
+/// built with wasm exceptions (wasi-sdk's `eh` libc++) declares tags. Only
+/// such an app is transpiled with exception handling on (IC-1010):
+/// js-component-bindgen then also wraps its adapters in `try_table`, which a
+/// browser without exnref (Safari before 18.4, Chrome before 137) cannot
+/// compile, so every other app is left without it, exactly as before.
+pub fn uses_exceptions(component: &[u8]) -> bool {
+    wasmparser::Parser::new(0)
+        .parse_all(component)
+        .any(|payload| matches!(payload, Ok(wasmparser::Payload::TagSection(_))))
+}
+
 fn dealias(resolve: &Resolve, mut id: TypeId) -> TypeId {
     while let TypeDefKind::Type(Type::Id(next)) = resolve.types[id].kind {
         id = next;
@@ -219,6 +231,7 @@ pub fn transpile_component(component: &[u8]) -> Result<Output, String> {
         instantiation_mode: Some(InstantiationMode::Async),
         nodejs_compat_disabled: true,
         base64_cutoff: 0,
+        supports_wasm_exnref: uses_exceptions(component),
         ..TranspileOpts::default()
     };
     let transpiled = transpile(component, opts).map_err(|err| format!("{err:#}"))?;
@@ -393,6 +406,21 @@ mod tests {
             out.meta["modules"].as_array().unwrap().len(),
             core_module_digests(&component).unwrap().len()
         );
+    }
+
+    /// IC-1010: only a module that declares exception tags turns exception
+    /// handling on; an ordinary app is transpiled exactly as before.
+    #[test]
+    fn exceptions_are_on_only_for_a_module_that_throws() {
+        assert!(!uses_exceptions(&bounce_component()));
+        // A core module with one function type and one tag.
+        let with_tag = [
+            0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // magic, version
+            0x01, 0x04, 0x01, 0x60, 0x00, 0x00, // type section: () -> ()
+            0x0d, 0x03, 0x01, 0x00, 0x00, // tag section: one tag of type 0
+        ];
+        assert!(uses_exceptions(&with_tag));
+        assert!(!uses_exceptions(&with_tag[..14]));
     }
 
     /// The refusal table speaks each function's own error shape.

@@ -24,6 +24,7 @@ import { SecretStore, SecretFail } from './secret-store.js';
 import { pageSenses, primeSpeech } from './senses.js';
 import { pageDevices, pagePrint, browserHas } from './devices.js';
 import { pageVideo } from './media.js';
+import { startFiles, folderPicker, sizeWords } from './folders.js';
 import { gpuFacts, makeSceneMemory, pageScenes } from './scene3d.js';
 import { gpuPageFacts, makeGpuMemory, pageGpu } from './gpu.js';
 // The browser as an organisation's device (window.KrateSigning): the same
@@ -1217,6 +1218,23 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') team.team.kick(); });
   }
   const kv = d && granted.includes('store.kv') ? await loadKv(d, storeKey).catch(() => []) : [];
+  // The app's own folder and the folders the person picks (IC-1010): only
+  // for an app that imports krate:fs, in the browser's private storage for
+  // this site, kept like its other data (asked to persist).
+  const wantsFiles = (meta.imports || []).some((n) => /^krate:fs\/files(@|$)/.test(n));
+  const files = wantsFiles && navigator.storage && navigator.storage.getDirectory
+    ? await startFiles(storeKey).catch((e) => { report.filesError = String((e && e.message) || e); return null; })
+    : null;
+  if (files) {
+    report.files = { ok: files.ok, why: files.why };
+    if (granted.some((c) => /^fs\.write:/.test(c))) keepData();
+    // Said once, plainly, rather than left to the app's own error.
+    if (!files.ok && granted.some((c) => /^fs\./.test(c))) {
+      notice(`${name} keeps its files in this browser, and this window keeps none (a private window does not). Open it in an ordinary window, or in Krate on a computer.`);
+    }
+    // ?probe=1 (the proofs): which of its files the app read.
+    if (params.get('probe') === '1') report.filesOpened = () => files.opened();
+  }
 
   const ringBuf = makeRing();
   const ring = pageRing(ringBuf);
@@ -1389,13 +1407,16 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   // One sheet for every question: a message, a yes/no, "choose a file",
   // "save this file". Escape or a tap outside answers no.
   let answerSheet = null;
-  const sheet = (title, body, yes, no) => new Promise((resolve) => {
+  // A third answer, `alt`, is 'alt' (the folder dialog's "Use a .zip of it").
+  const sheet = (title, body, yes, no, alt) => new Promise((resolve) => {
     $('askTitle').textContent = title || name;
     $('askBody').textContent = body || '';
     $('askBody').hidden = !body;
     $('askYes').textContent = yes;
     $('askNo').textContent = no || '';
     $('askNo').hidden = !no;
+    $('askAlt').textContent = alt || '';
+    $('askAlt').hidden = !alt;
     const done = (answer) => {
       if (answerSheet !== done) return;
       answerSheet = null;
@@ -1406,6 +1427,7 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     answerSheet = done;
     $('askYes').onclick = () => done(true);
     $('askNo').onclick = () => done(false);
+    $('askAlt').onclick = () => done('alt');
     $('askSheet').hidden = false;
     $('askYes').focus();
   });
@@ -1440,6 +1462,39 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
       .then((yes) => (yes ? open('sheet') : finish(null)));
     withTap(open, ask);
   });
+  // The folder dialog (IC-1010, folders.js).
+  const folders = folderPicker({ name, files, sheet, report, phone: PHONE });
+  // What the app keeps in this browser, said plainly, with the one control
+  // that removes it (IC-1010): a game's copied data is hundreds of MB, and
+  // a person must be able to see that and take it back.
+  const space = $('space');
+  let kept = null;
+  const showSpace = async () => {
+    if (!files || !files.ok) return null;
+    kept = await files.usage();
+    report.kept = kept;
+    space.hidden = kept.bytes === 0;
+    space.textContent = `${sizeWords(kept.bytes)} kept`;
+    space.title = `${name} keeps ${sizeWords(kept.bytes)} in this browser`;
+    return kept;
+  };
+  if (files && files.ok) {
+    setTimeout(showSpace, 1500);
+    space.onclick = async () => {
+      const now = await showSpace();
+      if (!now) return;
+      const yes = await sheet(`${name} keeps ${sizeWords(now.bytes)} here`,
+        `What it saved in this browser, ${now.files} file${now.files === 1 ? '' : 's'}, so it opens without asking again. Nothing of it was uploaded. Removing it closes ${name}; the next time it opens it starts afresh.`,
+        'Remove it', 'Keep it');
+      if (!yes) return;
+      if (report.exit === undefined && !report.trap) finish(`${name} closed so its files could be removed.`);
+      const gone = await files.forget();
+      report.forgotten = gone.why || 'yes';
+      space.hidden = false;
+      space.textContent = gone.why ? 'Could not remove' : 'Removed';
+      space.onclick = null;
+    };
+  }
   // Where a save goes in a tab: the name the app suggested, cleaned as the
   // phone's save cleans it (export_path in crates/runtime), with the
   // filter's first extension when it has none.
@@ -1580,6 +1635,7 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
       return { json: { ok: kind === 'confirm' ? yes : null } };
     },
     'dialog.open': pickFile,
+    'dialog.folder': (args) => folders.handler(args),
     // Nothing to ask yet: a tab cannot choose a folder of theirs, so the
     // file goes to the person once the app has written it and let go.
     'dialog.save': ({ suggested, filter }) => {
@@ -1773,10 +1829,12 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
         notice(`${name} draws in 3D. ${data.why}`);
         break;
       case 'text-entry': if (data.on) $('ime').focus({ preventScroll: true }); else canvas.focus(); break;
+      case 'pointer-lock': onLockWanted(data.on); break;
       case 'marks': report.workerMarks = data.marks; break;
       case 'closed': windows.delete(data.id); break;
       case 'exit':
         report.exit = data.code;
+        showSpace();
         finish(data.code === 0 ? `${name} finished.` : `${name} stopped (exit ${data.code}).`);
         break;
       case 'trap':
@@ -1790,6 +1848,8 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   function finish(words, crashed) {
     unveil();
     $('closeApp').hidden = true;
+    wantLock = false;
+    if (document.pointerLockElement) document.exitPointerLock();
     if (report.state !== 'app') show('app');
     $('frame').hidden = !gui || windows.size === 0;
     const ended = $('ended');
@@ -1803,6 +1863,33 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     picked.close();
     media.close();
   }
+
+  // ---- mouse-look (krate:ui/pointer capture, IC-1010): the motion while
+  // the pointer is held, in 1/64 pixels, whether it is held, and whether the
+  // app wants it (hosts.js reads and takes these).
+  const lockMem = new SharedArrayBuffer(16);
+  const lock = new Int32Array(lockMem);
+  let wantLock = false;
+  const tryLock = () => {
+    try {
+      const p = canvas.requestPointerLock();
+      if (p && p.catch) p.catch((e) => { report.lockRefused = String((e && e.message) || e); });
+    } catch (e) { report.lockRefused = String((e && e.message) || e); }
+  };
+  const onLockWanted = (on) => {
+    wantLock = on;
+    report.lockWanted = on;
+    if (on && document.pointerLockElement !== canvas) tryLock();
+    if (!on && document.pointerLockElement === canvas) document.exitPointerLock();
+  };
+  document.addEventListener('pointerlockchange', () => {
+    const on = document.pointerLockElement === canvas;
+    Atomics.store(lock, 2, on ? 1 : 0);
+    report.pointerLocked = on;
+    // Given back by the person (Escape, another window): released, as on a
+    // computer, until the app captures it again.
+    if (!on && wantLock) { wantLock = false; Atomics.store(lock, 3, 0); }
+  });
 
   // ---- input, in logical pixels, to the app's ring
   const mods = (e) => (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
@@ -1837,6 +1924,9 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
       touch(e);
       return;
     }
+    // A game that wants mouse-look gets it from this click (a browser locks
+    // the pointer only inside one), and still hears the press.
+    if (wantLock && document.pointerLockElement !== canvas) tryLock();
     canvas.focus();
     canvas.setPointerCapture(e.pointerId);
     ring.push({ type: 'down', window: win(), x: e.offsetX, y: e.offsetY, button: e.button, mods: mods(e), at: at(e) });
@@ -1863,6 +1953,12 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   canvas.addEventListener('pointercancel', (e) => { if (e.pointerType === 'touch') touch(e); });
   canvas.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'touch') return touch(e);
+    // The mouse's motion adds up for take-motion, held or not, as the WIT
+    // says ("how far the mouse moved since the last call"); held for
+    // mouse-look the pointer itself is not moving and is not reported.
+    Atomics.add(lock, 0, Math.round((e.movementX || 0) * 64));
+    Atomics.add(lock, 1, Math.round((e.movementY || 0) * 64));
+    if (document.pointerLockElement === canvas) return;
     ring.push({ type: 'move', window: win(), x: e.offsetX, y: e.offsetY });
   });
   canvas.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch') ring.push({ type: 'leave', window: win() }); });
@@ -2002,7 +2098,9 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     audio: audioMem,
     scene3d: wantsScene ? { ok: sceneFacts.ok, why: sceneFacts.why, memory: sceneMem } : null,
     gpu: wantsGpu ? { facts: gpuFactsHere, memory: gpuMem } : null,
-  });
+    fs: files ? { memory: files.memory, port: files.port } : null,
+    pointerLock: lockMem,
+  }, files ? [files.port] : []);
 }
 
 function failed(e) {

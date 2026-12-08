@@ -321,6 +321,13 @@ impl Grants {
         )
     }
 
+    /// A `krate:fs` path call (IC-1010): `{"ok": <normalized path>}` or
+    /// `{"err": <fs-error>}`. `op`: read, write, list, mkdir, remove,
+    /// rename-from, rename-to.
+    pub fn check_fs(&self, op: &str, path: &str) -> String {
+        answer(self.inner.check_fs(op, path))
+    }
+
     pub fn max_response_bytes() -> usize {
         crate::web_policy::MAX_RESPONSE_BYTES
     }
@@ -897,7 +904,7 @@ impl Ui {
     }
 
     /// `krate:ui/touch.touches`, flat: finger, x, y for each finger down.
-    pub fn touches(&self, window: &str) -> Vec<f64> {
+    pub fn touches(&mut self, window: &str) -> Vec<f64> {
         self.inner
             .touches(id(window))
             .into_iter()
