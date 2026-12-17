@@ -3,7 +3,7 @@
 // a constant, an object -- makes workerd refuse to start the whole hub
 // ("Incorrect type for map entry ... not of type 'function or
 // ExportedHandler'"), which Node, running these tests, never notices.
-// K-1412: a room constant exported from index.js passed every test here and
+// K-1418: a room constant exported from index.js passed every test here and
 // would have taken the hub down on deploy.
 // Run with: node --experimental-wasm-modules --test test/worker-exports.test.mjs
 import test from "node:test";
