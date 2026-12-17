@@ -1,0 +1,1 @@
+{"name":"Blockcraft","needs":[],"plan":"Build a small first-person 3D sandbox where you explore, break, and place voxel blocks.","points":["3D, first person, blocky voxel world","Explore a compact generated landscape","Break and place several block types","Simple movement, jumping, and collisions"],"shape":"krate-hollow"}

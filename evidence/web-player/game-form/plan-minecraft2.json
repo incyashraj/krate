@@ -1,0 +1,1 @@
+{"name":"Blockbound","needs":["store.kv"],"plan":"Build a small offline 3D first-person voxel sandbox for exploring, mining, and placing blocks.","points":["3D, first person, blocky voxel world","Explore a compact generated landscape","Mine and place several block types","Simple hotbar and crosshair","World saved on this device"],"shape":"krate-hollow"}

@@ -1,0 +1,1 @@
+{"name":"Wing Hop","needs":["store.kv"],"plan":"Build a side-on 2D game where you flap through gaps, earn points, and restart after collisions.","points":["2D, side-on","Tap or press to flap","Scrolling obstacles and collision","Score and best score","Instant restart after crashes"],"shape":"krate-bounce"}
