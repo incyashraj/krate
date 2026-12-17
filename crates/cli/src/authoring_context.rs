@@ -939,7 +939,9 @@ a core from exactly this.\n\n\
 one more frame. A continuously animating loop is never idle, so it must \
 never call it. Pace with the clock instead: keep a `next_frame` deadline, \
 add 1_000_000_000/60 after each draw, and spend the remainder blocked in \
-`events::wait(Some(remaining_ms))` draining input. `apps/krate-glow` and \
+`events::wait(Some(remaining_ms))` draining input -- and the event that \
+wait returns IS input: handle it like one from `poll`, never `let _ =` it. \
+`apps/krate-glow` and \
 `apps/krate-aurora` both show the exact loop.\n\n\
 Rules that keep it tasteful: ease-out for anything arriving, springs for \
 anything following input, bounce only where attention belongs (one bounce \
@@ -1865,7 +1867,10 @@ with no other clue is 2D.\n\
 instead: one house, one level, one enemy, a few rooms. A small 3D game is \
 what they asked for; a big 2D one is not.\n\
 - A 3D game is `scene3d` (section 1): a canvas widget, `scene3d::bind`, then \
-`camera`, `light`, `clear`, the meshes and `present` every frame. First \
+`camera`, `light`, `clear`, the meshes and `present` every frame; \
+`present` paces the loop to the display, so read input with \
+`events::poll` at the top of the frame and never drop an event \
+`events::wait` returned. First \
 person turns the view with the mouse through `krate::ui::pointer` \
 (`capture` on the first click, `take_motion` every frame; Escape gives the \
 pointer back), walks with WASD and Shift to run, and on a phone walks with \
@@ -2001,7 +2006,13 @@ A playable game and a finished-feeling game differ by a dozen small \
 decisions. Make all of them:\n\n\
 1. **Fixed-step update.** Run game logic on a fixed tick (16 ms via \
 `events::wait(Some(16))`), never \"whenever an event arrives\". Movement \
-speeds are per-tick constants; nothing depends on frame timing.\n\n\
+speeds are per-tick constants; nothing depends on frame timing. \
+`events::wait` returns the event it took off the queue: handle it exactly \
+as one from `events::poll`. `let _ = events::wait(..)` throws away the \
+click or key press that arrived while the loop waited, which is most of \
+them, and the game seems to ignore its player (K-1416). A `scene3d` game \
+needs no wait at all: `scene3d::present` already holds each frame to the \
+display, so poll every event at the top of the frame and draw.\n\n\
 2. **Design size + integer scale** (a 2D game). Pick a small logical \
 resolution, `set_design_size` once, and draw sprites on an integer grid. \
 Pixel art reads as deliberate; fractional scaling reads as broken. A 3D game \
@@ -4113,7 +4124,17 @@ interface api {
                 "{door}: the never-downgrade rule is missing"
             );
             assert!(text.contains("pointer"), "{door}: mouse-look is not taught");
+            // A dropped wait ate every click of a generated voxel game (K-1416).
+            assert!(
+                text.contains("never drop an event"),
+                "{door}: a 3D loop is not told to keep the event wait returns"
+            );
         }
+        let game = super::inline_essentials("a minecraft style game");
+        assert!(
+            game.contains("`let _ = events::wait(..)` throws away"),
+            "a game is not told that a dropped wait loses its input"
+        );
         assert!(super::GAME_FORMS.contains("Granny, Five Nights at Freddy's"));
         assert!(super::GAME_FORMS.contains("**3D, first person, low-poly, dark, with fog.**"));
         assert!(super::GAME_FORMS
