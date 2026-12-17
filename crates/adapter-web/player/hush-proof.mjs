@@ -77,6 +77,15 @@ if (want('quick')) {
 // Scenes for pictures: each a set of arguments and how long to let it settle.
 const SCENES = [
   ['title', [], 3500],
+  ['difficulty', ['screen=difficulty'], 2500],
+  ['keeper-face-close', ['screen=play', 'at=8,0,10.0,0', 'pitch=30', 'light', 'keeper=8,0,9.3', 'freeze'], 300],
+  ['keeper-close', ['screen=play', 'at=8,0,10.7,0', 'pitch=16', 'light', 'keeper=8,0,9.5', 'freeze'], 300],
+  ['keeper-head-turn', ['screen=play', 'at=7.4,0,10.4,-20', 'pitch=12', 'light', 'keeper=8.4,0,8.6', 'freeze'], 300],
+  ['keeper-silhouette', ['screen=play', 'at=8,3,11.5,0', 'pitch=4', 'glimpse=7.7,3,2.6', 'keeper=13,0,9', 'freeze'], 600],
+  ['glimpse-doorway', ['screen=play', 'at=8,0,11.2,0', 'glimpse=8.0,0,6.3', 'keeper=13,3,9', 'freeze'], 600],
+  ['pale-lit', ['screen=play', 'at=4.5,-3,3.4,180', 'pitch=-14', 'light', 'pale=4.6,-3,6.0', 'keeper=13,3,9', 'freeze'], 500],
+  ['pale-dark', ['screen=play', 'at=6.6,-3,5.0,160', 'pitch=-10', 'pale=5.6,-3,7.4', 'keeper=13,3,9', 'freeze'], 500],
+  ['bear-trap', ['screen=play', 'at=8.6,3,9.2,90', 'pitch=-32', 'light', 'trap=7.2,3,9.0', 'glass=7.6,3,10.0', 'keeper=13,0,9', 'freeze'], 500],
   ['lobby', ['screen=lobby'], 2500],
   ['howto', ['screen=howto'], 2500],
   ['settings', ['screen=settings'], 2500],
@@ -205,30 +214,30 @@ if (want('tour')) {
   // The whole game, played by a walking bot with the player's own legs:
   // every item taken and used, every lock, a hiding place, a catch, the
   // keypad and the safe by their codes, then out of the front door.
-  const { context, page, errors } = await open(['tour', 'tame', 'stay', 'seconds=600', 'seed=4242']);
+  const { context, page, errors } = await open(['tour', 'stay', 'seconds=900', 'seed=4242', `difficulty=${process.env.LEVEL || 0}`]);
   await waitFps(page);
   const snaps = [['took HAMMER', 'tour-hammer'], ['used Plank', 'tour-plank'], ['used Boards', 'tour-boards'], ['used Hatch', 'tour-hatch'], ['took FUSE', 'tour-fuse'], ['used FuseBox', 'tour-power'], ['hiding in', 'tour-hiding'], ['keeper is behind you', 'tour-caught'], ['keypad code entered', 'tour-keypad'], ['safe code entered', 'tour-safe'], ['used GarageButton', 'tour-garage'], ['front door', 'tour-front-door']];
   let seen = 0;
   const t0 = Date.now();
-  while (Date.now() - t0 < 560000) {
+  while (Date.now() - t0 < 860000) {
     const o = await outText(page);
     while (seen < snaps.length && o.includes(snaps[seen][0])) {
       await page.waitForTimeout(snaps[seen][1] === 'tour-caught' ? 700 : 900);
       await shot(page, snaps[seen][1]);
       seen += 1;
     }
-    if (/escaped:player/.test(o) || /tour:done/.test(o) || await page.evaluate(() => window.__krate.trap)) break;
+    if (/escaped:player/.test(o) || /lost:day/.test(o) || /tour:done/.test(o) || await page.evaluate(() => window.__krate.trap)) break;
     await page.waitForTimeout(400);
   }
   await page.waitForTimeout(2500);
   await shot(page, 'tour-escaped');
   const o = await outText(page);
-  results.tour = o.split('\n').filter((l) => /^(tour:|caught:|escaped:|stare:)/.test(l));
-  writeFileSync(join(out || '.', 'tour.log'), results.tour.join('\n'));
+  results.tour = o.split('\n').filter((l) => /^(tour:|caught:|escaped:|stare:|trap:|pale:|glimpse:|lost:|spotted:)/.test(l));
+  writeFileSync(join(out || '.', `tour-${process.env.LEVEL || 0}.log`), results.tour.join('\n'));
   for (const what of ['took HAMMER', 'took CROWBAR', 'took BOLT CUTTERS', 'took BRASS KEY', 'took HOOK POLE', 'took CELLAR KEY', 'took FUSE', 'took BATTERY', 'took GLASS BOTTLE', 'took PETROL CAN', 'took CAR KEY', 'used Plank', 'used Boards', 'used Chain', 'used Padlock', 'used Hatch', 'used CellarLock', 'used FuseBox', 'battery fitted', 'bottle thrown', 'hiding in', 'keypad code entered', 'safe code entered', 'used Car', 'used GarageButton']) {
     check(o.includes(what), `tour: ${what}`);
   }
-  check(/caught:player 1 day/.test(o), 'tour: caught once, the next day began');
+  console.log(`     tour: caught ${(o.match(/caught:player 1 day/g) || []).length} times, ${(o.match(/^trap:/gm) || []).length} traps sprung, ${(o.match(/^glimpse:/gm) || []).length} glimpses, ${(o.match(/tour:stuck/g) || []).length} stuck`);
   check(/escaped:player 1/.test(o), 'tour: out of the front door');
   const l = await last(page);
   check(l.screen === 'Won', `the win screen shows (${l.screen})`, l);

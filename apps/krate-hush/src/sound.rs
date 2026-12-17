@@ -330,6 +330,73 @@ fn hum() -> Vec<f32> {
     out
 }
 
+/// A wet click: the joint of a neck, turning too far.
+fn wet_click(seed: u32) -> Vec<f32> {
+    let mut r = Noise(seed);
+    let mut out = vec![0.0; n(0.22)];
+    for k in 0..3 {
+        let at = n(0.045 * k as f32);
+        for i in 0..n(0.05) {
+            let t = i as f32 / RATE;
+            if let Some(o) = out.get_mut(at + i) {
+                *o += (r.next() * 0.5 + (TAU * (900.0 - k as f32 * 200.0) * t).sin()) * (-t * 160.0).exp() * 0.8;
+            }
+        }
+    }
+    lowpass(&mut out, 3000.0);
+    out
+}
+
+/// Breath through the mouth, quick and wet: he has heard you.
+fn pant(seed: u32) -> Vec<f32> {
+    let mut r = Noise(seed);
+    let mut out = vec![0.0; n(1.2)];
+    let (mut a, mut b) = (0.0f32, 0.0f32);
+    for (i, s) in out.iter_mut().enumerate() {
+        let t = i as f32 / RATE;
+        let shape = (TAU * 2.4 * t).sin().abs().powf(1.5);
+        let x = r.next();
+        a += (x - a) * 0.35;
+        b += (a - b) * 0.2;
+        let gurgle = 1.0 + 0.5 * (TAU * 23.0 * t).sin();
+        *s = (a - b) * 5.0 * shape * gurgle * 0.55 * (1.0 - t / 1.2);
+    }
+    out
+}
+
+/// Fingers and knees on boards, too many and too fast.
+fn scuttle(seed: u32) -> Vec<f32> {
+    let mut r = Noise(seed);
+    let mut out = vec![0.0; n(0.4)];
+    for k in 0..6 {
+        let at = n(0.06 * k as f32 + 0.01 * r.next().abs());
+        for i in 0..n(0.03) {
+            let t = i as f32 / RATE;
+            if let Some(o) = out.get_mut(at + i) {
+                *o += r.next() * (-t * 200.0).exp() * 0.7;
+            }
+        }
+    }
+    lowpass(&mut out, 2500.0);
+    out
+}
+
+/// Your own cry, when the trap shuts on your leg.
+fn yell() -> Vec<f32> {
+    let len = 0.9;
+    let mut out = vec![0.0; n(len)];
+    let mut ph = 0.0f32;
+    let mut r = Noise(67);
+    for (i, s) in out.iter_mut().enumerate() {
+        let t = i as f32 / RATE;
+        ph += TAU * (330.0 - t * 120.0) / RATE;
+        let v = (ph.sin() + 0.5 * (ph * 2.0).sin() + 0.25 * (ph * 3.0).sin() + r.next() * 0.3) * (t / 0.02).min(1.0) * (1.0 - t / len);
+        *s = v * 0.5;
+    }
+    lowpass(&mut out, 2600.0);
+    out
+}
+
 fn static_hiss(len: f32) -> Vec<f32> {
     let mut r = Noise(33);
     let mut out = vec![0.0; n(len)];
@@ -373,6 +440,13 @@ pub const S_TICK: usize = 34;
 pub const S_SAFE: usize = 35;
 pub const S_POUR: usize = 36;
 pub const S_HUM: usize = 37;
+pub const S_WETCLICK: usize = 38;
+pub const S_PANT: usize = 39;
+pub const S_SCUTTLE: usize = 40;
+pub const S_CRUNCH: usize = 41;
+pub const S_BELL: usize = 42;
+pub const S_SNAP: usize = 43;
+pub const S_YELL: usize = 44;
 
 struct Voice {
     sound: usize,
@@ -498,6 +572,35 @@ impl Sound {
             c
         });
         clips.push(hum());
+        clips.push(wet_click(61));
+        clips.push(pant(62));
+        clips.push(scuttle(63));
+        clips.push({
+            let mut c = shatter(64, 0.35);
+            c.truncate(n(0.25));
+            c
+        });
+        clips.push({
+            // A small brass bell, shaken.
+            let mut out = vec![0.0; n(1.6)];
+            for k in 0..5 {
+                let at = n(0.11 * k as f32);
+                for i in 0..n(1.2) {
+                    let t = i as f32 / RATE;
+                    if let Some(o) = out.get_mut(at + i) {
+                        *o += ((TAU * 1760.0 * t).sin() + 0.6 * (TAU * 2490.0 * t).sin() + 0.3 * (TAU * 4100.0 * t).sin()) * (-t * 5.0).exp() * 0.18;
+                    }
+                }
+            }
+            out
+        });
+        clips.push({
+            // Iron jaws slamming shut.
+            let mut c = thud(65, 0.25, 180.0, 1.2);
+            c.extend(shatter(66, 0.3).into_iter().take(n(0.12)));
+            c
+        });
+        clips.push(yell());
         Some(Sound {
             stream,
             clips,

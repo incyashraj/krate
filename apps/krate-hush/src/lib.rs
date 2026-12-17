@@ -97,6 +97,9 @@ struct Options {
     hide: Option<u8>,
     kneel: bool,
     tame: bool,
+    level: u8,
+    /// For pictures: things placed by hand (kind, where).
+    place: Vec<(String, V3)>,
 }
 
 fn options() -> Options {
@@ -123,6 +126,8 @@ fn options() -> Options {
         hide: None,
         kneel: false,
         tame: false,
+        level: 0,
+        place: Vec::new(),
     };
     let nums =
         |s: &str| -> Vec<f32> { s.split(',').filter_map(|x| x.trim().parse().ok()).collect() };
@@ -186,6 +191,17 @@ fn options() -> Options {
         }
         if let Some(v) = w.strip_prefix("tour=") {
             o.tour = Some(String::from(v));
+        }
+        for kind in ["pale", "trap", "glass", "glimpse"] {
+            if let Some(v) = w.strip_prefix(kind).and_then(|r| r.strip_prefix('=')) {
+                let n = nums(v);
+                if n.len() >= 3 {
+                    o.place.push((String::from(kind), v3(n[0], n[1], n[2])));
+                }
+            }
+        }
+        if let Some(v) = w.strip_prefix("difficulty=").and_then(|s| s.parse::<u8>().ok()) {
+            o.level = v.min(2);
         }
         if let Some(v) = w.strip_prefix("hide=").and_then(|s| s.parse::<u8>().ok()) {
             o.hide = Some(v);
@@ -453,6 +469,7 @@ impl Touch {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Screen {
     Title,
+    Difficulty,
     Join,
     Lobby,
     HowTo,
@@ -484,8 +501,18 @@ const B_BRIGHT_UP: u32 = 28;
 const B_NAME: u32 = 29;
 const B_PAUSE_SETTINGS: u32 = 30;
 const B_PAD: u32 = 100;
+const B_NORMAL: u32 = 40;
+const B_HARD: u32 = 41;
+const B_NIGHTMARE: u32 = 42;
+const B_LEVEL: u32 = 43;
 
-const HOWTO: &str = "YOU WAKE IN A HOUSE THAT IS NOT YOURS.\nSOMETHING KEEPS IT. YOU HAVE FIVE DAYS TO GET OUT.\n\nTHE FRONT DOOR HAS FOUR LOCKS. FIND WHAT OPENS THEM.\nOR FIND ANOTHER WAY.\n\nCARRY ONE THING AT A TIME. READ WHAT YOU FIND.\nHE HEARS RUNNING, DOORS, DROPPED THINGS, LOOSE BOARDS.\nHE SEES YOUR TORCH. HIDE UNDER BEDS, IN WARDROBES.\n\nIF HE CATCHES YOU, YOU WAKE UP AGAIN. A DAY IS GONE.";
+const LEVEL_WORDS: [&str; 3] = [
+    "FIVE DAYS. HE LEARNS AS YOU GO. FOR A FIRST TIME.",
+    "FASTER, SHARPER EARS, TRAPS FROM THE FIRST DAY, TWO BATTERIES.",
+    "ONE NIGHT. ONE BATTERY. NO WARNINGS. HE IS QUICKER STILL.",
+];
+
+const HOWTO: &str = "YOU WAKE IN A HOUSE THAT IS NOT YOURS. SOMETHING KEEPS IT.\nTHE FRONT DOOR HAS FOUR LOCKS. FIND WHAT OPENS THEM, OR ANOTHER WAY.\n\nHE HEARS RUNNING, DOORS, DROPPED THINGS, LOOSE BOARDS AND GLASS.\nHE SEES YOUR TORCH. HE LEARNS: WHERE YOU HID, DOORS YOU LEFT OPEN,\nWHAT YOU WENT FOR. EACH DAY HE LEAVES TRAPS. CROUCH, LOOK DOWN.\n\nIN THE CELLAR SOMETHING ELSE MOVES WHEN NO LIGHT IS ON IT.\nKEEP YOUR TORCH ON IT. BATTERIES ARE FEW.";
 
 fn rand_code(seed: u64) -> String {
     let letters = b"abcdefghjkmnpqrstuvwxyz23456789";
@@ -588,6 +615,15 @@ struct App {
     beat_t: f32,
     /// Alone at a computer with the pointer free: the house waits.
     waiting_click: bool,
+    /// The difficulty the next house starts at.
+    level: u8,
+    /// The tour's own legs want to run.
+    bot_run: bool,
+    /// A shape at the edge of the torch, there and gone (yours alone).
+    glimpse: Option<(V3, f32, f32, f32)>,
+    glimpse_t: f32,
+    scuttle_t: f32,
+    trapped_seen: bool,
     /// Sounds waiting to be played: (when, sound, where, gain, reach).
     later: Vec<(f32, usize, V3, f32, f32)>,
     fear: f32,
@@ -637,6 +673,12 @@ impl App {
             settle_t: 9.0,
             beat_t: 9.0,
             waiting_click: false,
+            level: 0,
+            bot_run: false,
+            glimpse: None,
+            glimpse_t: 50.0,
+            scuttle_t: 0.0,
+            trapped_seen: false,
             later: Vec::new(),
             fear: 0.0,
             silence: 0.0,
@@ -671,6 +713,7 @@ impl App {
     /// Start a fresh house (solo, or as the one who made it online).
     fn new_house(&mut self, seed: u32) {
         self.game = Game::new(&self.house, seed);
+        self.game.set_difficulty(&self.house, self.level);
         self.me = Me::new(self.me_n());
         self.last_ev = 0;
         self.started = true;
@@ -910,6 +953,7 @@ impl App {
             EV_HATCH => snd(&mut self.sound, S_CREAK_DOOR, e.pos, 1.0, 18.0),
             EV_FUEL => snd(&mut self.sound, S_POUR, e.pos, 1.0, 10.0),
             EV_SPOTTED => {
+                line(out, &format!("spotted:player {} at {:.1},{:.1},{:.1} keeper {:.1},{:.1},{:.1} t={:.0}", e.a, e.pos.x, e.pos.y, e.pos.z, self.game.keeper.pos.x, self.game.keeper.pos.y, self.game.keeper.pos.z, self.game.day_time));
                 if e.a == me {
                     if let Some(s) = self.sound.as_mut() {
                         s.play(S_STING, 1.0);
@@ -934,7 +978,8 @@ impl App {
                 );
             }
             EV_CAUGHT => {
-                line(out, &format!("caught:player {} day {}", e.a, self.game.day));
+                let k = &self.game.keeper;
+                line(out, &format!("caught:player {} day {} at {:.1},{:.1},{:.1} keeper {:.1},{:.1},{:.1} pale {:.1},{:.1},{:.1} t={:.0}", e.a, self.game.day, e.pos.x, e.pos.y, e.pos.z, k.pos.x, k.pos.y, k.pos.z, self.game.pale.pos.x, self.game.pale.pos.y, self.game.pale.pos.z, self.game.day_time));
                 if e.a == me {
                     self.me.caught = Some(0.0);
                     self.me.hidden = None;
@@ -1026,6 +1071,29 @@ impl App {
             EV_TV => snd(&mut self.sound, S_STATIC, e.pos, 0.7, 12.0),
             EV_CHIME => snd(&mut self.sound, S_CHIME, e.pos, 1.0, 30.0),
             EV_CREAK => snd(&mut self.sound, S_FLOOR, e.pos, 0.9, 12.0),
+            EV_HEAD => snd(&mut self.sound, S_WETCLICK, e.pos, 1.2, 9.0),
+            EV_GLASS => snd(&mut self.sound, S_CRUNCH, e.pos, if e.a == 1 { 1.0 } else { 0.35 }, 14.0),
+            EV_BELL => snd(&mut self.sound, S_BELL, e.pos, 1.0, 22.0),
+            EV_DISARM => snd(&mut self.sound, S_SNAP, e.pos, 0.6, 10.0),
+            EV_SHUT_BEHIND => {
+                snd(&mut self.sound, S_DOOR_SHUT, e.pos, 1.0, 18.0);
+                snd(&mut self.sound, S_WETCLICK, e.pos.add(v3(0.0, 1.0, 0.0)), 1.0, 9.0);
+            }
+            EV_TRAP => {
+                snd(&mut self.sound, S_SNAP, e.pos, 1.4, 26.0);
+                if e.a == me {
+                    if let Some(s) = self.sound.as_mut() {
+                        s.play(S_YELL, 0.9);
+                    }
+                    self.say("A TRAP. YOUR LEG. HE HEARD THAT");
+                } else {
+                    snd(&mut self.sound, S_YELL, e.pos.add(v3(0.0, 1.2, 0.0)), 1.0, 30.0);
+                }
+                line(out, &format!("trap:player {} at {:.1},{:.1},{:.1}", e.a, e.pos.x, e.pos.y, e.pos.z));
+            }
+            EV_PALE => {
+                line(out, &format!("pale:caught player {}", e.a));
+            }
             _ => {}
         }
     }
@@ -1187,7 +1255,7 @@ impl App {
         let k = &g.keeper;
         let kroom = house.room_at(k.pos.add(v3(0.0, 0.3, 0.0)));
         if scare_k.is_none() && g.keeper.state != KState::Catch {
-            draw::keeper(dynamic, k.pos, k.yaw, k.stride, k.reach, k.kneel, t, kroom);
+            draw::keeper(dynamic, k.pos, k.yaw, draw::Pose { stride: k.stride, reach: k.reach, kneel: k.kneel, head: k.head, still: k.halt > 0.0, t, shade: 1.0 }, kroom);
         }
         for (q, p) in g.players.iter().enumerate() {
             if q as u8 + 1 == me || !p.present || p.escaped || p.hidden.is_some() {
@@ -1195,6 +1263,17 @@ impl App {
             }
             let room = house.room_at(p.pos.add(v3(0.0, 0.3, 0.0)));
             draw::person(dynamic, p, PLAYER_COLOURS[q], t + q as f32, room);
+        }
+        // The pale thing, in the basement once the cellar is open.
+        if g.has(F_CELLAR) {
+            let pr = house.room_at(g.pale.pos.add(v3(0.0, 0.3, 0.0)));
+            draw::pale(dynamic, g.pale.pos, g.pale.yaw, g.pale.crawl, g.pale.moving, t, pr);
+        }
+        draw::traps(dynamic, house, g, t);
+        // A shape at the edge of the torch.
+        if let Some((p, yaw, _, _)) = self.glimpse {
+            let gr = house.room_at(p.add(v3(0.0, 0.3, 0.0)));
+            draw::keeper(dynamic, p, yaw, draw::Pose { stride: t * 2.0, reach: 0.0, kneel: 0.0, head: 0.4, still: true, t, shade: 0.35 }, gr);
         }
         let casters = dynamic.verts();
         let room = house.room_at(eye.sub(v3(0.0, 1.0, 0.0)));
@@ -1446,6 +1525,69 @@ fn quick(out: &OutputStream) -> i32 {
     g.players[0].pos = v3(8.0, 0.0, 13.2);
     g.step(&house, 1.0 / 30.0);
     ok(g.players[0].escaped, "front_door_escape", &mut fails);
+    // A bear trap shuts on a foot, holds it, and he hears it.
+    let mut g = Game::new(&house, 21);
+    g.players[0].present = true;
+    g.players[0].pos = v3(8.0, 0.0, 10.0);
+    g.traps.push(Trap { pos: v3(8.0, 0.0, 10.0), kind: 1, armed: true, door: 0 });
+    g.keeper.pos = v3(8.0, 0.0, 3.0);
+    g.keeper.state = KState::Patrol;
+    g.day_time = 300.0;
+    g.players[0].hidden = None;
+    g.step(&house, 1.0 / 30.0);
+    let held = g.players[0].trapped > 0.0 && g.players[0].hurt > 0.0;
+    let mut heard_trap = false;
+    for _ in 0..40 {
+        g.step(&house, 1.0 / 30.0);
+        heard_trap |= matches!(g.keeper.state, KState::Investigate | KState::Chase);
+    }
+    ok(held && heard_trap, "bear_trap", &mut fails);
+    // The pale thing: still in the torchlight, coming in the dark.
+    let mut g = Game::new(&house, 22);
+    g.flags |= F_CELLAR;
+    g.players[0].present = true;
+    g.players[0].pos = v3(4.5, -3.0, 4.0);
+    g.pale.pos = v3(4.5, -3.0, 9.0);
+    g.players[0].yaw = PI;
+    g.players[0].pitch = -0.2;
+    g.players[0].light = true;
+    g.keeper.pos = v3(13.0, 3.0, 9.0);
+    let p0 = g.pale.pos;
+    for _ in 0..30 {
+        g.step(&house, 1.0 / 30.0);
+    }
+    let frozen = g.pale.pos.sub(p0).len() < 0.05;
+    g.players[0].light = false;
+    for _ in 0..30 {
+        g.step(&house, 1.0 / 30.0);
+    }
+    let came = g.pale.pos.sub(p0).len() > 0.8;
+    ok(frozen && came, "pale_moves_only_unseen", &mut fails);
+    // He shuts a door someone left open, and starts to search.
+    let mut g = Game::new(&house, 23);
+    g.players[0].present = true;
+    g.players[0].pos = v3(2.6, 3.0, 8.4);
+    g.players[0].hidden = Some(1);
+    g.door_want[1] = false;
+    g.act(&house, 1, Act::Use(Target::Door(1)));
+    g.keeper.pos = v3(10.4, 0.0, 9.0);
+    g.keeper.state = KState::Patrol;
+    g.day_time = 300.0;
+    g.step(&house, 1.0 / 30.0);
+    ok(!g.door_want[1] && matches!(g.keeper.state, KState::Search | KState::Investigate) && g.events.iter().any(|e| e.kind == EV_SHUT_BEHIND), "closes_open_doors", &mut fails);
+    // Nightmare is one night: the first catch ends it.
+    let mut g = Game::new(&house, 24);
+    g.set_difficulty(&house, 2);
+    g.players[0].present = true;
+    g.keeper.pos = v3(8.0, 0.0, 10.0);
+    g.keeper.state = KState::Chase;
+    g.keeper.target = 1;
+    g.players[0].pos = v3(8.0, 0.0, 10.4);
+    for _ in 0..30 {
+        g.step(&house, 1.0 / 30.0);
+    }
+    let one_battery = g.items.iter().filter(|it| it.kind == BATTERY && !it.gone).count() == 1;
+    ok(g.phase == Phase::Lost && one_battery && !g.traps.is_empty(), "nightmare_one_night", &mut fails);
     // The house survives the wire: a snapshot read back is the same house.
     let mut a = Game::new(&house, 55);
     a.flags = F_POWER | F_CHAIN;
@@ -1644,6 +1786,7 @@ impl Guest for Component {
         }
         let seed = opt.seed.unwrap_or((t0 as u32) ^ 0x5eed_0001);
         let mut app = App::new(seed, settings, &opt.hub);
+        app.level = opt.level;
         let gen_ms = (clock::monotonic_nanos() - t0) / 1_000_000;
         let mut r = match Renderer::new(
             device,
@@ -1728,6 +1871,18 @@ impl Guest for Component {
             if opt.kneel {
                 app.game.keeper.kneel = 1.0;
             }
+            for (kind, p) in &opt.place {
+                match kind.as_str() {
+                    "pale" => {
+                        app.game.flags |= F_CELLAR;
+                        app.game.pale.pos = *p;
+                        app.game.pale.yaw = yaw_to(*p, app.me.pos);
+                    }
+                    "trap" => app.game.traps.push(Trap { pos: *p, kind: 1, armed: true, door: 0 }),
+                    "glass" => app.game.traps.push(Trap { pos: *p, kind: 0, armed: true, door: 0 }),
+                    _ => app.glimpse = Some((*p, yaw_to(*p, app.me.pos), -1000.0, 1.0e6)),
+                }
+            }
             app.screen = Screen::Play;
         };
         match shown.as_str() {
@@ -1736,6 +1891,7 @@ impl Guest for Component {
                 app.net.code = String::from("k7m2q");
             }
             "howto" => app.screen = Screen::HowTo,
+            "difficulty" => app.screen = Screen::Difficulty,
             "settings" => app.screen = Screen::Settings,
             "join" => app.screen = Screen::Join,
             "win" => {
@@ -1790,6 +1946,11 @@ impl Guest for Component {
             wait: 2.0,
             phase: 0,
             done: false,
+            flee: None,
+            flee_t: 0.0,
+            face_t: 0.0,
+            catches_seen: 0,
+            hiding: None,
         });
         loop {
             let mut fr = Frame::default();
@@ -1929,12 +2090,8 @@ impl Guest for Component {
             match app.screen {
                 Screen::Title => {
                     if clicked(B_SOLO) {
-                        app.solo = true;
-                        app.net.close();
-                        app.net.me = 1;
-                        app.new_house((clock::monotonic_nanos() as u32) ^ 0xa11ce);
-                        app.screen = Screen::Play;
-                        want_capture = true;
+                        app.screen = Screen::Difficulty;
+                        focus = None;
                     } else if clicked(B_CREATE) {
                         app.solo = false;
                         let code = rand_code(clock::monotonic_nanos());
@@ -2014,8 +2171,40 @@ impl Guest for Component {
                     ui.menu(&items, screen.1 * 0.62);
                     menu_ids = items.iter().map(|i| i.0).collect();
                 }
+                Screen::Difficulty => {
+                    let chosen = [(B_NORMAL, 0u8), (B_HARD, 1), (B_NIGHTMARE, 2)].iter().find(|(b, _)| clicked(*b)).map(|(_, l)| *l);
+                    if let Some(l) = chosen {
+                        app.level = l;
+                        app.solo = true;
+                        app.net.close();
+                        app.net.me = 1;
+                        app.new_house((clock::monotonic_nanos() as u32) ^ 0xa11ce);
+                        app.screen = Screen::Play;
+                        want_capture = true;
+                        line(&out, &format!("started:alone on {}", rules(l).name));
+                    } else if clicked(B_BACK) || pressed("escape") {
+                        app.screen = Screen::Title;
+                    }
+                    let px = ui.px;
+                    ui.centre("HOW LONG CAN YOU LAST", screen.1 * 0.12, px * 2.0, INK);
+                    let items = [(B_NORMAL, "NORMAL"), (B_HARD, "HARD"), (B_NIGHTMARE, "NIGHTMARE"), (B_BACK, "BACK")];
+                    let mut y = screen.1 * 0.3;
+                    for (i, (id, label)) in items.iter().enumerate() {
+                        let w = (px * 80.0).min(screen.0 * 0.86);
+                        ui.button(*id, label, screen.0 * 0.5, y, w);
+                        y += px * 15.0;
+                        if let Some(words) = LEVEL_WORDS.get(i) {
+                            ui.centre(words, y, (px * 0.75).round().max(2.0), if i == 2 { RED } else { DIM });
+                            y += px * 11.0;
+                        }
+                    }
+                    menu_ids = items.iter().map(|i| i.0).collect();
+                }
                 Screen::Lobby => {
                     let host = app.is_host();
+                    if clicked(B_LEVEL) && host {
+                        app.level = (app.level + 1) % 3;
+                    }
                     if (clicked(B_START) || auto_start) && host && app.net.link == Link::Live {
                         auto_start = false;
                         app.new_house((clock::monotonic_nanos() as u32) ^ 0xbeef);
@@ -2083,8 +2272,9 @@ impl Guest for Component {
                         y += px * 10.0;
                     }
                     y += px * 4.0;
+                    let level_label = format!("DIFFICULTY: {}", rules(app.level).name);
                     let items: Vec<(u32, &str)> = if host {
-                        vec![(B_START, "START"), (B_BACK, "LEAVE")]
+                        vec![(B_LEVEL, level_label.as_str()), (B_START, "START"), (B_BACK, "LEAVE")]
                     } else {
                         vec![(B_BACK, "LEAVE")]
                     };
@@ -2565,7 +2755,7 @@ impl Guest for Component {
                     app.me.crouch = !app.me.crouch;
                 }
                 app.me.run = !busy
-                    && (k("Shift") || k("shift") || touch.held.contains(&T_RUN))
+                    && (k("Shift") || k("shift") || touch.held.contains(&T_RUN) || app.bot_run)
                     && !app.me.crouch
                     && (mv.0 != 0.0 || mv.1 != 0.0);
                 app.me.crouch_k += ((if app.me.crouch { 1.0 } else { 0.0 }) - app.me.crouch_k)
@@ -2585,7 +2775,7 @@ impl Guest for Component {
                     }
                 }
                 if app.me.light && !frozen {
-                    app.me.battery = (app.me.battery - dt / 300.0).max(0.0);
+                    app.me.battery = (app.me.battery - dt / rules(app.game.difficulty).battery_secs).max(0.0);
                     if app.me.battery <= 0.0 {
                         app.me.light = false;
                         app.say("THE TORCH DIES");
@@ -2611,15 +2801,22 @@ impl Guest for Component {
                     && app.me.escaped.is_none()
                     && !frozen
                 {
-                    let speed = if app.me.crouch {
+                    let mine = &app.game.players[(me - 1) as usize];
+                    let (trapped, hurt) = (mine.trapped > 0.0, mine.hurt > 0.0);
+                    if hurt {
+                        app.me.run = false;
+                    }
+                    let speed = if trapped {
+                        0.0
+                    } else if app.me.crouch {
                         1.25
                     } else if app.me.run && app.me.stamina > 0.0 {
                         3.9
                     } else {
                         2.3
-                    };
+                    } * if hurt { 0.62 } else { 1.0 };
                     if app.me.run {
-                        app.me.stamina = (app.me.stamina - dt / 6.0).max(0.0);
+                        app.me.stamina = (app.me.stamina - dt / if app.game.difficulty == 0 { 8.0 } else { 6.0 }).max(0.0);
                     } else {
                         app.me.stamina = (app.me.stamina + dt / 9.0).min(1.0);
                     }
@@ -2840,7 +3037,8 @@ impl Guest for Component {
                     app.me.wake -= dt;
                 }
                 app.day_card = (app.day_card - dt).max(0.0);
-                fx[0] = if hunted { 0.6 + app.fear * 0.4 } else { 0.0 };
+                let warn = rules(app.game.difficulty).warnings;
+                fx[0] = if hunted && warn { 0.6 + app.fear * 0.4 } else { 0.0 };
                 if app.me.wake > 0.0 && app.me.caught.is_none() {
                     fx[2] = clamp(app.me.wake / 3.0, 0.0, 1.0);
                 }
@@ -2896,14 +3094,26 @@ impl Guest for Component {
                     }
                     // Breathing, when he is close and not running.
                     app.breath_t -= dt;
-                    if kd < 5.0 && !hunted && app.breath_t <= 0.0 && k.state != KState::Catch {
-                        s.at(S_BREATH, k.pos.add(v3(0.0, 1.9, 0.0)), 1.1, 7.0, &ear);
-                        app.breath_t = 2.6;
+                    if kd < 7.0 && app.breath_t <= 0.0 && k.state != KState::Catch {
+                        // Slow through his teeth; quick and wet once he has heard you.
+                        if k.alert > 0.0 || hunted {
+                            s.at(S_PANT, k.pos.add(v3(0.0, 2.1, 0.0)), 1.3, 9.0, &ear);
+                            app.breath_t = 1.25;
+                        } else {
+                            s.at(S_BREATH, k.pos.add(v3(0.0, 2.1, 0.0)), 1.1, 7.0, &ear);
+                            app.breath_t = 2.6;
+                        }
+                    }
+                    // The pale thing, scuttling, whenever it moves.
+                    app.scuttle_t -= dt;
+                    if app.game.pale.moving && app.scuttle_t <= 0.0 {
+                        s.at(S_SCUTTLE, app.game.pale.pos, 1.0, 16.0, &ear);
+                        app.scuttle_t = 0.3;
                     }
                     // Your heart.
                     app.heart_t -= dt;
                     app.beat_t += dt;
-                    if app.fear > 0.25 && app.heart_t <= 0.0 && app.me.caught.is_none() {
+                    if warn && app.fear > 0.25 && app.heart_t <= 0.0 && app.me.caught.is_none() {
                         s.play(S_HEART, clamp(app.fear * 1.1, 0.0, 1.0) * 0.9);
                         app.beat_t = 0.0;
                         app.heart_t = 60.0 / (62.0 + app.fear * 95.0);
@@ -2914,6 +3124,53 @@ impl Guest for Component {
                         let ck = app.house.fix.clock.add(v3(0.0, 1.6, 0.0));
                         s.at(S_TICK, ck, 0.45, 9.0, &ear);
                         app.tick_t = 1.0;
+                    }
+                }
+                // Glimpses: a shape that stands at the end of the landing or
+                // crosses a doorway, and is gone when the torch gets there.
+                app.glimpse_t -= dt;
+                if let Some(gl) = app.glimpse.as_mut() {
+                    gl.2 += dt;
+                    let crossing = gl.3 > 3.0;
+                    if crossing {
+                        let step = look_dir(gl.1, 0.0).scale(1.7 * dt);
+                        gl.0 = gl.0.add(step);
+                    }
+                    let to = gl.0.add(v3(0.0, 1.6, 0.0)).sub(eye);
+                    let lit_on = app.me.light && to.norm().dot(dir) > 0.94 && to.len() < 11.0;
+                    if gl.2 > gl.3 || lit_on || to.len() < 4.5 {
+                        app.glimpse = None;
+                    }
+                }
+                let calm = !hunted && kd > 11.0 && app.me.hidden.is_none() && app.game.day_time > 25.0 && app.me.caught.is_none();
+                if app.glimpse.is_none() && app.glimpse_t <= 0.0 && calm {
+                    app.glimpse_t = 40.0 + hash2((app.time * 7.0) as i32, 9, 21) * 50.0;
+                    let lvl = level_of(app.me.pos.y + 0.2);
+                    let mut best: Option<(f32, V3)> = None;
+                    for n in &app.house.nodes {
+                        if level_of(n.y + 0.2) != lvl {
+                            continue;
+                        }
+                        let head = n.add(v3(0.0, 1.8, 0.0));
+                        let to = head.sub(eye);
+                        let d = to.len();
+                        if !(7.0..14.0).contains(&d) {
+                            continue;
+                        }
+                        let c = to.scale(1.0 / d).dot(look_dir(yaw, 0.0));
+                        if c < 0.72 || app.house.blocked(eye, head, &doors) {
+                            continue;
+                        }
+                        if best.map(|b| c > b.0).unwrap_or(true) {
+                            best = Some((c, *n));
+                        }
+                    }
+                    if let Some((_, at)) = best {
+                        let crossing = hash2((app.time * 3.0) as i32, 4, 8) < 0.5;
+                        let face = if crossing { yaw + core::f32::consts::FRAC_PI_2 } else { yaw_to(at, app.me.pos) };
+                        let start = if crossing { at.sub(look_dir(face, 0.0).scale(1.2)) } else { at };
+                        app.glimpse = Some((start, face, 0.0, if crossing { 3.2 } else { 2.4 }));
+                        line(&out, &format!("glimpse:{} at {:.1},{:.1},{:.1}", if crossing { "crossing" } else { "standing" }, at.x, at.y, at.z));
                     }
                 }
                 // Other people's footsteps.
@@ -3132,6 +3389,7 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
             [0.8, 0.1, 0.08, a],
         );
         let sub = match left {
+            _ if rules(g.difficulty).days == 1 => String::from("ONE NIGHT. NO SECOND CHANCE"),
             5 => String::from("FIVE DAYS TO LEAVE"),
             1 => String::from("THE LAST DAY"),
             n => format!("{} DAYS LEFT", n),
@@ -3245,6 +3503,12 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
             px * 1.0,
             [0.6, 0.6, 0.65, 0.7],
         );
+    }
+    let mine = &g.players[(me - 1) as usize];
+    if mine.trapped > 0.0 {
+        ui.centre("YOUR LEG IS CAUGHT IN A TRAP", h * 0.62, px, RED);
+    } else if mine.hurt > 0.0 {
+        ui.text("LIMPING", px * 4.0, y - px * 22.0, (px * 0.75).round().max(2.0), RED);
     }
     // Names over the others.
     let (eye, yaw, pitch) = app.me.eye(&app.house);
@@ -3452,6 +3716,13 @@ struct Tour {
     wait: f32,
     phase: u8,
     done: bool,
+    /// Running from him: where to, and for how long before choosing again.
+    flee: Option<Walker>,
+    flee_t: f32,
+    face_t: f32,
+    catches_seen: u32,
+    /// Hiding until he has gone: which place, how long in it, on the way to it.
+    hiding: Option<(u8, f32, bool)>,
 }
 
 fn tour_jobs(kind: &str, house: &House) -> Vec<Job> {
@@ -3493,7 +3764,6 @@ fn tour_jobs(kind: &str, house: &House) -> Vec<Job> {
             Job::Take(BOTTLE),
             Job::Throw,
             Job::Hide(4),
-            Job::Caught,
             Job::Keypad,
             Job::Take(FUEL),
             Job::Use(Target::Car, v3(20.2, 0.0, 3.2)),
@@ -3596,8 +3866,176 @@ fn walker_drive(app: &mut App, w: &mut Walker, dt: f32, out: &OutputStream) -> O
 }
 
 fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option<(f32, f32)> {
+    app.bot_run = false;
     if t.done || app.me.caught.is_some() || app.me.wake > 1.0 {
         return None;
+    }
+    // Caught: wake in bed and start the job again from there.
+    if app.caught_count != t.catches_seen {
+        t.catches_seen = app.caught_count;
+        t.walk = None;
+        t.flee = None;
+        t.phase = 0;
+        t.wait = 1.0;
+        app.me.hidden = None;
+        if let Some(Job::Use(..)) = t.jobs.get(t.at) {
+            let holding = app.game.held_by(app.me_n()).is_some();
+            if !holding && t.at > 0 {
+                if let Some(Job::Take(_)) = t.jobs.get(t.at - 1) {
+                    t.at -= 1;
+                }
+            }
+        }
+        line(out, &format!("tour:woke on day {}, going back to the job", app.game.day));
+        return None;
+    }
+    let me = app.me_n();
+    let k_pos = app.game.keeper.pos;
+    let k_state = app.game.keeper.state;
+    let p = app.me.pos;
+    let same_floor = level_of(k_pos.y + 0.2) == level_of(p.y + 0.2);
+    let hunted = k_state == KState::Chase && app.game.keeper.target == me;
+    // Hiding, the way a careful person does: get out of his sight first,
+    // slip into the nearest place, and stay until he has gone.
+    if let Some((h, held, arrived)) = t.hiding {
+        let hd = app.house.hides[h as usize];
+        if !arrived {
+            if t.walk.is_none() {
+                t.walk = Some(app.walk_to(hd.exit, 0.35));
+            }
+            if let Some(mut w) = t.walk.take() {
+                let drive = walker_drive(app, &mut w, dt, out);
+                if drive.is_some() {
+                    t.walk = Some(w);
+                    app.bot_run = hunted;
+                    return drive;
+                }
+            }
+            app.me.hidden = Some(h);
+            app.me.pos = hd.exit;
+            t.hiding = Some((h, 0.0, true));
+            line(out, &format!("tour:hid in {} from him", app.house.rooms[hd.room as usize].name));
+            return None;
+        }
+        let held = held + dt;
+        let near = (level_of(k_pos.y + 0.2) == level_of(hd.exit.y + 0.2) && k_pos.sub(hd.exit).len() < 15.0) || k_pos.sub(hd.exit).len() < 8.0 || matches!(k_state, KState::Search | KState::Investigate | KState::Check);
+        if held < 8.0 || (near && held < 90.0) || hunted {
+            t.hiding = Some((h, held, true));
+            return None;
+        }
+        app.me.hidden = None;
+        app.me.pos = hd.exit;
+        t.hiding = None;
+        t.walk = None;
+        t.phase = 0;
+        line(out, &format!("tour:came out after {:.0} s", held));
+        return None;
+    }
+    let pick_hide = |app: &App, reach: f32| -> Option<u8> {
+        let mut best: Option<(f32, u8)> = None;
+        for (i, hd) in app.house.hides.iter().enumerate() {
+            if level_of(hd.exit.y + 0.2) != level_of(p.y + 0.2) {
+                continue;
+            }
+            let dm = hd.exit.sub(p).len();
+            let dk = hd.exit.sub(k_pos).len();
+            if dm > reach || dk < dm + 1.5 {
+                continue;
+            }
+            let score = dm - dk * 0.3 + app.game.hide_memory.get(i).copied().unwrap_or(0) as f32 * 3.0;
+            if best.map(|b| score < b.0).unwrap_or(true) {
+                best = Some((score, i as u8));
+            }
+        }
+        best.map(|b| b.1)
+    };
+    if hunted && !app.game.saw_recently(me, 1.3) {
+        if let Some(h) = pick_hide(app, 7.0) {
+            t.hiding = Some((h, 0.0, false));
+            t.walk = None;
+            t.flee = None;
+            return None;
+        }
+    }
+    // Close and coming this way, not yet hunting: get out of his road.
+    if !hunted && (k_pos.sub(p).len() < 5.5 || (k_pos.sub(p).len() < 10.0 && !app.house.blocked(p.add(v3(0.0, 1.2, 0.0)), k_pos.add(v3(0.0, 1.8, 0.0)), &app.game.door_boxes(&app.house)))) {
+        if let Some(h) = pick_hide(app, 6.0) {
+            t.hiding = Some((h, 0.0, false));
+            t.walk = None;
+            return None;
+        }
+    }
+    // Run when he hunts you: to the far side of the floor, choosing again
+    // every couple of seconds.
+    if hunted {
+        t.flee_t -= dt;
+        if t.flee.is_none() || t.flee_t <= 0.0 {
+            let lvl = level_of(p.y + 0.2);
+            let mut best: Option<(f32, V3)> = None;
+            for n in &app.house.nodes {
+                let nl = level_of(n.y + 0.2);
+                if nl != lvl && (nl as i32 - lvl as i32).abs() != 1 {
+                    continue;
+                }
+                let out_of_sight = app.house.blocked(k_pos.add(v3(0.0, 1.9, 0.0)), n.add(v3(0.0, 1.2, 0.0)), &[]);
+                let score = n.sub(k_pos).len() - n.sub(p).len() * 0.6 + if nl != lvl { 3.0 } else { 0.0 } + if out_of_sight { 5.0 } else { 0.0 };
+                if best.map(|b| score > b.0).unwrap_or(true) {
+                    best = Some((score, *n));
+                }
+            }
+            if let Some((_, goal)) = best {
+                t.flee = Some(app.walk_to(goal, 0.6));
+                t.flee_t = 2.5;
+            }
+        }
+        app.me.crouch = false;
+        app.bot_run = true;
+        if let Some(mut w) = t.flee.take() {
+            let drive = walker_drive(app, &mut w, dt, out);
+            t.flee = Some(w);
+            if drive.is_some() {
+                return drive;
+            }
+        }
+        return None;
+    }
+    if t.flee.take().is_some() {
+        t.walk = None;
+        t.phase = 0;
+        line(out, "tour:lost him, back to the job");
+    }
+    // About to go to his floor by the stairs while he is near them: wait at
+    // the top (or bottom) and listen, as a person would.
+    if !same_floor {
+        let ends = [(20usize, 21usize), (15, 41), (36, 37)];
+        for (a, b) in ends {
+            for (mine, his) in [(a, b), (b, a)] {
+                let (m, hpos) = (app.house.nodes[mine], app.house.nodes[his]);
+                if m.sub(p).len() < 3.0 && level_of(hpos.y + 0.2) == level_of(k_pos.y + 0.2) && hpos.sub(k_pos).len() < 9.0 {
+                    let wait_yaw = app.me.yaw;
+                    app.me.crouch = true;
+                    return Some((0.0, wait_yaw));
+                }
+            }
+        }
+    }
+    // Quiet when he is near or on this floor: crouch.
+    app.me.crouch = (same_floor && k_pos.sub(p).len() < 14.0) || k_pos.sub(p).len() < 7.0;
+    // In the basement the torch stays on, and every so often the pale thing
+    // gets looked at until it stops.
+    let below = level_of(p.y + 0.2) == 0;
+    app.me.light = below && app.me.battery > 0.0;
+    if below && app.game.has(F_CELLAR) {
+        let pale = app.game.pale.pos;
+        let d = pale.sub(p).len();
+        t.face_t -= dt;
+        if d < 10.0 && app.game.pale.moving && t.face_t <= -1.5 {
+            t.face_t = 1.2;
+        }
+        if t.face_t > 0.0 {
+            app.me.pitch = -0.15;
+            return Some((0.0, yaw_to(p, pale)));
+        }
     }
     if t.wait > 0.0 {
         t.wait -= dt;

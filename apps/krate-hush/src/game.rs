@@ -141,6 +141,17 @@ pub const EV_TV: u8 = 32;
 pub const EV_CHIME: u8 = 33;
 pub const EV_PULLED_OUT: u8 = 34;
 pub const EV_CHECK: u8 = 35;
+/// His head snapped round (a wet click).
+pub const EV_HEAD: u8 = 36;
+/// A bear trap shut on someone (a = player).
+pub const EV_TRAP: u8 = 37;
+pub const EV_BELL: u8 = 38;
+pub const EV_GLASS: u8 = 39;
+/// The pale thing reached someone (a = player).
+pub const EV_PALE: u8 = 40;
+/// He shut a door someone left open, and knows.
+pub const EV_SHUT_BEHIND: u8 = 41;
+pub const EV_DISARM: u8 = 42;
 
 #[derive(Clone, Copy)]
 pub struct Ev {
@@ -169,6 +180,9 @@ pub struct PlayerPub {
     pub down: f32,
     pub escaped: bool,
     pub item: Option<u8>,
+    /// Seconds still held fast in a trap, and seconds still limping from it.
+    pub trapped: f32,
+    pub hurt: f32,
 }
 
 impl PlayerPub {
@@ -186,6 +200,8 @@ impl PlayerPub {
             down: 0.0,
             escaped: false,
             item: None,
+            trapped: 0.0,
+            hurt: 0.0,
         }
     }
     pub fn eye(&self) -> V3 {
@@ -284,6 +300,14 @@ pub struct Keeper {
     pub reach: f32,
     /// 0 standing, 1 down on his knees looking under a bed.
     pub kneel: f32,
+    /// His head, turned from his body (radians), and where it wants to be:
+    /// it snaps toward a sound before the body follows.
+    pub head: f32,
+    head_want: f32,
+    /// Standing dead still, listening, for this long.
+    pub halt: f32,
+    /// He has heard someone: his breathing changes.
+    pub alert: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -343,6 +367,64 @@ pub struct Game {
     script: u32,
     pub escaped_at: f32,
     pub catches: u32,
+    /// 0 Normal, 1 Hard, 2 Nightmare.
+    pub difficulty: u8,
+    pub traps: Vec<Trap>,
+    pub pale: Pale,
+    /// What he has learned: hiding places people used, a room he guards,
+    /// where he last heard someone, doors people left open.
+    pub hide_memory: Vec<u8>,
+    guard: Option<V3>,
+    last_heard: Option<V3>,
+    door_by_player: Vec<bool>,
+    guarded_items: u32,
+    glass_t: [f32; 4],
+    /// Where the host last said the pale thing is (other machines glide to it).
+    pale_goal: V3,
+}
+
+/// The rules each difficulty plays by.
+pub struct Rules {
+    pub name: &'static str,
+    pub speed: f32,
+    pub hearing: f32,
+    pub batteries: usize,
+    pub days: u8,
+    pub battery_secs: f32,
+    /// The day traps start appearing.
+    pub traps_from: u8,
+    /// Heartbeat pulse and red edges when he is near.
+    pub warnings: bool,
+    pub pale_speed: f32,
+}
+
+pub fn rules(d: u8) -> Rules {
+    match d {
+        1 => Rules { name: "HARD", speed: 1.04, hearing: 1.25, batteries: 2, days: 5, battery_secs: 150.0, traps_from: 1, warnings: true, pale_speed: 3.0 },
+        2 => Rules { name: "NIGHTMARE", speed: 1.22, hearing: 1.5, batteries: 1, days: 1, battery_secs: 110.0, traps_from: 1, warnings: false, pale_speed: 3.5 },
+        _ => Rules { name: "NORMAL", speed: 0.92, hearing: 1.0, batteries: 3, days: 5, battery_secs: 210.0, traps_from: 2, warnings: true, pale_speed: 2.4 },
+    }
+}
+
+/// Something left on the floor for people: broken glass that crunches,
+/// a trap that bites, a bell hung on a door.
+#[derive(Clone, Copy)]
+pub struct Trap {
+    pub pos: V3,
+    /// 0 glass, 1 bear trap, 2 bell on door `door`.
+    pub kind: u8,
+    pub armed: bool,
+    pub door: u8,
+}
+
+/// The second thing in the house: pale, on all fours, in the basement. It
+/// moves only while nobody's light is on it.
+pub struct Pale {
+    pub pos: V3,
+    pub yaw: f32,
+    pub moving: bool,
+    pub crawl: f32,
+    pub home: V3,
 }
 
 /// The kinds of thing a person can do with what is in front of them.
@@ -364,6 +446,7 @@ pub enum Target {
     GarageButton,
     Note(u8),
     Hide(u8),
+    Trap(u8),
 }
 
 impl Target {
@@ -385,6 +468,7 @@ impl Target {
             Target::GarageButton => (13, 0),
             Target::Note(i) => (14, i),
             Target::Hide(i) => (15, i),
+            Target::Trap(i) => (16, i),
         }
     }
     pub fn decode(k: u8, i: u8) -> Option<Target> {
@@ -405,6 +489,7 @@ impl Target {
             13 => Target::GarageButton,
             14 => Target::Note(i),
             15 => Target::Hide(i),
+            16 => Target::Trap(i),
             _ => return None,
         })
     }
@@ -597,6 +682,10 @@ impl Game {
                 since_seen: [99.0; 4],
                 reach: 0.0,
                 kneel: 0.0,
+                head: 0.0,
+                head_want: 0.0,
+                halt: 0.0,
+                alert: 0.0,
             },
             players: [
                 PlayerPub::empty(),
@@ -630,6 +719,16 @@ impl Game {
             script: 0,
             escaped_at: 0.0,
             catches: 0,
+            difficulty: 0,
+            traps: Vec::new(),
+            pale: Pale { pos: v3(14.6, -3.0, 11.2), yaw: 0.0, moving: false, crawl: 0.0, home: v3(14.6, -3.0, 11.2) },
+            hide_memory: vec![0; house.hides.len()],
+            guard: None,
+            last_heard: None,
+            door_by_player: vec![false; house.doors.len()],
+            guarded_items: 0,
+            glass_t: [0.0; 4],
+            pale_goal: v3(14.6, -3.0, 11.2),
         };
         // Some doors start open, some shut, the same in every game of a seed.
         for i in 0..doors {
@@ -643,6 +742,11 @@ impl Game {
         }
         g.start_day(house);
         g
+    }
+
+    /// Whether he has had player `p` in sight in the last `secs`.
+    pub fn saw_recently(&self, p: u8, secs: f32) -> bool {
+        self.keeper.since_seen.get((p.max(1) - 1) as usize).map(|s| *s < secs).unwrap_or(false)
     }
 
     pub fn has(&self, f: u32) -> bool {
@@ -725,7 +829,7 @@ impl Game {
         // the attic once its hatch is down.
         let k = &mut self.keeper;
         k.state = KState::Away;
-        let starts = [4usize, 3, 8, 0, 9];
+        let starts = [3usize, 8, 0, 9, 7];
         let n = if self.day >= 3 && self.hatch_open > 0.9 {
             39
         } else {
@@ -739,15 +843,221 @@ impl Game {
         k.grace = 0.0;
         k.check = None;
         k.reach = 0.0;
+        k.halt = 0.0;
+        k.head = 0.0;
+        k.head_want = 0.0;
         self.noises.clear();
         self.next_haunt = 18.0;
+        self.last_heard = None;
+        self.pale.pos = self.pale.home;
+        self.pale.moving = false;
+        self.place_traps(house);
+    }
+
+    /// Choose how hard the house is, before anyone moves.
+    pub fn set_difficulty(&mut self, house: &House, d: u8) {
+        self.difficulty = d.min(2);
+        let keep = rules(self.difficulty).batteries;
+        let mut seen = 0;
+        for it in self.items.iter_mut() {
+            if it.kind == BATTERY {
+                seen += 1;
+                it.gone = seen > keep;
+            }
+        }
+        self.traps.clear();
+        self.place_traps(house);
+    }
+
+    /// Each morning he leaves more for you: glass in the passages, a trap in
+    /// a doorway, a bell on a door.
+    fn place_traps(&mut self, house: &House) {
+        let r = rules(self.difficulty);
+        if self.day < r.traps_from {
+            return;
+        }
+        let days_in = (self.day - r.traps_from) as usize;
+        let (wake, _) = wake_point(1);
+        let passages = [1usize, 2, 5, 6, 19, 22, 23, 24, 25, 10, 11, 49, 52, 20];
+        let doorways = [10usize, 11, 12, 13, 16, 17, 19, 26, 27, 29, 30, 22, 24, 49, 50];
+        let glass_count = (2 + days_in * 2 + self.difficulty as usize).min(10);
+        let bear_count = (1 + days_in / 2 + self.difficulty as usize / 2).min(3);
+        let bells = if days_in >= 1 || self.difficulty >= 1 { (1 + days_in + self.difficulty as usize).min(4) } else { 0 };
+        let have = |traps: &[Trap], kind: u8| traps.iter().filter(|t| t.kind == kind && t.armed).count();
+        let mut tries = 0;
+        while have(&self.traps, 0) < glass_count && tries < 60 {
+            tries += 1;
+            let n = passages[self.rng.below(passages.len())];
+            let p = house.nodes[n].add(v3(self.rng.s() * 0.5, 0.0, self.rng.s() * 0.5));
+            if p.sub(wake).len() > 2.0 && !self.traps.iter().any(|t| t.pos.sub(p).len() < 1.0) {
+                self.traps.push(Trap { pos: p, kind: 0, armed: true, door: 0 });
+            }
+        }
+        tries = 0;
+        while have(&self.traps, 1) < bear_count && tries < 60 {
+            tries += 1;
+            let n = doorways[self.rng.below(doorways.len())];
+            let p = house.nodes[n].add(v3(self.rng.s() * 0.25, 0.0, self.rng.s() * 0.25));
+            if p.sub(wake).len() > 3.0 && !self.traps.iter().any(|t| t.pos.sub(p).len() < 1.5) {
+                self.traps.push(Trap { pos: p, kind: 1, armed: true, door: 0 });
+            }
+        }
+        tries = 0;
+        while have(&self.traps, 2) < bells && tries < 40 {
+            tries += 1;
+            let d = 1 + self.rng.below(house.doors.len() - 1);
+            if d == D_GARAGE as usize || d == D_CUPBOARD as usize || d == D_BASEMENT as usize || house.doors[d].centre.y < -50.0 {
+                continue;
+            }
+            if !self.traps.iter().any(|t| t.kind == 2 && t.door as usize == d) {
+                let c = house.doors[d].centre;
+                self.traps.push(Trap { pos: v3(c.x, c.y + 1.25, c.z), kind: 2, armed: true, door: d as u8 });
+            }
+        }
+    }
+
+    fn step_traps(&mut self, _house: &House, dt: f32) {
+        for q in 0..4 {
+            let p = &mut self.players[q];
+            p.trapped = (p.trapped - dt).max(0.0);
+            p.hurt = (p.hurt - dt).max(0.0);
+            self.glass_t[q] = (self.glass_t[q] - dt).max(0.0);
+        }
+        for q in 0..4 {
+            let pl = self.players[q].clone();
+            if !pl.present || pl.hidden.is_some() || pl.escaped || pl.down > 0.0 {
+                continue;
+            }
+            for i in 0..self.traps.len() {
+                let t = self.traps[i];
+                if !t.armed || (t.pos.y - pl.pos.y).abs() > 0.6 {
+                    continue;
+                }
+                let d = flat_dist(t.pos, pl.pos);
+                if t.kind == 0 && d < 0.45 && self.glass_t[q] <= 0.0 {
+                    self.glass_t[q] = 0.55;
+                    let loud = if pl.crouch { 0.18 } else { 0.7 };
+                    self.noise(t.pos, loud);
+                    self.emit(EV_GLASS, t.pos, if pl.crouch { 0 } else { 1 });
+                }
+                if t.kind == 1 && d < 0.33 {
+                    self.traps[i].armed = false;
+                    self.players[q].trapped = 3.2;
+                    self.players[q].hurt = 40.0;
+                    self.noise(t.pos, 1.15);
+                    self.emit(EV_TRAP, t.pos, q as i32 + 1);
+                }
+            }
+        }
+    }
+
+    /// He pays attention: a door left open is closed and noticed; a room
+    /// where someone went for something is a room he keeps coming back to.
+    fn learn(&mut self, house: &House) {
+        for (i, it) in self.items.iter().enumerate() {
+            if it.gone || it.holder != 0 || matches!(it.kind, BOTTLE | BATTERY) || self.guarded_items & (1 << i) != 0 {
+                continue;
+            }
+            let near = self.players.iter().any(|p| p.present && p.down <= 0.0 && flat_dist(p.pos, it.pos) < 2.5 && (p.pos.y - it.pos.y).abs() < 1.5);
+            if near {
+                self.guarded_items |= 1 << i;
+                let f = house.floor_at(it.pos.x, it.pos.z, it.pos.y + 0.2, true).unwrap_or(it.pos.y);
+                self.guard = Some(v3(it.pos.x, f, it.pos.z));
+            }
+        }
+        let st = self.keeper.state;
+        if !matches!(st, KState::Patrol | KState::Search | KState::Away | KState::Investigate) {
+            return;
+        }
+        let kp = self.keeper.pos;
+        for d in 0..house.doors.len() {
+            if !self.door_by_player[d] || !self.door_want[d] {
+                continue;
+            }
+            let c = house.doors[d].centre;
+            if flat_dist(kp, c) < 1.6 && (c.y - 1.0 - kp.y).abs() < 1.0 {
+                self.door_by_player[d] = false;
+                self.door_want[d] = false;
+                self.emit(EV_SHUT_BEHIND, c, d as i32);
+                self.keeper.halt = 1.6;
+                self.keeper.head_want = clamp(wrap_angle(yaw_to(kp, c) - self.keeper.yaw), -1.5, 1.5);
+                self.keeper.alert = 10.0;
+                if st != KState::Investigate {
+                    self.keeper.state = KState::Search;
+                    self.keeper.search_left = 2;
+                    self.keeper.timer = 0.0;
+                }
+            }
+        }
+    }
+
+    /// The pale thing: still while any light is on it, fast when none is.
+    fn step_pale(&mut self, house: &House, dt: f32) {
+        if !self.has(F_CELLAR) {
+            self.pale.moving = false;
+            return;
+        }
+        let extra = self.door_boxes(house);
+        let at = self.pale.pos.add(v3(0.0, 0.35, 0.0));
+        let mut lit = false;
+        let mut target: Option<(usize, f32)> = None;
+        for q in 0..4 {
+            let p = &self.players[q];
+            if !p.present || p.escaped || p.down > 0.0 || level_of(p.pos.y + 0.2) != 0 {
+                continue;
+            }
+            let eye = p.eye();
+            let to = at.sub(eye);
+            let d = to.len();
+            if p.light && d < 13.0 && to.scale(1.0 / d.max(0.01)).dot(look_dir(p.yaw, p.pitch)) > 0.8 && !house.blocked(eye, at, &extra) {
+                lit = true;
+            }
+            if p.hidden.is_none() && target.map(|t| d < t.1).unwrap_or(true) {
+                target = Some((q, d));
+            }
+        }
+        if lit {
+            self.pale.moving = false;
+            return;
+        }
+        let (goal, speed) = match target {
+            Some((q, _)) => (self.players[q].pos, rules(self.difficulty).pale_speed),
+            None => (self.pale.home, 0.8),
+        };
+        let flat = v3(goal.x - self.pale.pos.x, 0.0, goal.z - self.pale.pos.z);
+        let d = flat.len();
+        if d < 0.1 {
+            self.pale.moving = false;
+            return;
+        }
+        let step = (speed * dt).min(d);
+        let mut next = self.pale.pos.add(flat.scale(step / d));
+        next = house.collide(next, 0.3, 0.8, &extra);
+        if let Some(f) = house.floor_at(next.x, next.z, self.pale.pos.y + 0.3, false) {
+            next.y = f;
+        }
+        let moved = next.sub(self.pale.pos).len();
+        self.pale.moving = moved > 0.01;
+        self.pale.crawl += moved * 4.0;
+        self.pale.yaw = yaw_to(self.pale.pos, goal);
+        self.pale.pos = next;
+        if let Some((q, _)) = target {
+            let pl = &self.players[q];
+            if flat_dist(pl.pos, self.pale.pos) < 0.8 && (pl.pos.y - self.pale.pos.y).abs() < 1.0 {
+                let pos = pl.pos;
+                self.emit(EV_PALE, pos, q as i32 + 1);
+                self.catch(house, q as u8 + 1);
+                self.pale.pos = self.pale.home;
+            }
+        }
     }
 
     /// The Keeper's speeds grow a little each day.
     fn speed(&self, s: KState) -> f32 {
         let d = (self.day as f32 - 1.0) * 0.1;
-        match s {
-            KState::Chase => 3.25 + d * 1.2,
+        let k = rules(self.difficulty).speed;
+        k * match s {
+            KState::Chase => [2.95, 3.25, 3.4][self.difficulty.min(2) as usize] + d * 1.0,
             KState::Investigate => 1.85 + d,
             KState::Search => 1.5 + d,
             KState::Check => 1.2,
@@ -809,6 +1119,11 @@ impl Game {
         }
         for (i, h) in house.hides.iter().enumerate() {
             out.push((Target::Hide(i as u8), h.at));
+        }
+        for (i, t) in self.traps.iter().enumerate() {
+            if t.kind == 1 && t.armed {
+                out.push((Target::Trap(i as u8), t.pos.add(v3(0.0, 0.05, 0.0))));
+            }
         }
         out
     }
@@ -963,6 +1278,7 @@ impl Game {
             }
             Target::Note(_) => s("READ"),
             Target::Hide(_) => s("HIDE"),
+            Target::Trap(_) => s("A TRAP. SPRING IT SHUT (CAREFULLY)"),
         }
     }
 
@@ -1064,10 +1380,16 @@ impl Game {
                 }
                 let open = !self.door_want[d];
                 self.door_want[d] = open;
+                self.door_by_player[d] = open;
                 let c = house.doors[d].centre;
                 self.emit(if open { EV_DOOR_OPEN } else { EV_DOOR_CLOSE }, c, d as i32);
                 let run = self.players[(p - 1) as usize].run;
                 self.noise(c, if run { 0.5 } else { 0.28 });
+                // A bell he hung on it.
+                if self.traps.iter().any(|t| t.kind == 2 && t.armed && t.door as usize == d) {
+                    self.emit(EV_BELL, c.add(v3(0.0, 1.2, 0.0)), d as i32);
+                    self.noise(c, 0.95);
+                }
             }
             Target::Padlock => {
                 if held_kind == Some(PADLOCK_KEY) {
@@ -1164,6 +1486,16 @@ impl Game {
                     self.noise(house.fix.garage_button, 1.2);
                 }
             }
+            Target::Trap(i) => {
+                if let Some(t) = self.traps.get_mut(i as usize) {
+                    if t.armed && t.kind == 1 {
+                        t.armed = false;
+                        let pos = t.pos;
+                        self.emit(EV_DISARM, pos, 0);
+                        self.noise(pos, 0.35);
+                    }
+                }
+            }
             Target::Note(_) | Target::Hide(_) => {}
         }
     }
@@ -1210,7 +1542,10 @@ impl Game {
         self.animate(dt);
         self.step_items(house, dt);
         self.step_vases(house);
+        self.step_traps(house, dt);
+        self.learn(house);
         self.step_keeper(house, dt);
+        self.step_pale(house, dt);
         self.director(house, dt);
         // Out through the front door: onto the porch and away.
         if self.door_open[0] > 0.6 {
@@ -1342,16 +1677,18 @@ impl Game {
             return 0.0;
         }
         // Close enough to feel, whatever the light.
-        if d < 1.4 && (p.pos.y - k.pos.y).abs() < 1.2 {
+        if d < [1.0f32, 1.3, 1.5][self.difficulty.min(2) as usize] && (p.pos.y - k.pos.y).abs() < 1.2 {
             return 1.0;
         }
         let chasing = k.state == KState::Chase;
+        // In the dark, with no torch, he has to be close; on Normal closer.
+        let dark = [0.22f32, 0.3, 0.36][self.difficulty.min(2) as usize];
         let mut vis: f32 = if p.light {
             1.0
         } else if lit(body) {
-            0.6
+            0.55
         } else {
-            0.32
+            dark
         };
         if p.crouch {
             vis *= 0.6;
@@ -1387,6 +1724,16 @@ impl Game {
             .collect();
         let lit = |p: V3| lamps.iter().any(|(lp, r, _)| lp.sub(p).len() < r * 0.7);
         self.keeper.grace = (self.keeper.grace - dt).max(0.0);
+        self.keeper.halt = (self.keeper.halt - dt).max(0.0);
+        self.keeper.alert = (self.keeper.alert - dt).max(0.0);
+        // The head turns fast and stops dead; the body comes round slowly
+        // behind it, and the head straightens as it does.
+        let hw = self.keeper.head_want;
+        let hd = hw - self.keeper.head;
+        self.keeper.head += hd.signum() * (dt * 9.0).min(hd.abs());
+        if self.keeper.halt <= 0.0 {
+            self.keeper.head_want *= 1.0 - (dt * 1.5).min(1.0);
+        }
         self.keeper.timer += dt;
         self.keeper.repath -= dt;
         for s in self.keeper.since_seen.iter_mut() {
@@ -1410,7 +1757,7 @@ impl Game {
         let st = self.keeper.state;
         let can_hunt = !matches!(st, KState::Stare | KState::Catch) && self.keeper.grace <= 0.0;
         if let Some((q, _)) = best {
-            if can_hunt && self.keeper.seen[q] > 0.4 {
+            if can_hunt && self.keeper.seen[q] > [0.75f32, 0.5, 0.35][self.difficulty.min(2) as usize] {
                 if st != KState::Chase {
                     let pos = self.players[q].pos;
                     self.emit(EV_SPOTTED, pos, q as i32 + 1);
@@ -1434,13 +1781,23 @@ impl Game {
             for n in &self.noises {
                 let floors =
                     (level_of(n.pos.y + 0.2) as i32 - level_of(k.y + 0.2) as i32).abs() as f32;
-                let heard = n.loud - n.pos.sub(k).len() / 20.0 - floors * 0.22 - n.age * 0.1;
+                let reach = 20.0 * rules(self.difficulty).hearing * (1.0 + (self.day as f32 - 1.0) * 0.06);
+                let heard = n.loud - n.pos.sub(k).len() / reach - floors * 0.22 - n.age * 0.1;
                 if heard > 0.06 && loudest.map(|l| heard > l.1).unwrap_or(true) {
                     loudest = Some((n.pos, heard));
                 }
             }
             if let Some((pos, heard)) = loudest {
                 if self.keeper.state != KState::Investigate || heard > self.keeper.heard + 0.05 {
+                    // His head snaps toward it first; he stands dead still,
+                    // listening; only then does the body turn and go.
+                    let rel = wrap_angle(yaw_to(self.keeper.pos, pos) - self.keeper.yaw);
+                    self.keeper.head_want = clamp(rel, -1.5, 1.5);
+                    self.keeper.halt = 1.1 + self.rng.f() * 0.6;
+                    self.keeper.alert = 12.0;
+                    let head = self.keeper.pos.add(v3(0.0, 2.1, 0.0));
+                    self.emit(EV_HEAD, head, 1);
+                    self.last_heard = Some(pos);
                     self.keeper.state = KState::Investigate;
                     self.keeper.lost = 0.0;
                     self.keeper.heard = heard;
@@ -1503,6 +1860,9 @@ impl Game {
                 } else if let Some(h) = pl.hidden {
                     // Seen getting in: he knows.
                     if self.keeper.since_seen[q] < 1.2 {
+                        if let Some(m) = self.hide_memory.get_mut(h as usize) {
+                            *m = m.saturating_add(1);
+                        }
                         self.keeper.state = KState::Check;
                         self.keeper.check = Some(h);
                         let at = house.hides[h as usize].exit;
@@ -1517,7 +1877,7 @@ impl Game {
                     if !visible {
                         self.keeper.lost += dt;
                     }
-                    if self.keeper.lost > 5.0 {
+                    if self.keeper.lost > [3.5, 4.5, 6.0][self.difficulty.min(2) as usize] {
                         self.keeper.state = KState::Search;
                         self.keeper.search_left = 3;
                         let ls = self.keeper.last_seen;
@@ -1537,14 +1897,28 @@ impl Game {
                 if self.keeper.path_i >= self.keeper.path.len() && self.keeper.timer > 2.0 {
                     // Sometimes he bends and looks under the bed.
                     let room = house.room_at(self.keeper.pos.add(v3(0.0, 0.3, 0.0)));
-                    let spots: Vec<u8> = house
+                    // Where people hid before, he looks first.
+                    let kp = self.keeper.pos;
+                    let remembered: Vec<u8> = house
                         .hides
                         .iter()
                         .enumerate()
-                        .filter(|(_, h)| h.room == room)
+                        .filter(|(i, h)| self.hide_memory[*i] > 0 && level_of(h.exit.y + 0.2) == level_of(kp.y + 0.2) && h.exit.sub(kp).len() < 11.0)
                         .map(|(i, _)| i as u8)
                         .collect();
-                    if !spots.is_empty() && self.rng.f() < 0.3 {
+                    let spots: Vec<u8> = if !remembered.is_empty() && self.rng.f() < 0.75 {
+                        remembered
+                    } else {
+                        house
+                            .hides
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, h)| h.room == room)
+                            .map(|(i, _)| i as u8)
+                            .collect()
+                    };
+                    let chance = 0.3 + if spots.iter().any(|h| self.hide_memory[*h as usize] > 0) { 0.45 } else { 0.0 };
+                    if !spots.is_empty() && self.rng.f() < chance {
                         let h = spots[self.rng.below(spots.len())];
                         self.keeper.state = KState::Check;
                         self.keeper.check = Some(h);
@@ -1632,10 +2006,25 @@ impl Game {
 
         // Move along the path.
         let st = self.keeper.state;
-        let speed = if matches!(st, KState::Stare | KState::Catch) || self.keeper.door_wait > 0.0 {
+        // Walking the house he stops dead now and then to listen, his head
+        // jerking to one side; he never glides: searching, his pace is stiff
+        // and uneven; hunting, he lurches.
+        if matches!(st, KState::Patrol | KState::Search | KState::Away) && self.keeper.halt <= 0.0 && self.rng.f() < dt * 0.13 {
+            self.keeper.halt = 1.4 + self.rng.f() * 2.2;
+            self.keeper.head_want = self.rng.s() * 1.3;
+            let head = self.keeper.pos.add(v3(0.0, 2.1, 0.0));
+            self.emit(EV_HEAD, head, 0);
+        }
+        let gait = match st {
+            KState::Chase => 0.75 + 0.5 * (self.keeper.stride * 0.5).sin().abs(),
+            KState::Search | KState::Investigate => 0.55 + 0.6 * (self.keeper.stride * 0.5).sin().abs(),
+            _ => 0.7 + 0.45 * (self.keeper.stride * 0.5).sin().abs(),
+        };
+        let halted = self.keeper.halt > 0.0 && st != KState::Chase;
+        let speed = if matches!(st, KState::Stare | KState::Catch) || self.keeper.door_wait > 0.0 || halted {
             0.0
         } else {
-            self.speed(st)
+            self.speed(st) * gait
         };
         self.keeper.door_wait = (self.keeper.door_wait - dt).max(0.0);
         let mut moved = 0.0;
@@ -1783,6 +2172,23 @@ impl Game {
 
     fn patrol_goal(&mut self, house: &House) -> V3 {
         let away = self.keeper.state == KState::Away;
+        // What he learned: he goes back to where he last heard someone, and
+        // keeps returning to a room where someone went for something.
+        if !away {
+            let r = self.rng.f();
+            let guard_chance = 0.3 + 0.04 * self.day as f32 + 0.08 * self.difficulty as f32;
+            if let Some(g) = self.guard {
+                if r < guard_chance {
+                    return g;
+                }
+            }
+            if let Some(h) = self.last_heard {
+                if r > 1.0 - 0.2 {
+                    self.last_heard = None;
+                    return h;
+                }
+            }
+        }
         let here = level_of(self.keeper.pos.y + 0.2);
         // Who he is drawn to: the longer since he last met anyone, the more
         // he wanders to their floor.
@@ -1794,7 +2200,7 @@ impl Game {
             .collect();
         let drawn = !away
             && !present.is_empty()
-            && self.rng.f() < clamp(self.since_contact / 90.0, 0.15, 0.8);
+            && self.rng.f() < clamp(self.since_contact / [150.0f32, 100.0, 70.0][self.difficulty.min(2) as usize], 0.12, 0.8);
         let options: Vec<usize> = house
             .patrol
             .iter()
@@ -1817,6 +2223,12 @@ impl Game {
                 !(lvl == 0 && !self.has(F_CELLAR) && here != 0)
                     && !(lvl == 3 && self.hatch_open < 0.9 && here != 3)
             })
+            .filter(|n| {
+                // A fair start each morning: on Normal he leaves the room you
+                // wake in alone for the first minute.
+                let p = house.nodes[*n];
+                !(self.difficulty == 0 && self.day_time < 60.0 && p.sub(wake_point(1).0).len() < 7.0)
+            })
             .collect();
         if options.is_empty() {
             return house.nodes[house.patrol[self.rng.below(house.patrol.len())]];
@@ -1835,14 +2247,20 @@ impl Game {
             self.items[i].holder = 0;
             self.items[i].pos = v3(pos.x, f, pos.z);
         }
+        if let Some(h) = self.players[pi].hidden {
+            if let Some(m) = self.hide_memory.get_mut(h as usize) {
+                *m = m.saturating_add(1);
+            }
+        }
         self.players[pi].down = 8.0;
         self.players[pi].hidden = None;
+        self.players[pi].trapped = 0.0;
         self.catches += 1;
         self.emit(EV_CAUGHT, pos, p as i32);
         self.keeper.state = KState::Catch;
         self.keeper.timer = 0.0;
         self.keeper.path.clear();
-        if self.day >= 5 {
+        if self.day >= rules(self.difficulty).days {
             self.phase = Phase::Lost;
             self.flags |= F_LOST;
             self.emit(EV_LOST, pos, p as i32);
@@ -2166,6 +2584,26 @@ impl Game {
         for n in &self.notes {
             w.u(*n as u32);
         }
+        w.u(self.difficulty as u32);
+        w.f(k.head);
+        w.u((k.halt > 0.0) as u32 | ((k.alert > 0.0) as u32) << 1);
+        w.f(self.pale.pos.x);
+        w.f(self.pale.pos.y);
+        w.f(self.pale.pos.z);
+        w.f(self.pale.yaw);
+        w.u(self.pale.moving as u32);
+        w.f(self.pale.crawl);
+        for p in &self.players {
+            w.f(p.trapped);
+            w.f(p.hurt);
+        }
+        w.u(self.traps.len() as u32);
+        for t in &self.traps {
+            w.f(t.pos.x);
+            w.f(t.pos.y);
+            w.f(t.pos.z);
+            w.u(t.kind as u32 | (t.armed as u32) << 2 | (t.door as u32) << 3);
+        }
         let recent: Vec<&Ev> = self.events.iter().rev().take(12).collect();
         w.u(recent.len() as u32);
         for e in recent.iter().rev() {
@@ -2267,6 +2705,30 @@ impl Game {
                 *n = v;
             }
         }
+        self.difficulty = r.u()? as u8;
+        self.keeper.head = r.f()?;
+        let kb = r.u()?;
+        self.keeper.halt = if kb & 1 != 0 { 0.5 } else { 0.0 };
+        self.keeper.alert = if kb & 2 != 0 { 5.0 } else { 0.0 };
+        let pp = v3(r.f()?, r.f()?, r.f()?);
+        if self.pale.pos.sub(pp).len() > 2.5 {
+            self.pale.pos = pp;
+        }
+        self.pale_goal = pp;
+        self.pale.yaw = r.f()?;
+        self.pale.moving = r.u()? == 1;
+        self.pale.crawl = r.f()?;
+        for p in self.players.iter_mut() {
+            p.trapped = r.f()?;
+            p.hurt = r.f()?;
+        }
+        let nt = r.u()? as usize;
+        self.traps.clear();
+        for _ in 0..nt {
+            let pos = v3(r.f()?, r.f()?, r.f()?);
+            let b = r.u()?;
+            self.traps.push(Trap { pos, kind: (b & 3) as u8, armed: b & 4 != 0, door: (b >> 3) as u8 });
+        }
         let ne = r.u()? as usize;
         let mut fresh = Vec::new();
         let mut last = after;
@@ -2296,6 +2758,8 @@ impl Game {
         let k = &mut self.keeper;
         let to = k.goal;
         k.pos = k.pos.lerp(to, (dt * 10.0).min(1.0));
+        let pg = self.pale_goal;
+        self.pale.pos = self.pale.pos.lerp(pg, (dt * 10.0).min(1.0));
     }
 }
 

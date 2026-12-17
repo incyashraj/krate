@@ -99,8 +99,8 @@ fn surface(layer: i32) -> vec2<f32> {
         vec2<f32>(0.05, 0.3),  // paper
         vec2<f32>(0.4, 0.3),   // portrait (varnish)
         vec2<f32>(0.3, 0.0),   // flat
-        vec2<f32>(0.35, 1.0),  // face
-        vec2<f32>(0.04, 0.6),  // coat
+        vec2<f32>(0.9, 0.8),   // face (wet)
+        vec2<f32>(0.1, 0.3),   // coat (old, damp)
         vec2<f32>(0.02, 0.8),  // carpet
         vec2<f32>(1.2, 0.2),   // glass
         vec2<f32>(0.05, 0.6),  // scrawl
