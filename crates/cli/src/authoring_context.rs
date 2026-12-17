@@ -1706,7 +1706,7 @@ phone answer `Unavailable` in words. From a link, print what the window \
 shows (`krate:ui/print`), and send raw label language to a USB label printer \
 named as `device.usb:<vendor>:<product>` (Chrome and Edge).\n\n";
 
-/// Which form a game takes, by the genre or the game a person names (IC-1011).
+/// Which form a game takes, by the genre or the game a person names (IC-1012).
 ///
 /// One table, read by the plan step (`krate plan`'s prompt), the pack's
 /// section 2g, the inlined essentials and Krate Mode, so the four never

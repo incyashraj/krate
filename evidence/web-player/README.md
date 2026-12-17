@@ -200,7 +200,7 @@ the app's stderr each 120 frames, for finding where a 3D app's frame goes.
 
 ---
 
-## A first-person game in a tab, played (IC-1011), 2026-12-17
+## A first-person game in a tab, played (IC-1012), 2026-12-17
 
 `apps/krate-hollow` is the 3D starter a game request is built from: a dark
 low-poly house in first person, mouse-look through `krate:ui/pointer`

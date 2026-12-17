@@ -1,4 +1,4 @@
-# Three game requests, planned and built from scratch (IC-1011), 2026-12-17
+# Three game requests, planned and built from scratch (IC-1012), 2026-12-17
 
 The local engine (`krate plan` then `krate create`, as Studio runs them: the
 plan's shape seeds the starter and the agreed plan rides on the request),

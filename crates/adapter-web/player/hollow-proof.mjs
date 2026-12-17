@@ -1,6 +1,6 @@
 // A first-person 3D game in a tab (krate:gfx/scene3d, krate:ui/pointer,
 // krate:ui/touch): apps/krate-hollow, the 3D starter a game request is built
-// from (IC-1011), opened from its link and PLAYED the way a person plays it
+// from (IC-1012), opened from its link and PLAYED the way a person plays it
 // -- on a computer with the mouse and keys, and as an Android phone with two
 // thumbs -- against the hub Worker itself, running here in Node over the
 // worker tests' stand-ins, with the Player from cloud/worker/player-dist
