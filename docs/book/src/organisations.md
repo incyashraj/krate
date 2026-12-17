@@ -1,5 +1,11 @@
 # Organisations
 
+Your team's apps, each one file that runs natively on Mac, Windows and
+Linux and opens in any browser. Against the same app on Electron a Krate
+app uses 13x less memory, every call an app makes is checked against what
+the person allowed, and you approve the exact bytes of every version before
+anyone opens it.
+
 An organisation is a company's own place on Krate. Its people make apps,
 approve them and open them privately. Only the organisation's members and
 the people it sends to can open its apps; a copied link alone opens

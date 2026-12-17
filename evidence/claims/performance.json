@@ -241,6 +241,21 @@
       "owner": "lead",
       "measured_on": "2026-11-17",
       "stale_after_days": 120
+    },
+    {
+      "id": "cs16-native-speed",
+      "metric": "Counter-Strike 1.6 speed against the same engine built natively",
+      "workload": "timedemo, 40 s de_dust2 bot round, 960 x 600 software renderer",
+      "them": "302 fps, the same engine built natively",
+      "us": "296 fps, 98% of native speed",
+      "source": "evidence/benchmarks/2026-12-05-cs16.md",
+      "source_row": "Krate: 296 fps (295.6 to 297.7) -- native macOS build: 302 fps best (225 to 302)",
+      "scope": "Apple M4 Mac, Xash3D FWGS built natively vs as one .krate",
+      "confidence": "founder-run timedemo on 2026-10-08; raw samples not retained",
+      "caveat": "software renderer on both sides; a later Krate build measured 310 fps, not yet re-run against native",
+      "owner": "lead",
+      "measured_on": "2026-10-08",
+      "stale_after_days": 120
     }
   ],
   "forbidden": [

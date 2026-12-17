@@ -544,7 +544,8 @@ html:not(.js) .story { height: auto; }
 @keyframes ulDraw { to { stroke-dashoffset: 0; } }
 .hero .sub { margin: 30px auto 0; max-width: 640px; font-size: clamp(16px, 1.3vw, 19px); line-height: 1.55; letter-spacing: -.012em; text-wrap: balance; }
 .hero .sub a { color: var(--ink); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--ink) 25%, transparent); text-underline-offset: 3px; }
-.hero .proof { margin: 22px auto 0; max-width: 560px; font-size: 13px; line-height: 1.55; color: var(--ink-3); text-wrap: balance; }
+.hero .proof { margin: 22px auto 0; max-width: 560px; font-size: 14px; line-height: 1.55; color: var(--ink-2); text-wrap: balance; }
+.hero .proof b { color: var(--ink); font-weight: 600; }
 .hero .proof a { color: var(--ink-2); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--ink-2) 30%, transparent); text-underline-offset: 3px; }
 .hero .acts { margin-top: 36px; }
 @media (max-width: 680px) { .hero { padding-top: 64px; } .hero h1 { letter-spacing: -.045em; } .hero h1 .ul path { stroke-width: 7.5; } .hero .sub { margin-top: 22px; } .hero .acts { margin-top: 28px; } }
@@ -690,7 +691,7 @@ main img, main svg { max-width: none; }
   <h1><span class="ln">Make and send apps</span> <span class="ln">like <span class="u">pictures<svg class="ul" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="ulg" x1="0" x2="1"><stop offset="0" stop-color="#3d6df0"/><stop offset=".38" stop-color="#7c5ce8"/><stop offset=".7" stop-color="#d6578f"/><stop offset="1" stop-color="#e8873f"/></linearGradient></defs><path pathLength="1" d="M3 8.5 C 50 4.2, 120 3.6, 197 6"/></svg></span>.</span></h1>
   <p class="sub">Describe an app and Krate makes it. <a href="/publish/">Send it as a link</a> and it opens in any browser, phones included, with nothing to install. On Mac, Windows and Linux it runs natively.<sup class="fn" aria-hidden="true">*</sup></p>
   <div class="acts"><a class="btn dark" href="/app/">Try Krate now</a><a class="btn link" href="/download/">Download the app <svg width="13" height="13" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l6-6M4 3h5v5"/></svg></a></div>
-  <p class="proof">Open-source runtime. The same .krate file runs on macOS, Windows and Linux: <a href="/how-to-distribute-a-desktop-app.html">10 apps pass on all three in CI</a> at Krate 0.6.1.</p>
+  <p class="proof"><a href="#range"><b>Counter-Strike 1.6 runs in Krate at 98% of native speed</b></a>, as one 2.2&nbsp;MB file. Against the same app on Electron, a Krate app uses <b>13x less memory</b> and opens <b>2.6x faster</b>.</p>
 
 </section>
 <div class="band0">
@@ -909,10 +910,10 @@ linux   = true</div></div></div>
   <div class="rstats rv">
     <div><b>2.2<small>MB</small></b><span>The whole app: engine, game code and bots</span></div>
     <div><b>60<small>fps</small></b><span>Locked to the display, ten bots in a match</span></div>
-    <div><b>248<small>MB</small></b><span>Memory while playing</span></div>
+    <div><b>98<small>%</small></b><span>Of native speed, against the same engine built natively</span></div>
     <div><b>0</b><span>Files or websites it can reach beyond the game folder you give it</span></div>
   </div>
-  <p class="rfine rv">Measured on an Apple M4 Mac on de_dust2 with ten bots (17 November 2026; file size checked 5 December 2026). Counter-Strike runs on the open-source Xash3D engine and cs16-client; you bring your own game files from Steam. Counter-Strike is a trademark of Valve Corporation. Krate is not affiliated with Valve.</p>
+  <p class="rfine rv">Measured on an Apple M4 Mac on de_dust2 with ten bots (17 November 2026; file size checked 5 December 2026). Speed: a 40 s de_dust2 timedemo at 960x600, Krate 296 fps against 302 for the same engine built natively (8 October 2026). Counter-Strike runs on the open-source Xash3D engine and cs16-client; you bring your own game files from Steam. Counter-Strike is a trademark of Valve Corporation. Krate is not affiliated with Valve.</p>
 </section>
 
 <section class="nums" id="receipts">
@@ -958,7 +959,7 @@ linux   = true</div></div></div>
 
 <div class="band teams rv" id="claude"><div><h2>Make apps in your Claude chat</h2><p>Add Krate to Claude once, then ask for an app in plain words. Claude writes it, Krate builds and checks it, and you get a link that opens on any phone or computer, with nothing to install.</p></div><a class="btn ghost" href="/docs/pages/make-an-app-with-claude.html">Add Krate to Claude <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></a></div>
 
-<div class="band teams rv" id="teams"><div><h2>For teams</h2><p>Make the app your team needs, send everyone one link, and decide who can open it. Team data and the credentials for your company's APIs are encrypted end to end, people can sign in with your company's own sign-in, and you approve every version before it opens.</p></div><a class="btn ghost" href="/docs/organisations.html">How organisations work <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></a></div>
+<div class="band teams rv" id="teams"><div><h2>For teams</h2><p>Make the app your team needs, send everyone one link, and decide who can open it. It runs natively on every Mac, Windows and Linux machine you have, with 13x less memory than the same app on Electron. Team data and the credentials for your company's APIs are encrypted end to end, people can sign in with your company's own sign-in, and you approve every version before it opens.</p></div><a class="btn ghost" href="/docs/organisations.html">How organisations work <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></a></div>
 
 <section class="ship rv" id="ship" aria-labelledby="shipH">
   <h2 id="shipH">Shipping a desktop app</h2>
