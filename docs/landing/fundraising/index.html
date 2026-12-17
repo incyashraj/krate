@@ -173,7 +173,7 @@ body.presenting { overflow: hidden; }
 
 <div class="ir" id="answers">
 <nav class="ir-nav" aria-label="On this page">
-  <a href="#answers">Quick answers</a><a href="#why-now">Why now</a><a href="#signals">Signals</a><a href="#earn">How we earn</a><a href="#where">Where we are</a><a href="#round">The round</a><a href="#faq">FAQ</a>
+  <a href="#answers">Quick answers</a><a href="#tech">The tech</a><a href="#why-now">Why now</a><a href="#signals">Signals</a><a href="#earn">How we earn</a><a href="#where">Where we are</a><a href="#round">The round</a><a href="#faq">FAQ</a>
 </nav>
 
 <section class="ir-sec">
@@ -181,17 +181,17 @@ body.presenting { overflow: hidden; }
   <h2>Everything you'd ask me on a call, answered here first</h2>
   <p class="ir-lede">Five minutes of reading, then you decide if we should talk. If something's missing, just email me and I'll add it here.</p>
   <div class="ir-stats">
-    <div class="stat"><b>2.2 MB</b><span>Counter-Strike 1.6 as one Krate file, 60 fps</span></div>
-    <div class="stat"><b>~13x</b><span>less memory than the same notes app on Electron, same Mac</span></div>
-    <div class="stat"><b>10/10</b><span>ported apps passed on Windows, macOS and Ubuntu, same file</span></div>
-    <div class="stat"><b>1 file</b><span>opens from a link on any phone, runs natively on every desktop</span></div>
+    <div class="stat"><b>98%</b><span>of native speed: Counter-Strike 1.6 inside Krate's sandbox, one 2.2 MB file</span></div>
+    <div class="stat"><b>13x</b><span>less memory than the same notes app on Electron, same Mac</span></div>
+    <div class="stat"><b>2.4x</b><span>faster to open than that same app on Electron</span></div>
+    <div class="stat"><b>130 ms</b><span>from a link to the app on screen in a browser tab, nothing installed</span></div>
   </div>
   <div class="ir-try">
     <a class="btn dark sm" href="https://hub.krate.tech/run/v5bb680ba590" target="_blank" rel="noopener">Play Long Light in your browser</a>
     <a class="btn ghost sm" href="https://youtu.be/No0Cu8dAewg" target="_blank" rel="noopener">67 sec demo</a>
     <a class="btn ghost sm" href="https://github.com/incyashraj/krate" target="_blank" rel="noopener">GitHub</a>
   </div>
-  <p class="ir-note">Long Light is a 775 KB game with a real sky, clouds and sun shadows. It runs at close to 60 fps in Safari and Chrome, from a link, nothing to install. Same file runs natively on a Mac or PC.</p>
+  <p class="ir-note">Long Light is a 775 KB game with a real sky, clouds and sun shadows, every pixel drawn by its own shaders, no image files at all. It runs at close to 60 fps in Safari and Chrome, from a link, nothing to install. Same file runs natively on a Mac or PC.</p>
 </section>
 
 <section class="ir-sec" id="what">
@@ -201,6 +201,22 @@ body.presenting { overflow: hidden; }
     <p>You make an app: ask Claude, use Krate Studio, or write the code yourself. It becomes one small <code>.krate</code> file. Send it as a link and it opens in any browser, phones too, nothing to install. Open the same file on Mac, Windows or Linux and it runs as a real native app, no browser inside.</p>
     <p>And it can't touch your files, your network or your camera until you say yes. The app asks in plain words before it opens.</p>
   </div>
+</section>
+
+<section class="ir-sec" id="tech">
+  <h2>What's under it</h2>
+  <p class="ir-lede">Krate is a new runtime, built from scratch in Rust. It runs real native software, game engines included, as one sandboxed file on every desktop, on phones and in a browser tab, at close to native speed.</p>
+  <ul class="ir-list">
+    <li><b>Real engines at native speed.</b> Counter-Strike 1.6, a C and C++ engine, runs inside Krate's sandbox within 2% of the same engine built natively: 296 fps against 302 on the same Mac. The app can't make a single system call of its own. Everything goes through Krate.</li>
+    <li><b>A real GPU, from inside the sandbox.</b> Apps reach the graphics card only through Krate, and Krate checks every shader before the driver sees it. Bevy, the leading Rust game engine, renders Amazon's 2.8 million triangle Bistro scene through it, frame for frame the same picture as native.</li>
+    <li><b>The same file in a browser tab.</b> The tab runs only code whose fingerprint matches what Krate checked, and draws through the browser's own WebGPU. Long Light plays at close to 60 fps in Chrome and Safari.</li>
+    <li><b>iPhone, where apps can't compile code.</b> Krate runs apps there as native code signed into the Krate app. Counter-Strike plays at 59 fps on an iPhone 13 Pro.</li>
+    <li><b>Permissions the runtime enforces.</b> Every call an app makes is checked against what the person allowed, on the device, offline too, and a permission can be taken back while the app runs.</li>
+    <li><b>Team data nobody else can read.</b> End-to-end encrypted with HPKE and XChaCha20. Our server only ever stores ciphertext, and removing someone rotates the keys past them.</li>
+    <li><b>Our own AI engine.</b> The private AI chat runs on an inference engine written for Krate: about 30 tokens a second on a laptop, inside a file whose code has no way to reach the network.</li>
+    <li><b>AI that proves its work.</b> When Claude or another AI makes a Krate app, Krate builds it, runs it, takes its picture and lays it out on a phone, a tablet and a desktop before it counts as done.</li>
+  </ul>
+  <p class="ir-note">Over 2,700 tests in the runtime, and every app file packs to the same bytes on macOS, Windows and Linux.</p>
 </section>
 
 <section class="ir-sec" id="why-now">
@@ -266,12 +282,12 @@ body.presenting { overflow: hidden; }
   <ul class="ir-list">
     <li><b>Live and working.</b> krate.tech, the app gallery, Krate Studio on the web and the desktop, and a Krate connector so Claude can make an app right in the chat.</li>
     <li><b>Real users.</b> Passed our first 30 users in November, with no paid ads. Shared Krate links have been opened 521 times.</li>
-    <li><b>Heavy things run.</b> Counter-Strike 1.6 with bots as one 2.2 MB file. Long Light, a modern-graphics game, in a browser tab at close to 60 fps. The Bevy game engine running in a browser tab. A private AI chat that runs fully offline inside one file, no network at all.</li>
+    <li><b>Heavy things run.</b> Counter-Strike 1.6 with bots as one 2.2 MB file, within 2% of native speed, on desktops, in a browser tab and on an iPhone. Long Light, a modern-graphics game, in a browser tab at close to 60 fps. The Bevy game engine on the GPU, natively and in a tab. A private AI chat on our own engine, fully offline inside one file.</li>
     <li><b>For companies too.</b> Teams can make internal apps, keep team data end-to-end encrypted, approve releases and hand apps to staff by link.</li>
     <li><b>Open source.</b> The runtime is MIT or Apache-2.0, built in Rust on WebAssembly, on GitHub.</li>
     <li><b>Built solo since April 2026.</b> Every line of it, with AI doing a lot of the typing.</li>
   </ul>
-  <p class="ir-fine">Benchmarks: Krate Benchmark Register, 26 Sep 2026, Apple M4, 50,000-line notes workload, Krate vs MarkText 0.17.1 (178.5 MiB vs 2,299.4 MiB). Counter-Strike is a trademark of Valve Corporation; Krate is not affiliated with Valve. It runs on the open-source Xash3D engine, and you bring your own game files.</p>
+  <p class="ir-fine">Benchmarks: Krate Benchmark Register, 26 Sep 2026, Apple M4, 50,000-line notes workload, Krate vs MarkText 0.17.1 (178.5 MiB vs 2,299.4 MiB; open 228.6 ms vs 538.2 ms). Counter-Strike timedemo: 40 s de_dust2 bot round at 960x600 on an Apple M4, Krate 296 fps, the same engine built natively 302. Counter-Strike is a trademark of Valve Corporation; Krate is not affiliated with Valve. It runs on the open-source Xash3D engine, and you bring your own game files.</p>
 </section>
 
 <section class="ir-sec" id="round">
@@ -296,8 +312,8 @@ body.presenting { overflow: hidden; }
     <details open><summary><span class="n">01</span>Does it actually work?</summary><div class="ans"><p>Yes. Open <a href="https://hub.krate.tech/run/v5bb680ba590" target="_blank" rel="noopener">Long Light</a> on your phone or laptop right now, it takes a few seconds. Or watch the <a href="https://youtu.be/No0Cu8dAewg" target="_blank" rel="noopener">67 sec demo</a>. On a call I make an app live and send it to your phone.</p></div></details>
     <details><summary><span class="n">02</span>Who is it for first?</summary><div class="ans"><p>Two groups. People making apps with AI, who now have an app and no easy way to get it to anyone. And teams that need internal tools: web app builders get stuck when the tool has to work offline, print, read a scale or a USB device, or open on a phone. Krate does all of that from one file.</p></div></details>
     <details><summary><span class="n">03</span>Why not just make a website?</summary><div class="ans"><p>A Krate app is a website when you want one: send the link and it opens in the browser. But it's also a real app when you want that: offline, native on Mac, Windows and Linux, with access to files and devices the person approves. And you don't run a server for it. One file, both ways.</p></div></details>
-    <details><summary><span class="n">04</span>How is this different from Electron, Tauri or Flutter?</summary><div class="ans"><p>Those help you build a separate app for each system, and each one gets installed on its own. Krate is one file for every system that also opens from a link, and the runtime enforces what the app can touch. It's built for sharing the app as much as making it.</p></div></details>
-    <details><summary><span class="n">05</span>What about phones?</summary><div class="ans"><p>Any Krate app opens from a link in the phone's browser today, iPhone and Android, nothing to install. Native phone apps are planned next.</p></div></details>
+    <details><summary><span class="n">04</span>How is this different from Electron, Tauri or Flutter?</summary><div class="ans"><p>Electron ships a whole browser inside every app. Tauri and Flutter build a separate app for each system, and the app's own code can reach the whole computer. Krate is one file for every system that also opens from a link, it runs native code inside a sandbox that checks every call, and it's light: 13x less memory and 2.4x faster to open than the same app on Electron.</p></div></details>
+    <details><summary><span class="n">05</span>What about phones?</summary><div class="ans"><p>Any Krate app opens from a link in the phone's browser today, iPhone and Android, nothing to install. Krate's own iPhone and Android apps already run Krate apps natively, Counter-Strike included, and the app stores come next.</p></div></details>
     <details><summary><span class="n">06</span>It's open source. Can't someone just copy it?</summary><div class="ans"><p>They can copy the runtime, and that's fine, it helps the format spread. The value is in everything around it: the gallery, the hub, the tools for makers, the company features, and the network of people sending apps to each other. That's much harder to copy.</p></div></details>
     <details><summary><span class="n">07</span>What if Apple, Google or OpenAI build this?</summary><div class="ans"><p>The AI companies are building the making part, and that's great for us, every app they help make needs to get to people. A platform company makes things that work best on its own platform. Krate works on all of them, from one file. That's not a position any of them can take.</p></div></details>
     <details><summary><span class="n">08</span>Is it safe to open an app someone sent me?</summary><div class="ans"><p>That's the whole point. An app starts with no access to anything. It shows what it wants in plain words before it opens, and the runtime blocks everything else. Apps can be signed, so you know who made them and that nobody changed them.</p></div></details>
