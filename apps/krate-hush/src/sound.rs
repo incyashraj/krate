@@ -1,0 +1,635 @@
+// Every sound in the house, made from numbers at start, and a small mixer
+// that places each one: left or right of you, nearer or further, muffled
+// through a floor. The mixer writes one stereo stream a little ahead of the
+// speaker, under a drone that never quite stops and a heartbeat that comes
+// when he does.
+use crate::math::*;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::f32::consts::TAU;
+use krate::audio::{playback, playback_queue, types};
+use krate::prelude::*;
+
+pub const RATE: f32 = 32_000.0;
+/// Frames kept waiting at the speaker: enough that a slow frame never runs
+/// it dry, little enough that a door creaks when it moves.
+const AHEAD: u32 = 3_400;
+
+struct Noise(u32);
+impl Noise {
+    fn next(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        (self.0 as f32 / u32::MAX as f32) * 2.0 - 1.0
+    }
+}
+
+fn n(s: f32) -> usize {
+    (s * RATE) as usize
+}
+
+fn lowpass(x: &mut [f32], cutoff: f32) {
+    let a = 1.0 - (-TAU * cutoff / RATE).exp();
+    let mut y = 0.0;
+    for s in x.iter_mut() {
+        y += (*s - y) * a;
+        *s = y;
+    }
+}
+
+fn env(t: f32, attack: f32, decay: f32) -> f32 {
+    (t / attack.max(1e-4)).min(1.0) * (-t * decay).exp()
+}
+
+/// A footstep on old boards: a thump and a little knock of wood.
+fn step(seed: u32, heavy: f32) -> Vec<f32> {
+    let len = 0.22 + heavy * 0.1;
+    let mut r = Noise(seed);
+    let mut out = vec![0.0; n(len)];
+    for (i, s) in out.iter_mut().enumerate() {
+        let t = i as f32 / RATE;
+        let thump = (TAU * (55.0 + heavy * -15.0) * t).sin() * env(t, 0.002, 28.0 - heavy * 8.0);
+        *s = thump * (0.7 + heavy * 0.5) + r.next() * env(t, 0.001, 60.0) * 0.4;
+    }
+    lowpass(&mut out, 900.0 - heavy * 300.0);
+    out
+}
+
+/// A slow creak: a stick-slip squeal wandering in pitch.
+fn creak(seed: u32, len: f32, pitch: f32, gain: f32) -> Vec<f32> {
+    let mut r = Noise(seed);
+    let mut out = vec![0.0; n(len)];
+    let mut phase = 0.0f32;
+    let mut wob = 0.0f32;
+    for (i, s) in out.iter_mut().enumerate() {
+        let k = i as f32 / out_len(len);
+        wob += (r.next() * 0.5 - wob) * 0.002;
+        let f = pitch * (1.0 + 0.35 * (k * 9.0).sin() + wob);
+        phase += TAU * f / RATE;
+        // Bursts of friction: the squeal comes in grains.
+        let grain = (0.5 + 0.5 * (phase * 0.031).sin()).powi(3);
+        let saw = (phase / TAU).fract() * 2.0 - 1.0;
+        let e = (k / 0.08).min(1.0) * (1.0 - k).powf(0.7);
+        *s = (saw * 0.6 + r.next() * 0.15) * grain * e * gain;
+    }
+    lowpass(&mut out, 2400.0);
+    out
+}
+
+fn out_len(len: f32) -> f32 {
+    n(len) as f32
+}
+
+fn thud(seed: u32, len: f32, freq: f32, gain: f32) -> Vec<f32> {
+    let mut r = Noise(seed);
+    let mut out = vec![0.0; n(len)];
+    for (i, s) in out.iter_mut().enumerate() {
+        let t = i as f32 / RATE;
+        *s = ((TAU * freq * t).sin() * env(t, 0.002, 12.0) + r.next() * env(t, 0.001, 40.0) * 0.5)
+            * gain;
+    }
+    lowpass(&mut out, 700.0);
+    out
+}
+
+fn shatter(seed: u32, gain: f32) -> Vec<f32> {
+    let mut r = Noise(seed);
+    let mut out = vec![0.0; n(0.9)];
+    for (i, s) in out.iter_mut().enumerate() {
+        let t = i as f32 / RATE;
+        // Many small bright pieces falling over each other.
+        let tinkle = (TAU * (2400.0 + 1800.0 * r.next().abs()) * t).sin()
+            * if r.next() > 0.9 { 1.0 } else { 0.0 };
+        *s = (r.next() * env(t, 0.001, 9.0) + tinkle * env(t, 0.01, 5.0) * 0.6) * gain;
+    }
+    out
+}
+
+fn tone(freq: f32, len: f32, gain: f32, square: bool) -> Vec<f32> {
+    let mut out = vec![0.0; n(len)];
+    for (i, s) in out.iter_mut().enumerate() {
+        let t = i as f32 / RATE;
+        let ph = (freq * t).fract();
+        let w = if square {
+            if ph < 0.5 {
+                0.6
+            } else {
+                -0.6
+            }
+        } else {
+            (TAU * ph).sin()
+        };
+        *s = w * gain * (t / 0.005).min(1.0) * (1.0 - t / len).max(0.0);
+    }
+    out
+}
+
+/// A heartbeat: lub, then dub.
+fn heartbeat() -> Vec<f32> {
+    let mut out = vec![0.0; n(0.55)];
+    for (i, s) in out.iter_mut().enumerate() {
+        let t = i as f32 / RATE;
+        let lub = (TAU * 48.0 * t).sin() * env(t, 0.008, 22.0);
+        let t2 = (t - 0.19).max(0.0);
+        let dub = if t > 0.19 {
+            (TAU * 42.0 * t2).sin() * env(t2, 0.008, 26.0) * 0.75
+        } else {
+            0.0
+        };
+        *s = (lub + dub) * 0.9;
+    }
+    out
+}
+
+/// Breathing through teeth: a slow hiss in, a longer one out.
+fn breath(seed: u32) -> Vec<f32> {
+    let mut r = Noise(seed);
+    let len = 2.2;
+    let mut out = vec![0.0; n(len)];
+    let (mut a, mut b) = (0.0f32, 0.0f32);
+    for (i, s) in out.iter_mut().enumerate() {
+        let t = i as f32 / RATE;
+        let shape = if t < 0.8 {
+            (t / 0.8 * core::f32::consts::PI).sin() * 0.7
+        } else {
+            ((t - 0.8) / 1.4 * core::f32::consts::PI).sin()
+        };
+        let x = r.next();
+        a += (x - a) * 0.25;
+        b += (a - b) * 0.25;
+        // A rattle in the out-breath.
+        let rattle = if t > 0.8 {
+            1.0 + 0.6 * (TAU * 31.0 * t).sin()
+        } else {
+            1.0
+        };
+        *s = (a - b) * 4.0 * shape * rattle * 0.5;
+    }
+    out
+}
+
+/// A dissonant swell and a hit: being seen.
+fn sting() -> Vec<f32> {
+    let len = 2.6;
+    let mut out = vec![0.0; n(len)];
+    let mut r = Noise(91);
+    let freqs = [110.0f32, 116.5, 155.6, 233.1, 246.9, 329.6];
+    for (i, s) in out.iter_mut().enumerate() {
+        let t = i as f32 / RATE;
+        let mut v = 0.0;
+        for (k, f) in freqs.iter().enumerate() {
+            let vib = 1.0 + 0.004 * (TAU * (5.0 + k as f32) * t).sin();
+            let ph = (f * vib * t).fract();
+            v += (ph * 2.0 - 1.0) * 0.16;
+        }
+        let e = (t / 0.04).min(1.0) * (-t * 1.3).exp();
+        let hit =
+            r.next() * env(t, 0.001, 14.0) * 0.8 + (TAU * 40.0 * t).sin() * env(t, 0.002, 6.0);
+        *s = v * e + hit * 0.7;
+    }
+    lowpass(&mut out, 3200.0);
+    out
+}
+
+/// The scream on a catch: noise and a falling howl, loud.
+fn scream() -> Vec<f32> {
+    let len = 1.6;
+    let mut out = vec![0.0; n(len)];
+    let mut r = Noise(77);
+    let mut ph = 0.0f32;
+    for (i, s) in out.iter_mut().enumerate() {
+        let t = i as f32 / RATE;
+        let f = 620.0 - t * 280.0 + 30.0 * (TAU * 11.0 * t).sin();
+        ph += TAU * f / RATE;
+        let howl = (ph.sin() + 0.5 * (ph * 2.01).sin() + 0.3 * (ph * 3.03).sin()).clamp(-1.0, 1.0);
+        let e = (t / 0.01).min(1.0) * (1.0 - t / len).powf(0.6);
+        *s = (howl * 0.6 + r.next() * 0.6) * e;
+    }
+    lowpass(&mut out, 5000.0);
+    out
+}
+
+fn music_box() -> Vec<f32> {
+    // A child's tune, a little out of tune, slowing down.
+    let notes = [
+        76.0f32, 79.0, 83.0, 81.0, 79.0, 76.0, 74.0, 76.0, 79.0, 71.0,
+    ];
+    let mut out = vec![0.0; n(6.0)];
+    let mut at = 0.0f32;
+    for (k, m) in notes.iter().enumerate() {
+        let f = 440.0 * (2.0f32).powf((m - 69.0) / 12.0) * (1.0 - 0.006 * k as f32);
+        let start = n(at);
+        for i in 0..n(1.2) {
+            let t = i as f32 / RATE;
+            if let Some(s) = out.get_mut(start + i) {
+                *s += ((TAU * f * t).sin() + 0.3 * (TAU * f * 3.0 * t).sin())
+                    * env(t, 0.002, 4.0)
+                    * 0.25;
+            }
+        }
+        at += 0.42 + k as f32 * 0.035;
+    }
+    out
+}
+
+fn whisper(seed: u32) -> Vec<f32> {
+    let mut r = Noise(seed);
+    let len = 1.6;
+    let mut out = vec![0.0; n(len)];
+    let (mut a, mut b) = (0.0f32, 0.0f32);
+    for (i, s) in out.iter_mut().enumerate() {
+        let t = i as f32 / RATE;
+        // Syllables: the hiss swells four or five times.
+        let syl = (0.5 + 0.5 * (TAU * 3.3 * t).sin()).powi(2);
+        let x = r.next();
+        a += (x - a) * 0.6;
+        b += (a - b) * 0.3;
+        let e = (t / 0.1).min(1.0) * (1.0 - t / len);
+        *s = (a - b) * syl * e * 1.2;
+    }
+    out
+}
+
+fn knock(seed: u32) -> Vec<f32> {
+    let mut out = vec![0.0; n(1.2)];
+    for k in 0..3 {
+        let one = thud(seed + k, 0.25, 110.0, 0.9);
+        let at = n(0.33 * k as f32);
+        for (i, s) in one.iter().enumerate() {
+            if let Some(o) = out.get_mut(at + i) {
+                *o += s;
+            }
+        }
+    }
+    out
+}
+
+fn chime() -> Vec<f32> {
+    let mut out = vec![0.0; n(4.0)];
+    for (i, s) in out.iter_mut().enumerate() {
+        let t = i as f32 / RATE;
+        let f = 196.0;
+        *s = ((TAU * f * t).sin()
+            + 0.5 * (TAU * f * 2.76 * t).sin() * (-t * 2.0).exp()
+            + 0.3 * (TAU * f * 5.4 * t).sin() * (-t * 4.0).exp())
+            * (-t * 0.9).exp()
+            * 0.5
+            * (t / 0.003).min(1.0);
+    }
+    out
+}
+
+fn motor(len: f32, freq: f32, gain: f32) -> Vec<f32> {
+    let mut r = Noise(5);
+    let mut out = vec![0.0; n(len)];
+    for (i, s) in out.iter_mut().enumerate() {
+        let t = i as f32 / RATE;
+        let e = (t / 0.3).min(1.0) * (1.0 - t / len).max(0.0).powf(0.3);
+        let ph = (freq * t).fract();
+        *s = ((ph * 2.0 - 1.0) * 0.5 + r.next() * 0.3) * e * gain;
+    }
+    lowpass(&mut out, 600.0);
+    out
+}
+
+/// A man humming through his nose, the nursery's tune, too slow.
+fn hum() -> Vec<f32> {
+    let notes = [
+        (52.0f32, 0.9f32),
+        (55.0, 0.7),
+        (59.0, 1.1),
+        (57.0, 0.6),
+        (55.0, 1.4),
+    ];
+    let total: f32 = notes.iter().map(|n| n.1).sum();
+    let mut out = vec![0.0; n(total + 0.4)];
+    let mut at = 0usize;
+    let mut ph = 0.0f32;
+    for (m, len) in notes {
+        let f0 = 440.0 * (2.0f32).powf((m - 69.0) / 12.0) * 0.5;
+        let count = n(len);
+        for i in 0..count {
+            let k = i as f32 / count as f32;
+            let vib = 1.0 + 0.012 * (TAU * 5.2 * i as f32 / RATE).sin();
+            ph += TAU * f0 * vib / RATE;
+            // A nasal buzz: a few harmonics, the third and fourth loudest.
+            let s = ph.sin() * 0.5
+                + (ph * 2.0).sin() * 0.35
+                + (ph * 3.0).sin() * 0.6
+                + (ph * 4.0).sin() * 0.45
+                + (ph * 6.0).sin() * 0.15;
+            let e = (k / 0.12).min(1.0) * (1.0 - k).powf(0.4);
+            if let Some(o) = out.get_mut(at + i) {
+                *o += s * e * 0.22;
+            }
+        }
+        at += count;
+    }
+    lowpass(&mut out, 900.0);
+    out
+}
+
+fn static_hiss(len: f32) -> Vec<f32> {
+    let mut r = Noise(33);
+    let mut out = vec![0.0; n(len)];
+    for (i, s) in out.iter_mut().enumerate() {
+        let t = i as f32 / RATE;
+        *s = r.next() * 0.35 * (t / 0.05).min(1.0) * (1.0 - t / len).max(0.0);
+    }
+    out
+}
+
+// The sounds, by number.
+pub const S_STEP: usize = 0; // 0..3 the player's own steps
+pub const S_KSTEP: usize = 4; // 4..7 the Keeper's
+pub const S_CREAK_DOOR: usize = 8;
+pub const S_DOOR_SHUT: usize = 9;
+pub const S_SLAM: usize = 10;
+pub const S_FLOOR: usize = 11;
+pub const S_PICKUP: usize = 12;
+pub const S_DROP: usize = 13;
+pub const S_SHATTER: usize = 14;
+pub const S_HEART: usize = 15;
+pub const S_BREATH: usize = 16;
+pub const S_STING: usize = 17;
+pub const S_SCREAM: usize = 18;
+pub const S_MUSIC: usize = 19;
+pub const S_WHISPER: usize = 20;
+pub const S_KNOCK: usize = 21;
+pub const S_CHIME: usize = 22;
+pub const S_UNLOCK: usize = 23;
+pub const S_CHAIN: usize = 24;
+pub const S_PRY: usize = 25;
+pub const S_BEEP: usize = 26;
+pub const S_BUZZ: usize = 27;
+pub const S_POWER: usize = 28;
+pub const S_GARAGE: usize = 29;
+pub const S_CAR: usize = 30;
+pub const S_CLICK: usize = 31;
+pub const S_SPARK: usize = 32;
+pub const S_STATIC: usize = 33;
+pub const S_TICK: usize = 34;
+pub const S_SAFE: usize = 35;
+pub const S_POUR: usize = 36;
+pub const S_HUM: usize = 37;
+
+struct Voice {
+    sound: usize,
+    at: usize,
+    gl: f32,
+    gr: f32,
+    muffle: f32,
+    lp: (f32, f32),
+}
+
+pub struct Sound {
+    stream: u64,
+    clips: Vec<Vec<f32>>,
+    voices: Vec<Voice>,
+    rng: Noise,
+    pub volume: f32,
+    /// Ambient drone state.
+    drone_ph: [f32; 3],
+    wind: (f32, f32),
+    pub fear: f32,
+    pub silence: f32,
+    /// 0..1: he is after you. A pounding low pulse and a high scrape.
+    pub chase: f32,
+    chase_ph: f32,
+    chase_amt: f32,
+}
+
+pub struct Ear {
+    pub pos: V3,
+    pub right: V3,
+    pub level: usize,
+}
+
+impl Sound {
+    pub fn open() -> Option<Sound> {
+        let stream = playback::open(types::StreamConfig {
+            sample_rate: RATE as u32,
+            channels: 2,
+            format: types::SampleFormat::PcmS16,
+            buffer_frames: 1024,
+        })
+        .ok()?;
+        playback::start(stream).ok()?;
+        let mut clips = Vec::new();
+        for i in 0..4 {
+            clips.push(step(10 + i, 0.0));
+        }
+        for i in 0..4 {
+            clips.push(step(20 + i, 1.0));
+        }
+        clips.push(creak(31, 1.3, 180.0, 0.5));
+        clips.push(thud(32, 0.4, 70.0, 0.8));
+        clips.push(thud(33, 0.7, 50.0, 1.2));
+        clips.push(creak(34, 0.6, 320.0, 0.55));
+        clips.push(tone(1800.0, 0.05, 0.15, true));
+        clips.push(thud(35, 0.3, 140.0, 0.6));
+        clips.push(shatter(36, 0.8));
+        clips.push(heartbeat());
+        clips.push(breath(37));
+        clips.push(sting());
+        clips.push(scream());
+        clips.push(music_box());
+        clips.push(whisper(38));
+        clips.push(knock(39));
+        clips.push(chime());
+        clips.push({
+            let mut c = thud(40, 0.15, 400.0, 0.4);
+            c.extend(tone(900.0, 0.08, 0.2, false));
+            c
+        });
+        clips.push(shatter(41, 0.4));
+        clips.push({
+            let mut c = creak(42, 0.9, 520.0, 0.7);
+            c.extend(thud(43, 0.3, 90.0, 0.9));
+            c
+        });
+        clips.push({
+            let mut c = tone(1200.0, 0.08, 0.15, true);
+            c.extend(vec![0.0; n(0.05)]);
+            c.extend(tone(1600.0, 0.12, 0.15, true));
+            c
+        });
+        clips.push(tone(140.0, 0.5, 0.25, true));
+        clips.push({
+            let mut c = thud(44, 0.2, 60.0, 1.0);
+            c.extend(motor(1.0, 60.0, 0.3));
+            c
+        });
+        clips.push(motor(5.0, 45.0, 0.8));
+        clips.push({
+            let mut c = motor(1.2, 30.0, 0.7);
+            c.extend(motor(3.0, 38.0, 0.9));
+            c
+        });
+        clips.push(tone(2200.0, 0.02, 0.2, true));
+        clips.push({
+            let mut c = shatter(45, 0.3);
+            c.truncate(n(0.2));
+            c.extend(thud(46, 0.2, 200.0, 0.5));
+            c
+        });
+        clips.push(static_hiss(6.0));
+        clips.push({
+            let mut c = thud(47, 0.05, 1800.0, 0.25);
+            lowpass(&mut c, 3000.0);
+            c
+        });
+        clips.push({
+            let mut c = Vec::new();
+            for k in 0..3 {
+                c.extend(tone(300.0 + k as f32 * 40.0, 0.05, 0.15, true));
+                c.extend(vec![0.0; n(0.08)]);
+            }
+            c.extend(thud(48, 0.4, 80.0, 0.9));
+            c
+        });
+        clips.push({
+            let mut r = Noise(49);
+            let mut c: Vec<f32> = (0..n(1.6))
+                .map(|i| r.next() * 0.25 * (1.0 + (i as f32 / RATE * 30.0).sin() * 0.5))
+                .collect();
+            lowpass(&mut c, 1200.0);
+            c
+        });
+        clips.push(hum());
+        Some(Sound {
+            stream,
+            clips,
+            voices: Vec::new(),
+            rng: Noise(0x1234_5678),
+            volume: 0.8,
+            drone_ph: [0.0; 3],
+            wind: (0.0, 0.0),
+            fear: 0.0,
+            silence: 0.0,
+            chase: 0.0,
+            chase_ph: 0.0,
+            chase_amt: 0.0,
+        })
+    }
+
+    /// A sound with no place: in both ears.
+    pub fn play(&mut self, sound: usize, gain: f32) {
+        self.voices.push(Voice {
+            sound,
+            at: 0,
+            gl: gain,
+            gr: gain,
+            muffle: 0.0,
+            lp: (0.0, 0.0),
+        });
+    }
+
+    /// A sound somewhere in the house, heard from `ear`.
+    pub fn at(&mut self, sound: usize, pos: V3, gain: f32, reach: f32, ear: &Ear) {
+        let to = pos.sub(ear.pos);
+        let d = to.len();
+        if d > reach {
+            return;
+        }
+        let floors =
+            (crate::house::level_of(pos.y + 0.2) as i32 - ear.level as i32).unsigned_abs() as f32;
+        let fall = (1.0 - d / reach).max(0.0);
+        let g = gain * fall * fall * (1.0 / (1.0 + floors * 1.2));
+        if g < 0.004 {
+            return;
+        }
+        let side = if d > 0.01 {
+            to.scale(1.0 / d).dot(ear.right)
+        } else {
+            0.0
+        };
+        let pan = clamp(side, -1.0, 1.0) * 0.8;
+        let a = (pan + 1.0) * core::f32::consts::FRAC_PI_4;
+        let muffle = clamp(floors * 0.6 + d / reach * 0.3, 0.0, 0.95);
+        self.voices.push(Voice {
+            sound,
+            at: 0,
+            gl: g * a.cos() * 1.41,
+            gr: g * a.sin() * 1.41,
+            muffle,
+            lp: (0.0, 0.0),
+        });
+        if self.voices.len() > 24 {
+            self.voices.remove(0);
+        }
+    }
+
+    /// Keep the stream fed. `fear` 0..1 raises the drone and the heartbeat.
+    pub fn pump(&mut self, dt: f32) {
+        let queued = playback_queue::queued(self.stream).unwrap_or(AHEAD);
+        if queued >= AHEAD {
+            return;
+        }
+        let frames = (AHEAD - queued).min(4096) as usize;
+        let _ = dt;
+        let mut out = Vec::with_capacity(frames * 4);
+        let vol = self.volume;
+        let quiet = 1.0 - self.silence;
+        for f in 0..frames {
+            // The drone: three low tones beating against each other, and wind
+            // in the walls. It thins out when the house goes quiet.
+            let mut l = 0.0f32;
+            let mut r = 0.0f32;
+            let fr = [43.65f32, 44.1, 65.4 + self.fear * 4.0];
+            let mut drone = 0.0;
+            for (k, ph) in self.drone_ph.iter_mut().enumerate() {
+                *ph += fr[k] / RATE;
+                if *ph > 1.0 {
+                    *ph -= 1.0;
+                }
+                drone += (*ph * TAU).sin() * [0.05, 0.05, 0.025][k];
+            }
+            let x = self.rng.next();
+            self.wind.0 += (x - self.wind.0) * 0.01;
+            self.wind.1 += (self.wind.0 - self.wind.1) * 0.01;
+            let wind = self.wind.1 * 1.6;
+            let amb = (drone * (0.6 + self.fear * 0.8) + wind * 0.5) * quiet;
+            l += amb;
+            r += amb * 0.95;
+            // The chase: a heavy pulse twice a second and a high scraping.
+            self.chase_amt += (self.chase - self.chase_amt) * (1.0 / RATE) * 3.0;
+            if self.chase_amt > 0.01 {
+                self.chase_ph += 2.3 / RATE;
+                if self.chase_ph > 1.0 {
+                    self.chase_ph -= 1.0;
+                }
+                let tt = self.chase_ph / 2.3;
+                let pulse = (TAU * 48.0 * tt).sin() * (-self.chase_ph * 9.0).exp() * 0.9;
+                let scrape = ((self.drone_ph[0] * 37.0).fract() * 2.0 - 1.0)
+                    * 0.05
+                    * (0.6 + 0.4 * (self.chase_ph * TAU * 2.0).sin());
+                let c = (pulse + scrape) * self.chase_amt;
+                l += c;
+                r += c;
+            }
+            for v in self.voices.iter_mut() {
+                if let Some(s) = self.clips[v.sound].get(v.at) {
+                    let mut s = *s;
+                    if v.muffle > 0.0 {
+                        let a = 1.0 - v.muffle;
+                        v.lp.0 += (s - v.lp.0) * a * 0.5;
+                        v.lp.1 += (v.lp.0 - v.lp.1) * a * 0.5;
+                        s = v.lp.1;
+                    }
+                    l += s * v.gl;
+                    r += s * v.gr;
+                }
+                v.at += 1;
+            }
+            let lv = clamp(l * vol, -1.0, 1.0);
+            let rv = clamp(r * vol, -1.0, 1.0);
+            out.extend_from_slice(&((lv * 30_000.0) as i16).to_le_bytes());
+            out.extend_from_slice(&((rv * 30_000.0) as i16).to_le_bytes());
+        }
+        let clips = &self.clips;
+        self.voices.retain(|v| v.at < clips[v.sound].len());
+        let _ = playback::write(self.stream, &out);
+    }
+}

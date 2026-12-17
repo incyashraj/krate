@@ -1,0 +1,260 @@
+// The house online: one room on the hub per house code. The hub only
+// relays; it numbers the people in the room (1 to 4) and says who came and
+// went. The lowest number present is the host: it runs the Keeper, the
+// doors, the items and the day, and tells everyone else ten times a second.
+// When the host leaves, the next lowest number carries on from the last
+// thing it was told.
+use alloc::string::String;
+use alloc::vec::Vec;
+use krate::net::ws::{self, WsEvent, WsMessage};
+
+/// The hub's room address; a local hub for tests replaces it at build time
+/// (`HUSH_SERVER=ws://127.0.0.1:8787 cargo component build --release`) or
+/// per run (`hub=ws://127.0.0.1:8787`).
+pub const SERVER: &str = match option_env!("HUSH_SERVER") {
+    Some(s) => s,
+    None => "wss://hub.krate.tech",
+};
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Link {
+    Off,
+    Connecting,
+    Live,
+    /// The room already has four people (or two, on a hub not yet updated).
+    Full,
+    Failed(String),
+}
+
+pub struct Net {
+    pub server: String,
+    pub code: String,
+    handle: Option<u64>,
+    pub me: u8,
+    /// Who is in the room, by number 1..=4.
+    pub present: [bool; 5],
+    pub link: Link,
+    retry: f32,
+    tries: u32,
+    pub sent: u32,
+    pub received: u32,
+    /// The room said it is full before we had a number.
+    saw_role: bool,
+}
+
+pub enum Incoming {
+    /// From the hub: our number and who is here.
+    Role,
+    Joined(u8),
+    Gone(u8),
+    /// From another player.
+    Peer(String),
+}
+
+fn json_num(text: &str, key: &str) -> Option<i64> {
+    let at = text.find(key)? + key.len();
+    let rest = text[at..].trim_start_matches([' ', ':', '"']);
+    let end = rest
+        .find(|c: char| !(c.is_ascii_digit() || c == '-'))
+        .unwrap_or(rest.len());
+    rest[..end].parse().ok()
+}
+
+fn json_list(text: &str, key: &str) -> Vec<u8> {
+    let Some(at) = text.find(key) else {
+        return Vec::new();
+    };
+    let rest = &text[at + key.len()..];
+    let Some(open) = rest.find('[') else {
+        return Vec::new();
+    };
+    let Some(close) = rest.find(']') else {
+        return Vec::new();
+    };
+    if close < open {
+        return Vec::new();
+    }
+    rest[open + 1..close]
+        .split(',')
+        .filter_map(|s| s.trim().parse().ok())
+        .collect()
+}
+
+impl Net {
+    pub fn new(server: &str) -> Net {
+        Net {
+            server: String::from(server),
+            code: String::new(),
+            handle: None,
+            me: 1,
+            present: [false; 5],
+            link: Link::Off,
+            retry: 0.0,
+            tries: 0,
+            sent: 0,
+            received: 0,
+            saw_role: false,
+        }
+    }
+
+    pub fn online(&self) -> bool {
+        self.link != Link::Off
+    }
+
+    /// The room for a house code (the code people type; the room on the hub
+    /// carries the game's name so other games never share it).
+    pub fn join(&mut self, code: &str) {
+        self.close();
+        self.code = String::from(code);
+        self.present = [false; 5];
+        self.saw_role = false;
+        self.tries = 0;
+        self.open();
+    }
+
+    fn open(&mut self) {
+        let url = alloc::format!(
+            "{}/play/hush{}?seats=4",
+            self.server.trim_end_matches('/'),
+            self.code
+        );
+        self.link = Link::Connecting;
+        match ws::open(&url) {
+            Ok(h) => self.handle = Some(h),
+            Err(e) => {
+                self.link = Link::Failed(alloc::format!("{e:?}"));
+                self.handle = None;
+            }
+        }
+    }
+
+    pub fn close(&mut self) {
+        if let Some(h) = self.handle.take() {
+            ws::close(h);
+        }
+        self.link = Link::Off;
+        self.present = [false; 5];
+    }
+
+    /// The host is the lowest number in the room.
+    pub fn host(&self) -> u8 {
+        if !self.online() {
+            return self.me;
+        }
+        (1..=4u8)
+            .find(|p| self.present[*p as usize] || *p == self.me)
+            .unwrap_or(self.me)
+    }
+
+    pub fn is_host(&self) -> bool {
+        self.host() == self.me
+    }
+
+    pub fn count(&self) -> usize {
+        (1..=4)
+            .filter(|p| self.present[*p] || *p == self.me as usize)
+            .count()
+    }
+
+    pub fn send(&mut self, text: &str) {
+        if self.link != Link::Live {
+            return;
+        }
+        if let Some(h) = self.handle {
+            if text.len() <= 8000 && ws::send(h, WsMessage::Text(String::from(text))).is_ok() {
+                self.sent += 1;
+            }
+        }
+    }
+
+    /// Everything that arrived since last time.
+    pub fn poll(&mut self, dt: f32) -> Vec<Incoming> {
+        let mut out = Vec::new();
+        // A dropped connection comes back after a short wait, unless the
+        // room was full.
+        if self.handle.is_none() {
+            if matches!(self.link, Link::Failed(_)) && self.tries < 20 && !self.code.is_empty() {
+                self.retry -= dt;
+                if self.retry <= 0.0 {
+                    self.tries += 1;
+                    self.open();
+                }
+            }
+            return out;
+        }
+        let h = self.handle.unwrap_or(0);
+        for _ in 0..64 {
+            match ws::poll(h) {
+                WsEvent::Pending => break,
+                WsEvent::Opened => {
+                    self.link = Link::Live;
+                    self.tries = 0;
+                }
+                WsEvent::Message(WsMessage::Text(t)) => {
+                    self.received += 1;
+                    if t.starts_with('{') {
+                        if t.contains("\"role\"") {
+                            self.me = json_num(&t, "\"p\"").unwrap_or(1).clamp(1, 4) as u8;
+                            self.present = [false; 5];
+                            let list = json_list(&t, "\"present\"");
+                            if list.is_empty() {
+                                // An older hub: two seats, the other one taken
+                                // if anyone else is here.
+                                let peers = json_num(&t, "\"peers\"").unwrap_or(0);
+                                if peers > 0 {
+                                    let other = if self.me == 1 { 2 } else { 1 };
+                                    self.present[other] = true;
+                                }
+                            }
+                            for p in list {
+                                if (1..=4).contains(&p) && p != self.me {
+                                    self.present[p as usize] = true;
+                                }
+                            }
+                            self.saw_role = true;
+                            out.push(Incoming::Role);
+                        } else if t.contains("\"peer-joined\"") {
+                            let p = json_num(&t, "\"p\"").unwrap_or(0) as u8;
+                            if (1..=4).contains(&p) && p != self.me {
+                                self.present[p as usize] = true;
+                                out.push(Incoming::Joined(p));
+                            }
+                        } else if t.contains("\"peer-gone\"") {
+                            let p = json_num(&t, "\"p\"").unwrap_or(0) as u8;
+                            if (1..=4).contains(&p) {
+                                self.present[p as usize] = false;
+                                out.push(Incoming::Gone(p));
+                            }
+                        }
+                    } else {
+                        out.push(Incoming::Peer(t));
+                    }
+                }
+                WsEvent::Message(WsMessage::Binary(_)) => {}
+                WsEvent::Closed | WsEvent::UnknownHandle => {
+                    self.handle = None;
+                    if self.link != Link::Off {
+                        self.link = Link::Failed(String::from("the connection closed"));
+                        self.retry = 1.5;
+                    }
+                    break;
+                }
+                WsEvent::Failed(why) => {
+                    self.handle = None;
+                    // A full room answers 409 before the upgrade.
+                    if !self.saw_role
+                        && (why.contains("409") || why.to_ascii_lowercase().contains("full"))
+                    {
+                        self.link = Link::Full;
+                        self.tries = 99;
+                    } else {
+                        self.link = Link::Failed(why);
+                        self.retry = 1.5 + self.tries as f32;
+                    }
+                    break;
+                }
+            }
+        }
+        out
+    }
+}
