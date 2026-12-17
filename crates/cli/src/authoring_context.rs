@@ -1704,13 +1704,50 @@ phone answer `Unavailable` in words. From a link, print what the window \
 shows (`krate:ui/print`), and send raw label language to a USB label printer \
 named as `device.usb:<vendor>:<product>` (Chrome and Edge).\n\n";
 
+/// Which form a game takes, by the genre or the game a person names (IC-1011).
+///
+/// One table, read by the plan step (`krate plan`'s prompt), the pack's
+/// section 2g, the inlined essentials and Krate Mode, so the four never
+/// disagree. A request for "a roblox style granny game" came out a 2D
+/// top-down game (K-1412): nothing said a genre decides 2D or 3D, and the
+/// only game starter was 2D.
+macro_rules! game_forms_table {
+    () => {
+        "\
+- Horror like Granny, Five Nights at Freddy's, Amnesia, Slender or Outlast: \
+**3D, first person, low-poly, dark, with fog.**\n\
+- Roblox-style, an obby, Fall Guys-style: **3D, third person, blocky \
+low-poly.**\n\
+- Minecraft-style, voxel, block building or survival sandbox: **3D, first \
+person, a blocky voxel world.**\n\
+- An FPS or shooter like Doom, Counter-Strike or Call of Duty: **3D, first \
+person.**\n\
+- Racing, driving, karts: **3D, third person behind the car.**\n\
+- Open world, GTA-style, exploring a city or an island: **3D, third person.**\n\
+- Flying, space combat: **3D, behind the craft or from its cockpit.**\n\
+- A platformer like Mario or Celeste: **2D, side-on**, unless the person \
+says 3D.\n\
+- Flappy Bird, Geometry Dash, a side-scrolling runner: **2D, side-on.**\n\
+- Tetris, Snake, Pong, Breakout, Pac-Man, Space Invaders, Asteroids: \
+**2D.**\n\
+- Puzzle, match-3, cards, solitaire, chess and board games, word games: \
+**2D.**\n\
+- A top-down shooter, a Pokemon-style RPG, a tower defence: **2D, \
+top-down.**\n"
+    };
+}
+
+/// The table itself, for the plan step's prompt.
+pub const GAME_FORMS: &str = game_forms_table!();
+
 /// Section 2f: game feel. The Ice Climber A/B (one request, two agents)
 /// showed the runtime treats every agent the same and the results still
 /// differ wildly: the agent with taste shipped a HUD, a palette, and juice;
 /// the agent without shipped flat rectangles. Taste can be written down.
 /// This section is the floor-raiser for every agent that is not the best
 /// one.
-const APP_DESIGN_SECTION: &str = "\n---\n\n\
+const APP_DESIGN_SECTION: &str = concat!(
+    "\n---\n\n\
 # 2g. What the app should look like\n\n\
 ## Before any of that: what KIND of app is this?\n\n\
 This is the first design decision and the one most often skipped. Everything \
@@ -1811,6 +1848,35 @@ which no real tool does and every person notices at once.\n\n\
 The section after next applies, and applies fully. A game or a visualiser \
 that is flat and grey has failed in the other direction: it is supposed to be \
 looked at.\n\n\
+### A game's FORM comes from its genre\n\n\
+Before the first line of a game, decide its form: 2D or 3D, and where the \
+camera is -- first person, third person, top-down or side-on. The genre or \
+the game the person named decides it, and they judge the result against the \
+game in their head: ask for a horror game like Granny, get a flat top-down \
+maze, and the app is wrong however well it plays.\n\n",
+    game_forms_table!(),
+    "\n\
+- When a request names a platform style AND a game (\"a roblox style granny \
+game\"), the game sets the camera and the style sets the look: first-person \
+3D, blocky low-poly.\n\
+- A request that names no genre gets that genre's usual form. \"A game\" \
+with no other clue is 2D.\n\
+- **Never make a 3D game 2D because 2D is easier.** Make the 3D game smaller \
+instead: one house, one level, one enemy, a few rooms. A small 3D game is \
+what they asked for; a big 2D one is not.\n\
+- A 3D game is `scene3d` (section 1): a canvas widget, `scene3d::bind`, then \
+`camera`, `light`, `clear`, the meshes and `present` every frame. First \
+person turns the view with the mouse through `krate::ui::pointer` \
+(`capture` on the first click, `take_motion` every frame; Escape gives the \
+pointer back), walks with WASD and Shift to run, and on a phone walks with \
+the left thumb and looks with the right (`krate::ui::touch::touches`). The \
+low-pixel look of a 2000s horror game costs nothing: a texture 16 pixels \
+across is magnified with hard edges. Dark and scary is `set_lighting` with \
+fog close in and a low `ambient`, and the light pointing where the camera \
+looks, like a torch. Words go over the scene in an `Overlay` root: the \
+scene's canvas first, then the text. `apps/krate-hollow` in Krate's \
+repository is all of this in one file: a first-person house with keys, a \
+chaser that hunts by path, and a third-person camera on V.\n\n\
 ## Not looking like it was generated\n\n\
 **This is a rule, not taste. An app showing any tell below is not finished.** \
 The person asked for an app, not for evidence that a model made it. The last \
@@ -1927,7 +1993,8 @@ rather than on padding around a shrinking grid.\n\n\
 **Pick three colours and stop.** A dark background, one bright accent for the \
 thing you want clicked, and one ink colour for text. Every extra hue makes it \
 look less designed, not more.\n\n\
-";
+"
+);
 const GAME_FEEL_SECTION: &str = "\n---\n\n\
 # 2f. Making a game feel finished\n\n\
 A playable game and a finished-feeling game differ by a dozen small \
@@ -1935,9 +2002,11 @@ decisions. Make all of them:\n\n\
 1. **Fixed-step update.** Run game logic on a fixed tick (16 ms via \
 `events::wait(Some(16))`), never \"whenever an event arrives\". Movement \
 speeds are per-tick constants; nothing depends on frame timing.\n\n\
-2. **Design size + integer scale.** Pick a small logical resolution, \
-`set_design_size` once, and draw sprites on an integer grid. Pixel art \
-reads as deliberate; fractional scaling reads as broken.\n\n\
+2. **Design size + integer scale** (a 2D game). Pick a small logical \
+resolution, `set_design_size` once, and draw sprites on an integer grid. \
+Pixel art reads as deliberate; fractional scaling reads as broken. A 3D game \
+gets the same deliberate look from low-poly shapes and tiny textures (2g, \
+\"A game's FORM\").\n\n\
 3. **A real palette.** Choose 6-10 colours before drawing -- background \
 darkest, one accent for the player, one for danger, one for reward. Give \
 sprites a 1px darker outline; it is the difference between \"shapes on a \
@@ -3230,6 +3299,10 @@ fn curated_shape(name: &str) -> Option<&'static str> {
         "krate-longlight" => {
             "GUI 3D game on krate:gpu: sky, ray-marched clouds, cascaded shadows, PBR, bloom (no_std)"
         }
+        "krate-hollow" => {
+            "GUI 3D first-person game on scene3d: mouse-look, touch thumbs, fog, a chaser (no_std)"
+        }
+        "krate-drift" => "GUI 3D racing game on scene3d, third person behind the car (no_std)",
         "krate-fetch" => "GUI that fetches over the network and shows the result",
         "krate-cat" => "CLI that reads files and prints them (no_std)",
         "krate-curl" => "CLI that fetches a URL over the network (no_std)",
@@ -3273,8 +3346,16 @@ fn find_apps_dir(app_dir: &Path) -> Option<std::path::PathBuf> {
 /// catalog, and the picked example's full source ride inside the prompt
 /// itself. Everything here is the same generated text the pack carries, so
 /// nothing can drift.
+#[cfg(test)]
 pub fn inline_essentials(request: &str) -> String {
-    let example = closest_example(request);
+    inline_essentials_for(request, closest_example(request))
+}
+
+/// The essentials with a chosen model app inlined: the starter the plan
+/// picked and the build seeded, when there is one. Inlining the keyword
+/// match instead put the 2D Breakout beside a seeded 3D starter, two models
+/// pulling one build in two directions (K-1412).
+pub fn inline_essentials_for(request: &str, example: &EmbeddedExample) -> String {
     let mut out = String::new();
     out.push_str(
         "
@@ -3307,8 +3388,30 @@ THE ESSENTIALS, INLINED. Everything below is authoritative and          identica
     // it, so a mis-detected game still finds it in section 2f there.
     let lower = request.to_lowercase();
     if [
-        "game", "arcade", "platform", "shooter", "puzzle", "snake", "tetris", "breakout", "pong",
-        "invader", "climber", "runner", "jump", "maze", "asteroid", "flappy",
+        "game",
+        "arcade",
+        "platform",
+        "shooter",
+        "puzzle",
+        "snake",
+        "tetris",
+        "breakout",
+        "pong",
+        "invader",
+        "climber",
+        "runner",
+        "jump",
+        "maze",
+        "asteroid",
+        "flappy",
+        "granny",
+        "horror",
+        "roblox",
+        "obby",
+        "minecraft",
+        "fps",
+        "racing",
+        "3d",
     ]
     .iter()
     .any(|w| lower.contains(w))
@@ -3391,6 +3494,8 @@ pub const EMBEDDED_EXAMPLES: &[EmbeddedExample] = &[
             "particle",
             "draw",
             "paint",
+            "flappy",
+            "brick",
         ],
         lib: include_str!("../../../apps/krate-bounce/src/lib.rs"),
         manifest: include_str!("../../../apps/krate-bounce/manifest.toml"),
@@ -3516,6 +3621,52 @@ pub const EMBEDDED_EXAMPLES: &[EmbeddedExample] = &[
         ],
         lib: include_str!("../../../apps/krate-focus/src/lib.rs"),
         manifest: include_str!("../../../apps/krate-focus/manifest.toml"),
+    },
+    // Last on purpose: a tie on keywords goes to the later entry, so "a
+    // minecraft style game" (one hit here, "game" one hit on krate-bounce)
+    // starts in 3D, as the genre says (K-1412).
+    EmbeddedExample {
+        name: "krate-hollow",
+        shows: "a 3D game on scene3d, first person (third person on V): mouse-look with pointer capture, WASD and touch thumbs, a grid level with collision, fog and a dark low-poly look, a chaser that hunts by path, a HUD over the scene -- the shape for any 3D game (horror, FPS, Minecraft- or Roblox-style, exploring)",
+        // Game words only: "explore", "driving" or a bare "3d" also name a
+        // file explorer, a mileage log and a 3D-printer queue.
+        keywords: &[
+            "3d game",
+            "3d world",
+            "in 3d",
+            "3d maze",
+            "first person",
+            "first-person",
+            "third person",
+            "third-person",
+            "fps",
+            "horror",
+            "scary",
+            "creepy",
+            "haunted",
+            "granny",
+            "slender",
+            "five nights",
+            "freddy",
+            "backrooms",
+            "roblox",
+            "obby",
+            "minecraft",
+            "voxel",
+            "doom",
+            "counter-strike",
+            "call of duty",
+            "zombie",
+            "survival",
+            "open world",
+            "gta",
+            "dungeon",
+            "walk around",
+            "racing",
+            "kart",
+        ],
+        lib: include_str!("../../../apps/krate-hollow/src/lib.rs"),
+        manifest: include_str!("../../../apps/krate-hollow/manifest.toml"),
     },
 ];
 
@@ -3930,6 +4081,56 @@ interface api {
             game.contains("# 2g. What the app should look like"),
             "a game is told how it should look too"
         );
+    }
+
+    /// Every door that teaches an app teaches that a game's genre sets its
+    /// form, from the one table (K-1412): the pack on disk, the inlined
+    /// essentials, and Krate Mode (what the connector and outside AIs read).
+    #[test]
+    fn every_door_teaches_that_a_genre_sets_a_game_s_form() {
+        let doors = [
+            (
+                "pack",
+                super::generate(std::path::Path::new("/nonexistent")),
+            ),
+            (
+                "inlined",
+                super::inline_essentials("a roblox style granny game"),
+            ),
+            ("krate mode", crate::krate_mode::generate()),
+        ];
+        for (door, text) in doors {
+            assert!(
+                text.contains("### A game's FORM comes from its genre"),
+                "{door}: the form rule is missing"
+            );
+            assert!(
+                text.contains(super::GAME_FORMS),
+                "{door}: the table is missing"
+            );
+            assert!(
+                text.contains("Never make a 3D game 2D because 2D is easier"),
+                "{door}: the never-downgrade rule is missing"
+            );
+            assert!(text.contains("pointer"), "{door}: mouse-look is not taught");
+        }
+        assert!(super::GAME_FORMS.contains("Granny, Five Nights at Freddy's"));
+        assert!(super::GAME_FORMS.contains("**3D, first person, low-poly, dark, with fog.**"));
+        assert!(super::GAME_FORMS
+            .contains("Flappy Bird, Geometry Dash, a side-scrolling runner: **2D, side-on.**"));
+    }
+
+    /// The 3D starter is a real shipped app: its source is the file the
+    /// plan's shape seeds, and it is on the menu with its form named.
+    #[test]
+    fn the_3d_starter_is_on_the_shape_menu() {
+        let menu = super::shape_menu();
+        assert!(menu.contains("krate-hollow -- a 3D game on scene3d, first person"));
+        let hollow = super::example_by_name("krate-hollow").expect("the 3D starter");
+        assert!(hollow.lib.contains("scene3d::bind"));
+        assert!(hollow.lib.contains("pointer::capture"));
+        assert!(hollow.lib.contains("touch::touches"));
+        assert!(hollow.manifest.contains("dev.krate.hollow"));
     }
 
     /// A TOOL must be told how to STYLE something, not only what to leave out.

@@ -1455,6 +1455,28 @@ A canvas is the right answer for a tool only when the content itself has to be D
 
 The section after next applies, and applies fully. A game or a visualiser that is flat and grey has failed in the other direction: it is supposed to be looked at.
 
+### A game's FORM comes from its genre
+
+Before the first line of a game, decide its form: 2D or 3D, and where the camera is -- first person, third person, top-down or side-on. The genre or the game the person named decides it, and they judge the result against the game in their head: ask for a horror game like Granny, get a flat top-down maze, and the app is wrong however well it plays.
+
+- Horror like Granny, Five Nights at Freddy's, Amnesia, Slender or Outlast: **3D, first person, low-poly, dark, with fog.**
+- Roblox-style, an obby, Fall Guys-style: **3D, third person, blocky low-poly.**
+- Minecraft-style, voxel, block building or survival sandbox: **3D, first person, a blocky voxel world.**
+- An FPS or shooter like Doom, Counter-Strike or Call of Duty: **3D, first person.**
+- Racing, driving, karts: **3D, third person behind the car.**
+- Open world, GTA-style, exploring a city or an island: **3D, third person.**
+- Flying, space combat: **3D, behind the craft or from its cockpit.**
+- A platformer like Mario or Celeste: **2D, side-on**, unless the person says 3D.
+- Flappy Bird, Geometry Dash, a side-scrolling runner: **2D, side-on.**
+- Tetris, Snake, Pong, Breakout, Pac-Man, Space Invaders, Asteroids: **2D.**
+- Puzzle, match-3, cards, solitaire, chess and board games, word games: **2D.**
+- A top-down shooter, a Pokemon-style RPG, a tower defence: **2D, top-down.**
+
+- When a request names a platform style AND a game ("a roblox style granny game"), the game sets the camera and the style sets the look: first-person 3D, blocky low-poly.
+- A request that names no genre gets that genre's usual form. "A game" with no other clue is 2D.
+- **Never make a 3D game 2D because 2D is easier.** Make the 3D game smaller instead: one house, one level, one enemy, a few rooms. A small 3D game is what they asked for; a big 2D one is not.
+- A 3D game is `scene3d` (section 1): a canvas widget, `scene3d::bind`, then `camera`, `light`, `clear`, the meshes and `present` every frame. First person turns the view with the mouse through `krate::ui::pointer` (`capture` on the first click, `take_motion` every frame; Escape gives the pointer back), walks with WASD and Shift to run, and on a phone walks with the left thumb and looks with the right (`krate::ui::touch::touches`). The low-pixel look of a 2000s horror game costs nothing: a texture 16 pixels across is magnified with hard edges. Dark and scary is `set_lighting` with fog close in and a low `ambient`, and the light pointing where the camera looks, like a torch. Words go over the scene in an `Overlay` root: the scene's canvas first, then the text. `apps/krate-hollow` in Krate's repository is all of this in one file: a first-person house with keys, a chaser that hunts by path, and a third-person camera on V.
+
 ## Not looking like it was generated
 
 **This is a rule, not taste. An app showing any tell below is not finished.** The person asked for an app, not for evidence that a model made it. The last thing you do before packing is to shoot a frame and check it against this list; if one line matches, fix it and shoot again. No rule elsewhere in this file outranks this one, and "the checks passed" is not an answer to it.

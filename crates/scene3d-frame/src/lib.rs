@@ -41,6 +41,11 @@ pub const MAX_TEXTURE_EDGE: u32 = 1_024;
 /// this is chosen large enough that no scene a Krate app builds reaches it.
 pub const FAR: f32 = 10_000.0;
 
+/// Where triangles are clipped, in front of the eye: the CPU rasterizer's
+/// `NEAR`, so the two backends cut a face in the same place. A hair beyond
+/// `project`'s 0.01 so a corner a cut puts on the plane still projects.
+pub const NEAR: f32 = 0.05;
+
 /// Edge of the shadow map, in texels.
 ///
 /// 2048 rather than 1024: the map covers a square the app sizes with
@@ -587,9 +592,135 @@ impl Frame {
         Some(index as u32)
     }
 
-    /// Project, cull and queue one triangle.
+    /// Clip one triangle against the near plane, then project, cull and
+    /// queue what is left of it.
+    ///
+    /// A triangle with any corner behind the eye used to be dropped whole on
+    /// this path, so in a first-person game the floor under the camera, the
+    /// ceiling over it and every wall within reach vanished -- one big floor
+    /// quad drew nothing at all (K-397, measured again on a first-person
+    /// house in K-1414). The CPU rasterizer has clipped since K-397; this does
+    /// the same thing the same way, Sutherland-Hodgman against one plane in
+    /// WORLD space, so both backends (and the browser tab, which builds its
+    /// vertices here) draw the same picture. The corners a cut makes carry
+    /// their normal, texture coordinate and tangent at the same weights as
+    /// their position.
     #[allow(clippy::too_many_arguments)]
     fn push_face(
+        &mut self,
+        a: [f32; 3],
+        b: [f32; 3],
+        c: [f32; 3],
+        corner_normals: Option<[[f32; 3]; 3]>,
+        uv: [[f32; 2]; 3],
+        layer: u32,
+        tint: [f32; 4],
+        smooth: bool,
+        textured: bool,
+        tangents: Option<[[f32; 3]; 3]>,
+        normal_layer: u32,
+        unlit: bool,
+    ) {
+        let forward = self.basis().2;
+        let depth = |p: [f32; 3]| dot(sub(p, self.eye), forward) - NEAR;
+        let d = [depth(a), depth(b), depth(c)];
+        let inside = [d[0] > 0.0, d[1] > 0.0, d[2] > 0.0];
+        let count = inside.iter().filter(|i| **i).count();
+        if count == 3 {
+            self.queue_face(
+                a,
+                b,
+                c,
+                corner_normals,
+                uv,
+                layer,
+                tint,
+                smooth,
+                textured,
+                tangents,
+                normal_layer,
+                unlit,
+            );
+            return;
+        }
+        if count == 0 {
+            return;
+        }
+        // Rotate the corners so the odd one out comes first. A rotation keeps
+        // the winding, so the clipped pieces cull and shade as the whole did.
+        let odd = if count == 1 {
+            inside.iter().position(|i| *i).unwrap_or(0)
+        } else {
+            inside.iter().position(|i| !*i).unwrap_or(0)
+        };
+        let order = [odd, (odd + 1) % 3, (odd + 2) % 3];
+        let pos = [a, b, c];
+        let lerp3 = |x: [f32; 3], y: [f32; 3], t: f32| {
+            [
+                x[0] + (y[0] - x[0]) * t,
+                x[1] + (y[1] - x[1]) * t,
+                x[2] + (y[2] - x[2]) * t,
+            ]
+        };
+        // One corner of a piece: an original corner, or a point `t` of the
+        // way from one original corner to another.
+        let corner = |from: usize, to: usize, t: f32| {
+            (
+                lerp3(pos[from], pos[to], t),
+                corner_normals.map(|n| lerp3(n[from], n[to], t)),
+                [
+                    uv[from][0] + (uv[to][0] - uv[from][0]) * t,
+                    uv[from][1] + (uv[to][1] - uv[from][1]) * t,
+                ],
+                tangents.map(|n| lerp3(n[from], n[to], t)),
+            )
+        };
+        let [i0, i1, i2] = order;
+        let t1 = d[i0] / (d[i0] - d[i1]);
+        let t2 = d[i0] / (d[i0] - d[i2]);
+        let p0 = corner(i0, i0, 0.0);
+        let p1 = corner(i1, i1, 0.0);
+        let p2 = corner(i2, i2, 0.0);
+        let q1 = corner(i0, i1, t1);
+        let q2 = corner(i0, i2, t2);
+        let pieces = if count == 1 {
+            // Only the odd corner is in front: one smaller triangle.
+            [Some([p0, q1, q2]), None]
+        } else {
+            // Only the odd corner is behind: the rest is a quad, as two.
+            [Some([q1, p1, p2]), Some([q1, p2, q2])]
+        };
+        for piece in pieces.into_iter().flatten() {
+            let [x, y, z] = piece;
+            let normals = match (x.1, y.1, z.1) {
+                (Some(nx), Some(ny), Some(nz)) => Some([nx, ny, nz]),
+                _ => None,
+            };
+            let tans = match (x.3, y.3, z.3) {
+                (Some(tx), Some(ty), Some(tz)) => Some([tx, ty, tz]),
+                _ => None,
+            };
+            self.queue_face(
+                x.0,
+                y.0,
+                z.0,
+                normals,
+                [x.2, y.2, z.2],
+                layer,
+                tint,
+                smooth,
+                textured,
+                tans,
+                normal_layer,
+                unlit,
+            );
+        }
+    }
+
+    /// Project, cull and queue one triangle that is wholly in front of the
+    /// near plane.
+    #[allow(clippy::too_many_arguments)]
+    fn queue_face(
         &mut self,
         a: [f32; 3],
         b: [f32; 3],
@@ -610,10 +741,8 @@ impl Frame {
             self.project(b, &basis),
             self.project(c, &basis),
         ) else {
-            // A triangle with any corner behind the camera is dropped whole
-            // rather than clipped -- the same hole the CPU path has (K-397),
-            // kept deliberately so the two backends agree. Fixing it should
-            // fix both at once.
+            // push_face clipped it to the near plane, so this is only a
+            // corner a hair short of it after rounding.
             return;
         };
         let area = (pb.0 - pa.0) * (pc.1 - pa.1) - (pc.0 - pa.0) * (pb.1 - pa.1);
@@ -923,5 +1052,52 @@ mod tests {
         assert_eq!(px(6, 1), [0, 255, 0, 255], "top-right stays green");
         assert_eq!(px(1, 6), [0, 0, 255, 255], "bottom-left stays blue");
         assert_eq!(px(6, 6), [255, 255, 255, 255], "bottom-right stays white");
+    }
+
+    /// A floor that runs under the camera is cut at the near plane, not
+    /// dropped (K-397, K-1414). Standing in a first-person house, the floor
+    /// quad has corners behind the eye; dropped, the floor drew nothing.
+    #[test]
+    fn a_floor_under_the_camera_is_clipped_and_drawn() {
+        let mut frame = Frame::new(320, 240).expect("frame");
+        frame.set_camera([0.0, 1.6, 0.0], [0.0, 1.6, -1.0], 70.0);
+        let floor = [
+            -10.0, 0.0, -10.0, 10.0, 0.0, -10.0, 10.0, 0.0, 10.0, //
+            -10.0, 0.0, -10.0, 10.0, 0.0, 10.0, -10.0, 0.0, 10.0,
+        ];
+        let uvs = [0.0, 0.0, 5.0, 0.0, 5.0, 5.0, 0.0, 0.0, 5.0, 5.0, 0.0, 5.0];
+        let (texture, _) = frame.upload_texture(1, 1, &[255; 4]).expect("texture");
+        frame.textured(&floor, &uvs, texture, [1.0; 4]);
+        assert!(
+            frame.queued() >= 2,
+            "the floor straddling the eye must still draw: {} triangles queued",
+            frame.queued()
+        );
+        let mut verts = Vec::new();
+        frame.finish(&mut verts);
+        let (forward, eye) = ([0.0_f32, 0.0, -1.0], [0.0_f32, 1.6, 0.0]);
+        for v in &verts {
+            let depth = dot(sub(v.position, eye), forward);
+            assert!(
+                depth >= NEAR - 1e-4,
+                "a corner behind the near plane was queued: {depth}"
+            );
+            // Every corner stays on the floor, and its texture coordinate
+            // moved with it: u runs 0..5 over x -10..10.
+            assert!(v.position[1].abs() < 1e-5);
+            let want_u = (v.position[0] + 10.0) / 4.0;
+            assert!(
+                (v.uv[0] - want_u).abs() < 1e-3,
+                "u {} at x {}",
+                v.uv[0],
+                v.position[0]
+            );
+        }
+
+        // Wholly behind the eye: nothing.
+        frame.clear([0.0; 4]);
+        let behind = [-1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 2.0];
+        frame.triangles(&behind, [1.0; 4]);
+        assert_eq!(frame.queued(), 0);
     }
 }

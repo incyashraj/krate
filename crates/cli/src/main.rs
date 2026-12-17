@@ -11613,7 +11613,27 @@ fn plan_command(request: &str, attachments: &[PathBuf], agent: Option<&str>) -> 
         format!("Attached files: {}.", attached.join(", "))
     };
 
-    let prompt = format!(
+    let prompt = plan_prompt(request, &attached_line);
+
+    // The API answer joins plan's OWN parsing below -- same extractor, same
+    // fallbacks, same words -- rather than growing a second plan path that
+    // drifts from this one.
+    if let Some(vendor) = api_vendor {
+        // The provider's refusal is the answer, not an empty plan. This was
+        // unwrap_or_default: a rejected key, a rate limit or an overloaded
+        // API exited 0 with no plan, and the web built straight away --
+        // skipping the questions and the not-an-app guard -- into the same
+        // refusal (K-905). A plan that fails says why; the caller decides.
+        let answer = api_author::ask_once(vendor, &prompt)?;
+        return finish_plan(&answer, provider, false);
+    }
+    plan_with_cli(&prompt, provider)
+}
+
+/// The plan step's whole prompt: what the person asked, what is attached, and
+/// every rule a plan must follow.
+fn plan_prompt(request: &str, attached_line: &str) -> String {
+    format!(
         "A person asked for a desktop app in these words:\n\n{request}\n\n{attached_line}\n\n\
          You are deciding whether this is ready to build. Reply with EXACTLY ONE json object \
          and nothing else -- no prose, no code fences.\n\n\
@@ -11637,6 +11657,19 @@ fn plan_command(request: &str, attachments: &[PathBuf], agent: Option<&str>) -> 
          Never ask about colors, fonts, or anything with a sensible default. A Krate app \
          runs on Mac, Windows and Linux automatically, so never ask about platforms. Ask \
          only when the answer changes the app.\n\n\
+         A GAME's form comes from its genre, never from what is easiest to build: the game \
+         or genre the person named decides 2D or 3D and where the camera is (first person, \
+         third person, top-down, side-on):\n\
+{game_forms}\
+         When a request names a platform style and a game (\"a roblox style granny game\"), \
+         the game sets the camera and the style sets the look: first-person 3D, blocky \
+         low-poly. A game whose request names no genre gets that genre's usual form, and \
+         a bare \"a game\" is 2D. Never plan a 3D game as 2D to make it easier -- plan a \
+         smaller 3D game instead (one house, one level, one enemy). Never ask which form; \
+         decide it. For a game, the FIRST point states the form in plain words, like \
+         \"3D, first person, low-poly, dark\" or \"2D, side-on\", so the person sees it \
+         before anything is built, and the shape below matches it: a 3D game starts from \
+         the 3D example, a 2D game from the 2D one.\n\n\
          One boundary matters: a Krate app is sandboxed. It cannot send keystrokes or \
          clicks to other programs, read other apps' windows, or control the OS. If the \
          request needs that, do not ask questions about it -- reply with a plan for the \
@@ -11663,21 +11696,12 @@ fn plan_command(request: &str, attachments: &[PathBuf], agent: Option<&str>) -> 
          the list cannot cover -- say plainly what it will do instead.",
         shape_menu = authoring_context::shape_menu(),
         capabilities = authoring_context::plan_capability_names(),
-    );
+        game_forms = authoring_context::GAME_FORMS,
+    )
+}
 
-    // The API answer joins plan's OWN parsing below -- same extractor, same
-    // fallbacks, same words -- rather than growing a second plan path that
-    // drifts from this one.
-    if let Some(vendor) = api_vendor {
-        // The provider's refusal is the answer, not an empty plan. This was
-        // unwrap_or_default: a rejected key, a rate limit or an overloaded
-        // API exited 0 with no plan, and the web built straight away --
-        // skipping the questions and the not-an-app guard -- into the same
-        // refusal (K-905). A plan that fails says why; the caller decides.
-        let answer = api_author::ask_once(vendor, &prompt)?;
-        return finish_plan(&answer, provider, false);
-    }
-
+/// Ask a CLI provider for the plan, through its own process.
+fn plan_with_cli(prompt: &str, provider: &dyn agent_provider::AgentProvider) -> Result<u8> {
     let program = agent_provider::which_on_path(provider.program())
         .unwrap_or_else(|| PathBuf::from(provider.program()));
     let mut command = ProcessCommand::new(program);
@@ -11685,9 +11709,9 @@ fn plan_command(request: &str, attachments: &[PathBuf], agent: Option<&str>) -> 
     // The session-carrying form when the provider has one: the build that
     // follows can then RESUME the session that planned, request and agreed
     // plan already in context, instead of paying a fresh cold start.
-    let session_capable = provider.plan_args_with_session(&prompt);
+    let session_capable = provider.plan_args_with_session(prompt);
     let wants_session = session_capable.is_some();
-    command.args(session_capable.unwrap_or_else(|| provider.plan_args(&prompt)));
+    command.args(session_capable.unwrap_or_else(|| provider.plan_args(prompt)));
     provider.configure(&mut command);
     agent_provider::with_sign_in(provider.name(), &mut command);
     let scratch = std::env::temp_dir().join(format!("krate-plan-{}", std::process::id()));
@@ -13482,11 +13506,6 @@ pub(crate) fn claude_author_prompt_with(
     if let Some(change) = request.strip_prefix(CHANGE_MARKER) {
         return change_prompt(app_dir, change, krate_bin);
     }
-    let example = authoring_context::closest_example(
-        request.split(ATTACHED_PREAMBLE).next().unwrap_or(request),
-    );
-    let example_name = example.name;
-    let example_shows = example.shows;
     // The model-starter seed (K-205): when run_author_command placed a
     // complete working example AS src/lib.rs, the job is transformation,
     // not authorship. A stamped build put 82% of wall time in the model
@@ -13495,6 +13514,21 @@ pub(crate) fn claude_author_prompt_with(
     let model_starter = fs::read_to_string(Path::new(app_dir).join(".starter-mode"))
         .ok()
         .and_then(|s| s.strip_prefix("model:").map(|rest| rest.trim().to_string()));
+    // The model app is the seeded starter when there is one -- the shape the
+    // plan chose -- and the keyword match only when nothing was seeded. The
+    // keyword match alone inlined the 2D Breakout beside a seeded 3D game
+    // for "a roblox style granny game" (K-1412).
+    let example = model_starter
+        .as_deref()
+        .and_then(|starter| starter.split(':').next())
+        .and_then(|name| authoring_context::example_by_name(name.trim()))
+        .unwrap_or_else(|| {
+            authoring_context::closest_example(
+                request.split(ATTACHED_PREAMBLE).next().unwrap_or(request),
+            )
+        });
+    let example_name = example.name;
+    let example_shows = example.shows;
     let situation = match &model_starter {
         Some(starter) => format!(
             "Work in {app_dir}. src/lib.rs ALREADY IS a complete, working Krate app\n\
@@ -13617,7 +13651,7 @@ internet. KRATE_AUTHORING.md is the authority, not your prior."
         // The essentials ride inside this very prompt: zero read round-trips
         // for the patterns, the rules, the catalog, and the model app. Only
         // an exact SDK signature still needs the disk, and that is one read.
-        prompt.push_str(&authoring_context::inline_essentials(request));
+        prompt.push_str(&authoring_context::inline_essentials_for(request, example));
         prompt.push_str(
             "
 ---
@@ -31220,6 +31254,94 @@ again: {} -> {}",
         );
         assert_eq!(closest_example("a pomodoro timer").name, "krate-focus");
         assert_eq!(closest_example("something nice").name, "krate-checklist");
+    }
+
+    /// A game starts in the form its genre has (K-1412). Asked for "a roblox
+    /// style granny game", every door matched "game" to the 2D Breakout.
+    #[test]
+    fn a_game_starts_in_its_genre_s_form() {
+        use crate::authoring_context::{closest_example, closest_example_matched};
+        for three_d in [
+            "a roblox style granny game",
+            "a minecraft style game",
+            "a horror game like five nights at freddy's",
+            "an fps where you fight zombies",
+            "a first person game in a haunted house",
+        ] {
+            assert_eq!(closest_example(three_d).name, "krate-hollow", "{three_d}");
+            assert_eq!(
+                closest_example_matched(three_d).map(|e| e.name),
+                Some("krate-hollow"),
+                "{three_d}"
+            );
+        }
+        for two_d in [
+            "a flappy bird style game",
+            "a snake game",
+            "a brick breaker game with a ball",
+            "a tetris game",
+        ] {
+            assert_eq!(closest_example(two_d).name, "krate-bounce", "{two_d}");
+        }
+        // Words a game shares with tools do not pull a tool into 3D.
+        for tool in [
+            "a file explorer",
+            "a driving log for my mileage",
+            "a 3d printer job queue",
+        ] {
+            assert_ne!(closest_example(tool).name, "krate-hollow", "{tool}");
+        }
+    }
+
+    /// The plan picks the shape and the build seeds it; the model app inlined
+    /// beside it must be that same shape, not the keyword match (K-1412).
+    #[test]
+    fn the_inlined_model_app_is_the_seeded_starter() {
+        let dir = tempfile::tempdir().expect("dir");
+        let app = dir.path().to_str().expect("utf-8 path");
+        std::fs::write(
+            dir.path().join(".starter-mode"),
+            "model:krate-hollow: a 3D game on scene3d",
+        )
+        .expect("starter");
+        // "game" alone matches the 2D Breakout; the seeded starter wins.
+        let prompt = super::claude_author_prompt_with(app, "a cozy game", "/k", true);
+        assert!(
+            prompt.contains("# Your model app, inlined: `krate-hollow`"),
+            "the seeded 3D starter is the inlined model"
+        );
+        assert!(!prompt.contains("# Your model app, inlined: `krate-bounce`"));
+
+        // With nothing seeded, the keyword match is still the model.
+        let bare = tempfile::tempdir().expect("dir");
+        let prompt = super::claude_author_prompt_with(
+            bare.path().to_str().expect("utf-8 path"),
+            "a snake game",
+            "/k",
+            true,
+        );
+        assert!(prompt.contains("# Your model app, inlined: `krate-bounce`"));
+    }
+
+    /// The plan step decides a game's form from its genre, says it in the
+    /// first point, and can pick a 3D shape to start from (K-1412).
+    #[test]
+    fn the_plan_decides_a_game_s_form_from_its_genre() {
+        let prompt = super::plan_prompt("a roblox style granny game", "Nothing is attached.");
+        assert!(prompt.contains("a roblox style granny game"));
+        assert!(prompt.contains(crate::authoring_context::GAME_FORMS));
+        for rule in [
+            "A GAME's form comes from its genre",
+            "first person, low-poly, dark, with fog",
+            "the game sets the camera and the style sets the look",
+            "Never plan a 3D game as 2D",
+            "the FIRST point states the form",
+        ] {
+            assert!(prompt.contains(rule), "the plan prompt lost: {rule}");
+        }
+        // The 3D shape is on the menu the plan chooses from.
+        assert!(prompt.contains("  krate-hollow -- a 3D game on scene3d"));
+        assert!(prompt.contains("  krate-bounce -- "));
     }
 
     #[test]

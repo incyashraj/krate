@@ -1,0 +1,111 @@
+{
+  "measured": "2026-12-17T13:30:39.006Z",
+  "app": "apps/krate-hollow",
+  "hash": "7eae1848db993b9167ed482cdc70c66ce4ebc14c60831b9854c19fdc61ae316d",
+  "seconds": 8,
+  "loadBefore": [
+    4.28,
+    5.98,
+    5.99
+  ],
+  "runs": [
+    {
+      "engine": "chromium",
+      "label": "desktop",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "deviceScaleFactor": 2,
+      "fps": 60,
+      "triangles": 396,
+      "sceneSize": [
+        2496,
+        1368
+      ],
+      "walked": 0.578,
+      "looked": 0.718,
+      "locked": true,
+      "colours": {
+        "middle": 11,
+        "floor": 20.86631583506632,
+        "ceiling": 40.76764986140101
+      }
+    },
+    {
+      "engine": "chromium",
+      "label": "android",
+      "viewport": {
+        "width": 915,
+        "height": 412
+      },
+      "deviceScaleFactor": 2.625,
+      "fps": 60,
+      "triangles": 1120,
+      "sceneSize": [
+        2318,
+        777
+      ],
+      "walked": 0.189,
+      "looked": 0.504,
+      "locked": false,
+      "colours": {
+        "middle": 12,
+        "floor": 32.92473647512439,
+        "ceiling": 41.79598867970768
+      }
+    },
+    {
+      "engine": "webkit",
+      "label": "desktop",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "deviceScaleFactor": 2,
+      "fps": 60,
+      "triangles": 392,
+      "sceneSize": [
+        2496,
+        1368
+      ],
+      "walked": 0.567,
+      "looked": 0.705,
+      "locked": false,
+      "colours": {
+        "middle": 11,
+        "floor": 20.85351697851749,
+        "ceiling": 40.76764986140101
+      }
+    },
+    {
+      "engine": "webkit",
+      "label": "iphone",
+      "viewport": {
+        "width": 844,
+        "height": 390
+      },
+      "deviceScaleFactor": 3,
+      "fps": 60,
+      "triangles": 1104,
+      "sceneSize": [
+        2436,
+        822
+      ],
+      "locked": false,
+      "colours": {
+        "middle": 12,
+        "floor": 35.52821316614343,
+        "ceiling": 42.43778922226873
+      }
+    }
+  ],
+  "quick": "frames:420\nkeys:3\ncaught:2\nescaped:no\nfog:yes\nplayable:yes\n",
+  "loadAfter": [
+    3.56,
+    5.45,
+    5.79
+  ],
+  "chromiumVersion": "153.0.8010.12",
+  "webkitVersion": "26.6"
+}

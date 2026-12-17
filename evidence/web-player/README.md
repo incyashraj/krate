@@ -200,6 +200,46 @@ the app's stderr each 120 frames, for finding where a 3D app's frame goes.
 
 ---
 
+## A first-person game in a tab, played (IC-1011), 2026-12-17
+
+`apps/krate-hollow` is the 3D starter a game request is built from: a dark
+low-poly house in first person, mouse-look through `krate:ui/pointer`
+capture, WASD, two thumbs through `krate:ui/touch`, fog, and a chaser.
+`player/hollow-proof.mjs` (raw `hollow.json`) opens it from its link and
+plays it: the title's words over the scene, a click or tap starts it, the
+floor and ceiling are lit (they are faces with corners behind the camera,
+which the GPU path dropped until K-1414), a second click takes Pointer Lock
+and the mouse turns the view, W walks, and on the Android phone the left
+thumb walks and the right one looks (Chromium's own touch input, two
+fingers); each changes the picture. Then `quick` plays the whole loop in
+the tab: `keys:3`, the chaser hunted and walked, `playable:yes`.
+
+Measured 2026-12-17, Chromium 153.0.8010.12 and WebKit 26.6, headless on
+this Mac (one-minute load 4.3 before, 3.6 after), frames per second over 8
+seconds while playing:
+
+| Run | Scene, device pixels | Triangles | fps |
+|---|---|---|---|
+| Chromium, computer 1280x800 @2x | 2496x1368 | 396 | 60.0 |
+| Chromium, Android phone 915x412 @2.625x | 2318x777 | 1120 | 60.0 |
+| WebKit, computer 1280x800 @2x | 2496x1368 | 392 | 60.0 |
+| WebKit, iPhone 844x390 @3x | 2436x822 | 1104 | 60.0 |
+
+WebKit headless refuses Pointer Lock ("requires the window to have
+focus"); the held-button drag turns the view there instead. WebKit's
+iPhone run is not driven with thumbs: nothing here holds two fingers in
+WebKit. Natively the same app's `quick` run reports 59 fps in a window on
+an M4 (Metal).
+
+Sabotage, watched failing and restored: with the near-plane clip taken out
+of `crates/scene3d-frame` (`push_face` dropping any face with a corner
+behind the eye, as before K-1414), "the house is drawn" failed in all four
+runs: floor and ceiling 3 of 255 bright on the computers, the clear colour.
+
+The first run of this proof found K-1415: in Chromium, the click that takes
+Pointer Lock threw from `setPointerCapture` (InvalidStateError) before the
+press reached the app.
+
 ## An app's own GPU in a tab (krate:gpu), 2026-12-05
 
 `krate:gpu` is WebGPU's object model (on a computer, `gpu_host.rs` keeps

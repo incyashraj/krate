@@ -1928,7 +1928,13 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     // the pointer only inside one), and still hears the press.
     if (wantLock && document.pointerLockElement !== canvas) tryLock();
     canvas.focus();
-    canvas.setPointerCapture(e.pointerId);
+    // Not while the pointer is locked: Chromium locks inside the call above
+    // and then refuses the capture with an InvalidStateError, which threw out
+    // of this handler before the press reached the app -- the click that
+    // starts mouse-look was lost (K-1415).
+    if (document.pointerLockElement !== canvas) {
+      try { canvas.setPointerCapture(e.pointerId); } catch { /* locked meanwhile */ }
+    }
     ring.push({ type: 'down', window: win(), x: e.offsetX, y: e.offsetY, button: e.button, mods: mods(e), at: at(e) });
     e.preventDefault();
   });

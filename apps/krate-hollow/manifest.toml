@@ -1,0 +1,26 @@
+[app]
+id = "dev.krate.hollow"
+name = "Hollow"
+version = "0.1.0-dev"
+entry = "target/wasm32-wasip1/release/krate_hollow.wasm"
+world = "krate:app/gui@0.2.0"
+
+[[capabilities]]
+cap = "ui.window:create"
+rationale = "Open the game window"
+required = true
+
+[[capabilities]]
+cap = "io.stdout"
+rationale = "Report what the automated run played"
+required = true
+
+[[capabilities]]
+cap = "io.args"
+rationale = "Read the quick-run argument used by automated checks"
+required = true
+
+[[capabilities]]
+cap = "store.kv"
+rationale = "Remember your fastest escape, on every device you sign in on"
+required = false
