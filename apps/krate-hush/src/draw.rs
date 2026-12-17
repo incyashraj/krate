@@ -250,6 +250,12 @@ pub fn world(m: &mut Mesh, house: &House, g: &Game, looks: &Looks) {
             if front { az.scale(2.0) } else { az },
             mt.room(room),
         );
+        // Four raised panels on each face, the way an old door is made.
+        let deep = if front { az.scale(2.0) } else { az };
+        for (px, py, hy) in [(-0.5f32, 0.5f32, 0.36f32), (0.5, 0.5, 0.36), (-0.5, -0.45, 0.42), (0.5, -0.45, 0.42)] {
+            let pc = c.add(ax.scale(px * 0.92)).add(ay.scale(py));
+            m.obox(pc, ax.scale(0.36), ay.scale(hy), deep.scale(1.35), mt.tint([0.5, 0.42, 0.37]).room(room));
+        }
         // The handle.
         let knob = c.add(ax.scale(0.82)).add(v3(0.0, -ay.y + 1.0, 0.0));
         let n = az.norm();
@@ -418,16 +424,16 @@ pub fn world(m: &mut Mesh, house: &House, g: &Game, looks: &Looks) {
     );
     if ho < 0.3 {
         m.prism(
-            v3(7.7, 5.88, 8.0),
-            v3(7.7, 5.75, 8.0),
+            v3(7.7, 5.88, 7.4),
+            v3(7.7, 5.75, 7.4),
             0.01,
             0.01,
             4,
             BLACK.room(CORRIDOR),
         );
         m.prism(
-            v3(7.7, 5.75, 8.0),
-            v3(7.7, 5.7, 8.0),
+            v3(7.7, 5.75, 7.4),
+            v3(7.7, 5.7, 7.4),
             0.03,
             0.03,
             6,
@@ -437,13 +443,13 @@ pub fn world(m: &mut Mesh, house: &House, g: &Game, looks: &Looks) {
     if ho > 0.6 {
         let wood = mtl(tex::WOOD, [0.7, 0.6, 0.45]).density(2.0).room(CORRIDOR);
         for x in [7.15f32, 8.25] {
-            m.prism(v3(x, 3.0, 6.05), v3(x, 6.0, 9.0), 0.03, 0.03, 4, wood);
+            m.prism(v3(x, 3.0, 5.45), v3(x, 6.0, 8.4), 0.03, 0.03, 4, wood);
         }
         for k in 0..10 {
             let a = (k as f32 + 0.5) / 10.0;
             m.prism(
-                v3(7.15, 3.0 + a * 3.0, 6.05 + a * 2.95),
-                v3(8.25, 3.0 + a * 3.0, 6.05 + a * 2.95),
+                v3(7.15, 3.0 + a * 3.0, 5.45 + a * 2.95),
+                v3(8.25, 3.0 + a * 3.0, 5.45 + a * 2.95),
                 0.02,
                 0.02,
                 4,
@@ -681,236 +687,191 @@ pub fn world(m: &mut Mesh, house: &House, g: &Game, looks: &Looks) {
     }
 }
 
-/// The Keeper: tall, thin, his coat to his shins, his arms too long.
-pub fn keeper(
-    m: &mut Mesh,
-    pos: V3,
-    yaw: f32,
-    stride: f32,
-    reach: f32,
-    kneel: f32,
-    t: f32,
-    room: u8,
-) {
+/// The Keeper: tall and thin, a long dark coat to his shins, arms too long,
+/// a grey face you do not want close. Built from smooth tubes and a coat
+/// turned on a lathe whose hem swings as he walks.
+#[allow(clippy::too_many_arguments)]
+pub fn keeper(m: &mut Mesh, pos: V3, yaw: f32, stride: f32, reach: f32, kneel: f32, t: f32, room: u8) {
     let fwd = look_dir(yaw, 0.0);
     let right = v3(-fwd.z, 0.0, fwd.x).norm();
     let up = v3(0.0, 1.0, 0.0);
-    // Kneeling folds him down: everything above the knees sinks and leans in,
-    // so his face comes down to the height of a bed's underside.
+    // Kneeling folds him down: everything above the knees sinks and leans
+    // in, so his face comes down to the height of a bed's underside.
     let at = |x: f32, y: f32, z: f32| {
-        let sink = if y > 0.55 {
-            (y - 0.55) * 0.85 * kneel + 0.5 * kneel
-        } else {
-            y * 0.2 * kneel
-        };
-        let lean = if y > 0.55 {
-            (y - 0.55) * 0.5 * kneel
-        } else {
-            0.0
-        };
-        pos.add(right.scale(x))
-            .add(up.scale(y - sink))
-            .add(fwd.scale(z + lean))
+        let sink = if y > 0.55 { (y - 0.55) * 0.85 * kneel + 0.5 * kneel } else { y * 0.2 * kneel };
+        let lean = if y > 0.55 { (y - 0.55) * 0.5 * kneel } else { 0.0 };
+        pos.add(right.scale(x)).add(up.scale(y - sink)).add(fwd.scale(z + lean))
     };
-    let coat = mtl(tex::COAT, [0.32, 0.3, 0.3]).density(2.0).room(room);
-    let skin = mtl(tex::FLAT, [0.2, 0.19, 0.18]).room(room);
+    let coat = mtl(tex::COAT, [0.32, 0.3, 0.3]).density(0.7).room(room);
+    let cloth = mtl(tex::FABRIC, [0.12, 0.11, 0.11]).density(3.0).room(room);
+    let skin = mtl(tex::FACE, [0.33, 0.31, 0.29]).density(0.6).room(room);
+    let shoe = mtl(tex::FLAT, [0.04, 0.035, 0.03]).room(room);
     let swing = stride.sin();
     let lift = stride.cos().abs();
-    // Legs.
+    let hunch = 0.12 + reach * 0.16;
+    // Legs under the coat: thigh, shin, a long narrow shoe.
     for (side, ph) in [(-1.0f32, 1.0f32), (1.0, -1.0)] {
-        let hip = at(side * 0.13, 1.0, 0.0);
-        let foot = at(
-            side * 0.14,
-            0.05 + if ph * swing > 0.0 { lift * 0.08 } else { 0.0 },
-            swing * ph * 0.35,
-        );
-        let knee = hip.lerp(foot, 0.5).add(fwd.scale(0.08));
-        limb(m, hip, knee, 0.06, 0.06, right, coat);
-        limb(
-            m,
-            knee,
-            foot,
-            0.05,
-            0.05,
-            right,
-            mtl(tex::FLAT, [0.08, 0.07, 0.07]).room(room),
-        );
-        m.obox(
-            foot.add(fwd.scale(0.07)),
-            right.scale(0.05),
-            up.scale(0.04),
-            fwd.scale(0.13),
-            mtl(tex::FLAT, [0.05, 0.04, 0.04]).room(room),
-        );
+        let hip = at(side * 0.11, 0.98, 0.0);
+        let step = swing * ph;
+        let foot = at(side * 0.12, 0.07 + if step > 0.0 { lift * 0.1 } else { 0.0 }, step * 0.34);
+        let knee = hip.lerp(foot, 0.52).add(fwd.scale(0.06 + step.max(0.0) * 0.08));
+        m.tube(hip, knee, 0.075, 0.06, 10, right, cloth);
+        m.tube(knee, foot, 0.058, 0.042, 10, right, cloth);
+        let toe = foot.add(fwd.scale(0.2)).sub(up.scale(0.04));
+        m.tube(foot.sub(fwd.scale(0.06)).sub(up.scale(0.03)), toe, 0.05, 0.035, 8, up, shoe);
     }
-    // A stoop: the body leans forward, more when he hunts.
-    let lean = 0.1 + reach * 0.18;
-    let hips = at(0.0, 1.0, 0.0);
-    let chest = at(0.0, 1.72, lean * 0.6);
-    // The coat: skirt and body.
-    m.obox(
-        at(0.0, 0.75, 0.0),
-        right.scale(0.24),
-        up.scale(0.42),
-        fwd.scale(0.16),
-        coat,
-    );
-    limb(m, hips, chest, 0.21, 0.13, right, coat);
-    // Shoulders, high and sharp.
-    let sh_y = 1.78;
-    m.obox(
-        at(0.0, sh_y, lean * 0.7),
-        right.scale(0.29),
-        up.scale(0.05),
-        fwd.scale(0.12),
-        coat,
-    );
-    // Arms: hanging and swinging, or reaching out when he runs.
+    // The coat: shoulders to below the knee, open a little at the front,
+    // folds round the hem that swing with each step.
+    let sway = swing * 0.05;
+    let rings = [
+        (1.82, 0.12, 0.09, hunch * 0.9),
+        (1.74, 0.25, 0.13, hunch * 0.85),
+        (1.5, 0.22, 0.13, hunch * 0.6),
+        (1.2, 0.19, 0.12, hunch * 0.3),
+        (1.0, 0.21, 0.14, 0.05),
+        (0.75, 0.25, 0.18, -0.02 - sway),
+        (0.45, 0.3, 0.23, -0.06 - sway * 1.6),
+        (0.42, 0.29, 0.22, -0.06 - sway * 1.6),
+    ];
+    let rings_k: alloc::vec::Vec<(f32, f32, f32, f32)> = rings
+        .iter()
+        .map(|(h, rx, rz, off)| {
+            let p = at(0.0, *h, *off);
+            ((p.y - pos.y), *rx, *rz, (p.sub(pos)).dot(fwd))
+        })
+        .collect();
+    let folds = |ri: usize, a: f32| -> f32 {
+        let low = (ri as f32 - 3.0).max(0.0) / 4.0;
+        (a * 7.0 + t * 0.6).sin() * 0.06 * low + (a * 3.0).sin() * 0.03 * low
+    };
+    m.lathe(pos, right, up, fwd, &rings_k, 18, &folds, coat);
+    // Arms: long sleeves, bony hands with long fingers. They hang and swing,
+    // or reach out when he runs.
+    let sh_y = 1.76;
     for side in [-1.0f32, 1.0] {
-        let shoulder = at(side * 0.28, sh_y, lean * 0.7);
-        let hang = at(side * 0.33, 0.85, lean * 0.5 - swing * side * 0.25);
-        let grab = at(side * 0.22, 1.55, 0.95);
+        let shoulder = at(side * 0.26, sh_y, hunch * 0.85);
+        let hang = at(side * 0.31, 0.82, hunch * 0.5 - swing * side * 0.22);
+        let grab = at(side * 0.2, 1.5, 0.95);
         let hand = hang.lerp(grab, reach);
-        let elbow = shoulder.lerp(hand, 0.5).add(right.scale(side * 0.06));
-        limb(m, shoulder, elbow, 0.05, 0.05, fwd, coat);
-        limb(m, elbow, hand, 0.04, 0.04, fwd, skin);
-        // Long fingers.
+        let elbow = shoulder.lerp(hand, 0.5).add(right.scale(side * 0.05)).sub(fwd.scale(0.04));
+        m.tube(shoulder, elbow, 0.065, 0.055, 10, fwd, coat);
+        m.tube(elbow, hand, 0.055, 0.045, 10, fwd, coat);
         let dir = hand.sub(elbow).norm();
+        let palm = hand.add(dir.scale(0.06));
+        m.tube(hand, palm, 0.03, 0.035, 8, fwd, skin);
         for k in 0..4 {
-            let off = right.scale((k as f32 - 1.5) * 0.018);
-            limb(
-                m,
-                hand.add(off),
-                hand.add(off).add(dir.scale(0.17)),
-                0.008,
-                0.008,
-                fwd,
-                skin,
-            );
+            let spread = (k as f32 - 1.5) * 0.017;
+            let base = palm.add(right.scale(spread));
+            let bend = dir.add(fwd.scale(0.25 * reach)).norm();
+            let mid = base.add(dir.scale(0.07));
+            m.tube(base, mid, 0.009, 0.008, 6, fwd, skin);
+            m.tube(mid, mid.add(bend.scale(0.07)), 0.008, 0.005, 6, fwd, skin);
         }
     }
     // Neck and head, tilted a little, as if listening.
-    let tilt = (t * 0.7).sin() * 0.08 + 0.12;
-    let neck0 = at(0.0, sh_y + 0.02, lean * 0.7);
-    let head = at(tilt * 0.3, 2.02, lean + 0.08);
-    limb(m, neck0, head.sub(up.scale(0.1)), 0.045, 0.045, right, skin);
+    let tilt = (t * 0.7).sin() * 0.08 + 0.14;
+    let neck0 = at(0.0, sh_y + 0.04, hunch * 0.9);
+    let head = at(tilt * 0.25, 2.03, hunch + 0.1);
+    m.tube(neck0, head.sub(up.scale(0.12)), 0.045, 0.04, 8, right, skin);
     let hr = right.scale((1.0 - tilt * tilt).sqrt()).add(up.scale(tilt));
     let hu = up.scale((1.0 - tilt * tilt).sqrt()).sub(right.scale(tilt));
-    // The face is the -z face of the box in mesh terms; put the face texture
-    // toward where he looks.
-    // A long skull, narrower at the chin.
-    m.prism(
-        head.sub(hu.scale(0.17)).sub(fwd.scale(0.01)),
-        head.add(hu.scale(0.16)).sub(fwd.scale(0.03)),
-        0.075,
-        0.115,
-        8,
-        skin,
-    );
+    head_mesh(m, head, hr, hu, fwd, room);
     // Thin hair hanging from the back of the skull.
-    let hair = mtl(tex::FLAT, [0.05, 0.045, 0.04]).room(room);
-    for k in 0..7 {
-        let a = (k as f32 / 6.0 - 0.5) * 2.4;
-        let root = head
-            .add(hu.scale(0.15))
-            .add(hr.scale(a.sin() * 0.1))
-            .sub(fwd.scale(0.05 + a.cos() * 0.06));
-        let sway = (t * 1.3 + k as f32).sin() * 0.03;
-        let tip = root
-            .sub(hu.scale(0.42 + (k % 3) as f32 * 0.08))
-            .sub(fwd.scale(0.06))
-            .add(hr.scale(sway));
-        limb(m, root, tip, 0.012, 0.004, hr, hair);
-    }
-    let face = mtl(tex::FACE, [0.42, 0.4, 0.38]).room(room);
-    let fc = head.add(fwd.scale(0.1)).sub(hu.scale(0.01));
-    let (a, b) = (hr.scale(0.09), hu.scale(0.15));
-    m.quad(
-        [
-            fc.add(a).add(b),
-            fc.sub(a).add(b),
-            fc.sub(a).sub(b),
-            fc.add(a).sub(b),
-        ],
-        [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)],
-        &face,
-    );
-    // Eyes that catch the light.
-    for side in [-1.0f32, 1.0] {
-        let e = head
-            .add(hr.scale(side * 0.036))
-            .add(hu.scale(0.03))
-            .add(fwd.scale(0.103));
-        m.obox(
-            e,
-            hr.scale(0.007),
-            hu.scale(0.006),
-            fwd.scale(0.002),
-            mtl(tex::FLAT, [0.95, 0.9, 0.7]).glow(3.0).room(room),
-        );
+    let hair = mtl(tex::FLAT, [0.04, 0.035, 0.03]).room(room);
+    for k in 0..9 {
+        let a = (k as f32 / 8.0 - 0.5) * 2.6;
+        let root = head.add(hu.scale(0.13)).add(hr.scale(a.sin() * 0.09)).sub(fwd.scale(0.03 + a.cos() * 0.07));
+        let sw = (t * 1.3 + k as f32).sin() * 0.03;
+        let tip = root.sub(hu.scale(0.4 + (k % 3) as f32 * 0.09)).sub(fwd.scale(0.07)).add(hr.scale(sw));
+        m.tube(root, tip, 0.008, 0.003, 4, hr, hair);
     }
 }
 
-/// Another person in the house: a plain body, their colour, their torch.
+/// His head: a long skull turned on a lathe, the face painted on its front,
+/// two pin-points of light in the dark sockets.
+fn head_mesh(m: &mut Mesh, c: V3, hr: V3, hu: V3, fwd: V3, room: u8) {
+    let face = mtl(tex::FACE, [0.4, 0.38, 0.36]).room(room);
+    let rings = 9;
+    let sides = 16;
+    let tau = core::f32::consts::TAU;
+    // (height from the centre, half width, half depth) from the chin up.
+    let prof = [(-0.16f32, 0.02f32, 0.03f32), (-0.14, 0.055, 0.07), (-0.09, 0.08, 0.095), (-0.03, 0.095, 0.11), (0.03, 0.1, 0.115), (0.09, 0.1, 0.115), (0.13, 0.085, 0.1), (0.16, 0.055, 0.07), (0.175, 0.0, 0.0)];
+    let prof: alloc::vec::Vec<(f32, f32, f32)> = prof.iter().map(|(h, x, z)| (h * 1.18, x * 1.15, z * 1.12)).collect();
+    let point = |ri: usize, a: f32| -> V3 {
+        let (h, rx, rz) = prof[ri];
+        // A jaw that juts forward, a little.
+        let jaw = if h < -0.05 { (-0.05 - h) * 0.4 } else { 0.0 };
+        c.add(hu.scale(h)).add(hr.scale(a.sin() * rx)).add(fwd.scale(a.cos() * rz + jaw))
+    };
+    for ri in 0..rings - 1 {
+        for i in 0..sides {
+            let a0 = (i as f32 / sides as f32 - 0.5) * tau;
+            let a1 = ((i + 1) as f32 / sides as f32 - 0.5) * tau;
+            let ps = [point(ri, a0), point(ri, a1), point(ri + 1, a1), point(ri + 1, a0)];
+            // The face texture covers the front half: u across, v down.
+            let uv = |a: f32, r: usize| -> (f32, f32) {
+                let u = 0.5 + a.sin() * 0.62;
+                let v = 1.0 - (prof[r].0 + 0.19) / 0.395;
+                (u.clamp(0.0, 1.0), v.clamp(0.0, 1.0))
+            };
+            let n = |p: V3| p.sub(c).norm();
+            let uvs = [uv(a0, ri), uv(a1, ri), uv(a1, ri + 1), uv(a0, ri + 1)];
+            for k in [0usize, 1, 2, 0, 2, 3] {
+                m.vert(ps[k], n(ps[k]), uvs[k], &face);
+            }
+        }
+    }
+    // Eyes that catch the light.
+    for side in [-1.0f32, 1.0] {
+        let e = c.add(hr.scale(side * 0.037)).add(hu.scale(0.035)).add(fwd.scale(0.1));
+        m.obox(e, hr.scale(0.009), hu.scale(0.007), fwd.scale(0.002), mtl(tex::FLAT, [0.95, 0.9, 0.7]).glow(7.0).room(room));
+    }
+    let _ = tau;
+}
+
+/// Another person in the house: a coat in their colour, round limbs, a
+/// head, their torch held out in front.
 pub fn person(m: &mut Mesh, p: &PlayerPub, colour: [f32; 3], t: f32, room: u8) {
     let fwd = look_dir(p.yaw, 0.0);
     let right = v3(-fwd.z, 0.0, fwd.x).norm();
     let up = v3(0.0, 1.0, 0.0);
     let h = if p.crouch { 0.62 } else { 1.0 };
-    let at = |x: f32, y: f32, z: f32| {
-        p.pos
-            .add(right.scale(x))
-            .add(up.scale(y * h))
-            .add(fwd.scale(z))
-    };
-    let body = mtl(tex::FABRIC, colour).density(3.0).room(room);
-    let skin = mtl(tex::FLAT, [0.75, 0.6, 0.5]).room(room);
+    let at = |x: f32, y: f32, z: f32| p.pos.add(right.scale(x)).add(up.scale(y * h)).add(fwd.scale(z));
+    let body = mtl(tex::FABRIC, colour).density(2.0).room(room);
+    let jeans = mtl(tex::FABRIC, [0.16, 0.18, 0.26]).density(3.0).room(room);
+    let skin = mtl(tex::FLAT, [0.62, 0.48, 0.4]).room(room);
+    let hair = mtl(tex::FABRIC, [0.12, 0.09, 0.07]).density(4.0).room(room);
     let swing = (t * 8.0).sin() * if p.run { 0.45 } else { 0.25 };
     for side in [-1.0f32, 1.0] {
-        let hip = at(side * 0.1, 0.85, 0.0);
-        let foot = at(side * 0.1, 0.05, swing * side * 0.4);
-        limb(
-            m,
-            hip,
-            foot,
-            0.06,
-            0.07,
-            right,
-            mtl(tex::FABRIC, [0.2, 0.22, 0.3]).density(3.0).room(room),
-        );
+        let hip = at(side * 0.1, 0.9, 0.0);
+        let knee = at(side * 0.1, 0.48, swing * side * 0.18 + 0.04);
+        let foot = at(side * 0.1, 0.06, swing * side * 0.36);
+        m.tube(hip, knee, 0.075, 0.06, 10, right, jeans);
+        m.tube(knee, foot, 0.06, 0.045, 10, right, jeans);
+        m.tube(foot.sub(fwd.scale(0.05)), foot.add(fwd.scale(0.16)), 0.045, 0.04, 8, up, mtl(tex::FLAT, [0.08, 0.07, 0.07]).room(room));
     }
-    m.obox(
-        at(0.0, 1.15, 0.0),
-        right.scale(0.2),
-        up.scale(0.3 * h),
-        fwd.scale(0.12),
-        body,
-    );
-    m.obox(
-        at(0.0, 1.6, 0.0),
-        right.scale(0.1),
-        up.scale(0.12 * h),
-        fwd.scale(0.1),
-        skin,
-    );
+    let rings: alloc::vec::Vec<(f32, f32, f32, f32)> = [(0.85f32, 0.17f32, 0.12f32), (1.0, 0.18, 0.12), (1.25, 0.2, 0.13), (1.42, 0.22, 0.12), (1.5, 0.12, 0.08)]
+        .iter()
+        .map(|(y, rx, rz)| (y * h, *rx, *rz, 0.0))
+        .collect();
+    m.lathe(p.pos, right, up, fwd, &rings, 14, &|_, _| 0.0, body);
     for side in [-1.0f32, 1.0] {
-        let sh = at(side * 0.24, 1.4, 0.0);
-        let hand = if side > 0.0 && p.light {
-            at(0.22, 1.25, 0.35)
-        } else {
-            at(side * 0.26, 0.9, -swing * side * 0.3)
-        };
-        limb(m, sh, hand, 0.045, 0.045, fwd, body);
+        let sh = at(side * 0.23, 1.42, 0.0);
+        let hand = if side > 0.0 && p.light { at(0.2, 1.25, 0.38) } else { at(side * 0.27, 0.86, -swing * side * 0.25) };
+        let elbow = sh.lerp(hand, 0.5).add(right.scale(side * 0.04));
+        m.tube(sh, elbow, 0.055, 0.05, 8, fwd, body);
+        m.tube(elbow, hand, 0.05, 0.04, 8, fwd, body);
     }
+    m.tube(at(0.0, 1.5, 0.0), at(0.0, 1.58, 0.0), 0.045, 0.045, 8, right, skin);
+    // A head: a short tube capped round, hair over the top and back.
+    let hc = at(0.0, 1.68, 0.0);
+    m.tube(hc.sub(up.scale(0.1)), hc.add(up.scale(0.08)), 0.075, 0.085, 12, right, skin);
+    m.tube(hc.add(up.scale(0.08)), hc.add(up.scale(0.13)), 0.088, 0.04, 12, right, hair);
+    m.tube(hc.sub(fwd.scale(0.03)).add(up.scale(0.07)), hc.sub(fwd.scale(0.05)).sub(up.scale(0.07)), 0.085, 0.07, 10, right, hair);
     if p.light {
-        let lamp = at(0.22, 1.25, 0.4);
-        m.obox(
-            lamp,
-            right.scale(0.03),
-            up.scale(0.03),
-            fwd.scale(0.08),
-            mtl(tex::FLAT, [1.0, 0.95, 0.8]).glow(3.0).room(room),
-        );
+        let lamp = at(0.2, 1.25, 0.42);
+        m.tube(lamp.sub(fwd.scale(0.1)), lamp, 0.02, 0.028, 8, up, mtl(tex::FLAT, [0.05, 0.05, 0.05]).room(room));
+        m.tube(lamp, lamp.add(fwd.scale(0.006)), 0.026, 0.026, 8, up, mtl(tex::FLAT, [1.0, 0.95, 0.8]).glow(3.0).room(room));
     }
 }
 
@@ -968,7 +929,7 @@ pub fn held(
         0.022,
         0.03,
         8,
-        mtl(tex::METAL, [0.08, 0.08, 0.09]).density(4.0).room(room),
+        mtl(tex::FLAT, [0.05, 0.05, 0.055]).room(room),
     );
     if light {
         m.prism(
@@ -985,7 +946,7 @@ pub fn held(
 /// The face that comes at you when he catches you.
 pub fn scare(m: &mut Mesh, eye: V3, yaw: f32, pitch: f32, k: f32, t: f32, room: u8) {
     let fwd = look_dir(yaw, pitch);
-    let dist = 1.5 - k * 1.05;
+    let dist = 1.5 - k * 1.2;
     let head = eye.add(fwd.scale(dist));
     // Stand him so that his head is where it needs to be: he leans in, so
     // his feet are further off than his face.

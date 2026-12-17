@@ -711,7 +711,7 @@ fn rect_minus(r: (f32, f32, f32, f32), h: (f32, f32, f32, f32)) -> Vec<(f32, f32
 /// Holes in each level's floor: the stairs down, the stairs up, the hatch.
 const HOLE_BASEMENT_STAIRS: (f32, f32, f32, f32) = (6.0, 0.9, 7.4, 4.8);
 const HOLE_UP_STAIRS: (f32, f32, f32, f32) = (8.6, 0.9, 10.0, 5.4);
-pub const HATCH: (f32, f32, f32, f32) = (7.0, 7.0, 8.4, 9.0);
+pub const HATCH: (f32, f32, f32, f32) = (7.0, 6.4, 8.4, 8.4);
 
 fn floor_holes(lvl: usize) -> &'static [(f32, f32, f32, f32)] {
     match lvl {
@@ -1271,26 +1271,27 @@ fn rocking_horse(m: &mut Mesh) {
 }
 
 fn railing(b: &mut Build, a: V3, c: V3) {
-    let top = mtl(tex::WOOD, [0.5, 0.4, 0.35]).density(2.0);
-    b.mesh.cuboid(
-        v3(a.x - 0.04, a.y + 0.9, a.z - 0.04),
-        v3(c.x + 0.04, a.y + 0.96, c.z + 0.04),
-        top.room(b.room),
-    );
+    let wood = mtl(tex::WOOD, [0.5, 0.4, 0.35]).density(2.0).room(b.room);
+    b.mesh.cuboid(v3(a.x - 0.045, a.y + 0.88, a.z - 0.045), v3(c.x + 0.045, a.y + 0.95, c.z + 0.045), wood);
+    b.mesh.cuboid(v3(a.x - 0.03, a.y + 0.02, a.z - 0.03), v3(c.x + 0.03, a.y + 0.08, c.z + 0.03), wood);
     let len = c.sub(a).len();
-    let n = (len / 0.25) as u32;
+    let n = (len / 0.16) as u32;
     for i in 0..=n {
         let p = a.lerp(c, i as f32 / n.max(1) as f32);
-        b.mesh.cuboid(
-            v3(p.x - 0.02, a.y, p.z - 0.02),
-            v3(p.x + 0.02, a.y + 0.9, p.z + 0.02),
-            top.room(b.room),
-        );
+        let end = i == 0 || i == n;
+        if end {
+            // Newel posts, with a ball on top.
+            b.mesh.cuboid(v3(p.x - 0.05, a.y, p.z - 0.05), v3(p.x + 0.05, a.y + 1.05, p.z + 0.05), wood);
+            b.mesh.tube(v3(p.x, a.y + 1.05, p.z), v3(p.x, a.y + 1.15, p.z), 0.05, 0.0, 10, v3(1.0, 0.0, 0.0), wood);
+            continue;
+        }
+        // A turned baluster: thin, swelling, thin.
+        let y = |k: f32| v3(p.x, a.y + 0.08 + k * 0.8, p.z);
+        b.mesh.tube(y(0.0), y(0.2), 0.018, 0.026, 8, v3(1.0, 0.0, 0.0), wood);
+        b.mesh.tube(y(0.2), y(0.55), 0.026, 0.014, 8, v3(1.0, 0.0, 0.0), wood);
+        b.mesh.tube(y(0.55), y(1.0), 0.014, 0.018, 8, v3(1.0, 0.0, 0.0), wood);
     }
-    b.solid(
-        v3(a.x - 0.05, a.y, a.z - 0.05),
-        v3(c.x + 0.05, a.y + 1.0, c.z + 0.05),
-    );
+    b.solid(v3(a.x - 0.05, a.y, a.z - 0.05), v3(c.x + 0.05, a.y + 1.0, c.z + 0.05));
 }
 
 /// A flight of stairs in the box x0..x1, rising from h0 at z = za to h1 at
@@ -1380,7 +1381,7 @@ impl House {
     pub fn collide(&self, mut p: V3, r: f32, h: f32, extra: &[Aabb]) -> V3 {
         for _ in 0..3 {
             for bx in self.boxes.iter().chain(extra.iter()) {
-                if bx.max.y <= p.y + 0.35 || bx.min.y >= p.y + h {
+                if bx.max.y <= p.y + 0.35 || bx.min.y >= p.y + h || bx.max.y - bx.min.y < 0.15 {
                     continue;
                 }
                 let cx = clamp(p.x, bx.min.x, bx.max.x);
@@ -1585,6 +1586,29 @@ pub fn build() -> House {
             };
             b.mesh.cuboid_faces(a, c, faces);
             b.solid(a, c);
+            // Skirting boards and a cornice on each room's side of a full
+            // wall: the lines that make a room read as built.
+            if ya < 0.01 && yb > WALL_H - 0.01 {
+                for (side, m) in [(-1.0f32, neg), (1.0, pos)] {
+                    if matches!(m.room, OUTSIDE | GARAGE | BASEMENT | BOILER | CELLAR | ATTIC | PORCH) {
+                        continue;
+                    }
+                    let trim = mtl(tex::WOOD, [0.42, 0.37, 0.33]).density(3.0).room(m.room);
+                    let face = wall.c + side * T * 0.5;
+                    let strip = |b: &mut Build, h0: f32, h1: f32, out: f32| {
+                        let (p, q) = if wall.along_z {
+                            (v3(face, y0 + h0, t0), v3(face + side * out, y0 + h1, t1))
+                        } else {
+                            (v3(t0, y0 + h0, face), v3(t1, y0 + h1, face + side * out))
+                        };
+                        b.mesh.cuboid(p, q, trim);
+                    };
+                    strip(b, 0.0, 0.15, 0.022);
+                    strip(b, 0.15, 0.17, 0.012);
+                    strip(b, WALL_H - 0.1, WALL_H, 0.045);
+                    strip(b, WALL_H - 0.13, WALL_H - 0.1, 0.02);
+                }
+            }
         };
         let piece = |b: &mut Build, t0: f32, t1: f32, ya: f32, yb: f32| {
             if t1 - t0 < 0.01 || yb - ya < 0.01 {
@@ -1672,6 +1696,28 @@ pub fn build() -> House {
                 }
                 Gap::Arch => {}
             }
+            if matches!(g.kind, Gap::Door(_) | Gap::Arch) {
+                for side in [-1.0f32, 1.0] {
+                    let probe = wall.c + side * 0.3;
+                    let room = if wall.along_z { room_at(&rooms, wall.lvl, probe, g.at) } else { room_at(&rooms, wall.lvl, g.at, probe) };
+                    if room == OUTSIDE {
+                        continue;
+                    }
+                    let trim = mtl(tex::WOOD, [0.4, 0.35, 0.3]).density(3.0).room(room);
+                    let face = wall.c + side * T * 0.5;
+                    let bar = |b: &mut Build, s0: f32, s1: f32, h0: f32, h1: f32| {
+                        let (p, q) = if wall.along_z {
+                            (v3(face, y0 + h0, s0), v3(face + side * 0.03, y0 + h1, s1))
+                        } else {
+                            (v3(s0, y0 + h0, face), v3(s1, y0 + h1, face + side * 0.03))
+                        };
+                        b.mesh.cuboid(p, q, trim);
+                    };
+                    bar(&mut b, g0 - 0.08, g0, 0.0, g.top + 0.08);
+                    bar(&mut b, g1, g1 + 0.08, 0.0, g.top + 0.08);
+                    bar(&mut b, g0 - 0.1, g1 + 0.1, g.top, g.top + 0.1);
+                }
+            }
         }
         piece(&mut b, t, wall.b, 0.0, wall.h);
     }
@@ -1739,6 +1785,46 @@ pub fn build() -> House {
                     .obox(p, ax, v3(0.0, 0.09, 0.0), v3(0.0, 0.0, 0.02), plank);
             }
             b.solid(v3(g0, gy0, c - 0.1), v3(g1, gy1, c + 0.1));
+        }
+        // A frame and a sill on the inside, and curtains in the lived-in rooms.
+        if room != OUTSIDE {
+            let side = if along_z { (inner - c).signum() } else { (inner - c).signum() };
+            let face = c + side * T * 0.5;
+            let trim = mtl(tex::WOOD, [0.4, 0.35, 0.3]).density(3.0).room(room);
+            let bar = |b: &mut Build, s0: f32, s1: f32, h0: f32, h1: f32, out: f32| {
+                let (p, q) = if along_z { (v3(face, h0, s0), v3(face + side * out, h1, s1)) } else { (v3(s0, h0, face), v3(s1, h1, face + side * out)) };
+                b.mesh.cuboid(p, q, trim);
+            };
+            bar(&mut b, g0 - 0.07, g0, gy0 - 0.05, gy1 + 0.07, 0.03);
+            bar(&mut b, g1, g1 + 0.07, gy0 - 0.05, gy1 + 0.07, 0.03);
+            bar(&mut b, g0 - 0.09, g1 + 0.09, gy1, gy1 + 0.08, 0.03);
+            bar(&mut b, g0 - 0.12, g1 + 0.12, gy0 - 0.04, gy0, 0.09);
+            if matches!(room, LIVING | DINING | BEDROOM | MASTER | NURSERY | STUDY | KITCHEN) {
+                let tint = match room {
+                    LIVING | DINING => [0.35, 0.12, 0.1],
+                    MASTER => [0.18, 0.2, 0.3],
+                    NURSERY => [0.4, 0.3, 0.32],
+                    _ => [0.3, 0.27, 0.2],
+                };
+                let cloth = mtl(tex::FABRIC, tint).density(3.0).room(room);
+                // A pole, and two hanging panels that fall in soft folds.
+                let rod_y = gy1 + 0.18;
+                let (ra, rb) = if along_z { (v3(face + side * 0.1, rod_y, g0 - 0.35), v3(face + side * 0.1, rod_y, g1 + 0.35)) } else { (v3(g0 - 0.35, rod_y, face + side * 0.1), v3(g1 + 0.35, rod_y, face + side * 0.1)) };
+                b.mesh.tube(ra, rb, 0.015, 0.015, 8, v3(0.0, 1.0, 0.0), mtl(tex::METAL, [0.3, 0.25, 0.15]).room(room));
+                for (s0, s1) in [(g0 - 0.33, g0 + 0.12), (g1 - 0.12, g1 + 0.33)] {
+                    let folds = 9;
+                    let bottom = y0 + 0.4;
+                    for k in 0..folds {
+                        let (u0, u1) = (k as f32 / folds as f32, (k + 1) as f32 / folds as f32);
+                        let w0 = s0 + (s1 - s0) * u0;
+                        let w1 = s0 + (s1 - s0) * u1;
+                        let o0 = 0.06 + 0.035 * (u0 * folds as f32 * core::f32::consts::PI).sin();
+                        let o1 = 0.06 + 0.035 * (u1 * folds as f32 * core::f32::consts::PI).sin();
+                        let pt = |w: f32, o: f32, y: f32| if along_z { v3(face + side * o, y, w) } else { v3(w, y, face + side * o) };
+                        b.mesh.quad([pt(w0, o0, bottom), pt(w1, o1, bottom), pt(w1, o1, rod_y), pt(w0, o0, rod_y)], [(u0, 2.0), (u1, 2.0), (u1, 0.0), (u0, 0.0)], &cloth);
+                    }
+                }
+            }
         }
         // Moonlight through a few of them.
         if room != OUTSIDE
@@ -1872,12 +1958,12 @@ pub fn build() -> House {
     });
     walks.push(Walk {
         x0: 7.0,
-        z0: 6.0,
+        z0: 5.4,
         x1: 8.4,
-        z1: 9.0,
+        z1: 8.4,
         h0: 3.0,
         h1: 6.0,
-        ramp: Some((6.0, 9.0)),
+        ramp: Some((5.4, 8.4)),
         ladder: true,
     });
     // Nobody walks under the stairs: a solid side, low enough that a person
@@ -2595,8 +2681,8 @@ pub fn build() -> House {
     lamp(v3(8.0, 5.5, 10.0), warm, 5.5, CORRIDOR, LampKind::Dying);
     lamp(
         v3(0.4, 3.85, 7.7),
-        [1.0, 0.65, 0.35],
-        3.8,
+        [1.1, 0.68, 0.36],
+        6.2,
         BEDROOM,
         LampKind::Steady,
     );
@@ -2669,7 +2755,7 @@ pub fn build() -> House {
             car_fuel: v3(20.0, 0.9, 3.8),
             garage_button,
             hatch: HATCH,
-            hatch_pull: v3(7.7, 5.7, 8.0),
+            hatch_pull: v3(7.7, 5.7, 7.4),
             clock: v3(6.25, 0.0, 7.2),
             doll: v3(3.0, 3.0, 3.2),
             rocking: v3(4.5, 3.0, 7.2),
@@ -2710,7 +2796,7 @@ fn nav(h: &mut House) {
         n(1, 8.0, 1.0),   // 6 stair hall north
         n(1, 11.5, 2.5),  // 7 bathroom
         n(1, 14.5, 3.0),  // 8 laundry
-        n(1, 19.0, 5.2),  // 9 garage
+        n(1, 17.4, 5.0),  // 9 garage
         n(1, 6.0, 9.0),   // 10 arch living-hall
         n(1, 10.0, 9.0),  // 11 door hall-kitchen
         n(1, 3.0, 6.0),   // 12 door living-dining
@@ -2737,10 +2823,10 @@ fn nav(h: &mut House) {
         n(2, 11.4, 2.6),  // 33 upstairs bath
         n(2, 12.6, 8.8),  // 34 big bedroom
         n(2, 14.5, 3.0),  // 35 study
-        n(2, 7.7, 5.6),   // 36 foot of the ladder
-        n(3, 7.7, 9.3),   // 37 top of the ladder
+        n(2, 7.7, 5.0),   // 36 foot of the ladder
+        n(3, 7.7, 8.8),   // 37 top of the ladder
         n(3, 4.0, 5.5),   // 38 attic west
-        n(3, 8.0, 5.0),   // 39 attic middle
+        n(3, 9.6, 5.0),   // 39 attic middle
         n(3, 12.0, 5.5),  // 40 attic east
         n(0, 6.7, 5.4),   // 41 foot of the basement stairs
         n(0, 4.5, 8.5),   // 42 basement middle
@@ -2750,6 +2836,12 @@ fn nav(h: &mut House) {
         n(0, 12.6, 3.0),  // 46 boiler room
         n(0, 10.0, 9.0),  // 47 cellar arch
         n(0, 13.0, 9.0),  // 48 cellar
+        n(1, 11.0, 9.0),  // 49 kitchen, by the hall door
+        n(1, 11.0, 7.0),  // 50 kitchen, north-west
+        n(1, 14.8, 7.0),  // 51 kitchen, north-east
+        n(1, 11.0, 10.5), // 52 kitchen, south-west
+        n(0, 8.6, 5.6),   // 53 basement, past the stairs
+        n(3, 9.6, 8.8),   // 54 attic, beside the ladder
     ];
     let e = |a: usize, b: usize| Edge {
         a,
@@ -2768,7 +2860,11 @@ fn nav(h: &mut House) {
         e(10, 1),
         e(1, 2),
         e(1, 11),
-        d(11, 3, 1),
+        d(11, 49, 1),
+        e(49, 52),
+        e(52, 3),
+        e(49, 50),
+        e(50, 51),
         e(0, 12),
         d(12, 4, 2),
         e(4, 13),
@@ -2778,9 +2874,9 @@ fn nav(h: &mut House) {
         e(5, 6),
         d(6, 14, D_BASEMENT),
         e(14, 15),
-        e(3, 16),
+        e(51, 16),
         d(16, 8, 6),
-        e(3, 17),
+        e(50, 17),
         d(17, 7, 7),
         d(8, 18, 8),
         e(18, 9),
@@ -2807,14 +2903,17 @@ fn nav(h: &mut House) {
             door: None,
             ladder: true,
         },
-        e(37, 39),
+        e(37, 54),
+        e(54, 39),
         e(39, 38),
         e(39, 40),
         e(15, 41),
         e(41, 42),
         e(42, 43),
         e(42, 44),
-        e(43, 45),
+        e(41, 53),
+        e(53, 45),
+        e(53, 44),
         d(45, 46, 14),
         e(44, 47),
         e(47, 48),

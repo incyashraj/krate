@@ -214,7 +214,7 @@ impl Settings {
         let mut s = Settings {
             look: 1.0,
             volume: 0.8,
-            lines: 270,
+            lines: 420,
             invert: false,
             bright: 1.0,
             name: String::from("GUEST"),
@@ -248,11 +248,19 @@ impl Settings {
         );
         kv::set("settings", t.as_bytes()).is_ok()
     }
-    fn pixels_name(&self) -> &'static str {
+    fn quality_name(&self) -> &'static str {
         match self.lines {
-            0..=200 => "CHUNKY",
-            201..=300 => "RETRO",
-            _ => "SHARP",
+            0..=200 => "FAST",
+            201..=300 => "BALANCED",
+            _ => "BEST",
+        }
+    }
+    /// The share of the window's pixels the house is drawn at.
+    fn scale(&self) -> f32 {
+        match self.lines {
+            0..=200 => 0.55,
+            201..=300 => 0.8,
+            _ => 1.0,
         }
     }
 }
@@ -576,6 +584,10 @@ struct App {
     tick_t: f32,
     hum_t: f32,
     settle_t: f32,
+    /// Seconds since your heart last beat (for the screen's pulse).
+    beat_t: f32,
+    /// Sounds waiting to be played: (when, sound, where, gain, reach).
+    later: Vec<(f32, usize, V3, f32, f32)>,
     fear: f32,
     silence: f32,
     others_step: [f32; 4],
@@ -621,6 +633,8 @@ impl App {
             tick_t: 0.0,
             hum_t: 6.0,
             settle_t: 9.0,
+            beat_t: 9.0,
+            later: Vec::new(),
             fear: 0.0,
             silence: 0.0,
             others_step: [0.0; 4],
@@ -993,18 +1007,12 @@ impl App {
             }
             EV_KNOCK => snd(&mut self.sound, S_KNOCK, e.pos, 1.0, 10.0),
             EV_STEPS_ABOVE => {
-                for k in 0..4 {
-                    let p = e.pos.add(v3(k as f32 * 0.7, 0.0, 0.0));
-                    let _ = p;
+                // Slow steps crossing the ceiling, one after another.
+                let dir = v3(hash2(e.id as i32, 1, 3) - 0.5, 0.0, hash2(e.id as i32, 2, 3) - 0.5).norm();
+                for k in 0..7 {
+                    let at = e.pos.add(dir.scale(k as f32 * 0.75));
+                    self.later.push((self.time + k as f32 * 0.8, S_KSTEP + k % 4, at, 1.25, 18.0));
                 }
-                snd(&mut self.sound, S_KSTEP, e.pos, 1.2, 16.0);
-                snd(
-                    &mut self.sound,
-                    S_KSTEP + 2,
-                    e.pos.add(v3(0.7, 0.0, 0.3)),
-                    1.1,
-                    16.0,
-                );
             }
             EV_MUSIC_BOX => snd(&mut self.sound, S_MUSIC, e.pos, 0.9, 16.0),
             EV_WHISPER => snd(&mut self.sound, S_WHISPER, e.pos, 0.8, 6.0),
@@ -1103,7 +1111,7 @@ impl App {
         lights: &mut Vec<Light>,
         spots: &mut Vec<SpotLight>,
         scare_k: Option<f32>,
-    ) {
+    ) -> usize {
         let g = &self.game;
         let house = &self.house;
         let t = self.time;
@@ -1185,6 +1193,7 @@ impl App {
             let room = house.room_at(p.pos.add(v3(0.0, 0.3, 0.0)));
             draw::person(dynamic, p, PLAYER_COLOURS[q], t + q as f32, room);
         }
+        let casters = dynamic.verts();
         let room = house.room_at(eye.sub(v3(0.0, 1.0, 0.0)));
         if let Some(s) = scare_k {
             draw::scare(dynamic, eye, yaw, pitch, s, t, room);
@@ -1210,6 +1219,7 @@ impl App {
                 room,
             );
         }
+        casters
     }
 }
 
@@ -1365,7 +1375,7 @@ fn quick(out: &OutputStream) -> i32 {
     g.players[0].pos = v3(2.6, 3.0, 9.0);
     g.players[0].hidden = Some(0);
     let k0 = g.keeper.pos;
-    g.noise(v3(4.5, -3.0, 4.0), 1.0);
+    g.noise(v3(8.0, 0.0, 10.5), 1.0);
     let mut heard = false;
     for _ in 0..60 {
         g.step(&house, 1.0 / 30.0);
@@ -1501,7 +1511,7 @@ fn quick(out: &OutputStream) -> i32 {
         let mut dynm = Mesh::new();
         let mut lights = Vec::new();
         let mut spots = Vec::new();
-        app.scene(
+        let casters = app.scene(
             eye,
             yaw,
             pitch,
@@ -1523,7 +1533,11 @@ fn quick(out: &OutputStream) -> i32 {
             fx: [0.0, 0.0, 0.0, 0.05],
             lights: &lights,
             spots: &spots,
+            torch_shadow: !spots.is_empty(),
+            beam: 1.0,
+            pulse: 0.0,
             dynamic: &dynm.v,
+            casters,
             text: &ui.v,
         };
         if let Err(why) = r.draw(&v, target) {
@@ -1640,7 +1654,7 @@ impl Guest for Component {
                 return 1;
             }
         };
-        r.lines = app.settings.lines;
+        r.scale = app.settings.scale();
         app.sound = Sound::open();
         if let Some(s) = app.sound.as_mut() {
             s.volume = app.settings.volume;
@@ -1851,7 +1865,10 @@ impl Guest for Component {
                                 app.net.count()
                             ),
                         );
-                        app.me = Me::new(app.net.me);
+                        // A reconnect keeps where you are; only a fresh join starts in bed.
+                        if !app.started {
+                            app.me = Me::new(app.net.me);
+                        }
                         app.send_me();
                     }
                     Incoming::Joined(p) => {
@@ -2187,7 +2204,7 @@ impl Guest for Component {
                         if let Some(s) = app.sound.as_mut() {
                             s.volume = app.settings.volume;
                         }
-                        let _ = r.set_lines(app.settings.lines);
+                        let _ = r.set_scale(app.settings.scale());
                     }
                     if (clicked(B_BACK) || pressed("escape")) && !app.name_edit {
                         app.screen = if app.started {
@@ -2227,7 +2244,7 @@ impl Guest for Component {
                         format!("NAME: {}", app.settings.name)
                     };
                     let items = [
-                        (B_PIXELS, format!("PIXELS: {}", app.settings.pixels_name())),
+                        (B_PIXELS, format!("QUALITY: {}", app.settings.quality_name())),
                         (
                             B_INVERT,
                             format!(
@@ -2839,6 +2856,13 @@ impl Guest for Component {
                         }
                         app.hum_t = 9.0 + hash2((app.time * 10.0) as i32, 5, 11) * 9.0;
                     }
+                    // Sounds that were waiting for their moment.
+                    let now_t = app.time;
+                    let due: Vec<(f32, usize, V3, f32, f32)> = app.later.iter().filter(|l| l.0 <= now_t).copied().collect();
+                    app.later.retain(|l| l.0 > now_t);
+                    for (_, id, at, gain, reach) in due {
+                        s.at(id, at, gain, reach, &ear);
+                    }
                     // The house settling: a board, a hinge, somewhere close.
                     app.settle_t -= dt;
                     if app.settle_t <= 0.0 {
@@ -2873,8 +2897,10 @@ impl Guest for Component {
                     }
                     // Your heart.
                     app.heart_t -= dt;
+                    app.beat_t += dt;
                     if app.fear > 0.25 && app.heart_t <= 0.0 && app.me.caught.is_none() {
                         s.play(S_HEART, clamp(app.fear * 1.1, 0.0, 1.0) * 0.9);
+                        app.beat_t = 0.0;
                         app.heart_t = 60.0 / (62.0 + app.fear * 95.0);
                     }
                     // The hall clock.
@@ -2954,7 +2980,9 @@ impl Guest for Component {
                     mask: u32::MAX >> 1,
                 });
             }
-            app.scene(eye, yaw, pitch, &mut dynm, &mut lights, &mut spots, scare_k);
+            let title_torch = !spots.is_empty();
+            let casters = app.scene(eye, yaw, pitch, &mut dynm, &mut lights, &mut spots, scare_k);
+            let my_torch = title_torch || (app.screen == Screen::Play && app.me.light && app.me.battery > 0.0 && app.me.caught.is_none());
             if matches!(app.screen, Screen::Won) {
                 fx[2] = 0.55;
             }
@@ -2979,13 +3007,17 @@ impl Guest for Component {
                 view_proj: camera(eye, yaw, pitch, aspect),
                 eye,
                 time: app.time,
-                ambient: 0.016,
+                ambient: 0.022,
                 fog: 0.11,
                 brightness: app.settings.bright,
                 fx,
                 lights: &lights,
                 spots: &spots,
+                torch_shadow: my_torch && !spots.is_empty(),
+                beam: if my_torch { 1.0 } else { 0.0 },
+                pulse: if app.fear > 0.3 { (-app.beat_t * 7.0).exp() * app.fear } else { 0.0 },
                 dynamic: &dynm.v,
+                casters,
                 text: &ui.v,
             };
             if let Some(s) = app.sound.as_mut() {

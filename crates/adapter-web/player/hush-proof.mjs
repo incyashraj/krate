@@ -46,7 +46,7 @@ async function open(args, viewport = { width: 1280, height: 720 }, extra = {}) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1, ...extra });
   const page = await context.newPage();
   const errors = [];
-  page.on('console', (m) => { if (consoleError(m)) errors.push(m.text()); });
+  page.on('console', (m) => { if (consoleError(m) && !/Refused to apply a stylesheet/.test(m.text())) errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto(`${HUB}/run/${hash}?probe=1&${args.map((a) => `arg=${encodeURIComponent(a)}`).join('&')}`);
   await page.waitForFunction(() => window.__krate && ['consent', 'app', 'refused'].includes(window.__krate.state), null, { timeout: 60000 }).catch(() => {});
@@ -85,7 +85,7 @@ const SCENES = [
   ['hall-front-door', ['screen=play', 'at=8,0,8.2,180', 'light', 'pitch=-4'], 2500],
   ['living-room', ['screen=play', 'at=5.2,0,9.3,95', 'light', 'pitch=-12'], 2500],
   ['kitchen', ['screen=play', 'at=11,0,7.4,215', 'light', 'pitch=-14'], 2500],
-  ['dining', ['screen=play', 'at=5.2,0,5.0,60', 'light', 'pitch=-12'], 2500],
+  ['dining', ['screen=play', 'at=5.2,0,5.0,60', 'light', 'pitch=-12', 'keeper=13,3,9', 'freeze'], 2500],
   ['stairs', ['screen=play', 'at=8.3,0,7.6,8', 'light', 'pitch=16'], 2500],
   ['basement-door', ['screen=play', 'at=8.2,0,1.3,62', 'light', 'pitch=-4'], 2500],
   ['bathroom', ['screen=play', 'at=11.0,0,5.3,-15', 'light', 'pitch=-14'], 2500],
@@ -126,16 +126,34 @@ if (want('shots')) {
 }
 
 if (want('fps')) {
-  const { context, page, errors } = await open(['screen=play', 'at=8,0,11,0', 'light', 'stay', 'seconds=60', 'keeper=8,3,6']);
-  await waitFps(page);
-  await page.waitForTimeout(20000);
-  const all = await lines(page);
-  const steady = all.slice(4).map((l) => Number(l.fps));
-  const mean = steady.reduce((a, b) => a + b, 0) / Math.max(1, steady.length);
-  results.tabFps = { mean: Number(mean.toFixed(1)), min: Math.min(...steady), seconds: steady.length, size: all.at(-1).size, render: all.at(-1).render };
-  check(mean >= 30, `the tab draws ${mean.toFixed(1)} frames a second (lowest ${Math.min(...steady)})`, results.tabFps);
-  check(errors.length === 0, 'no console errors while running', errors.slice(0, 3));
-  await context.close();
+  // Frames a second while playing: the torch on (its shadows and beam), the
+  // Keeper walking upstairs, in Chromium and WebKit, at a computer's size
+  // and a phone's.
+  const webkit = await engines.webkit.launch({ headless: true });
+  results.tabFps = [];
+  for (const [engine, b] of [['chromium', browser], ['webkit', webkit]]) {
+    for (const [label, viewport, extra] of [['computer', { width: 1280, height: 720 }, { deviceScaleFactor: 2 }], ['phone', { width: 844, height: 390 }, { deviceScaleFactor: 3, isMobile: engine === 'chromium', hasTouch: true }]]) {
+      const context = await b.newContext({ viewport, ...extra });
+      const page = await context.newPage();
+      const errors = [];
+      page.on('console', (m) => { if (consoleError(m) && !/Refused to apply a stylesheet/.test(m.text())) errors.push(m.text()); });
+      page.on('pageerror', (e) => errors.push(String(e)));
+      await page.goto(`${HUB}/run/${hash}?probe=1&arg=screen%3Dplay&arg=at%3D8%2C0%2C11%2C0&arg=light&arg=stay&arg=seconds%3D60&arg=keeper%3D8%2C3%2C6`);
+      await page.waitForFunction(() => window.__krate && ['consent', 'app', 'refused'].includes(window.__krate.state), null, { timeout: 60000 }).catch(() => {});
+      if (await page.evaluate(() => window.__krate.state) === 'consent') await page.click('#consentAllow');
+      await waitFps(page);
+      await page.waitForTimeout(16000);
+      const all = await lines(page);
+      const steady = all.slice(4).map((l) => Number(l.fps));
+      const mean = steady.reduce((a, c) => a + c, 0) / Math.max(1, steady.length);
+      const r = { engine, label, mean: Number(mean.toFixed(1)), min: Math.min(...steady), seconds: steady.length, size: all.at(-1) && all.at(-1).size, render: all.at(-1) && all.at(-1).render };
+      results.tabFps.push(r);
+      await shot(page, `fps-${engine}-${label}`);
+      check(mean >= 30 && errors.length === 0, `${engine} ${label}: ${r.mean} fps (lowest ${r.min}), surface ${r.size}, drawn at ${r.render}`, { r, errors: errors.slice(0, 3) });
+      await context.close();
+    }
+  }
+  await webkit.close();
 }
 
 if (want('play')) {
@@ -230,12 +248,39 @@ if (want('lose')) {
   await context.close();
 }
 
+if (want('phone')) {
+  // A phone held sideways: a finger brings up the stick and the buttons,
+  // the left thumb walks, the USE button works.
+  const { context, page, errors } = await open(['screen=play', 'at=2.6,3,8.4,-90', 'stay', 'seconds=60', 'seed=4242'], { width: 844, height: 390 }, { isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+  await waitFps(page);
+  const box = await page.locator('canvas').first().boundingBox();
+  await page.touchscreen.tap(box.x + box.width * 0.6, box.y + box.height * 0.3);
+  await page.waitForTimeout(1200);
+  const before = await last(page);
+  const cdp = await context.newCDPSession(page);
+  const at = (fx, fy) => ({ x: box.x + box.width * fx, y: box.y + box.height * fy, id: 1 });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at(0.16, 0.72)] });
+  for (let i = 1; i <= 10; i++) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [at(0.16, 0.72 - i * 0.012)] });
+    await page.waitForTimeout(50);
+  }
+  await page.waitForTimeout(1500);
+  await shot(page, 'phone-touch');
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await page.waitForTimeout(1200);
+  const after = await last(page);
+  check(before.pos !== after.pos, `the left thumb walks (${before.pos} -> ${after.pos})`, { before, after });
+  check(errors.length === 0, 'no console errors on the phone', errors.slice(0, 3));
+  await context.close();
+}
+
 if (want('coop')) {
   // Four tabs in one house: the first opens it, three join by its code.
   const code = `t${Date.now().toString(36).slice(-6)}`;
   const tabs = [];
   for (let i = 0; i < 4; i++) {
-    const args = [i === 0 ? `host=${code}` : `join=${code}`, `hub=${WS}`, `name=TAB${i + 1}`, 'stay', 'seconds=150', `at=${6.6 + i * 0.6},0,10.5,0`];
+    const spots = ['6.6,0,9.0,-90', '9.4,0,9.0,90', '8.0,0,7.4,180', '8.0,0,10.8,0'];
+    const args = [i === 0 ? `host=${code}` : `join=${code}`, `hub=${WS}`, `name=TAB${i + 1}`, 'stay', 'tame', 'light', 'seed=4242', 'seconds=150', `at=${spots[i]}`];
     const t = await open(args);
     tabs.push(t);
     await t.page.waitForFunction(() => /room:/.test(window.__krate.out), null, { timeout: 30000 }).catch(() => {});

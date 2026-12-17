@@ -6,7 +6,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 use krate::prelude::*;
 
-pub const SIZE: u32 = 64;
+pub const SIZE: u32 = 256;
+/// The patterns are drawn on a 64-unit square; each unit is SIZE/64 pixels.
+const BASE: f32 = 64.0;
+pub const MIPS: u32 = 9;
 
 pub const PLASTER: u8 = 0;
 pub const STRIPE: u8 = 1;
@@ -55,7 +58,7 @@ fn fbm(x: f32, y: f32, base: i32, seed: u32) -> f32 {
     let mut amp = 0.5;
     let mut p = base;
     for o in 0..4 {
-        let k = p as f32 / SIZE as f32;
+        let k = p as f32 / BASE;
         sum += amp * noise(x * k, y * k, p, seed + o);
         amp *= 0.5;
         p *= 2;
@@ -77,15 +80,35 @@ fn shade(a: Px, k: f32) -> Px {
     [a[0] * k, a[1] * k, a[2] * k]
 }
 
-fn paint(f: impl Fn(f32, f32) -> Px) -> Vec<u8> {
+fn paint(f: impl Fn(f32, f32) -> Px, seed: u32) -> Vec<u8> {
     let mut out = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    let k = BASE / SIZE as f32;
     for y in 0..SIZE {
         for x in 0..SIZE {
-            let c = f(x as f32, y as f32);
+            let c = f((x as f32 + 0.5) * k, (y as f32 + 0.5) * k);
+            // A fine grain at the texture's own resolution: paper, plaster,
+            // wood fibre all have it.
+            let g = 0.98 + 0.02 * hash2(x as i32, y as i32, seed);
             for ch in c {
-                out.push((clamp(ch, 0.0, 1.0) * 255.0) as u8);
+                out.push((clamp(ch * g, 0.0, 1.0) * 255.0) as u8);
             }
             out.push(255);
+        }
+    }
+    out
+}
+
+/// Half the size, each pixel the mean of four.
+fn halve(src: &[u8], size: u32) -> Vec<u8> {
+    let h = (size / 2).max(1);
+    let mut out = Vec::with_capacity((h * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..h {
+            for c in 0..4 {
+                let at = |xx: u32, yy: u32| src[((yy.min(size - 1) * size + xx.min(size - 1)) * 4 + c) as usize] as u32;
+                let sum = at(2 * x, 2 * y) + at(2 * x + 1, 2 * y) + at(2 * x, 2 * y + 1) + at(2 * x + 1, 2 * y + 1);
+                out.push((sum / 4) as u8);
+            }
         }
     }
     out
@@ -95,7 +118,7 @@ fn paint(f: impl Fn(f32, f32) -> Px) -> Vec<u8> {
 fn grime(c: Px, x: f32, y: f32, seed: u32, amount: f32) -> Px {
     let n = fbm(x, y, 4, seed);
     let k = 1.0 - amount * sstep(0.45, 0.85, n);
-    shade(c, k * (0.92 + 0.08 * hash2(x as i32, y as i32, seed + 9)))
+    shade(c, k * (0.95 + 0.05 * fbm(x * 2.0, y * 2.0, 8, seed + 9)))
 }
 
 fn plaster(x: f32, y: f32) -> Px {
@@ -174,9 +197,10 @@ fn tile(x: f32, y: f32) -> Px {
     } else {
         [0.72, 0.74, 0.7]
     };
-    let crack = (fbm(x, y, 8, 40) - 0.5).abs() < 0.012;
-    let c = if crack { shade(c, 0.5) } else { c };
-    grime(c, x, y, 41, 0.45)
+    // A few hairline cracks, not a crazed glaze.
+    let crack = (fbm(x, y, 4, 40) - 0.5).abs() < 0.006 && fbm(x, y, 2, 44) > 0.55;
+    let c = if crack { shade(c, 0.6) } else { c };
+    grime(c, x, y, 41, 0.3)
 }
 
 fn checker(x: f32, y: f32) -> Px {
@@ -207,11 +231,8 @@ fn concrete(x: f32, y: f32) -> Px {
 }
 
 fn fabric(x: f32, y: f32) -> Px {
-    let weave = if ((x as i32) + (y as i32)) % 2 == 0 {
-        1.0
-    } else {
-        0.85
-    };
+    let tau = core::f32::consts::TAU;
+    let weave = 0.9 + 0.1 * ((x * tau * 1.5).sin() * (y * tau * 1.5).cos());
     grime(shade([0.55, 0.5, 0.45], weave), x, y, 70, 0.5)
 }
 
@@ -230,11 +251,13 @@ fn boards(x: f32, y: f32) -> Px {
 }
 
 fn ceiling(x: f32, y: f32) -> Px {
-    let stain = sstep(0.6, 0.7, fbm(x, y, 2, 100));
-    let ring = (sstep(0.58, 0.6, fbm(x, y, 2, 100)) - stain).max(0.0);
+    // Old water damage: soft brown blooms with a faint tide line.
+    let n = fbm(x, y, 2, 100);
+    let stain = sstep(0.55, 0.78, n);
+    let tide = (1.0 - ((n - 0.56).abs() * 40.0).min(1.0)) * 0.15;
     let c = shade([0.58, 0.56, 0.5], 0.9 + 0.1 * fbm(x, y, 16, 101));
-    let c = mixc(c, [0.42, 0.36, 0.25], stain * 0.6);
-    shade(c, 1.0 - ring * 0.4)
+    let c = mixc(c, [0.45, 0.38, 0.27], stain * 0.45);
+    shade(c, 1.0 - tide)
 }
 
 fn paper(x: f32, y: f32) -> Px {
@@ -435,7 +458,9 @@ fn dirt(x: f32, y: f32) -> Px {
 }
 
 /// Every layer, one after another, RGBA bytes.
-pub fn all_layers() -> Vec<u8> {
+/// Every layer at every mip level: `levels[k]` holds all layers at
+/// SIZE >> k, one after another.
+pub fn all_layers() -> Vec<Vec<u8>> {
     let painters: [fn(f32, f32) -> Px; LAYERS as usize] = [
         plaster,
         stripe,
@@ -464,9 +489,17 @@ pub fn all_layers() -> Vec<u8> {
         rust,
         dirt,
     ];
-    let mut out = vec![];
-    for p in painters.iter() {
-        out.extend_from_slice(&paint(p));
+    let mut levels: Vec<Vec<u8>> = (0..MIPS).map(|_| Vec::new()).collect();
+    for (i, p) in painters.iter().enumerate() {
+        let mut img = paint(p, 1000 + i as u32);
+        let mut size = SIZE;
+        for level in levels.iter_mut() {
+            level.extend_from_slice(&img);
+            if size > 1 {
+                img = halve(&img, size);
+                size /= 2;
+            }
+        }
     }
-    out
+    levels
 }

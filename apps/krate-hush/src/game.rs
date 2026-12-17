@@ -339,6 +339,8 @@ pub struct Game {
     since_contact: f32,
     next_haunt: f32,
     stared_today: bool,
+    /// The first day's opening beats already played (bits).
+    script: u32,
     pub escaped_at: f32,
     pub catches: u32,
 }
@@ -625,6 +627,7 @@ impl Game {
             since_contact: 0.0,
             next_haunt: 25.0,
             stared_today: false,
+            script: 0,
             escaped_at: 0.0,
             catches: 0,
         };
@@ -717,15 +720,18 @@ impl Game {
             4 => 26.0,
             _ => 20.0,
         };
-        // He starts on a floor away from whoever is waking: the basement
-        // on most days, the attic when the hatch is open on later ones.
+        // He starts downstairs, away from whoever is waking upstairs: you
+        // hear him below before you ever see him. A different room each day;
+        // the attic once its hatch is down.
         let k = &mut self.keeper;
         k.state = KState::Away;
-        k.pos = if self.day >= 3 && self.hatch_open > 0.5 {
-            house.nodes[39]
+        let starts = [4usize, 3, 8, 0, 9];
+        let n = if self.day >= 3 && self.hatch_open > 0.9 {
+            39
         } else {
-            house.nodes[42]
+            starts[(self.day as usize).saturating_sub(1) % starts.len()]
         };
+        k.pos = house.nodes[n];
         k.path.clear();
         k.path_i = 0;
         k.timer = 0.0;
@@ -1436,6 +1442,7 @@ impl Game {
             if let Some((pos, heard)) = loudest {
                 if self.keeper.state != KState::Investigate || heard > self.keeper.heard + 0.05 {
                     self.keeper.state = KState::Investigate;
+                    self.keeper.lost = 0.0;
                     self.keeper.heard = heard;
                     self.keeper.timer = 0.0;
                     self.plan_to(house, pos);
@@ -1470,7 +1477,19 @@ impl Game {
                         self.keeper.timer = 0.0;
                         self.keeper.heard = 0.0;
                     }
+                } else if self.keeper.speed_now < 0.05 && self.keeper.door_wait <= 0.0 {
+                    // No way there (a locked door, a shut hatch): he stands,
+                    // listening, then gives up.
+                    self.keeper.lost += dt;
+                    if self.keeper.lost > 4.0 {
+                        self.keeper.state = KState::Search;
+                        self.keeper.search_left = 1;
+                        self.keeper.lost = 0.0;
+                        self.keeper.heard = 0.0;
+                    }
+                    self.keeper.timer = 0.0;
                 } else {
+                    self.keeper.lost = 0.0;
                     self.keeper.timer = 0.0;
                 }
             }
@@ -1856,6 +1875,34 @@ impl Game {
                 {
                     self.flags |= F_LAMP_DEAD;
                     self.emit(EV_LAMP_DIES, l.pos, 0);
+                }
+            }
+        }
+        // The first day opens the same way every time: you wake, it is
+        // quiet, then a door slams downstairs; later something walks
+        // across the attic over your head; then the house is left to you.
+        if self.day == 1 {
+            let wake = self.players[present[0]].pos;
+            let beats: [(f32, u8); 3] = [(7.0, EV_DOOR_SLAM), (19.0, EV_STEPS_ABOVE), (33.0, EV_MUSIC_BOX)];
+            for (i, (at, kind)) in beats.iter().enumerate() {
+                if self.day_time > *at && self.script & (1 << i) == 0 {
+                    self.script |= 1 << i;
+                    match *kind {
+                        EV_DOOR_SLAM => {
+                            let c = house.doors[1].centre;
+                            self.door_want[1] = false;
+                            self.emit(EV_DOOR_SLAM, c, 1);
+                        }
+                        EV_STEPS_ABOVE => {
+                            let lvl = level_of(wake.y + 0.2);
+                            let above = v3(wake.x + 1.5, LEVEL_Y[(lvl + 1).min(3)], wake.z - 1.0);
+                            self.emit(EV_STEPS_ABOVE, above, 0);
+                        }
+                        _ => {
+                            let at = v3(4.6, 3.6, 0.8);
+                            self.emit(EV_MUSIC_BOX, at, 0);
+                        }
+                    }
                 }
             }
         }
