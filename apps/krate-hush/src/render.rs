@@ -383,7 +383,7 @@ pub fn torch_matrix(pos: V3, dir: V3, cos: f32) -> Mat {
 }
 
 impl Renderer {
-    pub fn new(device: u64, surface: Option<(u64, String)>, offscreen_format: &str, house_mesh: &[f32]) -> R<Renderer> {
+    pub fn new(device: u64, surface: Option<(u64, String)>, offscreen_format: &str, house_mesh: &[f32], tex_size: u32) -> R<Renderer> {
         let (surface, format) = match surface {
             Some((s, f)) => (Some(s), f),
             None => (None, String::from(offscreen_format)),
@@ -392,10 +392,10 @@ impl Renderer {
         let sampled = t::TextureUsages::TEXTURE_BINDING | t::TextureUsages::COPY_DST;
         use t::TextureSampleType as St;
         use t::TextureViewDimension as Vd;
-        let levels = tex::all_layers();
-        let tex_array = texture(device, tex::SIZE, tex::SIZE, tex::LAYERS, levels.len() as u32, "rgba8unorm", sampled)?;
+        let levels = tex::all_layers(tex_size);
+        let tex_array = texture(device, tex_size, tex_size, tex::LAYERS, levels.len() as u32, "rgba8unorm", sampled)?;
         for (k, data) in levels.iter().enumerate() {
-            let size = (tex::SIZE >> k).max(1);
+            let size = (tex_size >> k).max(1);
             write_layers(device, tex_array, k as u32, data, size, size, tex::LAYERS, 4)?;
         }
         let tex_view = view(tex_array, Some(Vd::D2Array))?;

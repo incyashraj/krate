@@ -80,11 +80,11 @@ fn shade(a: Px, k: f32) -> Px {
     [a[0] * k, a[1] * k, a[2] * k]
 }
 
-fn paint(f: impl Fn(f32, f32) -> Px, seed: u32) -> Vec<u8> {
-    let mut out = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-    let k = BASE / SIZE as f32;
-    for y in 0..SIZE {
-        for x in 0..SIZE {
+fn paint(f: impl Fn(f32, f32) -> Px, seed: u32, size: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity((size * size * 4) as usize);
+    let k = BASE / size as f32;
+    for y in 0..size {
+        for x in 0..size {
             let c = f((x as f32 + 0.5) * k, (y as f32 + 0.5) * k);
             // A fine grain at the texture's own resolution: paper, plaster,
             // wood fibre all have it.
@@ -460,7 +460,7 @@ fn dirt(x: f32, y: f32) -> Px {
 /// Every layer, one after another, RGBA bytes.
 /// Every layer at every mip level: `levels[k]` holds all layers at
 /// SIZE >> k, one after another.
-pub fn all_layers() -> Vec<Vec<u8>> {
+pub fn all_layers(size: u32) -> Vec<Vec<u8>> {
     let painters: [fn(f32, f32) -> Px; LAYERS as usize] = [
         plaster,
         stripe,
@@ -489,10 +489,11 @@ pub fn all_layers() -> Vec<Vec<u8>> {
         rust,
         dirt,
     ];
-    let mut levels: Vec<Vec<u8>> = (0..MIPS).map(|_| Vec::new()).collect();
+    let mips = 32 - size.leading_zeros();
+    let mut levels: Vec<Vec<u8>> = (0..mips.min(MIPS)).map(|_| Vec::new()).collect();
     for (i, p) in painters.iter().enumerate() {
-        let mut img = paint(p, 1000 + i as u32);
-        let mut size = SIZE;
+        let mut img = paint(p, 1000 + i as u32, size);
+        let mut size = size;
         for level in levels.iter_mut() {
             level.extend_from_slice(&img);
             if size > 1 {

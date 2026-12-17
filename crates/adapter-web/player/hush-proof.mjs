@@ -163,8 +163,11 @@ if (want('play')) {
   await waitFps(page);
   await page.waitForTimeout(1500);
   await shot(page, 'play-title');
-  await page.mouse.click(640, 360);
+  // Focus the page away from the buttons, then choose with the keys.
+  await page.mouse.click(1150, 130);
+  await page.waitForTimeout(300);
   await page.keyboard.press('ArrowDown');
+  await page.waitForTimeout(300);
   await page.keyboard.press('Enter');
   await page.waitForTimeout(2500);
   let s = await last(page);

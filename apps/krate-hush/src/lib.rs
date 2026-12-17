@@ -586,6 +586,8 @@ struct App {
     settle_t: f32,
     /// Seconds since your heart last beat (for the screen's pulse).
     beat_t: f32,
+    /// Alone at a computer with the pointer free: the house waits.
+    waiting_click: bool,
     /// Sounds waiting to be played: (when, sound, where, gain, reach).
     later: Vec<(f32, usize, V3, f32, f32)>,
     fear: f32,
@@ -634,6 +636,7 @@ impl App {
             hum_t: 6.0,
             settle_t: 9.0,
             beat_t: 9.0,
+            waiting_click: false,
             later: Vec::new(),
             fear: 0.0,
             silence: 0.0,
@@ -1469,7 +1472,7 @@ fn quick(out: &OutputStream) -> i32 {
             return 1;
         }
     };
-    let mut r = match Renderer::new(device, None, "rgba8unorm", &house.mesh.v) {
+    let mut r = match Renderer::new(device, None, "rgba8unorm", &house.mesh.v, 64) {
         Ok(r) => r,
         Err(why) => {
             line(out, &format!("pipelines:failed {why}"));
@@ -1647,6 +1650,7 @@ impl Guest for Component {
             Some((surface, format.clone())),
             "",
             &app.house.mesh.v,
+            tex::SIZE,
         ) {
             Ok(r) => r,
             Err(why) => {
@@ -2375,6 +2379,7 @@ impl Guest for Component {
                 // never stops.
                 let desktop_idle = !captured && !touch.seen && !opt.stay && app.solo;
                 let frozen = app.solo && (app.paused || desktop_idle);
+                app.waiting_click = desktop_idle && !app.paused && !modal;
                 if app.paused {
                     if clicked(B_RESUME) {
                         app.paused = false;
@@ -3339,6 +3344,11 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
                 ui.centre("WRONG", y0 - px * 12.0, px, RED);
             }
         }
+    }
+    if app.waiting_click && app.me.caught.is_none() && app.me.escaped.is_none() {
+        ui.rect(0.0, h * 0.42, w, px * 26.0, [0.0, 0.0, 0.0, 0.6]);
+        ui.centre("CLICK TO PLAY", h * 0.42 + px * 5.0, px * 1.5, PALE);
+        ui.centre("THE HOUSE WAITS WHILE YOUR MOUSE IS AWAY", h * 0.42 + px * 17.0, (px * 0.75).round().max(2.0), DIM);
     }
     if app.paused {
         ui.rect(0.0, 0.0, w, h, [0.0, 0.0, 0.0, 0.55]);
