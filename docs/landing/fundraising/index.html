@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="robots" content="noindex, nofollow" />
 <title>Krate · Investor deck</title>
-<meta name="description" content="Krate's investor deck: the making and distribution layer for software in the AI era.">
-<meta property="og:title" content="Krate · Investor deck" />
-<meta property="og:description" content="The making and distribution layer for software in the AI era." />
+<meta name="description" content="Krate investor deck. One app file for every OS, at native speed: Counter-Strike 1.6 runs inside Krate's sandbox at 98% of native speed, with 13x less memory than Electron. Raising a $380k pre-seed.">
+<meta property="og:title" content="Krate: one app file for every OS, at native speed" />
+<meta property="og:description" content="Counter-Strike 1.6 runs inside Krate's sandbox at 98% of native speed, and the same file plays on an iPhone and in a browser tab. Investor deck, $380k pre-seed." />
 <meta property="og:image" content="https://krate.tech/fundraising/slides/01.webp" />
 <meta name="twitter:card" content="summary_large_image" />
 <link rel="icon" href="/krate-favicon.png" />
@@ -30,6 +30,12 @@
 .deck-head p { margin-top: 6px; font-size: 14.5px; color: var(--mute); }
 .deck-head p a { color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }
 .deck-head .acts { display: flex; gap: 8px; }
+.deck-head .dh-eye { margin: 0 0 6px; font-size: 13.5px; color: var(--mute); }
+.deck-head .dh-eye a { color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }
+.proof { max-width: 1120px; margin: 0 auto 18px; padding: 0 20px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.proof a { display: block; padding: 12px 16px 13px; border-radius: 14px; background: var(--soft); color: inherit; text-decoration: none; }
+.proof b { display: block; font-size: 24px; font-weight: 600; letter-spacing: -.02em; line-height: 1.1; color: var(--ink); }
+.proof span { display: block; margin-top: 4px; font-size: 13px; line-height: 1.35; color: var(--mute); }
 .deck { max-width: 1120px; margin: 0 auto; padding: 0 20px 96px; display: grid; gap: 22px; }
 .slide { position: relative; margin: 0; width: 100%; overflow: hidden; border-radius: 14px; background: #fff; box-shadow: 0 0 0 1px var(--line), 0 10px 30px -12px rgba(16, 24, 40, .18); scroll-margin-top: -12px; }
 .slide img { display: block; width: 100%; height: 100%; object-fit: contain; -webkit-user-drag: none; }
@@ -53,11 +59,15 @@ body.presenting { overflow: hidden; }
 @media (max-width: 640px) {
   .deck-bar { padding: 0 10px; }
   .deck-bar .brand span.t { display: none; }
-  .deck-bar .hide-s { display: none; }
+  .deck-bar .hide-s, .dh-eye .hide-s { display: none; }
   .deck-head { margin: 18px auto 14px; padding: 0 14px; }
   .deck-head h1 { font-size: 22px; }
   .deck-head .acts { width: 100%; }
   .deck-head .acts .btn { flex: 1; }
+  .proof { padding: 0 14px; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 14px; }
+  .proof a { padding: 10px 12px 11px; border-radius: 12px; }
+  .proof b { font-size: 20px; }
+  .proof span { font-size: 12px; }
   .deck { padding: 0 10px 88px; gap: 12px; }
   .slide { border-radius: 8px; }
 }
@@ -117,7 +127,7 @@ body.presenting { overflow: hidden; }
   .ir-qa .ans { padding-left: 2px; }
   .ir-try .btn { flex: 1 1 auto; }
 }
-@media print { .deck-bar, .deck-head .acts, .deck-end, .show, .ir-nav { display: none !important; } .slide { box-shadow: none; break-inside: avoid; } }
+@media print { .proof, .deck-bar, .deck-head .acts, .deck-end, .show, .ir-nav { display: none !important; } .slide { box-shadow: none; break-inside: avoid; } }
 </style>
 </head>
 <body data-kit="app">
@@ -137,14 +147,21 @@ body.presenting { overflow: hidden; }
 <main>
 <section class="deck-head">
   <div>
-    <h1>Krate · Investor deck</h1>
-    <p>17 slides · Yashraj Pardeshi, founder · <a href="mailto:yashraj@krate.tech">yashraj@krate.tech</a> · <a href="#answers">Short on time? Quick answers</a></p>
+    <p class="dh-eye">Krate investor deck · 17 slides<span class="hide-s"> · Yashraj Pardeshi, founder · <a href="mailto:yashraj@krate.tech">yashraj@krate.tech</a></span> · <a href="#answers">Short on time? Quick answers</a></p>
+    <h1>One app file for every OS, at native speed</h1>
   </div>
   <div class="acts">
-    <button class="btn dark sm" id="present2" type="button">Present</button>
-    <a class="btn ghost sm" href="Krate.pdf" download>Download PDF · 11.2 MB</a>
+    <a class="btn dark sm" href="https://hub.krate.tech/run/v5bb680ba590" target="_blank" rel="noopener">Play Long Light</a>
+    <button class="btn ghost sm" id="present2" type="button">Present</button>
+    <a class="btn ghost sm" href="Krate.pdf" download>PDF · 11.2 MB</a>
   </div>
 </section>
+<div class="proof" aria-label="Krate in four numbers">
+  <a href="#tech"><b>98%</b><span>of native speed: Counter-Strike 1.6 inside Krate's sandbox</span></a>
+  <a href="#tech"><b>59 fps</b><span>the same game on an iPhone, where apps can't compile code</span></a>
+  <a href="#answers"><b>13x</b><span>less memory than the same app on Electron</span></a>
+  <a href="#answers"><b>2.4x</b><span>faster to open, and apps start at 37&nbsp;KB</span></a>
+</div>
 
 <div class="deck" id="deck">
 <figure class="slide" id="1" data-n="1" style="aspect-ratio:1440 / 810"><img src="slides/01.webp" srcset="slides/01-960.webp 960w, slides/01.webp 1920w" sizes="(max-width: 1180px) 100vw, 1120px" width="1920" height="1080" fetchpriority="high" decoding="async" alt="Slide 1: Krate Ship apps like pictures The making and distribution layer for software in the AI era."></figure>
