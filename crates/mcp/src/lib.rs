@@ -11,17 +11,19 @@
 //!
 //! 1. There is no app schema to fill in, so there is no `create_app` returning
 //!    a structure. These tools wrap the authoring loop that already exists.
-//! 2. A build takes five to twelve minutes, so the build tools are async-shaped:
-//!    start a job, get an id, poll it. A tool call that blocked that long would
-//!    hit the client's timeout and be cancelled mid-build.
+//! 2. A build takes minutes, so the build tools are async-shaped: start a
+//!    job, get an id, poll it. A tool call that blocked that long would hit
+//!    the client's timeout and be cancelled mid-build.
 //! 3. The oracle is the valuable part. Anyone can prompt a model to write Rust;
 //!    `krate check-app` is what turns "it wrote something" into "this builds,
 //!    imports zero OS calls, runs, and paints a frame". That is `krate_check`.
 //!
-//! Builds run on the user's machine, never ours. Compiling model-written Rust
-//! is executing model-written Rust, and a hosted build service would be an
-//! endpoint whose advertised feature is running strangers' code -- which
-//! contradicts the whole point of Krate.
+//! This server builds on the person's own machine. The hosted connector in a
+//! claude.ai chat (`cloud/worker/src/mcp.js`) sends the files the model wrote
+//! to Krate's build service (`cloud/builder`), which accepts only an
+//! allow-list of source files, refuses `build.rs` and toolchain overrides, and
+//! runs every job as its own leased user whose home is wiped afterwards, so a
+//! build can reach neither the service's secrets nor another person's build.
 //!
 //! Transport is newline-delimited JSON-RPC 2.0 over stdio, per the MCP stdio
 //! transport. See `docs/mcp-setup.md` for the client configuration.

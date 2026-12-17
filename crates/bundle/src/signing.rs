@@ -20,14 +20,17 @@
 //! keeping them separate is why [`Verdict::Valid`] carries the key rather
 //! than a boolean.
 //!
-//! # What is deliberately not here yet
+//! # Where the rest of the key hierarchy lives
 //!
-//! Delegated release keys, expiry, revocation and fork lineage are specified
-//! (identity contract, "Key hierarchy") and are NOT implemented. This module
-//! is the primitive they will be built on. It says so rather than implying a
-//! completeness it does not have: [`Verdict`] has no `Revoked` arm, and a
-//! caller cannot accidentally treat an unrevoked-because-unchecked signature
-//! as one that was checked.
+//! This module is the primitive: one key, one statement, one verdict.
+//! Delegated release keys, expiry and revocation are built on it in
+//! [`crate::delegation`]: a root key authorises a release key for a
+//! namespace until a stated time, a signed revocation list splits a key's
+//! history at the moment it was compromised, and the verifier answers for an
+//! instant the caller names rather than for whatever its clock says. Keeping
+//! the chain there, and [`Verdict`] here about one signature only, is why a
+//! caller cannot mistake "this key signed these bytes" for "this key was
+//! allowed to".
 
 use ring::signature::{self, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
