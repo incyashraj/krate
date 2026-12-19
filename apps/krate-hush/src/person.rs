@@ -199,6 +199,21 @@ impl Look {
         }
     }
 
+    /// The longest name a row can show, so every row is laid out for it.
+    pub fn longest_value(row: usize) -> &'static str {
+        let names: &[&'static str] = match row {
+            0 => &["LIGHT", "BROWN"],
+            1 => &HAIRS,
+            2 => &["DARK BROWN"],
+            3 => &TOPS,
+            4 => &["MUSTARD"],
+            5 => &["KHAKI", "OLIVE"],
+            6 => &HATS,
+            _ => &GLASSES,
+        };
+        names.iter().copied().max_by_key(|n| n.len()).unwrap_or("")
+    }
+
     /// `L` and eight digits.
     pub fn token(&self) -> String {
         let mut s = String::from("L");
@@ -652,7 +667,7 @@ pub fn person(m: &mut Mesh, ps: &Pose, look: &Look, room: u8, fine: bool) {
                 right.scale(0.05),
                 axis.scale(0.2),
                 tfwd.scale(0.008),
-                cloth([0.7, 0.68, 0.63], room),
+                cloth([0.4, 0.39, 0.37], room),
             );
             for side in [-1.0f32, 1.0] {
                 m.obox(
@@ -923,15 +938,26 @@ fn head(
         (0.23, 0.038, 0.05, -0.002),
         (0.238, 0.0, 0.0, -0.002),
     ];
-    // The face is flatter than the back of the head.
+    // The face is flatter than the back of the head, and the eyes sit in
+    // shallow sockets under the brow.
     let flat = |ri: usize, a: f32| -> f32 {
-        if (2..=7).contains(&ri) {
+        let face = if (2..=7).contains(&ri) {
             -0.12 * a.sin().max(0.0).powf(4.0)
         } else {
             0.0
-        }
+        };
+        let socket = if ri == 5 || ri == 4 {
+            let w = if ri == 5 { 0.075 } else { 0.035 };
+            let e = |c: f32| (-(a - c) * (a - c) / 0.06).exp();
+            -w * (e(1.137) + e(2.004))
+        } else {
+            0.0
+        };
+        face + socket
     };
-    m.lathe(hb, right, hu, hf, &SKULL, sh, &flat, skin);
+    let skull_sides = if fine { 16 } else { sh };
+    let s0 = m.verts();
+    m.lathe(hb, right, hu, hf, &SKULL, skull_sides, &flat, skin);
     // A point on the skin: height ring, side (-1..1 of the width).
     let surf = |h: f32, x: f32| -> V3 {
         let mut i = 0;
@@ -948,6 +974,33 @@ fn head(
             .add(right.scale(x * w * f))
             .add(hf.scale(o + s * d * f))
     };
+    // Soft shade where a face goes in: round the eyes, under the brow,
+    // beside and under the nose, under the jaw. Without it a face under a
+    // torch reads as a mannequin.
+    {
+        let eyes = [surf(0.13, -0.42), surf(0.13, 0.42)];
+        let under_nose = surf(0.082, 0.0);
+        let lips = surf(0.062, 0.0);
+        shade_from(m, s0, &|p: V3| {
+            let mut k = 1.0;
+            for e in eyes {
+                let d = p.sub(e);
+                let dy = d.dot(hu);
+                let dx = d.sub(hu.scale(dy)).len();
+                k -= 0.5 * (-(dx * dx) / 0.0014 - (dy * dy) / 0.0008).exp();
+            }
+            let n = p.sub(under_nose);
+            k -= 0.3 * (-(n.dot(n)) / 0.0011).exp();
+            let l = p.sub(lips);
+            k -= 0.1 * (-(l.dot(l)) / 0.0006).exp();
+            let h = p.sub(hb).dot(hu);
+            k -= 0.3 * ((0.035 - h) / 0.035).clamp(0.0, 1.0);
+            // The sides of the face, toward the ears, a little darker.
+            let side = p.sub(hb).dot(right).abs() / 0.08;
+            k -= 0.12 * (side - 0.6).clamp(0.0, 0.4) / 0.4;
+            k.max(0.42)
+        });
+    }
     // Eyes: a white, an iris, sitting a little into the face, lids above.
     if fine {
         for side in [-1.0f32, 1.0] {
@@ -986,7 +1039,7 @@ fn head(
                 0.004,
                 4,
                 hu,
-                skin,
+                skin.tint(scale3(skin.tint, 0.78)),
             );
             // Brow.
             let b0 = surf(0.154, side * 0.2).add(hf.scale(0.002));
@@ -1094,9 +1147,15 @@ fn head(
     match lk.hair {
         HAIR_NONE => {}
         HAIR_CURLS => {
-            let r = shell_rings(1.12, 0.012);
-            // Under a hat only the curls below its brim show.
-            let rr = if hat_on { &r[..4] } else { &r[..] };
+            // Under a hat only a band of curls shows below the brim, close
+            // to the head, and none of it in front of the face.
+            let (grow, amp, off) = if hat_on {
+                (1.04, 0.03, 1)
+            } else {
+                (1.12, 0.06, 0)
+            };
+            let r = shell_rings(grow, 0.012);
+            let rr = if hat_on { &r[1..4] } else { &r[..] };
             m.lathe(
                 hb,
                 right,
@@ -1104,7 +1163,12 @@ fn head(
                 hf,
                 rr,
                 sh,
-                &|ri, a| hairline(ri, a, 3) + 0.06 * ((a * 7.0).sin() * (ri as f32 * 2.3).cos()),
+                &|ri, a| {
+                    let ri = ri + off;
+                    let front = if hat_on && a.sin() > -0.7 { -0.4 } else { 0.0 };
+                    hairline(ri, a, 3).min(front)
+                        + amp * ((a * 7.0).sin() * (ri as f32 * 2.3).cos())
+                },
                 hair,
             );
         }
@@ -1199,7 +1263,7 @@ fn head(
         }
         HAT_CAP | HAT_FLAT => {
             let flat_cap = lk.hat == HAT_FLAT;
-            let big = if lk.hair == HAIR_CURLS { 1.12 } else { 1.0 };
+            let big = if lk.hair == HAIR_CURLS { 1.07 } else { 1.0 };
             let c = if flat_cap { [0.3, 0.25, 0.18] } else { hat_c };
             let r = [
                 (0.163, 0.086, 0.11, 0.006),
@@ -1288,6 +1352,19 @@ fn head(
             hu,
             rim,
         );
+    }
+}
+
+/// Darken every vertex from `from` on by `f` of where it is (a baked
+/// shade, in the tint).
+fn shade_from(m: &mut Mesh, from: usize, f: &dyn Fn(V3) -> f32) {
+    let mut i = from * FLOATS;
+    while i + FLOATS <= m.v.len() {
+        let k = f(v3(m.v[i], m.v[i + 1], m.v[i + 2]));
+        m.v[i + 12] *= k;
+        m.v[i + 13] *= k;
+        m.v[i + 14] *= k;
+        i += FLOATS;
     }
 }
 

@@ -94,6 +94,16 @@ const SCENES = [
   ['character-curls-cap', ['screen=character', 'look=L54004222', 'pose=3'], 3500],
   ['people-hall', ['screen=play', 'at=8,0,11.7,0', 'light', 'pitch=-6', 'keeper=13,3,9', 'freeze', 'figure=7.3,0,10.2,20,0,L10201000', 'figure=8.5,0,9.4,-30,1,L42316111', 'figure=9.4,0,10.6,-70,3,L54004222'], 2500],
   ['people-close', ['screen=play', 'at=8,0,11.6,0', 'light', 'pitch=-2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.4,180,0,L31122100'], 2500],
+  ['face-hat-none', ['screen=play', 'at=8,0,11.25,0', 'light', 'pitch=2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.35,200,0,L31122100'], 2500],
+  ['face-hat-beanie', ['screen=play', 'at=8,0,11.25,0', 'light', 'pitch=2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.35,200,0,L30102010'], 2500],
+  ['face-hat-cap', ['screen=play', 'at=8,0,11.25,0', 'light', 'pitch=2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.35,200,0,L34132420'], 2500],
+  ['face-hat-flat', ['screen=play', 'at=8,0,11.25,0', 'light', 'pitch=2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.35,200,0,L32112230'], 2500],
+  ['face-glasses-none', ['screen=play', 'at=8,0,11.25,0', 'light', 'pitch=2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.35,165,0,L10201000'], 2500],
+  ['face-glasses-round', ['screen=play', 'at=8,0,11.25,0', 'light', 'pitch=2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.35,165,0,L12221201'], 2500],
+  ['face-glasses-square', ['screen=play', 'at=8,0,11.25,0', 'light', 'pitch=2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.35,165,0,L13231302'], 2500],
+  ['face-cal', ['screen=play', 'at=8,0,11.25,0', 'light', 'pitch=2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.35,120,0,L54004222'], 2500],
+  ['people-3m', ['screen=play', 'at=8,0,11.9,0', 'light', 'pitch=-4', 'keeper=13,3,9', 'freeze', 'figure=7.3,0,8.9,170,0,L10201000', 'figure=8.2,0,8.9,200,1,L42316111', 'figure=9.0,0,9.1,150,0,L54004222'], 2500],
+  ['people-8m', ['screen=play', 'at=8,0,11.9,0', 'light', 'pitch=-2', 'keeper=13,3,9', 'freeze', 'figure=7.4,0,3.9,170,0,L10201000', 'figure=8.1,0,3.9,200,1,L42316111', 'figure=8.8,0,4.1,150,0,L54004222'], 2500],
   ['wake-bedroom', ['screen=play', 'at=2.6,3,8.4,-90', 'pitch=-8'], 6500],
   ['bedroom-torch', ['screen=play', 'at=4.6,3,10.6,60', 'light', 'pitch=-10'], 2500],
   ['hall-front-door', ['screen=play', 'at=8,0,8.2,180', 'light', 'pitch=-4'], 2500],
@@ -628,6 +638,8 @@ if (want('looks')) {
   await shot(j1.page, 'looks-joiner-view');
   const fps = (await last(host.page)).fps;
   check(Number(fps) >= 55, `the host keeps ${fps} fps with two modelled players in view`, fps);
+  const said = oh.split('\n').filter((l) => l.startsWith('chat:house'));
+  check(said.some((l) => l.includes('BEA CAME INTO THE HOUSE')) && said.some((l) => l.includes('CAL CAME INTO THE HOUSE')) && !said.some((l) => /PLAYER \d/.test(l)), 'the host is told BEA and CAL came in, by name', said);
   for (const t of [host, j1, j2]) { check(t.errors.length === 0, 'no console errors in a looks tab', t.errors.slice(0, 3)); await t.context.close(); }
 
   // The character screen: change two rows, and the next open has them.

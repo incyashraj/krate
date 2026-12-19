@@ -391,7 +391,7 @@ fn hair(x: f32, y: f32) -> Px {
     // Strands run along v: each column of the square its own shade.
     let strand = noise(x * 0.5, 0.0, 32, 180) * 0.6 + noise(x * 0.25, 3.0, 16, 181) * 0.4;
     let wave = (y * 0.2 + fbm(x, y, 4, 182) * 4.0).sin() * 0.5 + 0.5;
-    shade([0.95, 0.95, 0.95], 0.72 + 0.2 * strand + 0.08 * wave)
+    shade([0.95, 0.95, 0.95], 0.86 + 0.1 * strand + 0.04 * wave)
 }
 
 fn coat(x: f32, y: f32) -> Px {

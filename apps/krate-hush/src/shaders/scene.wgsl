@@ -108,9 +108,9 @@ fn surface(layer: i32) -> vec2<f32> {
         vec2<f32>(0.35, 0.8),  // panel
         vec2<f32>(0.3, 1.6),   // rust
         vec2<f32>(0.04, 1.8),  // dirt
-        vec2<f32>(0.22, 0.1),  // skin (a soft sheen)
-        vec2<f32>(0.03, 0.5),  // cloth
-        vec2<f32>(0.35, 0.4)   // hair
+        vec2<f32>(0.09, 0.1),  // skin (a soft sheen)
+        vec2<f32>(0.02, 0.0),  // cloth (soft: folds are in the shape, not the texture)
+        vec2<f32>(0.3, 0.06)   // hair
     );
     return t[clamp(layer, 0, 28)];
 }

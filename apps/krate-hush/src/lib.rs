@@ -981,6 +981,8 @@ struct App {
     /// A shape at the edge of the torch, there and gone (yours alone).
     glimpse: Option<(V3, f32, f32, f32)>,
     glimpse_t: f32,
+    /// Someone came in and has not told us their name yet: since when.
+    greet: [f32; 5],
     scuttle_t: f32,
     trapped_seen: bool,
     /// Sounds waiting to be played: (when, sound, where, gain, reach).
@@ -1076,6 +1078,7 @@ impl App {
             bot_run: false,
             glimpse: None,
             glimpse_t: 50.0,
+            greet: [0.0; 5],
             scuttle_t: 0.0,
             trapped_seen: false,
             later: Vec::new(),
@@ -1351,6 +1354,14 @@ impl App {
                 if pl.look != look {
                     pl.look = look;
                     line(out, &format!("look:player {} {}", p, look.token()));
+                }
+                let named = !pl.name.is_empty();
+                let who = pl.name.clone();
+                if named && self.greet[p as usize] > 0.0 {
+                    self.greet[p as usize] = 0.0;
+                    let words = format!("{} CAME INTO THE HOUSE", who);
+                    line(out, &format!("chat:house {}", words));
+                    self.chat_line(0, &words);
                 }
             }
             Some("A") => {
@@ -2843,7 +2854,8 @@ impl Guest for Component {
                     }
                     Incoming::Joined(p) => {
                         line(&out, &format!("peer-joined:{}", p));
-                        app.chat_line(0, &format!("PLAYER {} CAME INTO THE HOUSE", p));
+                        // Said with their name, once their first word arrives.
+                        app.greet[p as usize] = app.time.max(0.001);
                         app.send_me();
                         app.game.players[(p - 1) as usize].present = true;
                         if app.started && app.is_host() {
@@ -3075,7 +3087,9 @@ impl Guest for Component {
                     };
                     let room_h = sh_ - top - margin;
                     let n = person::ROWS.len() as f32;
-                    let one = 15.0 + (n + 2.0) * 14.5;
+                    // One column stacks the pose and SURPRISE ME on rows of
+                    // their own, so both read at full size.
+                    let one = 15.0 + (n + 3.0) * 14.5;
                     let two = 15.0 + ((n / 2.0).ceil() + 2.0) * 14.5;
                     let px_one = (room_h / one).floor().min(full_px).max(2.0);
                     let px_two = (room_h / two).floor().min(full_px).max(2.0);
@@ -3097,30 +3111,90 @@ impl Guest for Component {
                         person::ROWS.len()
                     };
                     let colw = if split { (w - px * 3.0) * 0.5 } else { w };
+                    // < LABEL VALUE > on every row, all at one size: the size
+                    // the longest row fits at. Where that would be too small
+                    // the label goes on a smaller line above the value.
+                    let bw = colw - 2.0 * (small + px * 2.0);
+                    let rows_n = person::ROWS.len();
+                    let room_w = bw - px * 3.0;
+                    let one = (0..rows_n)
+                        .map(|r| {
+                            let t = format!(
+                                "{}  {}",
+                                person::ROWS[r].0,
+                                person::Look::longest_value(r)
+                            );
+                            font::fit(&t, px, room_w)
+                        })
+                        .fold(px, f32::min);
+                    let two_lines = one < (px * 0.8).round().max(ui.least());
+                    let pl = (0..rows_n)
+                        .map(|r| font::fit(person::ROWS[r].0, (px * 0.42).round(), room_w))
+                        .fold(px, f32::min)
+                        .max(ui.least());
+                    let pv = if two_lines {
+                        (0..rows_n)
+                            .map(|r| font::fit(person::Look::longest_value(r), px, room_w))
+                            .fold((px * 0.85).floor(), f32::min)
+                            .min(((px * 13.0 - px * 3.0 - pl * 7.0) / 7.0).floor())
+                            .max(ui.least())
+                    } else {
+                        one
+                    };
                     for (row, (name, _)) in person::ROWS.iter().enumerate() {
                         let id = B_LOOK_ROW + 2 * row as u32;
                         let (c, line_no) = (row / per, row % per);
                         let left = cx - w * 0.5 + c as f32 * (colw + px * 3.0);
                         let ry = y + line_no as f32 * px * 14.5;
                         ui.button(id, "<", left + small * 0.5, ry, small);
-                        let label = format!("{}  {}", name, app.settings.figure.value_name(row));
-                        let bw = colw - small - px * 2.0;
-                        ui.button(id + 1, &label, left + small + px * 2.0 + bw * 0.5, ry, bw);
+                        let mid = left + small + px * 2.0 + bw * 0.5;
+                        ui.button(id + 1, "", mid, ry, bw);
+                        ui.button(id + 1, ">", left + colw - small * 0.5, ry, small);
+                        let value = app.settings.figure.value_name(row);
+                        if two_lines {
+                            let lw = ui.width(name, pl);
+                            let top = ry + (px * 13.0 - pl * 7.0 - px * 1.0 - pv * 7.0) * 0.5;
+                            ui.text(name, mid - lw * 0.5, top, pl, DIM);
+                            let vw = ui.width(value, pv);
+                            ui.text(value, mid - vw * 0.5, top + pl * 7.0 + px, pv, INK);
+                        } else {
+                            let t = format!("{}  {}", name, value);
+                            let tw = ui.width(&t, pv);
+                            ui.text(
+                                &t,
+                                mid - tw * 0.5,
+                                ry + (px * 13.0 - pv * 7.0) * 0.5,
+                                pv,
+                                INK,
+                            );
+                        }
                         menu_ids.push(id + 1);
                     }
                     y += per as f32 * px * 14.5;
                     let pose =
                         ["STANDING", "WALKING", "RUNNING", "CROUCHING"][app.char_pose as usize];
-                    let half = (w - px * 3.0) * 0.5;
-                    ui.button(B_CHAR_POSE, pose, cx - w * 0.5 + half * 0.5, y, half);
-                    ui.button(
-                        B_CHAR_RANDOM,
-                        "SURPRISE ME",
-                        cx + w * 0.5 - half * 0.5,
-                        y,
-                        half,
-                    );
-                    y += px * 14.5;
+                    if split {
+                        let half = (w - px * 3.0) * 0.5;
+                        let p = font::fit("CROUCHING", px, half - px * 4.0).min(font::fit(
+                            "SURPRISE ME",
+                            px,
+                            half - px * 4.0,
+                        ));
+                        for (id, t, x) in [
+                            (B_CHAR_POSE, pose, cx - w * 0.5 + half * 0.5),
+                            (B_CHAR_RANDOM, "SURPRISE ME", cx + w * 0.5 - half * 0.5),
+                        ] {
+                            ui.button(id, "", x, y, half);
+                            let tw = ui.width(t, p);
+                            ui.text(t, x - tw * 0.5, y + (px * 13.0 - p * 7.0) * 0.5, p, INK);
+                        }
+                        y += px * 14.5;
+                    } else {
+                        ui.button(B_CHAR_POSE, pose, cx, y, w);
+                        y += px * 14.5;
+                        ui.button(B_CHAR_RANDOM, "SURPRISE ME", cx, y, w);
+                        y += px * 14.5;
+                    }
                     ui.button(B_BACK, "DONE", cx, y, w);
                     menu_ids.extend_from_slice(&[B_CHAR_POSE, B_CHAR_RANDOM, B_BACK]);
                     ui.px = full_px;
@@ -4568,6 +4642,13 @@ impl Guest for Component {
                 // Glimpses: a shape that stands at the end of the landing or
                 // crosses a doorway, and is gone when the torch gets there.
                 app.glimpse_t -= dt;
+                for q in 1..5 {
+                    if app.greet[q] > 0.0 && app.time - app.greet[q] > 5.0 {
+                        app.greet[q] = 0.0;
+                        line(&out, "chat:house SOMEONE CAME INTO THE HOUSE");
+                        app.chat_line(0, "SOMEONE CAME INTO THE HOUSE");
+                    }
+                }
                 if let Some(gl) = app.glimpse.as_mut() {
                     gl.2 += dt;
                     let crossing = gl.3 > 3.0;
