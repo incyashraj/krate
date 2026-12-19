@@ -202,3 +202,19 @@ test("a full room still answers 409 to a join-only ask", async () => {
   await join(room);
   assert.equal((await joinOnlyAsk(room)).res.status, 409);
 });
+
+test("?where says which place the room runs in, with no socket and no seat taken", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new RealResponse("fl=1\nh=x\ncolo=SIN\nloc=SG\n");
+  try {
+    const room = new Room({});
+    const req = new Request("https://hub.test/play/abcd?where");
+    Object.defineProperty(req, "cf", { value: { colo: "BOM" } });
+    const res = await room.fetch(req);
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { room: "SIN", edge: "BOM" });
+    assert.equal(room.sessions.length, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

@@ -1336,12 +1336,13 @@ pub fn traps(m: &mut Mesh, house: &House, g: &Game, t: f32) {
 /// Another person in the house: a coat in their colour, round limbs, a
 /// head, their torch held out in front.
 pub fn person(m: &mut Mesh, p: &PlayerPub, colour: [f32; 3], t: f32, room: u8) {
-    let fwd = look_dir(p.yaw, 0.0);
+    let _ = t;
+    let fwd = look_dir(p.shown_yaw, 0.0);
     let right = v3(-fwd.z, 0.0, fwd.x).norm();
     let up = v3(0.0, 1.0, 0.0);
     let h = if p.crouch { 0.62 } else { 1.0 };
     let at = |x: f32, y: f32, z: f32| {
-        p.pos
+        p.shown
             .add(right.scale(x))
             .add(up.scale(y * h))
             .add(fwd.scale(z))
@@ -1350,7 +1351,8 @@ pub fn person(m: &mut Mesh, p: &PlayerPub, colour: [f32; 3], t: f32, room: u8) {
     let jeans = mtl(tex::FABRIC, [0.16, 0.18, 0.26]).density(3.0).room(room);
     let skin = mtl(tex::FLAT, [0.62, 0.48, 0.4]).room(room);
     let hair = mtl(tex::FABRIC, [0.12, 0.09, 0.07]).density(4.0).room(room);
-    let swing = (t * 8.0).sin() * if p.run { 0.45 } else { 0.25 };
+    // The legs move with the real speed: still when standing.
+    let swing = p.phase.sin() * p.stride * if p.run { 0.45 } else { 0.25 };
     for side in [-1.0f32, 1.0] {
         let hip = at(side * 0.1, 0.9, 0.0);
         let knee = at(side * 0.1, 0.48, swing * side * 0.18 + 0.04);
@@ -1377,7 +1379,7 @@ pub fn person(m: &mut Mesh, p: &PlayerPub, colour: [f32; 3], t: f32, room: u8) {
     .iter()
     .map(|(y, rx, rz)| (y * h, *rx, *rz, 0.0))
     .collect();
-    m.lathe(p.pos, right, up, fwd, &rings, 14, &|_, _| 0.0, body);
+    m.lathe(p.shown, right, up, fwd, &rings, 14, &|_, _| 0.0, body);
     for side in [-1.0f32, 1.0] {
         let sh = at(side * 0.23, 1.42, 0.0);
         let hand = if side > 0.0 && p.light {

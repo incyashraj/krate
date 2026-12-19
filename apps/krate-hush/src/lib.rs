@@ -49,7 +49,7 @@ use krate::{
     io::{args, stdio, streams::OutputStream},
     store as kv,
     time::clock,
-    ui::{events, pointer, screen, text_entry, touch, tree, types, window},
+    ui::{clipboard, events, pointer, screen, text_entry, touch, tree, types, window},
     Guest,
 };
 use math::*;
@@ -105,6 +105,16 @@ struct Options {
     say: Option<String>,
     /// For pictures: things placed by hand (kind, where).
     place: Vec<(String, V3)>,
+    /// The address this copy was opened from (the tab tells it), for a
+    /// link that opens straight into a house.
+    link: Option<String>,
+    /// With host=: open the house and wait in its lobby, not start.
+    wait: bool,
+    /// Log what this machine shows ten times a second, not once.
+    synclog: bool,
+    /// The network as it was before 2026-12-19 (10 Hz, no smoothing), to
+    /// measure the difference.
+    oldnet: bool,
 }
 
 fn options() -> Options {
@@ -136,6 +146,10 @@ fn options() -> Options {
         open_mic: false,
         say: None,
         place: Vec::new(),
+        link: None,
+        wait: false,
+        synclog: false,
+        oldnet: false,
     };
     let nums =
         |s: &str| -> Vec<f32> { s.split(',').filter_map(|x| x.trim().parse().ok()).collect() };
@@ -146,6 +160,9 @@ fn options() -> Options {
             "light" => o.light = true,
             "nohud" => o.nohud = true,
             "stay" => o.stay = true,
+            "wait" => o.wait = true,
+            "synclog" => o.synclog = true,
+            "oldnet" => o.oldnet = true,
             "tour" => o.tour = Some(String::from("door")),
             "freeze" => o.freeze = true,
             "kneel" => o.kneel = true,
@@ -183,6 +200,11 @@ fn options() -> Options {
         }
         if let Some(v) = w.strip_prefix("host=") {
             o.host = Some(String::from(v).to_ascii_lowercase());
+        }
+        if let Some(v) = w.strip_prefix("krate-link=") {
+            if v.starts_with("https://") || v.starts_with("http://") {
+                o.link = Some(String::from(v));
+            }
         }
         if let Some(v) = w.strip_prefix("join=") {
             o.join = Some(String::from(v).to_ascii_lowercase());
@@ -358,6 +380,8 @@ impl Quality {
 struct Settings {
     look: f32,
     volume: f32,
+    /// How loud the other players' voices are, 0..1.
+    voices: f32,
     /// 0 auto, 1 low, 2 medium, 3 high.
     quality: u8,
     invert: bool,
@@ -372,6 +396,7 @@ impl Settings {
         let mut s = Settings {
             look: 1.0,
             volume: 0.8,
+            voices: 1.0,
             quality: 0,
             invert: false,
             bright: 1.0,
@@ -396,6 +421,7 @@ impl Settings {
                         s.name = String::from(p[5]);
                     }
                     s.open_mic = p.get(6) == Some(&"1");
+                    s.voices = p.get(7).and_then(|v| v.parse().ok()).unwrap_or(1.0);
                 }
             }
         }
@@ -403,14 +429,15 @@ impl Settings {
     }
     fn save(&self) -> bool {
         let t = format!(
-            "{:.2}|{:.2}|{}|{}|{:.2}|{}|{}",
+            "{:.2}|{:.2}|{}|{}|{:.2}|{}|{}|{:.2}",
             self.look,
             self.volume,
             format!("q{}", self.quality),
             if self.invert { 1 } else { 0 },
             self.bright,
             self.name,
-            if self.open_mic { 1 } else { 0 }
+            if self.open_mic { 1 } else { 0 },
+            self.voices
         );
         kv::set("settings", t.as_bytes()).is_ok()
     }
@@ -687,6 +714,10 @@ const B_LEVEL: u32 = 43;
 const B_MIC: u32 = 44;
 /// B_MUTE + player number.
 const B_MUTE: u32 = 50;
+const B_COPY_CODE: u32 = 51;
+const B_VOICE_DOWN: u32 = 53;
+const B_VOICE_UP: u32 = 54;
+const B_COPY_LINK: u32 = 52;
 
 const LEVEL_WORDS: [&str; 3] = [
     "FIVE DAYS. HE LEARNS AS YOU GO. FOR A FIRST TIME.",
@@ -833,6 +864,21 @@ struct App {
     kstate_was: u8,
     /// The last code typed had no house behind it.
     join_refused: bool,
+    /// Which copy button was pressed and when (seconds), to say COPIED.
+    copied: Option<(u32, f64, bool)>,
+    /// This machine's clock, seconds, this frame; and what the others said,
+    /// to draw them smoothly 100 ms behind (players, him, the pale thing).
+    wall: f64,
+    tracks: [Track; 4],
+    ktrack: Track,
+    ptrack: Track,
+    /// The host's clock the Keeper shown here stands for (for the proof).
+    k_host_t: f32,
+    sync_log_t: f32,
+    k_prev: V3,
+    k_jump: f32,
+    p_prev: [V3; 4],
+    p_jump: [f32; 4],
     /// The roster: held open with Tab, or toggled with WHO on a phone.
     roster_open: bool,
     roster_shown: bool,
@@ -909,6 +955,17 @@ impl App {
             chat_heard: Default::default(),
             kstate_was: 0,
             join_refused: false,
+            copied: None,
+            wall: 0.0,
+            tracks: Default::default(),
+            ktrack: Track::default(),
+            ptrack: Track::default(),
+            k_host_t: 0.0,
+            sync_log_t: 0.0,
+            k_prev: v3(0.0, 0.0, 0.0),
+            k_jump: 0.0,
+            p_prev: [v3(0.0, 0.0, 0.0); 4],
+            p_jump: [0.0; 4],
             roster_open: false,
             roster_shown: false,
             at_applied: 0,
@@ -1120,6 +1177,16 @@ impl App {
                     }
                 }
                 if let Some((last, fresh)) = self.game.apply_snapshot(text, self.last_ev) {
+                    let (w, ht) = (self.wall, self.game.time);
+                    let sent = if self.game.sent_at > 0.0 {
+                        self.game.sent_at
+                    } else {
+                        w
+                    };
+                    let (kg, ky) = (self.game.keeper_goal(), self.game.keeper.yaw);
+                    self.ktrack.push(w, sent, kg, ky, ht);
+                    let (pg, py) = (self.game.pale_goal, self.game.pale.yaw);
+                    self.ptrack.push(w, sent, pg, py, ht);
                     if self.first_snapshot {
                         self.first_snapshot = false;
                         if self.game.has(F_LAMP_DEAD) {
@@ -1146,7 +1213,16 @@ impl App {
                     return;
                 };
                 let name = r.word().unwrap_or("GUEST");
+                // Their clock when they said it (older copies send none).
+                let sent = r
+                    .word()
+                    .and_then(|w| w.parse::<f64>().ok())
+                    .unwrap_or(self.wall);
+                self.tracks[(p - 1) as usize].push(self.wall, sent, v3(x, y, z), yaw, 0.0);
                 let pl = &mut self.game.players[(p - 1) as usize];
+                if !pl.present {
+                    pl.shown = v3(x, y, z);
+                }
                 pl.present = true;
                 pl.pos = v3(x, y, z);
                 pl.yaw = yaw;
@@ -1464,6 +1540,7 @@ impl App {
             .map(|c| if c == ' ' { '_' } else { c })
             .collect();
         w.s(if name.is_empty() { "GUEST" } else { &name });
+        w.s(&format!("{:.3}", self.wall));
         self.net.send(&w.0);
     }
 }
@@ -1599,14 +1676,16 @@ impl App {
         draw::world(dynamic, house, g, &looks);
         let k = &g.keeper;
         let kroom = house.room_at(k.pos.add(v3(0.0, 0.3, 0.0)));
-        if scare_k.is_none() && g.keeper.state != KState::Catch {
+        // Taking someone else, he is still there for everyone else to see.
+        if scare_k.is_none() {
+            let taking = g.keeper.state == KState::Catch;
             draw::keeper(
                 dynamic,
                 k.pos,
                 k.yaw,
                 draw::Pose {
                     stride: k.stride,
-                    reach: k.reach,
+                    reach: if taking { 1.0 } else { k.reach },
                     kneel: k.kneel,
                     head: k.head,
                     still: k.halt > 0.0,
@@ -2135,6 +2214,7 @@ fn quick(out: &OutputStream) -> i32 {
         Settings {
             look: 1.0,
             volume: 0.0,
+            voices: 1.0,
             quality: 1,
             invert: false,
             bright: 1.0,
@@ -2305,6 +2385,7 @@ impl Guest for Component {
         app.sound = Sound::open();
         if let Some(s) = app.sound.as_mut() {
             s.volume = app.settings.volume;
+            s.voices_volume = app.settings.voices;
         }
         line(
             &out,
@@ -2327,7 +2408,7 @@ impl Guest for Component {
             app.net.join_existing(&code);
             app.screen = Screen::Lobby;
         }
-        let mut auto_start = opt.host.is_some();
+        let mut auto_start = opt.host.is_some() && !opt.wait;
         let shown = opt.screen.clone().unwrap_or_default();
         let set_scene = |app: &mut App, opt: &Options| {
             app.new_house(seed);
@@ -2452,6 +2533,8 @@ impl Guest for Component {
         let mut fps = 0.0f32;
         let mut focus: Option<u32> = None;
         let mut prev_buttons: Vec<(u32, Rect)> = Vec::new();
+        let mut told_buttons: Vec<u32> = Vec::new();
+        let mut density_now = 1.0f32;
         let mut hover: Option<(f32, f32)> = None;
         let mut want_capture = false;
         let mut saved_ok = true;
@@ -2491,6 +2574,7 @@ impl Guest for Component {
             }
             let now = clock::monotonic_nanos();
             let real_dt = (now - last) as f32 / 1e9;
+            app.wall = now as f64 / 1e9;
             let dt = real_dt.clamp(0.0, 0.05);
             last = now;
             if quality.tick(real_dt.min(1.0)) {
@@ -2522,6 +2606,7 @@ impl Guest for Component {
             let (sw, sh) = r.surface_size;
             let screen = (sw.max(1) as f32, sh.max(1) as f32);
             let density = (screen.0 / logical.0).max(0.5);
+            density_now = density;
             let to_px = |p: (f32, f32)| (p.0 * density, p.1 * density);
             if let Some(p) = pointer::position(win) {
                 hover = Some(to_px(p));
@@ -2856,20 +2941,75 @@ impl Guest for Component {
                         px,
                         if app.net.link == Link::Live { DIM } else { RED },
                     );
+                    // Copy the code, or a link that opens straight into
+                    // this house (the tab says where Hush was opened from).
+                    let now_s = clock::monotonic_nanos() as f64 / 1e9;
+                    let code_up = app.net.code.to_ascii_uppercase();
+                    let link = opt
+                        .link
+                        .as_ref()
+                        .map(|l| format!("{}?arg=join%3D{}", l, app.net.code));
+                    for (id, text) in [
+                        (B_COPY_CODE, Some(code_up.clone())),
+                        (B_COPY_LINK, link.clone()),
+                    ] {
+                        if let (true, Some(t)) = (clicked(id), text) {
+                            let ok = clipboard::write_text(&t).is_ok();
+                            line(
+                                &out,
+                                &format!("copy:{} {}", if ok { "ok" } else { "refused" }, t),
+                            );
+                            app.copied = Some((id, now_s, ok));
+                        }
+                    }
+                    let said = |id: u32, label: &'static str| -> &'static str {
+                        match app.copied {
+                            Some((c, t, ok)) if c == id && now_s - t < 1.6 => {
+                                if ok {
+                                    "COPIED"
+                                } else {
+                                    "COULD NOT COPY"
+                                }
+                            }
+                            _ => label,
+                        }
+                    };
                     ui.panel(
                         screen.0 * 0.5 - px * 50.0,
                         screen.1 * 0.24,
                         px * 100.0,
-                        px * 34.0,
+                        px * 50.0,
                     );
                     ui.centre("HOUSE CODE", screen.1 * 0.24 + px * 4.0, px, DIM);
-                    ui.centre(
-                        &app.net.code.to_ascii_uppercase(),
-                        screen.1 * 0.24 + px * 14.0,
-                        px * 3.0,
-                        PALE,
-                    );
-                    let mut y = screen.1 * 0.24 + px * 42.0;
+                    // Inside the panel, whatever the code's length.
+                    let cp = font::fit(&code_up, px * 2.4, px * 92.0);
+                    ui.centre(&code_up, screen.1 * 0.24 + px * 13.5, cp, PALE);
+                    let by = screen.1 * 0.24 + px * 34.0;
+                    if link.is_some() {
+                        ui.button(
+                            B_COPY_CODE,
+                            said(B_COPY_CODE, "COPY CODE"),
+                            screen.0 * 0.5 - px * 24.0,
+                            by,
+                            px * 44.0,
+                        );
+                        ui.button(
+                            B_COPY_LINK,
+                            said(B_COPY_LINK, "COPY LINK"),
+                            screen.0 * 0.5 + px * 24.0,
+                            by,
+                            px * 44.0,
+                        );
+                    } else {
+                        ui.button(
+                            B_COPY_CODE,
+                            said(B_COPY_CODE, "COPY CODE"),
+                            screen.0 * 0.5,
+                            by,
+                            px * 60.0,
+                        );
+                    }
+                    let mut y = screen.1 * 0.24 + px * 58.0;
                     y = draw_roster(&mut ui, &app, screen.0 * 0.5, y, px, false);
                     y += px * 4.0;
                     let level_label = format!("DIFFICULTY: {}", rules(app.level).name);
@@ -2965,6 +3105,14 @@ impl Guest for Component {
                         app.settings.volume = (app.settings.volume + 0.1).min(1.0);
                         changed = true;
                     }
+                    if clicked(B_VOICE_DOWN) {
+                        app.settings.voices = (app.settings.voices - 0.1).max(0.0);
+                        changed = true;
+                    }
+                    if clicked(B_VOICE_UP) {
+                        app.settings.voices = (app.settings.voices + 0.1).min(1.0);
+                        changed = true;
+                    }
                     if clicked(B_BRIGHT_DOWN) {
                         app.settings.bright = (app.settings.bright - 0.1).max(0.6);
                         changed = true;
@@ -3002,6 +3150,7 @@ impl Guest for Component {
                         saved_ok = app.settings.save();
                         if let Some(s) = app.sound.as_mut() {
                             s.volume = app.settings.volume;
+                            s.voices_volume = app.settings.voices;
                         }
                     }
                     if (clicked(B_BACK) || pressed("escape")) && !app.name_edit {
@@ -3017,9 +3166,14 @@ impl Guest for Component {
                     let rows = [
                         (format!("LOOK SPEED {:.2}", s.look), B_LOOK_DOWN, B_LOOK_UP),
                         (
-                            format!("VOLUME {}", (s.volume * 10.0).round() as i32),
+                            format!("GAME {}", (s.volume * 10.0).round() as i32),
                             B_VOL_DOWN,
                             B_VOL_UP,
+                        ),
+                        (
+                            format!("VOICES {}", (s.voices * 10.0).round() as i32),
+                            B_VOICE_DOWN,
+                            B_VOICE_UP,
                         ),
                         (
                             format!("BRIGHTNESS {:.1}", s.bright),
@@ -3268,18 +3422,109 @@ impl Guest for Component {
                     app.send_s -= dt;
                     if app.net.online() && app.send_s <= 0.0 {
                         app.seq += 1;
+                        app.game.sent_at = app.wall;
                         let s = app.game.snapshot(app.seq);
                         app.net.send(&s);
-                        app.send_s = 0.1;
+                        app.send_s = if opt.oldnet { 0.1 } else { 0.05 };
                     }
                 } else {
                     app.game.animate(dt);
-                    app.game.glide_keeper(dt);
+                    // Him and the pale thing, as the host last said, drawn
+                    // 100 ms behind so every word is between two others.
+                    app.ktrack.tick(app.wall);
+                    app.ptrack.tick(app.wall);
+                    match app.ktrack.at(app.wall) {
+                        Some((p, y, ht)) if !opt.oldnet => {
+                            app.game.keeper.pos = p;
+                            app.game.keeper.yaw = y;
+                            app.k_host_t = ht;
+                        }
+                        _ => app.game.glide_keeper(dt),
+                    }
+                    if let Some((p, y, _)) = app.ptrack.at(app.wall).filter(|_| !opt.oldnet) {
+                        app.game.pale.pos = p;
+                        app.game.pale.yaw = y;
+                    }
+                }
+                // The others, where this machine shows them, walking only as
+                // fast as they really move.
+                let me_i = app.me_n().saturating_sub(1) as usize;
+                for q in 0..4 {
+                    app.tracks[q].tick(app.wall);
+                    if q == me_i || !app.game.players[q].present {
+                        continue;
+                    }
+                    let pl = &app.game.players[q];
+                    let (p, y) = app.tracks[q]
+                        .at(app.wall)
+                        .filter(|_| !opt.oldnet)
+                        .map(|(p, y, _)| (p, y))
+                        .unwrap_or((pl.pos, pl.yaw));
+                    app.game.players[q].show(p, y, dt);
+                }
+                {
+                    let kp = app.game.keeper.pos;
+                    let j = kp.sub(app.k_prev).len();
+                    if j < 2.5 {
+                        app.k_jump = app.k_jump.max(j / real_dt.max(1e-3));
+                    }
+                    app.k_prev = kp;
+                    for q in 0..4 {
+                        let sp = app.game.players[q].shown;
+                        let j = sp.sub(app.p_prev[q]).len();
+                        if j < 2.5 && q != me_i {
+                            app.p_jump[q] = app.p_jump[q].max(j / real_dt.max(1e-3));
+                        }
+                        app.p_prev[q] = sp;
+                    }
+                }
+                // For the proof: what every machine shows, once a second.
+                app.sync_log_t -= dt;
+                if app.net.online() && app.sync_log_t <= 0.0 {
+                    app.sync_log_t = if opt.synclog { 0.1 } else { 1.0 };
+                    let k = &app.game.keeper;
+                    let ht = if app.is_host() {
+                        app.game.time
+                    } else {
+                        app.k_host_t
+                    };
+                    let mut l = format!(
+                        "sync:keeper {:.3},{:.3},{:.3} at {:.3} state {:?} host {}",
+                        k.pos.x,
+                        k.pos.y,
+                        k.pos.z,
+                        ht,
+                        k.state,
+                        app.is_host() as u8
+                    );
+                    // The fastest it was drawn moving between two frames:
+                    // a snap shows as a speed nothing in the house has.
+                    l.push_str(&format!(
+                        " kjump {:.2} delay {:.3}",
+                        app.k_jump,
+                        app.ktrack.delay()
+                    ));
+                    app.k_jump = 0.0;
+                    for q in 0..4 {
+                        let pl = &app.game.players[q];
+                        if q != me_i && pl.present {
+                            l.push_str(&format!(
+                                " p{} speed {:.2} phase {:.2} stride {:.2} jump {:.2}",
+                                q + 1,
+                                pl.speed,
+                                pl.phase,
+                                pl.stride,
+                                app.p_jump[q]
+                            ));
+                        }
+                        app.p_jump[q] = 0.0;
+                    }
+                    line(&out, &l);
                 }
                 app.send_p -= dt;
                 if app.net.online() && app.send_p <= 0.0 {
                     app.send_me();
-                    app.send_p = 1.0 / 15.0;
+                    app.send_p = if opt.oldnet { 1.0 / 15.0 } else { 1.0 / 20.0 };
                 }
 
                 // Caught: his face, the dark, and waking again.
@@ -3457,7 +3702,9 @@ impl Guest for Component {
                         if let Some(s) = app.sound.as_mut() {
                             s.talk_place(p, gl, gr, muffle);
                             if log_now {
-                                line(&out, &format!("voice:heard player {} level {:.4} gain {:.3} wall {} dist {:.1} packets {} from {:.1},{:.1},{:.1} ear {:.1},{:.1},{:.1}", p, s.heard[p], (gl + gr) * 0.5, wall, from.sub(ear.pos).len(), app.voice_rx[p], from.x, from.y, from.z, ear.pos.x, ear.pos.y, ear.pos.z));
+                                line(&out, &format!("voice:heard player {} level {:.4} gain {:.3} wall {} dist {:.1} packets {} from {:.1},{:.1},{:.1} ear {:.1},{:.1},{:.1} peak_voice {:.3} peak_game {:.3}", p, s.heard[p], (gl + gr) * 0.5, wall, from.sub(ear.pos).len(), app.voice_rx[p], from.x, from.y, from.z, ear.pos.x, ear.pos.y, ear.pos.z, s.peak_voice, s.peak_game));
+                                s.peak_voice = 0.0;
+                                s.peak_game = 0.0;
                             }
                         }
                     }
@@ -3938,7 +4185,12 @@ impl Guest for Component {
                     && app.me.hidden.is_none()
                     && app.game.day_time > 25.0
                     && app.me.caught.is_none();
-                if app.glimpse.is_none() && app.glimpse_t <= 0.0 && calm {
+                // Never online: a shape only one of you sees would read as
+                // him to that one and as nothing to the rest.
+                if app.net.online() {
+                    app.glimpse = None;
+                }
+                if app.glimpse.is_none() && app.glimpse_t <= 0.0 && calm && !app.net.online() {
                     app.glimpse_t = 40.0 + hash2((app.time * 7.0) as i32, 9, 21) * 50.0;
                     let lvl = level_of(app.me.pos.y + 0.2);
                     let mut best: Option<(f32, V3)> = None;
@@ -4130,6 +4382,24 @@ impl Guest for Component {
                     return 1;
                 }
             }
+            // Where the buttons are, in the window's points, each time the
+            // set changes: a probe presses them where a person would.
+            {
+                let ids: Vec<u32> = ui.buttons.iter().map(|b| b.0).collect();
+                if ids != told_buttons {
+                    let mut l = format!("buttons:{:?}", app.screen);
+                    for (id, r) in &ui.buttons {
+                        l.push_str(&format!(
+                            " {}={:.0},{:.0}",
+                            id,
+                            (r.x + r.w * 0.5) / density_now,
+                            (r.y + r.h * 0.5) / density_now
+                        ));
+                    }
+                    line(&out, &l);
+                    told_buttons = ids;
+                }
+            }
             prev_buttons = core::mem::take(&mut ui.buttons);
             busy += clock::monotonic_nanos() - began;
             let now = clock::monotonic_nanos();
@@ -4247,7 +4517,13 @@ fn draw_roster(ui: &mut Ui, app: &App, cx: f32, top: f32, px: f32, playing: bool
     }
     let tp = (px * 0.8).round().max(2.0);
     let row_h = tp * 13.0;
-    let w = px * 120.0;
+    // Wide enough for the longest name beside its place, never past the screen.
+    let need = rows
+        .iter()
+        .map(|(_, n, st)| ui.width(n, tp) + ui.width(st, tp))
+        .fold(0.0f32, f32::max)
+        + tp * 20.0;
+    let w = need.max(px * 120.0).min(ui.screen.0 * 0.96);
     let h = tp * 14.0 + row_h * rows.len() as f32;
     ui.panel(cx - w * 0.5, top, w, h);
     ui.text(

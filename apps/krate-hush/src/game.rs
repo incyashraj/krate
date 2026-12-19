@@ -183,9 +183,142 @@ pub struct PlayerPub {
     /// Seconds still held fast in a trap, and seconds still limping from it.
     pub trapped: f32,
     pub hurt: f32,
+    /// What this machine draws: where the person is shown (a little behind
+    /// their last word, smoothed), how fast that moves, and the walk.
+    pub shown: V3,
+    pub shown_yaw: f32,
+    pub speed: f32,
+    pub phase: f32,
+    pub stride: f32,
+}
+
+/// What a far machine said, placed on that machine's own clock, so the
+/// network's unevenness does not shake it: drawn a little behind the
+/// newest word (enough that the next one is nearly always in hand),
+/// interpolated between words, carried on briefly past the last.
+#[derive(Clone, Default)]
+pub struct Track {
+    /// (their clock, s; position; facing; the host's game clock then)
+    pts: Vec<(f64, V3, f32, f32)>,
+    /// (arrived here, how much later than their clock said), last 3 s.
+    late: Vec<(f64, f64)>,
+    /// The quickest a word has come (arrival minus their clock).
+    base: f64,
+    /// How much later than the quickest a word comes, near the worst.
+    spread: f64,
+    /// How far behind this clock their words are drawn, eased toward
+    /// base + delay a little at a time so the picture never jumps; and
+    /// when it was last eased.
+    off: f64,
+    off_at: f64,
+}
+
+impl Track {
+    /// A word that arrived at `t` (this clock), said at `sent` (theirs).
+    pub fn push(&mut self, t: f64, sent: f64, p: V3, yaw: f32, host_t: f32) {
+        // A jump (a reset, waking in bed) is not travelled: it snaps. A
+        // clock that went backwards (they reloaded) starts afresh.
+        if let Some(l) = self.pts.last() {
+            if l.1.sub(p).len() > 2.5 || sent < l.0 - 1.0 {
+                self.pts.clear();
+                self.late.clear();
+                self.off_at = 0.0;
+            } else if sent <= l.0 {
+                return;
+            }
+        }
+        self.pts.push((sent, p, yaw, host_t));
+        if self.pts.len() > 24 {
+            self.pts.remove(0);
+        }
+        self.late.push((t, t - sent));
+        self.late.retain(|l| t - l.0 < 3.0);
+        self.base = self.late.iter().map(|l| l.1).fold(f64::MAX, f64::min);
+        let mut d: Vec<f64> = self.late.iter().map(|l| l.1 - self.base).collect();
+        d.sort_by(|a, b| a.partial_cmp(b).unwrap_or(core::cmp::Ordering::Equal));
+        self.spread = d[((d.len() as f64 * 0.95) as usize).min(d.len() - 1)];
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pts.is_empty()
+    }
+
+    /// How far behind their newest word this machine draws, seconds.
+    pub fn delay(&self) -> f64 {
+        (self.spread + 0.06).clamp(0.06, 0.3)
+    }
+
+    /// Ease how far behind it is drawn, once a frame: at most 5% faster or
+    /// slower than real time, unless it is far out (a new track).
+    pub fn tick(&mut self, now: f64) {
+        if self.late.is_empty() {
+            return;
+        }
+        let want = self.base + self.delay();
+        let step = now - self.off_at;
+        if self.off_at == 0.0 || (want - self.off).abs() > 0.5 {
+            self.off = want;
+        } else if step > 0.0 {
+            let most = step * 0.05;
+            self.off += (want - self.off).clamp(-most, most);
+        }
+        self.off_at = now;
+    }
+
+    /// Where it is to be drawn now (`now` on this clock): position,
+    /// facing, and the host's game clock it stands for.
+    pub fn at(&self, now: f64) -> Option<(V3, f32, f32)> {
+        let n = self.pts.len();
+        let first = self.pts.first()?;
+        let t = now - self.off;
+        if t <= first.0 {
+            return Some((first.1, first.2, first.3));
+        }
+        for w in self.pts.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if t <= b.0 {
+                let k = ((t - a.0) / (b.0 - a.0).max(1e-6)) as f32;
+                let yaw = a.2 + wrap_angle(b.2 - a.2) * k;
+                return Some((a.1.lerp(b.1, k), yaw, a.3 + (b.3 - a.3) * k));
+            }
+        }
+        let b = self.pts[n - 1];
+        if n >= 2 {
+            // Late: carry on the way it was going, for at most 0.2 s.
+            let a = self.pts[n - 2];
+            let span = (b.0 - a.0).max(1e-3);
+            let e = (t - b.0).min(0.2);
+            let vel = b.1.sub(a.1).scale((1.0 / span) as f32);
+            if vel.len() < 8.0 {
+                let k = (e / span) as f32;
+                return Some((b.1.add(vel.scale(e as f32)), b.2, b.3 + (b.3 - a.3) * k));
+            }
+        }
+        Some((b.1, b.2, b.3))
+    }
 }
 
 impl PlayerPub {
+    /// Follow the shown position and walk only as fast as it really moves:
+    /// standing still is standing still, whatever the network does.
+    pub fn show(&mut self, pos: V3, yaw: f32, dt: f32) {
+        if dt > 0.0 {
+            let d = pos.sub(self.shown);
+            let raw = v3(d.x, 0.0, d.z).len() / dt;
+            let raw = if d.len() > 2.5 { 0.0 } else { raw };
+            self.speed += (raw - self.speed) * (dt * 8.0).min(1.0);
+            let walking = if self.speed > 0.15 { 1.0 } else { 0.0 };
+            self.stride += (walking - self.stride) * (dt * 6.0).min(1.0);
+            // About one full step cycle each 1.2 m.
+            self.phase += dt * self.speed * 5.2 * self.stride;
+            if self.phase > 1000.0 {
+                self.phase -= 1000.0;
+            }
+        }
+        self.shown = pos;
+        self.shown_yaw = yaw;
+    }
+
     pub fn empty() -> PlayerPub {
         PlayerPub {
             present: false,
@@ -202,6 +335,11 @@ impl PlayerPub {
             item: None,
             trapped: 0.0,
             hurt: 0.0,
+            shown: v3(2.6, 3.0, 9.0),
+            shown_yaw: -FRAC_PI_2,
+            speed: 0.0,
+            phase: 0.0,
+            stride: 0.0,
         }
     }
     pub fn eye(&self) -> V3 {
@@ -386,7 +524,10 @@ pub struct Game {
     guarded_items: u32,
     glass_t: [f32; 4],
     /// Where the host last said the pale thing is (other machines glide to it).
-    pale_goal: V3,
+    pub pale_goal: V3,
+    /// The host's clock for the snapshot being written; a joiner's copy of
+    /// what the last snapshot said.
+    pub sent_at: f64,
 }
 
 /// The rules each difficulty plays by.
@@ -774,6 +915,7 @@ impl Game {
             guarded_items: 0,
             glass_t: [0.0; 4],
             pale_goal: v3(14.6, -3.0, 11.2),
+            sent_at: 0.0,
         };
         // Some doors start open, some shut, the same in every game of a seed.
         for i in 0..doors {
@@ -2825,6 +2967,9 @@ impl Game {
             w.f(e.pos.z);
             w.i(e.a);
         }
+        // The host's own clock when it said this (seconds, to the ms), so a
+        // joiner can place it in time whatever the network did on the way.
+        w.s(&alloc::format!("{:.3}", self.sent_at));
         w.0
     }
 
@@ -2961,6 +3106,8 @@ impl Game {
         if let Some(e) = fresh.last() {
             self.next_ev = self.next_ev.max(e.id + 1);
         }
+        // Older hosts send no clock: then 0, and the joiner uses arrival.
+        self.sent_at = r.word().and_then(|w| w.parse::<f64>().ok()).unwrap_or(0.0);
         Some((last, fresh))
     }
 

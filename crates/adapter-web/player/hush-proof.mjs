@@ -15,7 +15,7 @@
 // ONLY=quick|shots|play|fps|coop picks one part. Chromium runs on this Mac's
 // GPU (Metal through ANGLE) headless.
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { consoleError } from './engine-abilities.mjs';
 
 const engines = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -227,6 +227,183 @@ if (want('fullscreen')) {
     }
   }
   await webkit.close();
+}
+
+if (want('copy')) {
+  // COPY LINK puts a link on the clipboard that opens straight into this
+  // house; a friend who opens it is in. COPY CODE copies the code.
+  const code = `c${Date.now().toString(36).slice(-5)}`;
+  const press = async (page, id) => {
+    const o = await outText(page);
+    const l = o.split('\n').filter((x) => x.startsWith('buttons:Lobby')).at(-1) || '';
+    const m = l.match(new RegExp(` ${id}=(\\d+),(\\d+)`));
+    const box = await page.evaluate(() => { const r = document.getElementById('screen').getBoundingClientRect(); return { x: r.x, y: r.y }; });
+    if (!m) return false;
+    await page.mouse.click(box.x + Number(m[1]), box.y + Number(m[2]));
+    return true;
+  };
+  const host = await open([`host=${code}`, `hub=${WS}`, 'name=HOSTY', 'wait', 'stay', 'seconds=80'], { width: 1280, height: 720 }, { permissions: ['clipboard-read', 'clipboard-write'] });
+  await host.page.waitForFunction(() => /buttons:Lobby .*52=/.test(window.__krate.out), null, { timeout: 40000 }).catch(() => {});
+  await host.page.waitForTimeout(800);
+  const pressedLink = await press(host.page, 52);
+  await host.page.waitForTimeout(700);
+  await shot(host.page, 'copy-link-copied');
+  const clip = await host.page.evaluate(() => navigator.clipboard.readText()).catch((e) => `(${e})`);
+  const want = `${HUB}/run/${hash}?arg=join%3D${code}`;
+  check(pressedLink && clip === want && /copy:ok /.test(await outText(host.page)), `COPY LINK copies ${clip}`, { want, clip });
+  await press(host.page, 51);
+  await host.page.waitForTimeout(500);
+  const clip2 = await host.page.evaluate(() => navigator.clipboard.readText()).catch((e) => `(${e})`);
+  check(clip2 === code.toUpperCase(), `COPY CODE copies ${clip2}`, clip2);
+  const friend = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const fp = await friend.newPage();
+  await fp.goto(`${clip}&probe=1&arg=${encodeURIComponent(`hub=${WS}`)}&arg=name%3DFRIEND&arg=stay`);
+  await fp.waitForFunction(() => window.__krate && ['consent', 'app'].includes(window.__krate.state), null, { timeout: 60000 }).catch(() => {});
+  if (await fp.evaluate(() => window.__krate.state) === 'consent') await fp.click('#consentAllow');
+  await fp.waitForFunction(() => /room:/.test(window.__krate.out), null, { timeout: 30000 }).catch(() => {});
+  await fp.waitForTimeout(4000);
+  const [hs, fs] = [await last(host.page), await last(fp)];
+  check(hs.players === '2' && fs.players === '2' && fs.screen === 'Lobby', `the link opens straight into the house: host sees ${hs.players}, friend sees ${fs.players} on ${fs.screen}`, { hs, fs });
+  await shot(fp, 'copy-link-friend-in');
+  await shot(host.page, 'copy-roster-two');
+  await friend.close();
+  await host.context.close();
+  // Safari copies only inside the tap: Krate's own Copy button finishes it.
+  const webkit = await engines.webkit.launch({ headless: true });
+  const wc = await webkit.newContext({ viewport: { width: 1280, height: 720 } });
+  const wp = await wc.newPage();
+  await wp.goto(`${HUB}/run/${hash}?probe=1&arg=${encodeURIComponent(`host=w${code}`)}&arg=${encodeURIComponent(`hub=${WS}`)}&arg=name%3DSAFARI&arg=wait&arg=stay`);
+  await wp.waitForFunction(() => window.__krate && ['consent', 'app'].includes(window.__krate.state), null, { timeout: 60000 }).catch(() => {});
+  if (await wp.evaluate(() => window.__krate.state) === 'consent') await wp.click('#consentAllow');
+  await wp.waitForFunction(() => /buttons:Lobby .*52=/.test(window.__krate.out), null, { timeout: 60000 }).catch(() => {});
+  await wp.waitForTimeout(800);
+  await press(wp, 52);
+  await wp.waitForTimeout(900);
+  const ask = await wp.evaluate(() => ({ shown: !document.getElementById('copyAsk').hidden, words: document.getElementById('copyAskWords').textContent }));
+  check(/copy:ok /.test(await outText(wp)), `WebKit: COPY LINK ${ask.shown ? `shows Krate's Copy button with "${ask.words}"` : 'copies at once'}`, ask);
+  await shot(wp, 'copy-webkit');
+  if (ask.shown) {
+    await wp.click('#copyAskGo');
+    await wp.waitForTimeout(300);
+    const said = await wp.evaluate(() => document.getElementById('copyAskGo').textContent);
+    check(said === 'Copied' || said === 'Copy', `WebKit: the Copy button answers "${said}"`, said);
+  }
+  await webkit.close();
+}
+
+if (want('sync')) {
+  // One Keeper for everyone: the host and two joiners log what they show,
+  // ten times a second, each with the host clock it stands for; a joiner's
+  // Keeper must sit where the host's was at that moment. A catch on one is
+  // seen on all. A joiner who stands still is drawn standing; the host
+  // walking a route is drawn walking at its real speed.
+  const code = `s${Date.now().toString(36).slice(-5)}`;
+  const base = [`hub=${WS}`, 'light', 'seed=777', 'seconds=90', 'synclog'];
+  const host = await open([`host=${code}`, ...base, 'name=HOST', 'tour', 'keeper=11.2,0,10.0']);
+  await host.page.waitForFunction(() => /room:/.test(window.__krate.out), null, { timeout: 40000 }).catch(() => {});
+  await host.page.waitForTimeout(2000);
+  const still = await open([`join=${code}`, ...base, 'name=STILL', 'stay', 'at=4.4,0,9.0,90']);
+  const bait = await open([`join=${code}`, ...base, 'name=BAIT', 'stay', 'at=11.0,0,10.8,-90']);
+  await new Promise((r) => setTimeout(r, 30000));
+  // Wait on until he has taken someone (he goes where he hears).
+  await host.page.waitForFunction(() => /caught:player/.test(window.__krate.out), null, { timeout: 40000 }).catch(() => {});
+  await host.page.waitForTimeout(1500);
+  const syncOf = async (t) => (await outText(t.page)).split('\n').filter((l) => l.startsWith('sync:keeper ')).map((l) => {
+    const w = l.split(' ');
+    const [x, y, z] = w[1].split(',').map(Number);
+    const people = {};
+    for (let i = 0; i < w.length; i++) if (/^p\d$/.test(w[i])) people[w[i]] = { speed: Number(w[i + 2]), phase: Number(w[i + 4]), stride: Number(w[i + 6]) };
+    return { x, y, z, at: Number(w[3]), state: w[5], host: w[7] === '1', people };
+  });
+  const H = await syncOf(host), S = await syncOf(still), B = await syncOf(bait);
+  const hostAt = (t) => {
+    for (let i = 1; i < H.length; i++) if (H[i].at >= t && H[i - 1].at <= t) {
+      const k = (t - H[i - 1].at) / Math.max(1e-6, H[i].at - H[i - 1].at);
+      return { x: H[i - 1].x + (H[i].x - H[i - 1].x) * k, z: H[i - 1].z + (H[i].z - H[i - 1].z) * k, y: H[i - 1].y + (H[i].y - H[i - 1].y) * k };
+    }
+    return null;
+  };
+  const errs = (L) => L.filter((s) => s.at > 3).map((s) => { const h = hostAt(s.at); return h ? Math.hypot(s.x - h.x, s.z - h.z, s.y - h.y) : null; }).filter((e) => e !== null).sort((a, b) => a - b);
+  const es = errs(S), eb = errs(B);
+  const pct = (a, q) => (a.length ? a[Math.min(a.length - 1, Math.floor(a.length * q))] : NaN);
+  results.sync = { host: H.length, still: { n: es.length, median: pct(es, 0.5), p95: pct(es, 0.95) }, bait: { n: eb.length, median: pct(eb, 0.5), p95: pct(eb, 0.95) } };
+  console.log(`sync: keeper error, joiner 1 median ${(pct(es, 0.5) * 100).toFixed(1)} cm p95 ${(pct(es, 0.95) * 100).toFixed(1)} cm over ${es.length}; joiner 2 median ${(pct(eb, 0.5) * 100).toFixed(1)} cm p95 ${(pct(eb, 0.95) * 100).toFixed(1)} cm over ${eb.length}`);
+  check(es.length > 100 && pct(es, 0.95) < 0.08 && pct(eb, 0.95) < 0.08, 'every machine shows the Keeper where the host has him at that moment (95% within 8 cm)', results.sync);
+  const caughtOn = async (t) => ((await outText(t.page)).match(/caught:player \d/g) || []);
+  const [ch, cs, cb] = [await caughtOn(host), await caughtOn(still), await caughtOn(bait)];
+  check(ch.length > 0 && ch.every((c) => cs.includes(c) && cb.includes(c)), `a catch on one is seen on all (host ${ch.join(',')}; joiners ${cs.join(',')} / ${cb.join(',')})`, { ch, cs, cb });
+  // On the host: player 2 stands still for 10 s and more.
+  const st = H.filter((h) => h.people.p2).slice(-100);
+  const ph = st.map((h) => h.people.p2.phase);
+  const drift = ph.length ? Math.max(...ph) - Math.min(...ph) : NaN;
+  check(st.length >= 90 && drift < 0.05 && st.every((h) => h.people.p2.stride < 0.05), `a player standing still for ${(st.length / 10).toFixed(0)} s is drawn standing (walk phase moved ${drift.toFixed(3)}, stride ${st.at(-1)?.people.p2.stride})`, st.slice(-3));
+  // On a joiner: the host walking its route, at its real speed.
+  const wk = S.filter((s) => s.people.p1 && s.people.p1.speed > 0.5);
+  let rate = [];
+  for (let i = 1; i < wk.length; i++) {
+    const d = wk[i].people.p1.phase - wk[i - 1].people.p1.phase;
+    if (d > 0 && d < 5) rate.push({ want: wk[i].people.p1.speed * 5.2 * wk[i].people.p1.stride * 0.1, got: d });
+  }
+  const ratio = rate.length ? rate.reduce((a, r) => a + r.got, 0) / rate.reduce((a, r) => a + r.want, 0) : NaN;
+  check(rate.length > 20 && ratio > 0.8 && ratio < 1.25, `a walking player's steps keep pace with their speed (phase rate / speed rate ${ratio.toFixed(2)} over ${rate.length} samples, speed ~${(wk.reduce((a, s) => a + s.people.p1.speed, 0) / Math.max(1, wk.length)).toFixed(2)} m/s)`, rate.slice(0, 4));
+  for (const [n, t] of [['sync-host', host], ['sync-still', still], ['sync-bait', bait]]) await shot(t.page, n);
+  writeFileSync(join(out || '.', 'sync.log'), [host, still, bait].map(() => '').join(''));
+  for (const t of [host, still, bait]) { check(t.errors.length === 0, 'no console errors in a sync tab', t.errors.slice(0, 3)); await t.context.close(); }
+}
+
+if (want('feel')) {
+  // The network as the founder had it (Mumbai to the room and back: 80 ms
+  // at best, 200 ms at the 95th, measured 2026-12-19), stood in by a
+  // proxy that holds each word 40 ms plus a random extra. A joiner behind
+  // it watches the host walk and the Keeper move; the fastest anything was
+  // drawn moving between two frames shows a snap. Once with the old
+  // network (10 Hz, no smoothing) and once with the new.
+  const { createRequire } = await import('node:module');
+  const WS_ = createRequire(join(dirname(new URL(import.meta.url).pathname), '../../../cloud/worker/package.json'))('ws');
+  const hubWs = WS.replace(/\/$/, '');
+  const proxy = new WS_.WebSocketServer({ port: 8788 });
+  proxy.on('connection', (down, req) => {
+    const up = new WS_.WebSocket(hubWs + req.url);
+    const hold = () => 40 + -Math.log(1 - Math.random()) * 25;
+    const lane = (to) => { let last = 0; return (m, bin) => { const at = Math.max(last, Date.now() + hold()); last = at; setTimeout(() => { if (to.readyState === 1) to.send(m, { binary: bin }); }, at - Date.now()); }; };
+    const toUp = lane(up), toDown = lane(down);
+    const early = [];
+    up.on('open', () => { for (const [m, b] of early.splice(0)) toUp(m, b); });
+    down.on('message', (m, b) => (up.readyState === 1 ? toUp(m, b) : early.push([m, b])));
+    up.on('message', (m, b) => toDown(m, b));
+    up.on('close', (c) => { try { down.close(c >= 4000 ? c : 1000); } catch {} });
+    down.on('close', () => { try { up.close(); } catch {} });
+    up.on('error', () => {});
+  });
+  const runOnce = async (old) => {
+    const code = `f${old ? 'o' : 'n'}${Date.now().toString(36).slice(-4)}`;
+    const extra = old ? ['oldnet'] : [];
+    const base = ['light', 'seed=777', 'seconds=60', 'synclog', 'tame', ...extra];
+    const host = await open([`host=${code}`, `hub=${WS}`, ...base, 'name=HOST', 'tour', 'keeper=11.0,0,9.6']);
+    await host.page.waitForFunction(() => /room:/.test(window.__krate.out), null, { timeout: 40000 }).catch(() => {});
+    await host.page.waitForTimeout(2000);
+    const far = await open([`join=${code}`, 'hub=ws://127.0.0.1:8788', ...base, 'name=FAR', 'stay', 'at=4.4,0,9.0,90']);
+    await new Promise((r) => setTimeout(r, 25000));
+    const L = (await outText(far.page)).split('\n').filter((l) => l.startsWith('sync:keeper ')).slice(5);
+    if (process.env.FEEL_DEBUG) console.log('FAR', (await outText(far.page)).split('\n').filter((l) => !/^(fps=|sync:)/.test(l)).slice(0, 12).join(' | '), '||', L.slice(0, 2).join(' | '));
+    const H = (await outText(host.page)).split('\n').filter((l) => l.startsWith('sync:keeper ')).slice(5);
+    const num = (l, k) => { const w = l.split(' '); const i = w.indexOf(k); return i < 0 ? NaN : Number(w[i + 1]); };
+    const pj = (l) => { const w = l.split(' '); const i = w.indexOf('p1'); return i < 0 ? NaN : Number(w[i + 8]); };
+    const kj = L.map((l) => num(l, 'kjump')).filter(Number.isFinite).sort((a, b) => a - b);
+    const hj = L.map(pj).filter(Number.isFinite).sort((a, b) => a - b);
+    const trueK = H.map((l) => num(l, 'kjump')).filter(Number.isFinite).sort((a, b) => a - b);
+    const q = (a, p) => (a.length ? a[Math.min(a.length - 1, Math.floor(a.length * p))] : NaN);
+    const r = { keeper: { p50: q(kj, 0.5), p95: q(kj, 0.95), max: q(kj, 1) }, hostWalker: { p50: q(hj, 0.5), p95: q(hj, 0.95), max: q(hj, 1) }, keeperOnHost: { p95: q(trueK, 0.95), max: q(trueK, 1) }, delay: num(L.at(-1) || '', 'delay') };
+    await shot(far.page, `feel-${old ? 'old' : 'new'}`);
+    await host.context.close(); await far.context.close();
+    return r;
+  };
+  const before = await runOnce(true);
+  const after = await runOnce(false);
+  proxy.close();
+  results.feel = { before, after };
+  console.log(`feel: fastest drawn move per 0.1 s window, m/s (p95 / max): keeper ${before.keeper.p95}/${before.keeper.max} before, ${after.keeper.p95}/${after.keeper.max} after (on the host ${after.keeperOnHost.p95}/${after.keeperOnHost.max}); the walking host ${before.hostWalker.p95}/${before.hostWalker.max} before, ${after.hostWalker.p95}/${after.hostWalker.max} after; drawn ${after.delay}s behind`);
+  check(after.keeper.max < Math.max(6, after.keeperOnHost.max * 1.6) && after.hostWalker.max < 6, 'behind a slow, uneven network nothing snaps: the Keeper and the others never jump faster than they move', results.feel);
 }
 
 if (want('refused')) {
@@ -493,24 +670,29 @@ if (want('talk')) {
     return { context, page, errors };
   };
   const code = `v${Date.now().toString(36).slice(-6)}`;
-  const base = [`hub=${WS}`, 'stay', 'light', 'seed=4242', 'seconds=120'];
+  const base = [`hub=${WS}`, 'stay', 'light', 'tame', 'seed=4242', 'seconds=120'];
   const talker = await openIn(talkB, [`host=${code}`, ...base, 'name=TALKER', 'openmic', 'at=8.0,0,9.0,0', 'keeper=17.4,0,5.0', 'say=CAN_ANYONE_HEAR_ME?'], true);
   await talker.page.waitForTimeout(2500);
+  // WebKit is the slowest to start: it joins first.
+  const wall = await openIn(wk, [`join=${code}`, ...base, 'name=WALL', 'at=11.0,0,10.8,-90', 'say=WEBKIT_HEARS_YOU']);
   const near = await openIn(browser, [`join=${code}`, ...base, 'name=NEAR', 'at=8.0,0,10.8,180']);
   const far = await openIn(denyB, [`join=${code}`, ...base, 'name=ARCH', 'openmic', 'at=4.4,0,9.0,90']);
-  const wall = await openIn(wk, [`join=${code}`, ...base, 'name=WALL', 'at=11.0,0,10.8,-90', 'say=WEBKIT_HEARS_YOU']);
   await new Promise((r) => setTimeout(r, 16000));
   const heard = async (t) => {
     // Only while the talker still stands where they started: he hears
     // them, comes, and takes them back to bed, which moves the voice.
     const ls = (await outText(t.page)).split('\n').filter((l) => l.startsWith('voice:heard player 1 ') && l.includes('from 8.0,1.6,9.0'));
     const p = ls.map(parse0);
-    return { lines: ls.length, level: p.length ? p.reduce((a, x) => a + x.level, 0) / p.length : 0, gain: p.at(-1)?.gain, wall: p.at(-1)?.wall, dist: p.at(-1)?.dist, packets: p.at(-1)?.packets };
+    const pv = p.slice(2).map((x) => x.pv).filter((x) => x > 0), pg = p.slice(2).map((x) => x.pg);
+    const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
+    const db = (x) => (x > 0 ? 20 * Math.log10(x) : -99);
+    return { lines: ls.length, level: p.length ? p.reduce((a, x) => a + x.level, 0) / p.length : 0, gain: p.at(-1)?.gain, wall: p.at(-1)?.wall, dist: p.at(-1)?.dist, packets: p.at(-1)?.packets,
+      voicePeak: Number(mean(pv).toFixed(3)), gamePeak: Number(mean(pg).toFixed(3)), voiceOverGameDb: Number((db(mean(pv)) - db(mean(pg))).toFixed(1)) };
   };
   function parse0(l) {
     const w = l.split(' ');
     const get = (k) => w[w.indexOf(k) + 1];
-    return { level: Number(get('level')), gain: Number(get('gain')), wall: get('wall'), dist: Number(get('dist')), packets: Number(get('packets')) };
+    return { level: Number(get('level')), gain: Number(get('gain')), wall: get('wall'), dist: Number(get('dist')), packets: Number(get('packets')), pv: Number(get('peak_voice')) || 0, pg: Number(get('peak_game')) || 0 };
   }
   const hn = await heard(near), hf = await heard(far), hw = await heard(wall);
   const tOut = await outText(talker.page);
@@ -519,13 +701,17 @@ if (want('talk')) {
   check(hn.packets > 50 && hn.level > 0.001, `the player beside the talker hears the voice (level ${hn.level.toFixed(4)}, ${hn.packets} packets, ${hn.dist} m, wall ${hn.wall})`, hn);
   check(hf.level > 0 && hf.level < hn.level, `across the open arch it is quieter (level ${hf.level.toFixed(4)}, ${hf.dist} m, wall ${hf.wall})`, hf);
   check(hw.wall === 'true' && hw.level < hf.level, `behind a wall, in WebKit, quieter again (level ${hw.level.toFixed(4)}, ${hw.dist} m, wall ${hw.wall})`, hw);
+  console.log(`levels: near voice peak ${hn.voicePeak} vs game ${hn.gamePeak} (${hn.voiceOverGameDb} dB), arch ${hf.voicePeak} vs ${hf.gamePeak} (${hf.voiceOverGameDb} dB), wall ${hw.voicePeak} vs ${hw.gamePeak} (${hw.voiceOverGameDb} dB)`);
+  results.talkLevels = { near: hn, arch: hf, wall: hw };
+  check(hn.voiceOverGameDb >= 6 && hf.voiceOverGameDb >= 3, `a friend's voice stands above the game: ${hn.voiceOverGameDb} dB beside them, ${hf.voiceOverGameDb} dB across the arch`, { hn, hf });
+  check(hw.voicePeak > 0.03, `through a wall it is muffled but still there (voice peak ${hw.voicePeak})`, hw);
   const fOut = await outText(far.page);
   check(/mic:NO MICROPHONE/.test(fOut) && hf.packets > 20 && hf.level > 0, 'a player who refused the microphone still plays and hears the others', fOut.split('\n').filter((l) => /^mic:/.test(l)));
   check(/keeper:listening toward/.test(tOut) && /voice:noise/.test(tOut), 'the Keeper hears the talking and turns toward it', results.talk.talker);
   const nOut = await outText(near.page);
   const wOut = await outText(wall.page);
   check(/chat:from 1 TALKER: CAN ANYONE HEAR ME\?/.test(nOut) && /chat:from 1 TALKER: CAN ANYONE HEAR ME\?/.test(wOut), 'a chat line from the talker reaches Chromium and WebKit', [nOut.split('\n').filter((l) => /^chat:/.test(l)), wOut.split('\n').filter((l) => /^chat:/.test(l))]);
-  check(/chat:from 4 WALL: WEBKIT HEARS YOU/.test(tOut), 'a chat line typed in WebKit reaches the talker', tOut.split('\n').filter((l) => /^chat:/.test(l)));
+  check(/chat:from \d WALL: WEBKIT HEARS YOU/.test(tOut), 'a chat line typed in WebKit reaches the talker', tOut.split('\n').filter((l) => /^chat:/.test(l)));
   for (const [n, t] of [['talk-talker', talker], ['talk-near', near], ['talk-arch', far], ['talk-wall-webkit', wall]]) await shot(t.page, n);
   const fpsAll = await Promise.all([talker, near, far, wall].map((t) => last(t.page)));
   results.talk.fps = fpsAll.map((x) => x.fps);
@@ -546,9 +732,15 @@ if (want('phonetalk')) {
   await page.touchscreen.tap(500, 200);
   await page.waitForTimeout(800);
   await shot(page, 'phone-talk-buttons');
-  // CHAT sits at 16% across, 10% down the canvas.
+  // Where CHAT is, as the game says (touch:spots, in points).
   const box = await page.evaluate(() => { const c = document.querySelector('canvas'); const r = c.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
-  await page.touchscreen.tap(box.x + box.w * 0.16, box.y + box.h * 0.1);
+  const spotOf = async (label) => {
+    const l = (await outText(page)).split('\n').filter((x) => x.startsWith('touch:spots ')).at(-1) || '';
+    const m = l.match(new RegExp(`${label},(\\d+),(\\d+),`));
+    return m ? { x: box.x + Number(m[1]), y: box.y + Number(m[2]) } : { x: box.x + box.w * 0.16, y: box.y + box.h * 0.1 };
+  };
+  const chatAt = await spotOf('CHAT');
+  await page.touchscreen.tap(chatAt.x, chatAt.y);
   await page.waitForTimeout(800);
   const o = await outText(page);
   check(/chat:open/.test(o), `the CHAT button opens the typing line (${(o.match(/chat:open.*/) || [''])[0]})`, o.split('\n').filter((l) => /^chat/.test(l)));
@@ -558,7 +750,7 @@ if (want('phonetalk')) {
   await page.waitForTimeout(800);
   const o2 = await outText(page);
   check(/chat:sent ANYONE HERE/.test(o2), 'a line typed on the phone is sent', o2.split('\n').filter((l) => /^chat/.test(l)));
-  await page.touchscreen.tap(box.x + box.w * 0.16, box.y + box.h * 0.1);
+  await page.touchscreen.tap(chatAt.x, chatAt.y);
   await page.keyboard.type('the door is open');
   await page.waitForTimeout(500);
   await shot(page, 'phone-chat-open');

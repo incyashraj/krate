@@ -289,29 +289,32 @@ impl Mic {
 pub fn place(from: V3, ear: V3, right: V3, through_wall: bool) -> (f32, f32, f32) {
     let to = from.sub(ear);
     let d = to.len();
-    let reach = 20.0;
+    let reach = 26.0;
     if d > reach {
         return (0.0, 0.0, 0.0);
     }
     let floors = (crate::house::level_of(from.y + 0.2) as i32
         - crate::house::level_of(ear.y + 0.2) as i32)
         .unsigned_abs() as f32;
-    let fall = (1.0 - d / reach).max(0.0);
-    let mut g = fall * fall * 1.6 / (1.0 + floors * 1.5);
+    // Full and clear within a few steps, then a gentle fall: a friend in
+    // the same room is always plain to hear, one across the house faint.
+    let near = 1.0 / (1.0 + (d - 2.5).max(0.0) / 6.0);
+    let edge = (1.0 - d / reach).max(0.0).sqrt();
+    let mut g = 1.25 * near * edge / (1.0 + floors * 0.9);
     if through_wall {
-        g *= 0.35;
+        g *= 0.5;
     }
     let side = if d > 0.01 {
         to.scale(1.0 / d).dot(right)
     } else {
         0.0
     };
-    let pan = clamp(side, -1.0, 1.0) * 0.7;
+    let pan = clamp(side, -1.0, 1.0) * 0.6;
     let a = (pan + 1.0) * core::f32::consts::FRAC_PI_4;
     let muffle = clamp(
-        floors * 0.5 + if through_wall { 0.55 } else { 0.0 } + d / reach * 0.2,
+        floors * 0.4 + if through_wall { 0.45 } else { 0.0 } + d / reach * 0.15,
         0.0,
-        0.9,
+        0.8,
     );
     (g * a.cos() * 1.41, g * a.sin() * 1.41, muffle)
 }
