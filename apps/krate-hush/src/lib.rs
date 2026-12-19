@@ -49,7 +49,7 @@ use krate::{
     io::{args, stdio, streams::OutputStream},
     store as kv,
     time::clock,
-    ui::{events, pointer, text_entry, touch, tree, types, window},
+    ui::{events, pointer, screen, text_entry, touch, tree, types, window},
     Guest,
 };
 use math::*;
@@ -99,6 +99,8 @@ struct Options {
     kneel: bool,
     tame: bool,
     level: u8,
+    /// quality=auto|low|medium|high for this run.
+    quality: Option<u8>,
     open_mic: bool,
     say: Option<String>,
     /// For pictures: things placed by hand (kind, where).
@@ -130,6 +132,7 @@ fn options() -> Options {
         kneel: false,
         tame: false,
         level: 0,
+        quality: None,
         open_mic: false,
         say: None,
         place: Vec::new(),
@@ -148,6 +151,10 @@ fn options() -> Options {
             "kneel" => o.kneel = true,
             "tame" => o.tame = true,
             "openmic" => o.open_mic = true,
+            "quality=auto" => o.quality = Some(0),
+            "quality=low" => o.quality = Some(1),
+            "quality=medium" => o.quality = Some(2),
+            "quality=high" => o.quality = Some(3),
             _ => {}
         }
         if let Some(v) = w.strip_prefix("seconds=").and_then(|s| s.parse().ok()) {
@@ -227,11 +234,132 @@ fn options() -> Options {
 
 // ---- settings ------------------------------------------------------------------------
 
+/// How much the house costs to draw, lowest first: the pixels it is drawn
+/// at, bloom, the torch's shadows, how many lamps light it.
+const LEVELS: [(f32, bool, bool, usize); 5] = [
+    (300_000.0, false, false, 6),
+    (550_000.0, false, true, 10),
+    (850_000.0, true, true, 16),
+    (1_300_000.0, true, true, 24),
+    (1_900_000.0, true, true, 24),
+];
+const LEVEL_NAMES: [&str; 5] = ["lowest", "low", "medium", "high", "highest"];
+
+/// Quality: fixed, or Auto -- which watches the frame rate, steps down
+/// when frames are missed and back up when there is room, and remembers a
+/// level that failed so it does not flicker between two.
+struct Quality {
+    auto: bool,
+    level: usize,
+    window_t: f32,
+    window_frames: u32,
+    since_change: f32,
+    good_windows: u32,
+    /// The lowest level that missed frames, and how long it stays barred.
+    ceiling: usize,
+    ceiling_t: f32,
+    misses: u32,
+    pub changes: u32,
+}
+
+impl Quality {
+    fn new(setting: u8, touch: bool) -> Quality {
+        let mut q = Quality {
+            auto: true,
+            level: 2,
+            window_t: 0.0,
+            window_frames: 0,
+            since_change: -2.0,
+            good_windows: 0,
+            ceiling: LEVELS.len(),
+            ceiling_t: 0.0,
+            misses: 0,
+            changes: 0,
+        };
+        q.choose(setting, touch);
+        q
+    }
+
+    fn choose(&mut self, setting: u8, touch: bool) {
+        self.auto = setting == 0;
+        self.level = match setting {
+            1 => 0,
+            2 => 2,
+            3 => 4,
+            // Auto starts where a phone or a computer usually can.
+            _ => {
+                if touch {
+                    2
+                } else {
+                    4
+                }
+            }
+        };
+        self.since_change = -2.0;
+        self.ceiling = LEVELS.len();
+        self.good_windows = 0;
+    }
+
+    /// One frame drawn, `secs` after the last. Returns true when the level
+    /// changed.
+    fn tick(&mut self, secs: f32) -> bool {
+        if !self.auto {
+            return false;
+        }
+        self.since_change += secs;
+        if self.ceiling_t > 0.0 {
+            self.ceiling_t -= secs;
+            if self.ceiling_t <= 0.0 {
+                self.ceiling = LEVELS.len();
+            }
+        }
+        // The first two seconds after a change (and the start) settle.
+        if self.since_change < 0.0 {
+            return false;
+        }
+        self.window_t += secs;
+        self.window_frames += 1;
+        if self.window_t < 1.5 {
+            return false;
+        }
+        let fps = self.window_frames as f32 / self.window_t;
+        self.window_t = 0.0;
+        self.window_frames = 0;
+        if fps < 50.0 && self.level > 0 {
+            // Far off: two steps at once, so a slow phone settles fast.
+            let down = if fps < 30.0 && self.level > 1 { 2 } else { 1 };
+            // Each miss bars that level for longer: a minute, then two...
+            self.ceiling = self.level;
+            self.ceiling_t = 60.0 * (1u32 << self.misses.min(4)) as f32;
+            self.misses += 1;
+            self.level -= down;
+            self.since_change = -1.0;
+            self.good_windows = 0;
+            self.changes += 1;
+            return true;
+        }
+        if fps >= 57.0 {
+            self.good_windows += 1;
+        } else {
+            self.good_windows = 0;
+        }
+        if self.good_windows >= 4 && self.level + 1 < self.ceiling.min(LEVELS.len()) {
+            self.level += 1;
+            self.since_change = -1.0;
+            self.good_windows = 0;
+            self.changes += 1;
+            return true;
+        }
+        false
+    }
+}
+
 #[derive(Clone)]
 struct Settings {
     look: f32,
     volume: f32,
-    lines: u32,
+    /// 0 auto, 1 low, 2 medium, 3 high.
+    quality: u8,
     invert: bool,
     bright: f32,
     name: String,
@@ -244,7 +372,7 @@ impl Settings {
         let mut s = Settings {
             look: 1.0,
             volume: 0.8,
-            lines: 420,
+            quality: 0,
             invert: false,
             bright: 1.0,
             name: String::from("GUEST"),
@@ -256,7 +384,12 @@ impl Settings {
                 if p.len() >= 6 {
                     s.look = p[0].parse().unwrap_or(1.0);
                     s.volume = p[1].parse().unwrap_or(0.8);
-                    s.lines = p[2].parse().unwrap_or(270);
+                    // Older saves held a line count here: they start on Auto.
+                    s.quality = p[2]
+                        .strip_prefix('q')
+                        .and_then(|q| q.parse().ok())
+                        .unwrap_or(0)
+                        .min(3);
                     s.invert = p[3] == "1";
                     s.bright = p[4].parse().unwrap_or(1.0);
                     if !p[5].is_empty() {
@@ -273,7 +406,7 @@ impl Settings {
             "{:.2}|{:.2}|{}|{}|{:.2}|{}|{}",
             self.look,
             self.volume,
-            self.lines,
+            format!("q{}", self.quality),
             if self.invert { 1 } else { 0 },
             self.bright,
             self.name,
@@ -282,19 +415,7 @@ impl Settings {
         kv::set("settings", t.as_bytes()).is_ok()
     }
     fn quality_name(&self) -> &'static str {
-        match self.lines {
-            0..=200 => "FAST",
-            201..=300 => "BALANCED",
-            _ => "BEST",
-        }
-    }
-    /// The share of the window's pixels the house is drawn at.
-    fn scale(&self) -> f32 {
-        match self.lines {
-            0..=200 => 0.55,
-            201..=300 => 0.8,
-            _ => 1.0,
-        }
+        ["AUTO", "LOW", "MEDIUM", "HIGH"][self.quality.min(3) as usize]
     }
 }
 
@@ -385,6 +506,12 @@ struct Touch {
     held: Vec<u32>,
     taps: Vec<(f32, f32)>,
     online: bool,
+    /// Where each button is this frame: (id, x, y, radius, label), pixels.
+    spots: Vec<(u32, f32, f32, f32, &'static str)>,
+    /// What the notch and the home bar cover: top, right, bottom, left, pixels.
+    safe: [f32; 4],
+    /// The walking stick's reach, pixels: sized in points like the buttons.
+    stick_r: f32,
 }
 
 // Touch buttons, as fractions of the screen and of its height.
@@ -397,21 +524,40 @@ const T_THROW: u32 = 6;
 const T_PAUSE: u32 = 7;
 const T_TALK: u32 = 8;
 const T_CHAT: u32 = 9;
-const TOUCH_BUTTONS: [(u32, f32, f32, f32, &str); 9] = [
-    (T_USE, 0.86, 0.7, 0.11, "USE"),
-    (T_TORCH, 0.7, 0.84, 0.07, "TORCH"),
-    (T_CROUCH, 0.95, 0.47, 0.06, "DUCK"),
-    (T_RUN, 0.7, 0.62, 0.065, "RUN"),
-    (T_DROP, 0.8, 0.45, 0.055, "DROP"),
-    (T_THROW, 0.63, 0.43, 0.055, "THROW"),
-    (T_PAUSE, 0.06, 0.2, 0.05, "II"),
-    (T_TALK, 0.95, 0.22, 0.06, "TALK"),
-    (T_CHAT, 0.16, 0.1, 0.045, "CHAT"),
-];
+const T_WHO: u32 = 10;
+/// The buttons for two thumbs, sized in points so a thumb finds them on
+/// any phone (48 to 72 points across, USE bigger), kept inside the part of
+/// the screen the notch and the home bar leave, and clear of the words in
+/// the corners. The left half is the walking stick.
+fn touch_layout(
+    w: f32,
+    h: f32,
+    density: f32,
+    safe: [f32; 4],
+) -> Vec<(u32, f32, f32, f32, &'static str)> {
+    let [top, right, bottom, left] = safe;
+    let hp = h / density;
+    let s = clamp(hp.min(w / density) * 0.085, 24.0, 36.0) * density;
+    let rx = w - right - s * 0.4;
+    let cy = clamp(h * 0.58, top + s * 5.5, h - bottom - s * 3.2);
+    let row = top + s * 3.6;
+    vec![
+        (T_USE, rx - s * 1.7, cy, s * 1.35, "USE"),
+        (T_RUN, rx - s * 4.5, cy + s * 1.15, s, "RUN"),
+        (T_TORCH, rx - s * 4.4, cy - s * 1.35, s, "TORCH"),
+        (T_CROUCH, rx - s * 1.3, cy - s * 2.75, s, "DUCK"),
+        (T_DROP, rx - s * 3.9, cy - s * 3.85, s * 0.85, "DROP"),
+        (T_THROW, rx - s * 6.6, cy - s * 2.3, s * 0.85, "THROW"),
+        (T_TALK, rx - s * 6.9, cy + s * 1.0, s, "TALK"),
+        (T_PAUSE, left + s * 1.2, row, s * 0.8, "II"),
+        (T_CHAT, left + s * 3.2, row, s * 0.8, "CHAT"),
+        (T_WHO, left + s * 5.2, row, s * 0.8, "WHO"),
+    ]
+}
 
 /// The touch buttons that mean something now (talk and chat only online).
 fn touch_shown(id: u32, online: bool) -> bool {
-    online || (id != T_TALK && id != T_CHAT)
+    online || (id != T_TALK && id != T_CHAT && id != T_WHO)
 }
 
 impl Touch {
@@ -449,17 +595,19 @@ impl Touch {
             }
             let role = if !playing {
                 Finger::Tap
-            } else if let Some(b) = TOUCH_BUTTONS
+            } else if let Some(b) = self
+                .spots
                 .iter()
                 .filter(|b| touch_shown(b.0, self.online))
                 .find(|b| {
-                    let (bx, by, r) = (b.1 * w, b.2 * h, b.3 * h * 1.25);
+                    let (bx, by, r) = (b.1, b.2, b.3 * 1.2);
                     (x - bx) * (x - bx) + (y - by) * (y - by) <= r * r
                 })
             {
                 self.pressed.push(b.0);
                 Finger::Button(b.0)
             } else if x < w * 0.45
+                && y > self.safe[0] + h * 0.18
                 && !self
                     .fingers
                     .iter()
@@ -485,7 +633,7 @@ impl Touch {
         self.stick = (0.0, 0.0);
         for f in &self.fingers {
             if let Finger::Stick(cx, cy) = f.1 {
-                let r = h * 0.12;
+                let r = self.stick_r.max(h * 0.02);
                 self.stick = (
                     clamp((f.3 .0 - cx) / r, -1.0, 1.0),
                     clamp((f.3 .1 - cy) / r, -1.0, 1.0),
@@ -683,6 +831,11 @@ struct App {
     chat_sent: Vec<f32>,
     chat_heard: [Vec<f32>; 5],
     kstate_was: u8,
+    /// The last code typed had no house behind it.
+    join_refused: bool,
+    /// The roster: held open with Tab, or toggled with WHO on a phone.
+    roster_open: bool,
+    roster_shown: bool,
     at_applied: u32,
     /// The tour's own legs want to run.
     bot_run: bool,
@@ -755,6 +908,9 @@ impl App {
             chat_sent: Vec::new(),
             chat_heard: Default::default(),
             kstate_was: 0,
+            join_refused: false,
+            roster_open: false,
+            roster_shown: false,
             at_applied: 0,
             bot_run: false,
             glimpse: None,
@@ -1979,7 +2135,7 @@ fn quick(out: &OutputStream) -> i32 {
         Settings {
             look: 1.0,
             volume: 0.0,
-            lines: 180,
+            quality: 1,
             invert: false,
             bright: 1.0,
             name: String::from("CHECK"),
@@ -2143,7 +2299,9 @@ impl Guest for Component {
                 return 1;
             }
         };
-        r.scale = app.settings.scale();
+        r.scale = 1.0;
+        let touch_screen = matches!(screen::facts(win).input, screen::InputKind::Touch);
+        let mut quality = Quality::new(opt.quality.unwrap_or(app.settings.quality), touch_screen);
         app.sound = Sound::open();
         if let Some(s) = app.sound.as_mut() {
             s.volume = app.settings.volume;
@@ -2166,7 +2324,7 @@ impl Guest for Component {
             app.screen = Screen::Lobby;
         } else if let Some(code) = opt.join.clone() {
             app.solo = false;
-            app.net.join(&code);
+            app.net.join_existing(&code);
             app.screen = Screen::Lobby;
         }
         let mut auto_start = opt.host.is_some();
@@ -2279,8 +2437,13 @@ impl Guest for Component {
             held: Vec::new(),
             taps: Vec::new(),
             online: false,
+            spots: Vec::new(),
+            safe: [0.0; 4],
+            stick_r: 80.0,
         };
         let mut logical = (1280.0f32, 720.0f32);
+        let mut touch_tick = 0u32;
+        let mut spots_told = false;
         let start = clock::monotonic_nanos();
         let mut last = start;
         let mut frames = 0u32;
@@ -2327,8 +2490,25 @@ impl Guest for Component {
                 logical = s;
             }
             let now = clock::monotonic_nanos();
-            let dt = ((now - last) as f32 / 1e9).clamp(0.0, 0.05);
+            let real_dt = (now - last) as f32 / 1e9;
+            let dt = real_dt.clamp(0.0, 0.05);
             last = now;
+            if quality.tick(real_dt.min(1.0)) {
+                line(
+                    &out,
+                    &format!(
+                        "quality:{} ({} px)",
+                        LEVEL_NAMES[quality.level], LEVELS[quality.level].0 as u32
+                    ),
+                );
+            }
+            {
+                let (px, bloom, _, _) = LEVELS[quality.level];
+                r.bloom_on = bloom;
+                if let Err(why) = r.set_budget(px) {
+                    line(&out, &why);
+                }
+            }
             let secs = (now - start) as f32 / 1e9;
             if opt.seconds.is_some_and(|s| secs >= s) {
                 break;
@@ -2351,6 +2531,37 @@ impl Guest for Component {
                 .map(|t| (t.id, t.x * density, t.y * density))
                 .collect();
             touch.online = app.net.online();
+            touch_tick = touch_tick.wrapping_add(1);
+            if touch_tick % 30 == 1 || touch.spots.is_empty() {
+                let f = screen::facts(win);
+                touch.safe = [
+                    f.safe.top * density,
+                    f.safe.right * density,
+                    f.safe.bottom * density,
+                    f.safe.left * density,
+                ];
+            }
+            let spots = touch_layout(screen.0, screen.1, density, touch.safe);
+            if touch.seen && (spots != touch.spots || !spots_told) {
+                spots_told = true;
+                // Where each control sits, in the window's points, so a
+                // probe can check none is under a notch or too small.
+                let mut l = String::from("touch:spots ");
+                for (id, x, y, r, label) in &spots {
+                    if touch_shown(*id, touch.online) {
+                        l.push_str(&format!(
+                            "{},{:.0},{:.0},{:.0};",
+                            label,
+                            x / density,
+                            y / density,
+                            r / density
+                        ));
+                    }
+                }
+                line(&out, &l);
+            }
+            touch.spots = spots;
+            touch.stick_r = clamp((screen.0.min(screen.1) / density) * 0.16, 44.0, 72.0) * density;
             touch.update(
                 &fingers,
                 screen.0,
@@ -2513,7 +2724,8 @@ impl Guest for Component {
                     if (pressed("enter") && ready) || clicked(B_JOIN_GO) {
                         if ready {
                             let code = app.join_code.to_ascii_lowercase();
-                            app.net.join(&code);
+                            app.net.join_existing(&code);
+                            app.join_refused = false;
                             app.screen = Screen::Lobby;
                             text_entry::stop(win);
                         }
@@ -2523,12 +2735,27 @@ impl Guest for Component {
                     }
                     let px = ui.px;
                     ui.centre("JOIN A HOUSE", screen.1 * 0.18, px * 2.0, INK);
-                    ui.centre(
-                        "TYPE THE CODE YOUR FRIEND SEES",
-                        screen.1 * 0.18 + px * 20.0,
-                        px,
-                        DIM,
-                    );
+                    if app.join_refused {
+                        ui.centre(
+                            "NO HOUSE WITH THAT CODE",
+                            screen.1 * 0.18 + px * 20.0,
+                            px,
+                            RED,
+                        );
+                        ui.centre(
+                            "CHECK IT WITH YOUR FRIEND AND TYPE IT AGAIN",
+                            screen.1 * 0.18 + px * 31.0,
+                            (px * 0.75).round().max(2.0),
+                            DIM,
+                        );
+                    } else {
+                        ui.centre(
+                            "TYPE THE CODE YOUR FRIEND SEES",
+                            screen.1 * 0.18 + px * 20.0,
+                            px,
+                            DIM,
+                        );
+                    }
                     let mut shown_code = app.join_code.clone();
                     if (app.time * 2.0) as i32 % 2 == 0 && shown_code.chars().count() < 5 {
                         shown_code.push('-');
@@ -2587,6 +2814,16 @@ impl Guest for Component {
                     menu_ids = items.iter().map(|i| i.0).collect();
                 }
                 Screen::Lobby => {
+                    // A code nobody opened: back to the code, to type again.
+                    if app.net.link == Link::NoHouse {
+                        line(&out, &format!("join:refused no house {}", app.net.code));
+                        app.join_code = app.net.code.to_ascii_uppercase();
+                        app.join_refused = true;
+                        app.net.close();
+                        app.solo = true;
+                        app.screen = Screen::Join;
+                        text_entry::start(win);
+                    }
                     let host = app.is_host();
                     if clicked(B_LEVEL) && host {
                         app.level = (app.level + 1) % 3;
@@ -2607,6 +2844,7 @@ impl Guest for Component {
                         Link::Connecting => String::from("KNOCKING..."),
                         Link::Live => String::from("THE DOOR IS OPEN"),
                         Link::Full => String::from("THAT HOUSE IS FULL"),
+                        Link::NoHouse => String::from("NO HOUSE WITH THAT CODE"),
                         Link::Failed(why) => {
                             format!("CANNOT REACH THE HOUSE: {}", why.to_ascii_uppercase())
                         }
@@ -2632,31 +2870,7 @@ impl Guest for Component {
                         PALE,
                     );
                     let mut y = screen.1 * 0.24 + px * 42.0;
-                    ui.centre("WHO IS HERE", y, px, DIM);
-                    y += px * 11.0;
-                    for q in 1..=4u8 {
-                        let here = q == app.net.me || app.net.present[q as usize];
-                        if !here {
-                            continue;
-                        }
-                        let pl = &app.game.players[(q - 1) as usize];
-                        let name = if q == app.net.me {
-                            app.settings.name.clone()
-                        } else if pl.name.is_empty() {
-                            format!("PLAYER {}", q)
-                        } else {
-                            pl.name.clone()
-                        };
-                        let tag = if q == app.net.host() { "  (HOST)" } else { "" };
-                        let c = PLAYER_COLOURS[(q - 1) as usize];
-                        ui.centre(
-                            &format!("{}{}", name, tag),
-                            y,
-                            px,
-                            [c[0] * 1.6, c[1] * 1.6, c[2] * 1.6, 1.0],
-                        );
-                        y += px * 10.0;
-                    }
+                    y = draw_roster(&mut ui, &app, screen.0 * 0.5, y, px, false);
                     y += px * 4.0;
                     let level_label = format!("DIFFICULTY: {}", rules(app.level).name);
                     let items: Vec<(u32, &str)> = if host {
@@ -2760,11 +2974,8 @@ impl Guest for Component {
                         changed = true;
                     }
                     if clicked(B_PIXELS) {
-                        app.settings.lines = match app.settings.lines {
-                            0..=200 => 270,
-                            201..=300 => 420,
-                            _ => 180,
-                        };
+                        app.settings.quality = (app.settings.quality + 1) % 4;
+                        quality.choose(app.settings.quality, touch.seen || touch_screen);
                         changed = true;
                     }
                     if clicked(B_INVERT) {
@@ -2792,7 +3003,6 @@ impl Guest for Component {
                         if let Some(s) = app.sound.as_mut() {
                             s.volume = app.settings.volume;
                         }
-                        let _ = r.set_scale(app.settings.scale());
                     }
                     if (clicked(B_BACK) || pressed("escape")) && !app.name_edit {
                         app.screen = if app.started {
@@ -3145,6 +3355,12 @@ impl Guest for Component {
                 }
                 // While typing, letters are words, not the torch or a door.
                 let typing = chat_was_open || app.chat_open;
+                if touch.pressed.contains(&T_WHO) {
+                    app.roster_open = !app.roster_open;
+                }
+                app.roster_shown = app.net.online()
+                    && (app.roster_open
+                        || (!typing && (events::key_held("tab") || events::key_held("Tab"))));
                 let pressed = |k: &str| !typing && fr.keys.iter().any(|x| x == k);
                 // Online, `at=` places you once the house has started (a join
                 // builds the house and wakes you in bed first).
@@ -3857,13 +4073,25 @@ impl Guest for Component {
             }
             // The play HUD.
             if app.screen == Screen::Play && !opt.nohud {
+                ui.inset(touch.safe);
                 hud_play(&mut ui, &app, prompt.as_deref(), &touch, fps);
+                ui.whole();
             }
             if let Some((_, t)) = app.toast.as_mut() {
                 *t -= dt;
             }
             if app.toast.as_ref().is_some_and(|(_, t)| *t <= 0.0) {
                 app.toast = None;
+            }
+            // When fewer lamps may light the house, the nearest ones do.
+            if lights.len() > LEVELS[quality.level].3 {
+                lights.sort_by(|a: &Light, b: &Light| {
+                    a.pos
+                        .sub(eye)
+                        .len()
+                        .partial_cmp(&b.pos.sub(eye).len())
+                        .unwrap_or(core::cmp::Ordering::Equal)
+                });
             }
             let v = View {
                 view_proj: camera(eye, yaw, pitch, aspect),
@@ -3873,9 +4101,9 @@ impl Guest for Component {
                 fog: 0.11,
                 brightness: app.settings.bright,
                 fx,
-                lights: &lights,
+                lights: &lights[..lights.len().min(LEVELS[quality.level].3)],
                 spots: &spots,
-                torch_shadow: my_torch && !spots.is_empty(),
+                torch_shadow: my_torch && !spots.is_empty() && LEVELS[quality.level].2,
                 beam: if my_torch { 1.0 } else { 0.0 },
                 pulse: if app.fear > 0.3 {
                     (-app.beat_t * 7.0).exp() * app.fear
@@ -3919,13 +4147,14 @@ impl Guest for Component {
                 line(
                     &out,
                     &format!(
-                        "fps={:.1} frame-ms={:.2} size={}x{} render={}x{} screen={:?} day={} me={} host={} players={} pos={:.1},{:.1},{:.1} yaw={:.0} pitch={:.0} captured={} room={} keeper={:.1},{:.1},{:.1} kstate={} flags={} held={} light={} hidden={} net={:?} sent={} recv={} paused={} still={}",
+                        "fps={:.1} frame-ms={:.2} size={}x{} render={}x{} quality={} screen={:?} day={} me={} host={} players={} pos={:.1},{:.1},{:.1} yaw={:.0} pitch={:.0} captured={} room={} keeper={:.1},{:.1},{:.1} kstate={} flags={} held={} light={} hidden={} net={:?} sent={} recv={} paused={} still={}",
                         fps,
                         busy as f32 / 1e6 / frames.max(1) as f32,
                         sw,
                         sh,
                         rw,
                         rh,
+                        LEVEL_NAMES[quality.level],
                         app.screen,
                         app.game.day,
                         me,
@@ -3974,6 +4203,100 @@ impl Guest for Component {
 }
 
 /// The words over the game.
+/// Who is in the house: a row each, in the player's colour, the host
+/// marked, a light by whoever is talking, and what has become of them.
+fn draw_roster(ui: &mut Ui, app: &App, cx: f32, top: f32, px: f32, playing: bool) -> f32 {
+    let me = app.me_n();
+    let mut rows: Vec<(u8, String, String)> = Vec::new();
+    for q in 1..=4u8 {
+        let here = if app.net.online() {
+            q == app.net.me || app.net.present[q as usize]
+        } else {
+            q == me
+        };
+        if !here {
+            continue;
+        }
+        let pl = &app.game.players[(q - 1) as usize];
+        let mut name = app.player_name(q);
+        if q == me {
+            name = format!("{} (YOU)", name);
+        }
+        if app.net.online() && q == app.net.host() {
+            name = format!("{}  HOST", name);
+        }
+        let state = if !playing {
+            String::from("IN THE LOBBY")
+        } else if pl.escaped {
+            String::from("GOT OUT")
+        } else if pl.down > 0.0 {
+            String::from("TAKEN")
+        } else if pl.hidden.is_some() {
+            String::from("HIDING")
+        } else if pl.trapped > 0.0 {
+            String::from("IN A TRAP")
+        } else {
+            let r = app.house.room_at(pl.pos.add(v3(0.0, 0.3, 0.0))) as usize;
+            app.house
+                .rooms
+                .get(r)
+                .map(|r| format!("IN THE {}", r.name))
+                .unwrap_or_default()
+        };
+        rows.push((q, name, state));
+    }
+    let tp = (px * 0.8).round().max(2.0);
+    let row_h = tp * 13.0;
+    let w = px * 120.0;
+    let h = tp * 14.0 + row_h * rows.len() as f32;
+    ui.panel(cx - w * 0.5, top, w, h);
+    ui.text(
+        "WHO IS HERE",
+        cx - w * 0.5 + tp * 4.0,
+        top + tp * 4.0,
+        tp,
+        DIM,
+    );
+    let mut y = top + tp * 15.0;
+    for (q, name, state) in rows {
+        let c = PLAYER_COLOURS[(q - 1) as usize];
+        let col = [c[0] * 1.8, c[1] * 1.8, c[2] * 1.8, 1.0];
+        let x = cx - w * 0.5 + tp * 4.0;
+        let talking = app.time - app.speaking_t[q as usize] < 0.4
+            || (q == me && app.mic.talking && app.mic.level > 0.015);
+        let pulse = if talking {
+            0.6 + 0.4 * (app.time * 14.0).sin().abs()
+        } else {
+            1.0
+        };
+        ui.disc(
+            x + tp * 2.5,
+            y + tp * 3.0,
+            tp * 2.5,
+            [col[0], col[1], col[2], pulse],
+            !talking,
+        );
+        ui.text(&name, x + tp * 8.0, y, tp, col);
+        let muted = q != me && app.muted[q as usize];
+        let right = if muted {
+            format!("{}  MUTED", state)
+        } else {
+            state
+        };
+        let rw = ui.width(&right, tp);
+        let warn = right.starts_with("TAKEN") || right.starts_with("IN A TRAP");
+        ui.text(
+            &right,
+            cx + w * 0.5 - rw - tp * 4.0,
+            y,
+            tp,
+            if warn { RED } else { DIM },
+        );
+        y += row_h;
+    }
+    top + h
+}
+
 fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f32) {
     let (w, h) = ui.screen;
     let px = ui.px;
@@ -4055,6 +4378,7 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
             ),
             Link::Connecting => String::from("RECONNECTING..."),
             Link::Full => String::from("HOUSE FULL"),
+            Link::NoHouse => String::from("NO HOUSE WITH THAT CODE"),
             Link::Failed(_) => String::from("LOST THE HOUSE. TRYING AGAIN..."),
             Link::Off => String::new(),
         };
@@ -4171,6 +4495,9 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
             [col[0] * 1.8, col[1] * 1.8, col[2] * 1.8, 0.9],
         );
     }
+    if app.roster_shown {
+        draw_roster(ui, app, w * 0.5, px * 22.0, px, true);
+    }
     // Chat: the last few lines, fading, bottom left.
     if app.net.online() || !app.chat.is_empty() {
         let cp = (px * 0.75).round().max(2.0);
@@ -4252,9 +4579,9 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
             && !matches!(app.mic.state, talk::MicState::Refused(_))
         {
             let hint = if app.settings.open_mic {
-                "MIC OPEN.  T TO TYPE"
+                "MIC OPEN.  T TO TYPE.  TAB: WHO IS HERE"
             } else {
-                "HOLD V TO TALK.  T TO TYPE"
+                "HOLD V TO TALK.  T TO TYPE.  TAB: WHO IS HERE"
             };
             ui.text(
                 hint,
@@ -4383,11 +4710,13 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
         let mut fingers_stick = None;
         for f in &touch.fingers {
             if let Finger::Stick(cx, cy) = f.1 {
-                fingers_stick = Some((cx, cy, f.3 .0, f.3 .1));
+                let (ox, oy) = ui.origin;
+                fingers_stick = Some((cx - ox, cy - oy, f.3 .0 - ox, f.3 .1 - oy));
             }
         }
-        let (cx, cy, x, y) = fingers_stick.unwrap_or((w * 0.16, h * 0.72, w * 0.16, h * 0.72));
-        let base = h * 0.12;
+        let base = touch.stick_r;
+        let rest = (base * 1.6, h - base * 1.6);
+        let (cx, cy, x, y) = fingers_stick.unwrap_or((rest.0, rest.1, rest.0, rest.1));
         ui.disc(cx, cy, base, [0.9, 0.9, 0.9, 0.12], false);
         ui.disc(cx, cy, base, [0.9, 0.9, 0.9, 0.35], true);
         let (dx, dy) = (x - cx, y - cy);
@@ -4404,12 +4733,13 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
             [0.9, 0.9, 0.9, 0.4],
             false,
         );
-        for (id, bx, by, r, label) in TOUCH_BUTTONS {
+        for &(id, bx, by, r, label) in &touch.spots {
             if !touch_shown(id, app.net.online()) {
                 continue;
             }
+            // The spots are window pixels; the HUD draws inside the safe part.
+            let (bx, by) = (bx - ui.origin.0, by - ui.origin.1);
             let held = touch.held.contains(&id);
-            let (bx, by, r) = (bx * w, by * h, r * h);
             ui.disc(
                 bx,
                 by,
@@ -4422,7 +4752,7 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
                 false,
             );
             ui.disc(bx, by, r, [0.9, 0.85, 0.8, 0.5], true);
-            let lp = ((r * 0.5) / 18.0).round().max(2.0).min(px);
+            let lp = ((r * 0.42) / 14.0).round().max(2.0).min(px * 1.2);
             ui.centre_at(label, bx, by - lp * 3.5, lp, PALE);
         }
     }

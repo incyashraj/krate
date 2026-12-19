@@ -103,11 +103,20 @@ for (const [label, viewport, ua] of [['desktop', { width: 1280, height: 800 }, u
   const opens = points.filter((p) => p.blobs[0] === 'open');
   check(opens.length === 1 && opens[0].blobs[2] === 'tab' && opens[0].blobs[7] === hash && opens[0].blobs[10] === 'proof',
     `[${label}] one open, from the tab, for this app, with the post's tag`, opens.map((p) => p.blobs));
-  const made = await page.evaluate(() => ({ shown: !document.getElementById('made').hidden, href: document.getElementById('makeOwn').href, text: document.getElementById('made').innerText }));
+  // A phone gives a running app the whole screen: Krate's bar and the
+  // Made with line are behind the small Krate button over it.
+  if (label === 'phone') {
+    const full = await page.evaluate(() => { const f = document.getElementById('screen').getBoundingClientRect(); return { immersive: document.body.classList.contains('immersive'), made: getComputedStyle(document.getElementById('made')).display, cover: (f.width * f.height) / (innerWidth * innerHeight) }; });
+    check(full.immersive && full.made === 'none' && full.cover >= 0.95, '[phone] the app has the whole screen, the Made with line behind the Krate button', full);
+    await page.click('#immersiveMenu');
+    await page.waitForTimeout(200);
+  }
+  const made = await page.evaluate(() => ({ shown: !document.getElementById('made').hidden && getComputedStyle(document.getElementById('made')).display !== 'none', href: document.getElementById('makeOwn').href, text: document.getElementById('made').innerText }));
   check(made.shown && made.href === `https://krate.tech/app/?via=player&from=${hash}` && /Made with Krate/.test(made.text) && /Make your own/.test(made.text),
     `[${label}] Made with Krate, Make your own, linking to Studio with the app`, made);
   const frame = await page.evaluate(() => { const f = document.getElementById('frame').getBoundingClientRect(); const m = document.getElementById('made').getBoundingClientRect(); return { frameBottom: f.bottom, madeTop: m.top, scroll: document.documentElement.scrollWidth, width: innerWidth }; });
-  check(frame.frameBottom <= frame.madeTop + 0.5 && frame.scroll <= frame.width, `[${label}] the line never covers the app, and nothing scrolls sideways`, frame);
+  if (label === 'phone') check(frame.scroll <= frame.width, '[phone] the Krate button brings the line over the app, and nothing scrolls sideways', frame);
+  else check(frame.frameBottom <= frame.madeTop + 0.5 && frame.scroll <= frame.width, `[${label}] the line never covers the app, and nothing scrolls sideways`, frame);
   const [popup] = await Promise.all([context.waitForEvent('page', { timeout: 5000 }).catch(() => null), page.click('#makeOwn')]);
   await page.waitForTimeout(300);
   check(points.some((p) => p.blobs[0] === 'badge' && p.blobs[7] === hash), `[${label}] pressing Make your own is counted`, points.map((p) => p.blobs[0]));
@@ -135,20 +144,22 @@ for (const [label, viewport, ua] of [['phone', { width: 375, height: 812 }, IPHO
   const page = await context.newPage();
   const open = async () => {
     await page.goto(`${base}/run/${hash}?keep_after=400`);
-    await page.waitForFunction(() => window.__krate && window.__krate.state === 'consent', null, { timeout: 30000 }).catch(() => {});
-    await page.click('#consentAllow');
+    await page.waitForFunction(() => window.__krate && ['consent', 'app'].includes(window.__krate.state), null, { timeout: 30000 }).catch(() => {});
+    // A yes is remembered for the app in this browser (K-1316): the second
+    // open goes straight in.
+    if (await page.evaluate(() => window.__krate.state) === 'consent') await page.click('#consentAllow');
     await page.waitForFunction(() => window.__krate.frames > 0 && window.__krate.keep, null, { timeout: 30000 }).catch(() => {});
     await page.waitForTimeout(1200);
     return page.evaluate(() => {
       const k = document.getElementById('keep'), r = k.getBoundingClientRect(), m = document.getElementById('made').getBoundingClientRect();
-      return { shown: !k.hidden, text: k.innerText, keep: window.__krate.keep, persisted: window.__krate.persisted, bottom: r.bottom, madeTop: m.top, left: r.left, right: r.right, width: innerWidth };
+      return { shown: !k.hidden, text: k.innerText, keep: window.__krate.keep, persisted: window.__krate.persisted, top: r.top, bottom: r.bottom, madeTop: m.top, left: r.left, right: r.right, width: innerWidth, height: innerHeight, immersive: document.body.classList.contains('immersive') };
     });
   };
   const first = await open();
   if (label === 'phone') {
     check(first.shown && first.keep.kind === 'ios' && /Keep Budget Splitter/.test(first.text) && /Share, then Add to Home Screen/.test(first.text),
       '[phone] after use, one card says how to keep the app on this phone', first);
-    check(first.bottom <= first.madeTop + 0.5 && first.left >= 0 && first.right <= first.width, '[phone] the card sits above the Made with line and inside the screen', first);
+    check(first.immersive && first.top >= 0 && first.bottom <= first.height * 0.5 && first.left >= 0 && first.right <= first.width, '[phone] the card sits high on the full-screen app, clear of the thumbs, inside the screen', first);
     check(typeof first.persisted === 'boolean', "[phone] the app's data is asked to stay", first.persisted);
     if (shots) await page.screenshot({ path: join(shots, 'receive-proof-keep.png') });
     await page.click('#keepClose');

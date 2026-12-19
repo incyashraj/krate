@@ -1449,7 +1449,12 @@ It sends the joiner `{\"t\":\"role\",\"p\":N,\"peers\":K,\"present\":[...],\"sea
 seats by default; ask for up to four with `?seats=4` on the address. Each \
 newcomer takes the lowest free number, so a dropped player who comes \
 back gets their seat again; a full room answers 409 before the socket \
-opens -- say \"that game is full\". The usual shape: the lowest number \
+opens -- say \"that game is full\". Someone joining a friend's game adds \
+`&join=1`: into a room nobody opened the hub sends \
+`{\"t\":\"refused\",\"why\":\"no-house\"}` and closes (code 4404), so a \
+mistyped code says \"no game with that code\" and lets them type it again \
+instead of starting an empty game; the one who opens it, or comes back \
+after a drop, leaves the flag off. The usual shape: the lowest number \
 present runs the shared world (enemies, doors, the score) and sends a \
 snapshot about ten times a second; everyone else sends their own \
 position and what they asked to do. When that player leaves, the next \

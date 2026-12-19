@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Opening an app - Krate</title>
 <meta name="description" content="A Krate app, open in this tab. Nothing to install.">
 <meta name="robots" content="noindex">
@@ -119,6 +119,14 @@
   <button class="x" id="keepClose" type="button" aria-label="Not now">&times;</button>
 </div>
 
+<!-- On a phone a running app has the whole screen; this brings Krate's bar
+     and the Made with line back over it, and away again. -->
+<button class="imenu" id="immersiveMenu" type="button" hidden aria-label="Krate: close or report this app" aria-expanded="false"><img src="/player/krate-mark-3d-96.png" alt="" width="18" height="18"></button>
+<div class="copyask" id="copyAsk" hidden role="dialog" aria-label="Copy">
+  <span class="cw" id="copyAskWords"></span>
+  <button class="btn dark small" id="copyAskGo" type="button">Copy</button>
+  <button class="x" id="copyAskClose" type="button" aria-label="Hide this">&times;</button>
+</div>
 <footer class="made" id="made" hidden>
   <a class="mk" id="makeOwn" href="https://krate.tech/app/" target="_blank" rel="noopener"><img src="/player/krate-mark-3d-96.png" alt="" width="16" height="16"><span class="by">Made with Krate</span><span class="own">Make your own</span></a>
   <button class="rep" id="reportOpen" type="button" aria-haspopup="dialog">Report</button>

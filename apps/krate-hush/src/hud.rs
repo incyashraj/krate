@@ -37,9 +37,29 @@ pub struct Ui {
     pub hover: Option<(f32, f32)>,
     /// The keyboard's choice among the buttons.
     pub focus: Option<u32>,
+    /// Drawing inside a part of the window (what the notch and the home
+    /// bar leave): `screen` is that part's size, `origin` its corner, and
+    /// `full` the whole window.
+    pub origin: (f32, f32),
+    pub full: (f32, f32),
 }
 
 impl Ui {
+    /// Draw within the part of the window `safe` (top, right, bottom,
+    /// left) leaves, until `whole`.
+    pub fn inset(&mut self, safe: [f32; 4]) {
+        self.origin = (safe[3], safe[0]);
+        self.screen = (
+            (self.full.0 - safe[1] - safe[3]).max(1.0),
+            (self.full.1 - safe[0] - safe[2]).max(1.0),
+        );
+    }
+
+    pub fn whole(&mut self) {
+        self.origin = (0.0, 0.0);
+        self.screen = self.full;
+    }
+
     pub fn new(screen: (f32, f32), density: f32) -> Ui {
         let by_size = (screen.1.min(screen.0 * 0.62) / 200.0).clamp(2.0, 7.0);
         let px = by_size.max(density * 1.8).round();
@@ -50,15 +70,33 @@ impl Ui {
             buttons: Vec::new(),
             hover: None,
             focus: None,
+            origin: (0.0, 0.0),
+            full: screen,
         }
     }
 
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, col: Rgba) {
-        font::rect(&mut self.v, x, y, w, h, self.screen, col);
+        font::rect(
+            &mut self.v,
+            x + self.origin.0,
+            y + self.origin.1,
+            w,
+            h,
+            self.full,
+            col,
+        );
     }
 
     pub fn raw(&mut self, s: &str, x: f32, y: f32, px: f32, col: Rgba) {
-        font::layout(&mut self.v, s, x, y, px, self.screen, col);
+        font::layout(
+            &mut self.v,
+            s,
+            x + self.origin.0,
+            y + self.origin.1,
+            px,
+            self.full,
+            col,
+        );
     }
 
     /// Words with a drop shadow, so they read on any picture.
@@ -96,8 +134,8 @@ impl Ui {
     pub fn disc(&mut self, cx: f32, cy: f32, r: f32, col: Rgba, ring: bool) {
         let to = |sx: f32, sy: f32| {
             (
-                sx / self.screen.0 * 2.0 - 1.0,
-                1.0 - sy / self.screen.1 * 2.0,
+                (sx + self.origin.0) / self.full.0 * 2.0 - 1.0,
+                1.0 - (sy + self.origin.1) / self.full.1 * 2.0,
             )
         };
         let (ax, ay) = to(cx - r, cy - r);
@@ -128,7 +166,12 @@ impl Ui {
             w,
             h,
         };
-        let hot = self.hover.map(|(x, y)| r.hit(x, y)).unwrap_or(false) || self.focus == Some(id);
+        let (ox, oy) = self.origin;
+        let hot = self
+            .hover
+            .map(|(x, y)| r.hit(x - ox, y - oy))
+            .unwrap_or(false)
+            || self.focus == Some(id);
         let bg = if hot {
             [0.32, 0.05, 0.04, 0.85]
         } else {
@@ -154,7 +197,16 @@ impl Ui {
             p,
             if hot { PALE } else { INK },
         );
-        self.buttons.push((id, r));
+        // Kept in window pixels, where clicks and taps land.
+        self.buttons.push((
+            id,
+            Rect {
+                x: r.x + ox,
+                y: r.y + oy,
+                w: r.w,
+                h: r.h,
+            },
+        ));
         r
     }
 

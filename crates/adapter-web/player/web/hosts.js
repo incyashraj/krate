@@ -147,7 +147,7 @@ export function buildImports(ctx) {
         break;
       case 'text': ui.text(w, r.text); ctx.inputAt(r.at); break;
       case 'close': ui.close_requested(w); break;
-      case 'resize': ctx.resize(w, r.width, r.height); break;
+      case 'resize': if (r.safe) ctx.setSafe(r.safe, r.fill); ctx.resize(w, r.width, r.height); break;
       case 'theme': ui.theme(r.dark); break;
       case 'blur': ui.blurred(); break;
       // A file dropped on the app, or a drag over it: the page already
@@ -897,7 +897,10 @@ export function buildImports(ctx) {
           width: s.width, height: s.height,
           widthClass: cls(s.width, 600, 1000), heightClass: cls(s.height, 500, 900),
           input: s.touch ? 'touch' : 'pointer',
-          safe: { top: 0, right: 0, bottom: 0, left: 0 },
+          // What the notch, the rounded corners and the home bar cover, in
+          // the window's points (the page fills the screen edge to edge on
+          // a phone, so the app keeps its controls out of these).
+          safe: s.safe || { top: 0, right: 0, bottom: 0, left: 0 },
         };
       },
     },
@@ -1057,6 +1060,12 @@ export function buildImports(ctx) {
       post: ctx.gpu.post,
       bridge,
       scale: ui.scale ? ui.scale() : 1,
+      // A phone's GPU is not a computer's: a GPU surface on a touch screen
+      // is held to about a million pixels however dense the screen (a
+      // Pixel at DPR 2.6 would otherwise hand the app 2.6 million to fill
+      // every frame). The browser stretches it to the canvas. A computer
+      // keeps up to 4K's worth.
+      pixelBudget: ctx.screen && ctx.screen('0').touch ? 1_000_000 : 8_300_000,
       fail: (payload) => new HostError(payload),
       rect: (w, widget) => { const r = ui.canvas_rect(w.toString(), widget.toString()); return r.length ? Array.from(r) : null; },
       hole: (w, widget, on) => ui.surface_hole(w.toString(), widget.toString(), on),

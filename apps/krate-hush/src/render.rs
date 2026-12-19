@@ -471,6 +471,8 @@ pub struct Renderer {
     /// The share of the window's pixels the house is drawn at (0.4..1).
     pub scale: f32,
     pub max_pixels: f32,
+    /// Bloom on or off (off: the glow texture is cleared once a frame).
+    pub bloom_on: bool,
     frame_buf: u64,
     static_vb: u64,
     static_verts: u32,
@@ -819,6 +821,7 @@ impl Renderer {
             surface_size: (0, 0),
             scale: 1.0,
             max_pixels: 1_700_000.0,
+            bloom_on: true,
             frame_buf,
             static_vb,
             static_verts: (house_mesh.len() / FLOATS) as u32,
@@ -1083,16 +1086,20 @@ impl Renderer {
             ),
             scene,
         )?;
-        // 3. Bloom, down then up.
+        // 3. Bloom, down then up (off: the glow is only cleared).
         run(
             pass(s.bloom[0].1, Some(black), None),
-            vec![
-                t::RenderCommand::SetPipeline(self.p_bright),
-                set_group(0, s.g_bright),
-                draw(3),
-            ],
+            if self.bloom_on {
+                vec![
+                    t::RenderCommand::SetPipeline(self.p_bright),
+                    set_group(0, s.g_bright),
+                    draw(3),
+                ]
+            } else {
+                Vec::new()
+            },
         )?;
-        for i in 1..BLOOM_LEVELS {
+        for i in (1..BLOOM_LEVELS).filter(|_| self.bloom_on) {
             run(
                 pass(s.bloom[i].1, Some(black), None),
                 vec![
@@ -1102,7 +1109,11 @@ impl Renderer {
                 ],
             )?;
         }
-        for (k, i) in (0..BLOOM_LEVELS - 1).rev().enumerate() {
+        for (k, i) in (0..BLOOM_LEVELS - 1)
+            .rev()
+            .enumerate()
+            .filter(|_| self.bloom_on)
+        {
             run(
                 pass(s.bloom[i].1, None, None),
                 vec![
@@ -1146,6 +1157,18 @@ impl Renderer {
             self.resize(size.0, size.1)?;
         }
         Ok(true)
+    }
+
+    /// Change the pixel budget; takes effect at once.
+    pub fn set_budget(&mut self, px: f32) -> R<()> {
+        if (px - self.max_pixels).abs() > 1.0 {
+            self.max_pixels = px;
+            if self.surface_size.0 > 0 {
+                let (w, h) = self.surface_size;
+                self.resize(w, h)?;
+            }
+        }
+        Ok(())
     }
 
     /// Change the drawing scale; takes effect at once.
