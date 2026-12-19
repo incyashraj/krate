@@ -1,0 +1,11 @@
+tour:opened door 10
+tour:hid in SPARE ROOM from him
+tour:came out after 40 s
+tour:opened door 9
+tour:hid in NURSERY from him
+tour:came out after 45 s
+tour:hid in NURSERY from him
+tour:came out after 45 s
+spotted:player 1 at 2.4,3.0,2.3 keeper 4.1,3.0,3.8 t=181
+caught:player 1 day 1 at 2.6,3.0,2.5 keeper 3.3,3.0,3.1 pale 14.6,-3.0,11.2 t=181
+lost:day 1

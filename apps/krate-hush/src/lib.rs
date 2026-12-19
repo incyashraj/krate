@@ -1588,6 +1588,24 @@ fn quick(out: &OutputStream) -> i32 {
     }
     let one_battery = g.items.iter().filter(|it| it.kind == BATTERY && !it.gone).count() == 1;
     ok(g.phase == Phase::Lost && one_battery && !g.traps.is_empty(), "nightmare_one_night", &mut fails);
+    // He never stands stuck at the attic hatch: from the top of the ladder
+    // he finds his way back down within half a minute.
+    let mut g = Game::new(&house, 25);
+    g.flags |= F_HATCH;
+    g.hatch_open = 1.0;
+    g.players[0].present = true;
+    g.players[0].pos = v3(3.0, 0.0, 9.0);
+    g.players[0].hidden = Some(0);
+    g.keeper.pos = v3(8.0, 6.0, 9.0);
+    g.keeper.state = KState::Patrol;
+    g.day_time = 300.0;
+    let mut left_attic = false;
+    for _ in 0..(30 * 40) {
+        g.step(&house, 1.0 / 30.0);
+        // Down the ladder and round it, not back up it.
+        left_attic |= g.keeper.pos.y < 4.0 && flat_dist(g.keeper.pos, v3(7.7, 0.0, 7.0)) > 2.5;
+    }
+    ok(left_attic, "keeper_leaves_attic", &mut fails);
     // The house survives the wire: a snapshot read back is the same house.
     let mut a = Game::new(&house, 55);
     a.flags = F_POWER | F_CHAIN;
@@ -3870,6 +3888,11 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
     if t.done || app.me.caught.is_some() || app.me.wake > 1.0 {
         return None;
     }
+    // A line every half minute: what it is doing, where, where he is.
+    if (app.time / 30.0).floor() != ((app.time - dt) / 30.0).floor() {
+        let k = &app.game.keeper;
+        line(out, &format!("tour:status job {} {:?} at {:.1},{:.1},{:.1} keeper {:?} {:.1},{:.1},{:.1} day {} hiding {}", t.at, t.jobs.get(t.at), app.me.pos.x, app.me.pos.y, app.me.pos.z, k.state, k.pos.x, k.pos.y, k.pos.z, app.game.day, t.hiding.is_some()));
+    }
     // Caught: wake in bed and start the job again from there.
     if app.caught_count != t.catches_seen {
         t.catches_seen = app.caught_count;
@@ -3918,8 +3941,8 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
             return None;
         }
         let held = held + dt;
-        let near = (level_of(k_pos.y + 0.2) == level_of(hd.exit.y + 0.2) && k_pos.sub(hd.exit).len() < 15.0) || k_pos.sub(hd.exit).len() < 8.0 || matches!(k_state, KState::Search | KState::Investigate | KState::Check);
-        if held < 8.0 || (near && held < 90.0) || hunted {
+        let near = (level_of(k_pos.y + 0.2) == level_of(hd.exit.y + 0.2) && k_pos.sub(hd.exit).len() < 15.0) || k_pos.sub(hd.exit).len() < 8.0 || (matches!(k_state, KState::Search | KState::Investigate | KState::Check) && k_pos.sub(hd.exit).len() < 12.0);
+        if held < 6.0 || (near && held < 25.0) || hunted {
             t.hiding = Some((h, held, true));
             return None;
         }
@@ -3942,14 +3965,14 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
             if dm > reach || dk < dm + 1.5 {
                 continue;
             }
-            let score = dm - dk * 0.3 + app.game.hide_memory.get(i).copied().unwrap_or(0) as f32 * 3.0;
+            let score = dm - dk * 0.3 + app.game.hide_memory.get(i).copied().unwrap_or(0) as f32 * 10.0;
             if best.map(|b| score < b.0).unwrap_or(true) {
                 best = Some((score, i as u8));
             }
         }
         best.map(|b| b.1)
     };
-    if hunted && !app.game.saw_recently(me, 1.3) {
+    if hunted && !app.game.saw_recently(me, 0.9) {
         if let Some(h) = pick_hide(app, 7.0) {
             t.hiding = Some((h, 0.0, false));
             t.walk = None;
@@ -3958,16 +3981,19 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
         }
     }
     // Close and coming this way, not yet hunting: get out of his road.
-    if !hunted && (k_pos.sub(p).len() < 5.5 || (k_pos.sub(p).len() < 10.0 && !app.house.blocked(p.add(v3(0.0, 1.2, 0.0)), k_pos.add(v3(0.0, 1.8, 0.0)), &app.game.door_boxes(&app.house)))) {
+    let facing_me = look_dir(app.game.keeper.yaw + app.game.keeper.head, 0.0).dot(p.sub(k_pos).norm()) > 0.2;
+    let noticed = app.game.saw_recently(me, 0.6);
+    if !hunted && !noticed && (k_pos.sub(p).len() < 4.5 || (facing_me && k_pos.sub(p).len() < 10.0 && !app.house.blocked(p.add(v3(0.0, 1.2, 0.0)), k_pos.add(v3(0.0, 1.8, 0.0)), &app.game.door_boxes(&app.house)))) {
         if let Some(h) = pick_hide(app, 6.0) {
             t.hiding = Some((h, 0.0, false));
             t.walk = None;
             return None;
         }
     }
-    // Run when he hunts you: to the far side of the floor, choosing again
-    // every couple of seconds.
-    if hunted {
+    // Run when he hunts you (walk, quickly, when he has only half seen you):
+    // to the far side of the floor, out of his sight, choosing again every
+    // couple of seconds. Never into a hiding place while he is watching.
+    if hunted || noticed {
         t.flee_t -= dt;
         if t.flee.is_none() || t.flee_t <= 0.0 {
             let lvl = level_of(p.y + 0.2);
@@ -3989,13 +4015,19 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
             }
         }
         app.me.crouch = false;
-        app.bot_run = true;
+        app.bot_run = hunted;
         if let Some(mut w) = t.flee.take() {
             let drive = walker_drive(app, &mut w, dt, out);
-            t.flee = Some(w);
             if drive.is_some() {
+                t.flee = Some(w);
                 return drive;
             }
+        }
+        // Reached the far side and still hunted: hide if anywhere is near.
+        t.flee_t = 0.0;
+        if let Some(h) = pick_hide(app, 9.0) {
+            t.hiding = Some((h, 0.0, false));
+            t.walk = None;
         }
         return None;
     }
@@ -4011,7 +4043,8 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
         for (a, b) in ends {
             for (mine, his) in [(a, b), (b, a)] {
                 let (m, hpos) = (app.house.nodes[mine], app.house.nodes[his]);
-                if m.sub(p).len() < 3.0 && level_of(hpos.y + 0.2) == level_of(k_pos.y + 0.2) && hpos.sub(k_pos).len() < 9.0 {
+                if m.sub(p).len() < 2.0 && level_of(hpos.y + 0.2) == level_of(k_pos.y + 0.2) && hpos.sub(k_pos).len() < 5.0 && t.face_t > -30.0 {
+                    t.face_t -= dt;
                     let wait_yaw = app.me.yaw;
                     app.me.crouch = true;
                     return Some((0.0, wait_yaw));

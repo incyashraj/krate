@@ -308,6 +308,9 @@ pub struct Keeper {
     pub halt: f32,
     /// He has heard someone: his breathing changes.
     pub alert: f32,
+    stuck: f32,
+    /// A watchdog: where he was, and how long he has been there.
+    watch: (V3, f32),
 }
 
 #[derive(Clone, Copy)]
@@ -686,6 +689,8 @@ impl Game {
                 head_want: 0.0,
                 halt: 0.0,
                 alert: 0.0,
+                stuck: 0.0,
+                watch: (v3(0.0, 0.0, 0.0), 0.0),
             },
             players: [
                 PlayerPub::empty(),
@@ -742,6 +747,12 @@ impl Game {
         }
         g.start_day(house);
         g
+    }
+
+    /// For the check run: where he is going and by which nodes.
+    pub fn keeper_debug(&self) -> String {
+        let k = &self.keeper;
+        alloc::format!("goal {:.1},{:.1},{:.1} path {:?} at {} timer {:.1} halt {:.1} guard {:?}", k.goal.x, k.goal.y, k.goal.z, k.path, k.path_i, k.timer, k.halt, self.guard.map(|g| (g.x, g.y, g.z)))
     }
 
     /// Whether he has had player `p` in sight in the last `secs`.
@@ -823,7 +834,7 @@ impl Game {
             3 => 32.0,
             4 => 26.0,
             _ => 20.0,
-        };
+        } * if self.difficulty == 0 { 1.5 } else { 1.0 };
         // He starts downstairs, away from whoever is waking upstairs: you
         // hear him below before you ever see him. A different room each day;
         // the attic once its hatch is down.
@@ -1691,7 +1702,7 @@ impl Game {
             dark
         };
         if p.crouch {
-            vis *= 0.6;
+            vis *= [0.45f32, 0.6, 0.65][self.difficulty.min(2) as usize];
         }
         let range = if chasing { 18.0 } else { 15.0 * vis };
         if d > range {
@@ -1906,7 +1917,7 @@ impl Game {
                         .filter(|(i, h)| self.hide_memory[*i] > 0 && level_of(h.exit.y + 0.2) == level_of(kp.y + 0.2) && h.exit.sub(kp).len() < 11.0)
                         .map(|(i, _)| i as u8)
                         .collect();
-                    let spots: Vec<u8> = if !remembered.is_empty() && self.rng.f() < 0.75 {
+                    let spots: Vec<u8> = if !remembered.is_empty() && self.rng.f() < [0.4f32, 0.7, 0.85][self.difficulty.min(2) as usize] {
                         remembered
                     } else {
                         house
@@ -1917,7 +1928,7 @@ impl Game {
                             .map(|(i, _)| i as u8)
                             .collect()
                     };
-                    let chance = 0.3 + if spots.iter().any(|h| self.hide_memory[*h as usize] > 0) { 0.45 } else { 0.0 };
+                    let chance = [0.2f32, 0.3, 0.4][self.difficulty.min(2) as usize] + if spots.iter().any(|h| self.hide_memory[*h as usize] > 0) { [0.25f32, 0.45, 0.5][self.difficulty.min(2) as usize] } else { 0.0 };
                     if !spots.is_empty() && self.rng.f() < chance {
                         let h = spots[self.rng.below(spots.len())];
                         self.keeper.state = KState::Check;
@@ -2028,6 +2039,7 @@ impl Game {
         };
         self.keeper.door_wait = (self.keeper.door_wait - dt).max(0.0);
         let mut moved = 0.0;
+        let mut intent = false;
         if speed > 0.0 {
             let goal_point = if self.keeper.path_i < self.keeper.path.len() {
                 Some(house.nodes[self.keeper.path[self.keeper.path_i]])
@@ -2054,6 +2066,7 @@ impl Game {
                 None
             };
             if let Some(to) = direct.or(goal_point) {
+                intent = flat_dist(to, self.keeper.pos) > 0.4;
                 // A shut door on the way: he opens it.
                 if direct.is_none()
                     && self.keeper.path_i > 0
@@ -2136,6 +2149,39 @@ impl Game {
             }
         }
         self.keeper.speed_now = if dt > 0.0 { moved / dt } else { 0.0 };
+        // Never stuck: if he means to move and has not for a few seconds
+        // (a stair landing, a corner of furniture), he steps to the nearest
+        // node and plans again.
+        if intent && speed > 0.0 && moved < speed * dt * 0.2 {
+            self.keeper.stuck += dt;
+        } else {
+            self.keeper.stuck = 0.0;
+        }
+        // And never lost in thought: twenty seconds in one spot outside a
+        // catch or a stare, he picks somewhere new to walk.
+        if self.keeper.pos.sub(self.keeper.watch.0).len() > 0.5 {
+            self.keeper.watch = (self.keeper.pos, 0.0);
+        } else {
+            self.keeper.watch.1 += dt;
+        }
+        if self.keeper.watch.1 > 20.0 && !matches!(st, KState::Catch | KState::Stare) {
+            self.keeper.watch.1 = 0.0;
+            self.keeper.state = KState::Patrol;
+            self.keeper.check = None;
+            self.keeper.kneel = 0.0;
+            let goal = self.patrol_goal(house);
+            self.plan_to(house, goal);
+        }
+        if self.keeper.stuck > 3.0 {
+            self.keeper.stuck = 0.0;
+            let n = house.nearest_node(self.keeper.pos, &[]);
+            self.keeper.pos = house.nodes[n];
+            self.keeper.path.clear();
+            self.keeper.path_i = 0;
+            self.keeper.repath = 0.0;
+            let g = self.keeper.goal;
+            self.plan_to(house, g);
+        }
         self.keeper.stride += moved * 2.2;
         self.keeper.reach += ((if st == KState::Chase { 1.0 } else { 0.0 }) - self.keeper.reach)
             * (dt * 3.0).min(1.0);
@@ -2200,7 +2246,7 @@ impl Game {
             .collect();
         let drawn = !away
             && !present.is_empty()
-            && self.rng.f() < clamp(self.since_contact / [150.0f32, 100.0, 70.0][self.difficulty.min(2) as usize], 0.12, 0.8);
+            && self.rng.f() < clamp(self.since_contact / [200.0f32, 100.0, 70.0][self.difficulty.min(2) as usize], [0.05f32, 0.12, 0.12][self.difficulty.min(2) as usize], [0.25f32, 0.7, 0.85][self.difficulty.min(2) as usize]);
         let options: Vec<usize> = house
             .patrol
             .iter()
@@ -2240,7 +2286,9 @@ impl Game {
     fn catch(&mut self, house: &House, p: u8) {
         let pi = (p - 1) as usize;
         let pos = self.players[pi].pos;
-        if let Some(i) = self.held_by(p) {
+        // On Normal you wake still holding what you had; harder, it is left
+        // where he took you.
+        if let Some(i) = self.held_by(p).filter(|_| self.difficulty > 0) {
             let f = house
                 .floor_at(pos.x, pos.z, pos.y + 0.3, self.hatch_open > 0.5)
                 .unwrap_or(pos.y);

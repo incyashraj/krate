@@ -2842,6 +2842,8 @@ fn nav(h: &mut House) {
         n(1, 11.0, 10.5), // 52 kitchen, south-west
         n(0, 8.6, 5.6),   // 53 basement, past the stairs
         n(3, 9.6, 8.8),   // 54 attic, beside the ladder
+        n(2, 6.5, 6.0),   // 55 landing, west of the attic ladder
+        n(2, 6.5, 9.0),   // 56 landing, past the attic ladder
     ];
     let e = |a: usize, b: usize| Edge {
         a,
@@ -2884,7 +2886,10 @@ fn nav(h: &mut House) {
         e(20, 21),
         e(21, 22),
         e(22, 23),
-        e(23, 24),
+        // The attic ladder fills the middle of the landing: round it by the west side.
+        e(23, 55),
+        e(55, 56),
+        e(56, 24),
         e(24, 25),
         e(23, 26),
         d(26, 31, 9),
@@ -2896,7 +2901,7 @@ fn nav(h: &mut House) {
         d(29, 34, 12),
         e(34, 30),
         d(30, 35, 13),
-        e(24, 36),
+        e(23, 36),
         Edge {
             a: 36,
             b: 37,
