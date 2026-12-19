@@ -49,7 +49,7 @@ use krate::{
     io::{args, stdio, streams::OutputStream},
     store as kv,
     time::clock,
-    ui::{events, pointer, text_entry, touch, tree, types, window},
+    ui::{events, pointer, screen, text_entry, touch, tree, types, window},
     Guest,
 };
 use math::*;
@@ -99,6 +99,8 @@ struct Options {
     kneel: bool,
     tame: bool,
     level: u8,
+    /// quality=auto|low|medium|high for this run.
+    quality: Option<u8>,
     open_mic: bool,
     say: Option<String>,
     /// For pictures: things placed by hand (kind, where).
@@ -130,6 +132,7 @@ fn options() -> Options {
         kneel: false,
         tame: false,
         level: 0,
+        quality: None,
         open_mic: false,
         say: None,
         place: Vec::new(),
@@ -148,6 +151,10 @@ fn options() -> Options {
             "kneel" => o.kneel = true,
             "tame" => o.tame = true,
             "openmic" => o.open_mic = true,
+            "quality=auto" => o.quality = Some(0),
+            "quality=low" => o.quality = Some(1),
+            "quality=medium" => o.quality = Some(2),
+            "quality=high" => o.quality = Some(3),
             _ => {}
         }
         if let Some(v) = w.strip_prefix("seconds=").and_then(|s| s.parse().ok()) {
@@ -227,11 +234,132 @@ fn options() -> Options {
 
 // ---- settings ------------------------------------------------------------------------
 
+/// How much the house costs to draw, lowest first: the pixels it is drawn
+/// at, bloom, the torch's shadows, how many lamps light it.
+const LEVELS: [(f32, bool, bool, usize); 5] = [
+    (300_000.0, false, false, 6),
+    (550_000.0, false, true, 10),
+    (850_000.0, true, true, 16),
+    (1_300_000.0, true, true, 24),
+    (1_900_000.0, true, true, 24),
+];
+const LEVEL_NAMES: [&str; 5] = ["lowest", "low", "medium", "high", "highest"];
+
+/// Quality: fixed, or Auto -- which watches the frame rate, steps down
+/// when frames are missed and back up when there is room, and remembers a
+/// level that failed so it does not flicker between two.
+struct Quality {
+    auto: bool,
+    level: usize,
+    window_t: f32,
+    window_frames: u32,
+    since_change: f32,
+    good_windows: u32,
+    /// The lowest level that missed frames, and how long it stays barred.
+    ceiling: usize,
+    ceiling_t: f32,
+    misses: u32,
+    pub changes: u32,
+}
+
+impl Quality {
+    fn new(setting: u8, touch: bool) -> Quality {
+        let mut q = Quality {
+            auto: true,
+            level: 2,
+            window_t: 0.0,
+            window_frames: 0,
+            since_change: -2.0,
+            good_windows: 0,
+            ceiling: LEVELS.len(),
+            ceiling_t: 0.0,
+            misses: 0,
+            changes: 0,
+        };
+        q.choose(setting, touch);
+        q
+    }
+
+    fn choose(&mut self, setting: u8, touch: bool) {
+        self.auto = setting == 0;
+        self.level = match setting {
+            1 => 0,
+            2 => 2,
+            3 => 4,
+            // Auto starts where a phone or a computer usually can.
+            _ => {
+                if touch {
+                    2
+                } else {
+                    4
+                }
+            }
+        };
+        self.since_change = -2.0;
+        self.ceiling = LEVELS.len();
+        self.good_windows = 0;
+    }
+
+    /// One frame drawn, `secs` after the last. Returns true when the level
+    /// changed.
+    fn tick(&mut self, secs: f32) -> bool {
+        if !self.auto {
+            return false;
+        }
+        self.since_change += secs;
+        if self.ceiling_t > 0.0 {
+            self.ceiling_t -= secs;
+            if self.ceiling_t <= 0.0 {
+                self.ceiling = LEVELS.len();
+            }
+        }
+        // The first two seconds after a change (and the start) settle.
+        if self.since_change < 0.0 {
+            return false;
+        }
+        self.window_t += secs;
+        self.window_frames += 1;
+        if self.window_t < 1.5 {
+            return false;
+        }
+        let fps = self.window_frames as f32 / self.window_t;
+        self.window_t = 0.0;
+        self.window_frames = 0;
+        if fps < 50.0 && self.level > 0 {
+            // Far off: two steps at once, so a slow phone settles fast.
+            let down = if fps < 30.0 && self.level > 1 { 2 } else { 1 };
+            // Each miss bars that level for longer: a minute, then two...
+            self.ceiling = self.level;
+            self.ceiling_t = 60.0 * (1u32 << self.misses.min(4)) as f32;
+            self.misses += 1;
+            self.level -= down;
+            self.since_change = -1.0;
+            self.good_windows = 0;
+            self.changes += 1;
+            return true;
+        }
+        if fps >= 57.0 {
+            self.good_windows += 1;
+        } else {
+            self.good_windows = 0;
+        }
+        if self.good_windows >= 4 && self.level + 1 < self.ceiling.min(LEVELS.len()) {
+            self.level += 1;
+            self.since_change = -1.0;
+            self.good_windows = 0;
+            self.changes += 1;
+            return true;
+        }
+        false
+    }
+}
+
 #[derive(Clone)]
 struct Settings {
     look: f32,
     volume: f32,
-    lines: u32,
+    /// 0 auto, 1 low, 2 medium, 3 high.
+    quality: u8,
     invert: bool,
     bright: f32,
     name: String,
@@ -244,7 +372,7 @@ impl Settings {
         let mut s = Settings {
             look: 1.0,
             volume: 0.8,
-            lines: 420,
+            quality: 0,
             invert: false,
             bright: 1.0,
             name: String::from("GUEST"),
@@ -256,7 +384,12 @@ impl Settings {
                 if p.len() >= 6 {
                     s.look = p[0].parse().unwrap_or(1.0);
                     s.volume = p[1].parse().unwrap_or(0.8);
-                    s.lines = p[2].parse().unwrap_or(270);
+                    // Older saves held a line count here: they start on Auto.
+                    s.quality = p[2]
+                        .strip_prefix('q')
+                        .and_then(|q| q.parse().ok())
+                        .unwrap_or(0)
+                        .min(3);
                     s.invert = p[3] == "1";
                     s.bright = p[4].parse().unwrap_or(1.0);
                     if !p[5].is_empty() {
@@ -273,7 +406,7 @@ impl Settings {
             "{:.2}|{:.2}|{}|{}|{:.2}|{}|{}",
             self.look,
             self.volume,
-            self.lines,
+            format!("q{}", self.quality),
             if self.invert { 1 } else { 0 },
             self.bright,
             self.name,
@@ -282,19 +415,7 @@ impl Settings {
         kv::set("settings", t.as_bytes()).is_ok()
     }
     fn quality_name(&self) -> &'static str {
-        match self.lines {
-            0..=200 => "FAST",
-            201..=300 => "BALANCED",
-            _ => "BEST",
-        }
-    }
-    /// The share of the window's pixels the house is drawn at.
-    fn scale(&self) -> f32 {
-        match self.lines {
-            0..=200 => 0.55,
-            201..=300 => 0.8,
-            _ => 1.0,
-        }
+        ["AUTO", "LOW", "MEDIUM", "HIGH"][self.quality.min(3) as usize]
     }
 }
 
@@ -1979,7 +2100,7 @@ fn quick(out: &OutputStream) -> i32 {
         Settings {
             look: 1.0,
             volume: 0.0,
-            lines: 180,
+            quality: 1,
             invert: false,
             bright: 1.0,
             name: String::from("CHECK"),
@@ -2143,7 +2264,9 @@ impl Guest for Component {
                 return 1;
             }
         };
-        r.scale = app.settings.scale();
+        r.scale = 1.0;
+        let touch_screen = matches!(screen::facts(win).input, screen::InputKind::Touch);
+        let mut quality = Quality::new(opt.quality.unwrap_or(app.settings.quality), touch_screen);
         app.sound = Sound::open();
         if let Some(s) = app.sound.as_mut() {
             s.volume = app.settings.volume;
@@ -2327,8 +2450,25 @@ impl Guest for Component {
                 logical = s;
             }
             let now = clock::monotonic_nanos();
-            let dt = ((now - last) as f32 / 1e9).clamp(0.0, 0.05);
+            let real_dt = (now - last) as f32 / 1e9;
+            let dt = real_dt.clamp(0.0, 0.05);
             last = now;
+            if quality.tick(real_dt.min(1.0)) {
+                line(
+                    &out,
+                    &format!(
+                        "quality:{} ({} px)",
+                        LEVEL_NAMES[quality.level], LEVELS[quality.level].0 as u32
+                    ),
+                );
+            }
+            {
+                let (px, bloom, _, _) = LEVELS[quality.level];
+                r.bloom_on = bloom;
+                if let Err(why) = r.set_budget(px) {
+                    line(&out, &why);
+                }
+            }
             let secs = (now - start) as f32 / 1e9;
             if opt.seconds.is_some_and(|s| secs >= s) {
                 break;
@@ -2760,11 +2900,8 @@ impl Guest for Component {
                         changed = true;
                     }
                     if clicked(B_PIXELS) {
-                        app.settings.lines = match app.settings.lines {
-                            0..=200 => 270,
-                            201..=300 => 420,
-                            _ => 180,
-                        };
+                        app.settings.quality = (app.settings.quality + 1) % 4;
+                        quality.choose(app.settings.quality, touch.seen || touch_screen);
                         changed = true;
                     }
                     if clicked(B_INVERT) {
@@ -2792,7 +2929,6 @@ impl Guest for Component {
                         if let Some(s) = app.sound.as_mut() {
                             s.volume = app.settings.volume;
                         }
-                        let _ = r.set_scale(app.settings.scale());
                     }
                     if (clicked(B_BACK) || pressed("escape")) && !app.name_edit {
                         app.screen = if app.started {
@@ -3865,6 +4001,16 @@ impl Guest for Component {
             if app.toast.as_ref().is_some_and(|(_, t)| *t <= 0.0) {
                 app.toast = None;
             }
+            // When fewer lamps may light the house, the nearest ones do.
+            if lights.len() > LEVELS[quality.level].3 {
+                lights.sort_by(|a: &Light, b: &Light| {
+                    a.pos
+                        .sub(eye)
+                        .len()
+                        .partial_cmp(&b.pos.sub(eye).len())
+                        .unwrap_or(core::cmp::Ordering::Equal)
+                });
+            }
             let v = View {
                 view_proj: camera(eye, yaw, pitch, aspect),
                 eye,
@@ -3873,9 +4019,9 @@ impl Guest for Component {
                 fog: 0.11,
                 brightness: app.settings.bright,
                 fx,
-                lights: &lights,
+                lights: &lights[..lights.len().min(LEVELS[quality.level].3)],
                 spots: &spots,
-                torch_shadow: my_torch && !spots.is_empty(),
+                torch_shadow: my_torch && !spots.is_empty() && LEVELS[quality.level].2,
                 beam: if my_torch { 1.0 } else { 0.0 },
                 pulse: if app.fear > 0.3 {
                     (-app.beat_t * 7.0).exp() * app.fear
@@ -3919,13 +4065,14 @@ impl Guest for Component {
                 line(
                     &out,
                     &format!(
-                        "fps={:.1} frame-ms={:.2} size={}x{} render={}x{} screen={:?} day={} me={} host={} players={} pos={:.1},{:.1},{:.1} yaw={:.0} pitch={:.0} captured={} room={} keeper={:.1},{:.1},{:.1} kstate={} flags={} held={} light={} hidden={} net={:?} sent={} recv={} paused={} still={}",
+                        "fps={:.1} frame-ms={:.2} size={}x{} render={}x{} quality={} screen={:?} day={} me={} host={} players={} pos={:.1},{:.1},{:.1} yaw={:.0} pitch={:.0} captured={} room={} keeper={:.1},{:.1},{:.1} kstate={} flags={} held={} light={} hidden={} net={:?} sent={} recv={} paused={} still={}",
                         fps,
                         busy as f32 / 1e6 / frames.max(1) as f32,
                         sw,
                         sh,
                         rw,
                         rh,
+                        LEVEL_NAMES[quality.level],
                         app.screen,
                         app.game.day,
                         me,

@@ -165,6 +165,48 @@ if (want('fps')) {
   await webkit.close();
 }
 
+if (want('weak')) {
+  // Nearer a weak phone than this Mac's GPU: WebGPU on SwiftShader (the GPU
+  // drawn on the CPU) with the CPU slowed WEAK_CPU times, at Pixel-sized
+  // landscape viewports. QUALITY=auto|low|medium|high is passed through.
+  const gpuArgs = (process.env.WEAK_GPU || 'swiftshader') === 'swiftshader'
+    ? ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--enable-features=Vulkan', '--use-angle=swiftshader']
+    : ['--enable-unsafe-webgpu', '--use-angle=metal', '--enable-gpu', '--disable-gpu-rasterization'];
+  const weak = await engines.chromium.launch({ headless: true, channel: 'chromium', args: gpuArgs });
+  results.weak = [];
+  const rate = Number(process.env.WEAK_CPU || 4);
+  const levels = (process.env.QUALITY || 'auto').split(',');
+  const sizes = [['pixel-2.625', { width: 915, height: 412 }, 2.625], ['pixel-3', { width: 892, height: 412 }, 3]].filter(([n]) => !process.env.WEAK_SIZE || process.env.WEAK_SIZE === n);
+  for (const q of levels) {
+    for (const [label, viewport, dpr] of sizes) {
+      const context = await weak.newContext({ viewport, deviceScaleFactor: dpr, isMobile: true, hasTouch: true });
+      const page = await context.newPage();
+      const cdp = await context.newCDPSession(page);
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate });
+      const errors = [];
+      page.on('console', (m) => { if (consoleError(m) && !/Refused to apply a stylesheet/.test(m.text())) errors.push(m.text()); });
+      page.on('pageerror', (e) => errors.push(String(e)));
+      await page.goto(`${HUB}/run/${hash}?probe=1&arg=screen%3Dplay&arg=at%3D8%2C0%2C11%2C0&arg=light&arg=stay&arg=seconds%3D90&arg=keeper%3D8%2C3%2C6&arg=quality%3D${q}`);
+      await page.waitForFunction(() => window.__krate && ['consent', 'app', 'refused'].includes(window.__krate.state), null, { timeout: 90000 }).catch(() => {});
+      if (await page.evaluate(() => window.__krate.state) === 'consent') await page.click('#consentAllow');
+      await page.waitForFunction(() => /fps=/.test(window.__krate.out) || window.__krate.trap, null, { timeout: 120000 }).catch(() => {});
+      await page.waitForTimeout(Number(process.env.WEAK_MS || 30000));
+      const all = await lines(page);
+      const tail = all.slice(-10);
+      const fps = tail.map((l) => Number(l.fps));
+      const mean = fps.reduce((a, c) => a + c, 0) / Math.max(1, fps.length);
+      const adapter = await page.evaluate(() => window.__krate.gpu && window.__krate.gpu.adapter).catch(() => null);
+      const r = { quality: q, label, dpr, cpu: rate, mean: Number(mean.toFixed(1)), min: Math.min(...fps), first: all.slice(0, 3).map((l) => l.fps), size: all.at(-1) && all.at(-1).size, render: all.at(-1) && all.at(-1).render, level: all.at(-1) && all.at(-1).quality, adapter, trap: await page.evaluate(() => window.__krate.trap || null) };
+      results.weak.push(r);
+      console.log(`     weak ${JSON.stringify(r)}`);
+      await shot(page, `weak-${q}-${label}`);
+      check(errors.length === 0, `weak ${q} ${label}: no console errors`, errors.slice(0, 3));
+      await context.close();
+    }
+  }
+  await weak.close();
+}
+
 if (want('play')) {
   // A person at the keyboard: the title, play alone, wake, walk, look, take
   // the note, read it, turn on the torch, crouch, run.

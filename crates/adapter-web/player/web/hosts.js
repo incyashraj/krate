@@ -1057,6 +1057,12 @@ export function buildImports(ctx) {
       post: ctx.gpu.post,
       bridge,
       scale: ui.scale ? ui.scale() : 1,
+      // A phone's GPU is not a computer's: a GPU surface on a touch screen
+      // is held to about a million pixels however dense the screen (a
+      // Pixel at DPR 2.6 would otherwise hand the app 2.6 million to fill
+      // every frame). The browser stretches it to the canvas. A computer
+      // keeps up to 4K's worth.
+      pixelBudget: ctx.screen && ctx.screen('0').touch ? 1_000_000 : 8_300_000,
       fail: (payload) => new HostError(payload),
       rect: (w, widget) => { const r = ui.canvas_rect(w.toString(), widget.toString()); return r.length ? Array.from(r) : null; },
       hole: (w, widget, on) => ui.surface_hole(w.toString(), widget.toString(), on),

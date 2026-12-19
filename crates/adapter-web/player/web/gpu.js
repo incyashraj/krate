@@ -43,6 +43,14 @@ export async function gpuPageFacts() {
 /// has finished; then a ring of MAP_RING finished maps' handles, two words
 /// each (low, high), so the worker hears a map is ready without asking.
 export const MAP_RING = 256;
+/// The pixels a GPU surface gets for a canvas of css width x height: the
+/// screen's density, held under the budget (no budget: none held).
+export function surfaceSize(w, h, scale, budget) {
+  let k = scale;
+  if (budget && w * h * k * k > budget) k = Math.max(Math.min(1, scale), Math.sqrt(budget / (w * h)));
+  return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
+}
+
 export function makeGpuMemory() {
   return new SharedArrayBuffer(4 * (2 + 2 * MAP_RING));
 }
@@ -387,7 +395,7 @@ export function workerGpu(ctx) {
       const o = get(s, 'surface');
       const rect = ctx.rect(o.window, o.widget);
       if (!rect) throw fail({ tag: 'invalid-handle', val: "the surface's canvas is gone" });
-      return [Math.max(1, Math.round(rect[2] * ctx.scale)), Math.max(1, Math.round(rect[3] * ctx.scale))];
+      return surfaceSize(rect[2], rect[3], ctx.scale, ctx.pixelBudget);
     },
     getSurfaceCapabilities(s, a) {
       get(s, 'surface');
