@@ -472,17 +472,29 @@ struct Talk {
     muffle: f32,
     lp: (f32, f32),
     last: f32,
+    /// How loud this talker's speech runs (an RMS that follows it), and
+    /// the gain that brings a quiet microphone up to a clear voice.
+    rms: f32,
+    agc: f32,
 }
 
 pub struct Sound {
     talks: [Talk; 5],
     /// How loud each player's voice is, as you hear it (for the proof and the icon).
     pub heard: [f32; 5],
+    /// Loudest sample of the game and of the voices since the last read,
+    /// as they leave the mixer (for the proof: voices must stand out).
+    pub peak_game: f32,
+    pub peak_voice: f32,
     stream: u64,
     clips: Vec<Vec<f32>>,
     voices: Vec<Voice>,
     rng: Noise,
+    /// The game's own sound (music, the house, him) and the voices, 0..1.
     pub volume: f32,
+    pub voices_volume: f32,
+    /// How far the game is turned down under someone talking (1 is not).
+    duck: f32,
     /// Ambient drone state.
     drone_ph: [f32; 3],
     wind: (f32, f32),
@@ -492,6 +504,17 @@ pub struct Sound {
     pub chase: f32,
     chase_ph: f32,
     chase_amt: f32,
+}
+
+/// A gentle limiter: straight up to 0.7, then rounding off toward 1, so a
+/// loud moment squashes instead of crackling.
+fn soft(x: f32) -> f32 {
+    let a = x.abs();
+    if a <= 0.7 {
+        x
+    } else {
+        x.signum() * (0.7 + 0.3 * (1.0 - (-(a - 0.7) / 0.3).exp()))
+    }
 }
 
 pub struct Ear {
@@ -628,11 +651,15 @@ impl Sound {
         Some(Sound {
             talks: Default::default(),
             heard: [0.0; 5],
+            peak_game: 0.0,
+            peak_voice: 0.0,
             stream,
             clips,
             voices: Vec::new(),
             rng: Noise(0x1234_5678),
             volume: 0.8,
+            voices_volume: 1.0,
+            duck: 1.0,
             drone_ph: [0.0; 3],
             wind: (0.0, 0.0),
             fear: 0.0,
@@ -764,6 +791,7 @@ impl Sound {
                 l += c;
                 r += c;
             }
+            let (mut vl, mut vr) = (0.0f32, 0.0f32);
             for (ti, t) in self.talks.iter_mut().enumerate() {
                 // Wait for 150 ms in hand before starting, so the network's
                 // jitter does not chop the words.
@@ -771,18 +799,28 @@ impl Sound {
                     t.primed = true;
                 }
                 if !t.primed {
+                    self.heard[ti] *= 1.0 - 1.0 / 8000.0;
                     continue;
                 }
                 match t.q.pop_front() {
                     Some(mut s) => {
+                        // A quiet microphone is brought up to a clear voice
+                        // (up to 4x), measured only while there is speech.
+                        let a = s.abs();
+                        if a > 0.004 {
+                            t.rms += (a * a - t.rms) * (1.0 / 6400.0);
+                            let want = clamp(0.09 / t.rms.sqrt().max(1e-4), 1.0, 4.0);
+                            t.agc += (want - t.agc) * (1.0 / 16000.0);
+                        }
+                        s *= t.agc.max(1.0);
                         if t.muffle > 0.0 {
                             let a = 1.0 - t.muffle;
                             t.lp.0 += (s - t.lp.0) * a * 0.5;
                             t.lp.1 += (t.lp.0 - t.lp.1) * a * 0.5;
                             s = t.lp.1;
                         }
-                        l += s * t.gl;
-                        r += s * t.gr;
+                        vl += s * t.gl;
+                        vr += s * t.gr;
                         let e = (s * (t.gl + t.gr) * 0.5).abs();
                         self.heard[ti] += (e - self.heard[ti]) * (1.0 / 8000.0);
                     }
@@ -803,8 +841,22 @@ impl Sound {
                 }
                 v.at += 1;
             }
-            let lv = clamp(l * vol, -1.0, 1.0);
-            let rv = clamp(r * vol, -1.0, 1.0);
+            // Someone talking turns the game down 8 dB, quickly in and
+            // slowly out, so words are never lost under the house.
+            let talking = self.heard.iter().any(|h| *h > 0.004);
+            let want = if talking { 0.4 } else { 1.0 };
+            let rate = if want < self.duck {
+                1.0 / 2600.0
+            } else {
+                1.0 / 19200.0
+            };
+            self.duck += (want - self.duck) * rate;
+            let gv = vol * self.duck;
+            let vv = self.voices_volume;
+            self.peak_game = self.peak_game.max((l * gv).abs().max((r * gv).abs()));
+            self.peak_voice = self.peak_voice.max((vl * vv).abs().max((vr * vv).abs()));
+            let lv = soft((l * gv) + vl * vv);
+            let rv = soft((r * gv) + vr * vv);
             out.extend_from_slice(&((lv * 30_000.0) as i16).to_le_bytes());
             out.extend_from_slice(&((rv * 30_000.0) as i16).to_le_bytes());
         }

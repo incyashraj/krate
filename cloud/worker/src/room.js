@@ -54,6 +54,18 @@ export class Room {
   }
 
   async fetch(request) {
+    // GET /play/<code>?where: which Cloudflare place this room runs in
+    // (its own trace) and which edge the asker came through, to tell a far
+    // room from a slow network. Says nothing about who is in it.
+    if (new URL(request.url).searchParams.has("where")) {
+      if (!this.colo) {
+        const trace = await fetch("https://www.cloudflare.com/cdn-cgi/trace").then((r) => r.text()).catch(() => "");
+        this.colo = (trace.match(/^colo=(\w+)/m) || [])[1] || "unknown";
+      }
+      return new Response(JSON.stringify({ room: this.colo, edge: (request.cf && request.cf.colo) || "unknown" }), {
+        headers: { "content-type": "application/json", "cache-control": "no-store" },
+      });
+    }
     if (request.headers.get("Upgrade") !== "websocket") {
       return new Response("this endpoint speaks WebSocket", { status: 426 });
     }

@@ -655,7 +655,8 @@ export default {
         // to four with ?seats=4), and everything one sends is relayed to the
         // others. Same possession-is-membership model as the shared store:
         // anyone holding the code is in the room.
-        if (request.headers.get("Upgrade") !== "websocket") {
+        // ?where answers where the room runs (room.js), with no socket.
+        if (request.headers.get("Upgrade") !== "websocket" && !new URL(request.url).searchParams.has("where")) {
           return cors(text("this endpoint speaks WebSocket", 426));
         }
         const code = pathname.slice("/play/".length);
