@@ -184,6 +184,133 @@ pub fn item_model(m: &mut Mesh, kind: u8) {
             m.cuboid(v3(-0.012, 0.0, -0.4), v3(0.012, 0.024, 0.32), r);
             m.cuboid(v3(-0.012, 0.0, 0.32), v3(0.012, 0.09, 0.35), r);
         }
+        FLARE_GUN => {
+            // A fat orange signal pistol: a wide barrel, a grip, a hammer.
+            let orange = mtl(tex::METAL, [0.95, 0.35, 0.06]).density(3.0);
+            let dark = mtl(tex::FLAT, [0.06, 0.05, 0.05]);
+            m.prism(
+                v3(0.0, 0.07, -0.05),
+                v3(0.0, 0.07, 0.17),
+                0.027,
+                0.025,
+                12,
+                orange,
+            );
+            m.prism(
+                v3(0.0, 0.07, 0.165),
+                v3(0.0, 0.07, 0.175),
+                0.019,
+                0.019,
+                12,
+                dark,
+            );
+            m.cuboid(v3(-0.016, 0.04, -0.07), v3(0.016, 0.1, -0.02), orange);
+            let grip_a = v3(0.0, 0.05, -0.05);
+            let grip_b = v3(0.0, -0.06, -0.1);
+            m.tube(grip_a, grip_b, 0.019, 0.022, 8, v3(1.0, 0.0, 0.0), orange);
+            m.tube(
+                v3(0.0, 0.035, -0.01),
+                v3(0.0, 0.005, -0.03),
+                0.004,
+                0.004,
+                5,
+                v3(1.0, 0.0, 0.0),
+                dark,
+            );
+            m.cuboid(v3(-0.004, 0.1, -0.08), v3(0.004, 0.125, -0.06), dark);
+        }
+        FLARE => {
+            m.prism(
+                v3(0.0, 0.0, 0.0),
+                v3(0.0, 0.09, 0.0),
+                0.019,
+                0.019,
+                10,
+                mtl(tex::FLAT, [0.75, 0.08, 0.05]),
+            );
+            m.prism(
+                v3(0.0, 0.0, 0.0),
+                v3(0.0, 0.014, 0.0),
+                0.023,
+                0.023,
+                10,
+                BRASS,
+            );
+        }
+        SPRAY => {
+            // A yellow wasp-killer can, a black cap and nozzle.
+            let can = mtl(tex::METAL, [0.95, 0.75, 0.1]).density(4.0);
+            m.prism(v3(0.0, 0.0, 0.0), v3(0.0, 0.17, 0.0), 0.032, 0.032, 12, can);
+            m.prism(
+                v3(0.0, 0.17, 0.0),
+                v3(0.0, 0.19, 0.0),
+                0.032,
+                0.02,
+                12,
+                METAL,
+            );
+            m.prism(
+                v3(0.0, 0.19, 0.0),
+                v3(0.0, 0.215, 0.0),
+                0.012,
+                0.012,
+                8,
+                BLACK,
+            );
+            m.cuboid(v3(-0.004, 0.2, 0.01), v3(0.004, 0.208, 0.022), BLACK);
+            m.cuboid(
+                v3(-0.0325, 0.06, -0.02),
+                v3(0.0325, 0.11, 0.02),
+                mtl(tex::FLAT, [0.08, 0.06, 0.05]),
+            );
+        }
+        MUSIC_BOX => {
+            // A little walnut box, a brass crank, a dancer on the lid.
+            let wood = mtl(tex::WOOD, [0.5, 0.3, 0.2]).density(6.0);
+            m.cuboid(v3(-0.07, 0.0, -0.05), v3(0.07, 0.07, 0.05), wood);
+            m.cuboid(v3(-0.072, 0.07, -0.052), v3(0.072, 0.078, 0.052), wood);
+            m.prism(
+                v3(0.07, 0.035, 0.0),
+                v3(0.09, 0.035, 0.0),
+                0.004,
+                0.004,
+                5,
+                BRASS,
+            );
+            m.prism(
+                v3(0.09, 0.035, 0.0),
+                v3(0.09, 0.06, 0.0),
+                0.004,
+                0.004,
+                5,
+                BRASS,
+            );
+            let pale = mtl(tex::FLAT, [0.85, 0.8, 0.75]);
+            m.prism(
+                v3(0.0, 0.078, 0.0),
+                v3(0.0, 0.09, 0.0),
+                0.012,
+                0.002,
+                8,
+                pale,
+            );
+            m.prism(
+                v3(0.0, 0.09, 0.0),
+                v3(0.0, 0.115, 0.0),
+                0.004,
+                0.003,
+                6,
+                pale,
+            );
+            m.prism(
+                v3(0.0, 0.115, 0.0),
+                v3(0.0, 0.125, 0.0),
+                0.005,
+                0.004,
+                6,
+                pale,
+            );
+        }
         _ => {}
     }
 }
@@ -468,6 +595,68 @@ pub fn world(m: &mut Mesh, house: &House, g: &Game, looks: &Looks) {
             );
         }
     }
+    // The tin box on the garage bench, and the flare gun's bed in it.
+    {
+        let b = house.fix.flare_box;
+        let tin = mtl(tex::METAL, [0.3, 0.38, 0.3]).density(4.0).room(GARAGE);
+        m.cuboid(
+            v3(b.x - 0.16, b.y, b.z - 0.11),
+            v3(b.x + 0.16, b.y + 0.012, b.z + 0.11),
+            tin,
+        );
+        for (x0, z0, x1, z1) in [
+            (-0.16, -0.11, 0.16, -0.1),
+            (-0.16, 0.1, 0.16, 0.11),
+            (-0.16, -0.11, -0.15, 0.11),
+            (0.15, -0.11, 0.16, 0.11),
+        ] {
+            m.cuboid(
+                v3(b.x + x0, b.y, b.z + z0),
+                v3(b.x + x1, b.y + 0.09, b.z + z1),
+                tin,
+            );
+        }
+        let open: f32 = if g.has(F_FLAREBOX) { 1.75 } else { 0.0 };
+        let (so, co) = open.sin_cos();
+        let hinge = v3(b.x, b.y + 0.09, b.z - 0.11);
+        let depth = v3(0.0, so * 0.22, co * 0.22);
+        m.obox(
+            hinge.add(depth.scale(0.5)),
+            v3(0.165, 0.0, 0.0),
+            depth.scale(0.5),
+            v3(0.0, co, -so).scale(0.008),
+            tin,
+        );
+        if !g.has(F_FLAREBOX) {
+            m.cuboid(
+                v3(b.x - 0.02, b.y + 0.03, b.z + 0.112),
+                v3(b.x + 0.02, b.y + 0.075, b.z + 0.125),
+                BRASS.room(GARAGE),
+            );
+        }
+    }
+    // A spent flare, burning red where it fell.
+    if let Some((p, left)) = g.flare_burn {
+        let r = room_of(p);
+        let k = (left / 4.0).min(1.0);
+        m.prism(
+            p.add(v3(-0.06, 0.0, 0.0)),
+            p.add(v3(0.06, 0.02, 0.03)),
+            0.018,
+            0.018,
+            8,
+            mtl(tex::FLAT, [0.6, 0.06, 0.04]).room(r),
+        );
+        let fl = 0.8 + 0.2 * (t * 31.0).sin();
+        m.prism(
+            p.add(v3(0.06, 0.02, 0.03)),
+            p.add(v3(0.075, 0.025, 0.035)),
+            0.02 * fl,
+            0.006,
+            8,
+            mtl(tex::FLAT, [1.0, 0.35, 0.2]).glow(6.0 * k).room(r),
+        );
+    }
     // Things lying about.
     for it in &g.items {
         if it.holder != 0 || it.gone {
@@ -712,451 +901,23 @@ pub struct Pose {
     pub t: f32,
     /// How dark to draw him: 1 himself, lower a shape half seen.
     pub shade: f32,
+    /// 0 standing, 1 flat on his back (a flare).
+    pub fall: f32,
+    /// 0 to 1: hands to his face, head back (the spray).
+    pub reel: f32,
+    /// 0 to 1: stood listening, head over, a hand cupped (the music box).
+    pub listen: f32,
+    /// Leaning out sideways round a door frame, metres at the head (his
+    /// right positive).
+    pub peek: f32,
+    /// His left hand round a door frame: wrist, elbow, the way the
+    /// fingers lie, and the way the palm faces.
+    pub grip: Option<(V3, V3, V3, V3)>,
 }
 
-/// The Keeper: far too tall and starved thin, ribs and collarbones under
-/// tight wet skin, rags of a shirt, arms that hang past his knees, a head
-/// that tilts further than a neck should let it. He drags his right leg.
+/// The Keeper (see keeper.rs).
 pub fn keeper(m: &mut Mesh, pos: V3, yaw: f32, pose: Pose, room: u8) {
-    let fwd = look_dir(yaw, 0.0);
-    let right = v3(-fwd.z, 0.0, fwd.x).norm();
-    let up = v3(0.0, 1.0, 0.0);
-    let (stride, reach, kneel, t) = (pose.stride, pose.reach, pose.kneel, pose.t);
-    let k = pose.shade;
-    let at = |x: f32, y: f32, z: f32| {
-        let sink = if y > 0.6 {
-            (y - 0.6) * 0.86 * kneel + 0.55 * kneel
-        } else {
-            y * 0.2 * kneel
-        };
-        let lean = if y > 0.6 {
-            (y - 0.6) * 0.5 * kneel
-        } else {
-            0.0
-        };
-        pos.add(right.scale(x))
-            .add(up.scale(y - sink))
-            .add(fwd.scale(z + lean))
-    };
-    let cloth = mtl(tex::FABRIC, [0.09 * k, 0.085 * k, 0.08 * k])
-        .density(3.0)
-        .room(room);
-    // Body skin: grey, blotched and creased (matte, unlike the wet face).
-    let skin = mtl(tex::COAT, [0.42 * k, 0.39 * k, 0.33 * k])
-        .density(2.5)
-        .room(room);
-    let shoe = mtl(tex::FLAT, [0.03 * k, 0.025 * k, 0.02 * k]).room(room);
-    // A limp: the left leg steps, the right one drags behind.
-    let swing = stride.sin();
-    let lift = stride.cos().max(0.0);
-    let hunch = 0.16 + reach * 0.3;
-    let roll = swing * 0.04;
-    for (side, ph) in [(-1.0f32, 1.0f32), (1.0, -1.0)] {
-        let drag = side > 0.0;
-        let hip = at(side * 0.1, 1.08 + if drag { -roll } else { roll }, 0.0);
-        let step = swing * ph * if drag { 0.55 } else { 1.0 };
-        let raise = if drag {
-            0.015
-        } else {
-            lift * 0.12 + reach * lift * 0.1
-        };
-        let foot = at(
-            side * 0.11,
-            0.07 + if step > 0.0 { raise } else { 0.0 },
-            step * (0.36 + reach * 0.15),
-        );
-        let knee = hip
-            .lerp(foot, 0.5)
-            .add(fwd.scale(0.07 + step.max(0.0) * 0.1 + reach * 0.08));
-        m.tube(hip, knee, 0.065, 0.05, 10, right, cloth);
-        m.tube(knee, foot, 0.048, 0.036, 10, right, cloth);
-        let toe = foot
-            .add(fwd.scale(0.22))
-            .sub(up.scale(0.045))
-            .add(right.scale(if drag { side * 0.06 } else { 0.0 }));
-        m.tube(
-            foot.sub(fwd.scale(0.06)).sub(up.scale(0.03)),
-            toe,
-            0.045,
-            0.03,
-            8,
-            up,
-            shoe,
-        );
-    }
-    // A body with nothing on it but skin pulled tight over bone: a narrow
-    // waist, a chest of ribs, collarbones standing out, a stoop.
-    let sway = swing * 0.05;
-    let torso = [
-        (1.0, 0.12, 0.085, 0.0),
-        (1.12, 0.1, 0.075, 0.01),
-        (1.24, 0.075, 0.06, hunch * 0.18),
-        (1.36, 0.085, 0.065, hunch * 0.3),
-        (1.5, 0.13, 0.085, hunch * 0.45),
-        (1.66, 0.155, 0.1, hunch * 0.62),
-        (1.8, 0.16, 0.1, hunch * 0.78),
-        (1.9, 0.15, 0.085, hunch * 0.88),
-        (1.96, 0.1, 0.06, hunch * 0.93),
-        (2.0, 0.05, 0.045, hunch * 0.95),
-    ];
-    let ring_k = |r: &(f32, f32, f32, f32)| {
-        let p = at(0.0, r.0, r.3);
-        (p.y - pos.y, r.1, r.2, p.sub(pos).dot(fwd))
-    };
-    let torso_k: alloc::vec::Vec<(f32, f32, f32, f32)> = torso.iter().map(ring_k).collect();
-    // The belly falls in under the ribs; the spine shows down the back.
-    let hollow = |ri: usize, a: f32| -> f32 {
-        let front = a.sin().max(0.0);
-        let back = (-a.sin()).max(0.0);
-        let belly = if (2..=3).contains(&ri) {
-            -0.18 * front
-        } else {
-            0.0
-        };
-        belly - 0.12 * back.powf(8.0)
-    };
-    m.lathe(pos, right, up, fwd, &torso_k, 20, &hollow, skin);
-    // Ribs: thin bars wrapping the chest, just proud of the skin.
-    let rib = mtl(tex::COAT, [0.55 * k, 0.51 * k, 0.43 * k])
-        .density(4.0)
-        .room(room);
-    for r in 0..7 {
-        let h = 1.48 + r as f32 * 0.055;
-        let f = (h - 1.36) / (1.9 - 1.36);
-        let (rx, rz) = (
-            0.1 + 0.06 * (f * 3.0).min(1.0),
-            0.075 + 0.025 * (f * 3.0).min(1.0),
-        );
-        let off = hunch * (0.42 + f * 0.48);
-        for side in [-1.0f32, 1.0] {
-            let mut prev: Option<V3> = None;
-            for i in 0..7 {
-                // From the side of the back round to just short of the breastbone,
-                // sloping down toward the front as real ribs do.
-                let a = -0.5 + i as f32 / 6.0 * 1.85;
-                let y = h - (a + 0.5) * 0.03;
-                let c = at(0.0, y, off);
-                let p = c
-                    .add(right.scale(side * a.cos() * rx * 1.04))
-                    .add(fwd.scale(a.sin() * rz * 1.06));
-                if let Some(q) = prev {
-                    m.tube(q, p, 0.009, 0.009, 5, up, rib);
-                }
-                prev = Some(p);
-            }
-        }
-    }
-    // Collarbones and the notch between them.
-    let sh_y = 1.93;
-    let notch = at(0.0, 1.95, hunch * 0.93 + 0.06);
-    for side in [-1.0f32, 1.0] {
-        let tip = at(side * 0.21, sh_y + 0.02, hunch * 0.88 + 0.02);
-        m.tube(
-            notch,
-            notch.lerp(tip, 0.5).add(up.scale(0.012)),
-            0.012,
-            0.014,
-            6,
-            fwd,
-            rib,
-        );
-        m.tube(
-            notch.lerp(tip, 0.5).add(up.scale(0.012)),
-            tip,
-            0.014,
-            0.02,
-            6,
-            fwd,
-            rib,
-        );
-    }
-    // What is left of a shirt: a rag over one shoulder and strips hanging
-    // from the waist, all moving a little as he goes.
-    let rag = mtl(tex::FABRIC, [0.16 * k, 0.14 * k, 0.11 * k])
-        .density(3.0)
-        .room(room);
-    let shirt = [
-        (1.0, 0.125, 0.09, 0.0),
-        (1.12, 0.105, 0.08, 0.01),
-        (1.2, 0.09, 0.07, hunch * 0.12),
-    ];
-    let shirt_k: alloc::vec::Vec<(f32, f32, f32, f32)> = shirt
-        .iter()
-        .map(|r| ring_k(&(r.0, r.1 * 1.08, r.2 * 1.1, r.3)))
-        .collect();
-    m.lathe(pos, right, up, fwd, &shirt_k, 16, &|_, _| 0.0, rag);
-    for i in 0..9 {
-        let a = i as f32 / 9.0 * core::f32::consts::TAU + 0.3;
-        let top = at(a.cos() * 0.13, 1.02, a.sin() * 0.095);
-        let len = 0.25 + (((i * 7) % 5) as f32) * 0.09;
-        let flap = (t * 1.3 + i as f32 * 1.7).sin() * 0.04 - sway;
-        let out = v3(0.0, 0.0, 0.0)
-            .add(right.scale(a.cos()))
-            .add(fwd.scale(a.sin()))
-            .norm();
-        let bottom = top
-            .sub(up.scale(len))
-            .add(out.scale(0.03))
-            .add(fwd.scale(flap));
-        let w = right.scale(-a.sin()).add(fwd.scale(a.cos())).scale(0.03);
-        m.obox(
-            top.lerp(bottom, 0.5),
-            w,
-            bottom.sub(top).scale(0.5),
-            out.scale(0.004),
-            rag,
-        );
-    }
-    let over = at(0.12, 1.9, hunch * 0.85);
-    m.tube(
-        over,
-        at(-0.06, 1.45, hunch * 0.5 + 0.1),
-        0.05,
-        0.035,
-        6,
-        fwd,
-        rag,
-    );
-    // Arms too long, all bone: the hands hang below the knees, big knuckled
-    // elbows, and they come up and out when he runs.
-    for side in [-1.0f32, 1.0] {
-        let tilt_sh = if side > 0.0 { -0.05 } else { 0.03 };
-        let shoulder = at(side * 0.23, sh_y + tilt_sh, hunch * 0.88);
-        let hang = at(side * 0.3, 0.42, hunch * 0.45 - swing * side * 0.15);
-        let grab = at(side * 0.22, 1.55, 1.05);
-        let hand = hang.lerp(grab, reach);
-        let elbow = shoulder
-            .lerp(hand, 0.48)
-            .add(right.scale(side * 0.06))
-            .sub(fwd.scale(0.05 - reach * 0.1));
-        // The ball of the shoulder, then a stick of an arm.
-        m.tube(
-            shoulder.sub(up.scale(0.03)),
-            shoulder.add(up.scale(0.03)),
-            0.045,
-            0.04,
-            8,
-            fwd,
-            skin,
-        );
-        m.tube(shoulder, elbow, 0.036, 0.026, 8, fwd, skin);
-        m.tube(
-            elbow.sub(elbow.sub(shoulder).norm().scale(0.035)),
-            elbow.add(hand.sub(elbow).norm().scale(0.03)),
-            0.036,
-            0.034,
-            8,
-            fwd,
-            rib,
-        );
-        m.tube(elbow, hand, 0.027, 0.02, 8, fwd, skin);
-        // A torn sleeve on the left arm only.
-        if side < 0.0 {
-            m.tube(
-                shoulder,
-                shoulder.lerp(elbow, 0.45),
-                0.05,
-                0.045,
-                8,
-                fwd,
-                rag,
-            );
-        }
-        let dir = hand.sub(elbow).norm();
-        let palm = hand.add(dir.scale(0.07));
-        m.tube(hand, palm, 0.022, 0.028, 8, fwd, skin);
-        // Long fingers that never quite stop moving.
-        let twitch = (t * if pose.still { 7.0 } else { 3.0 } + side).sin()
-            * if pose.still { 0.18 } else { 0.07 };
-        for f in 0..4 {
-            let spread = (f as f32 - 1.5) * 0.016;
-            let base = palm.add(right.scale(spread));
-            let bend = dir
-                .add(fwd.scale(0.3 * reach + twitch * (f as f32 - 1.5)))
-                .norm();
-            let mid = base.add(dir.scale(0.11));
-            m.tube(base, mid, 0.008, 0.007, 6, fwd, skin);
-            m.tube(mid, mid.add(bend.scale(0.11)), 0.007, 0.002, 6, fwd, skin);
-        }
-    }
-    // A long neck and the head, tilted too far, turning on its own.
-    let tilt = 0.34 + (t * 0.5).sin() * 0.05 + if pose.still { 0.12 } else { 0.0 };
-    let neck0 = at(0.0, sh_y + 0.04, hunch * 0.95);
-    let (hs, hc) = pose.head.sin_cos();
-    let hfwd = fwd.scale(hc).sub(right.scale(hs)).norm();
-    let hright = v3(-hfwd.z, 0.0, hfwd.x).norm();
-    let head = neck0
-        .add(up.scale(0.24))
-        .add(hfwd.scale(0.06 + reach * 0.08))
-        .add(hright.scale(tilt * 0.2));
-    m.tube(neck0, head.sub(up.scale(0.14)), 0.04, 0.034, 8, right, skin);
-    let hr = hright.scale(tilt.cos()).add(up.scale(tilt.sin()));
-    let hu = up.scale(tilt.cos()).sub(hright.scale(tilt.sin()));
-    head_mesh(m, head, hr, hu, hfwd, k, t, room);
-    let hair = mtl(tex::FLAT, [0.03 * k, 0.025 * k, 0.02 * k]).room(room);
-    for f in 0..11 {
-        let a = (f as f32 / 10.0 - 0.5) * 2.8;
-        let root = head
-            .add(hu.scale(0.15))
-            .add(hr.scale(a.sin() * 0.09))
-            .sub(hfwd.scale(0.02 + a.cos() * 0.07));
-        let sw = (t * 1.1 + f as f32).sin() * 0.03;
-        let tip = root
-            .sub(up.scale(0.45 + (f % 3) as f32 * 0.12))
-            .sub(hfwd.scale(0.06))
-            .add(hr.scale(sw));
-        m.tube(root, tip, 0.007, 0.002, 4, hr, hair);
-    }
-}
-
-/// His head: a long skull with the eyes sunk deep into it and the jaw hung
-/// open; the skin is grey and wet. Two pin-points of light far back in the
-/// sockets catch a torch.
-#[allow(clippy::too_many_arguments)]
-fn head_mesh(m: &mut Mesh, c: V3, hr: V3, hu: V3, fwd: V3, shade: f32, t: f32, room: u8) {
-    let skin = mtl(tex::FACE, [0.36 * shade, 0.34 * shade, 0.31 * shade]).room(room);
-    let dark = mtl(tex::FLAT, [0.015, 0.008, 0.008]).room(room);
-    let tau = core::f32::consts::TAU;
-    let sides = 18;
-    // The skull, from the upper lip up: (height, half width, half depth).
-    let prof = [
-        (-0.06f32, 0.085f32, 0.11f32),
-        (-0.02, 0.1, 0.125),
-        (0.03, 0.11, 0.13),
-        (0.09, 0.115, 0.13),
-        (0.14, 0.1, 0.115),
-        (0.18, 0.07, 0.085),
-        (0.2, 0.0, 0.0),
-    ];
-    let point = |h: f32, rx: f32, rz: f32, a: f32| -> V3 {
-        // The eye sockets: two hollows pressed deep into the front.
-        let mut k = 1.0;
-        for ex in [-0.42f32, 0.42] {
-            let da = a - ex;
-            let dh = h - 0.035;
-            k -= 0.32 * (-(da * da) / 0.02 - (dh * dh) / 0.0012).exp() * a.cos().max(0.0);
-        }
-        // Cheeks fall in under them.
-        k -= 0.12 * (-((a.abs() - 0.7).powi(2)) / 0.04 - ((h + 0.02).powi(2)) / 0.002).exp();
-        c.add(hu.scale(h))
-            .add(hr.scale(a.sin() * rx * k))
-            .add(fwd.scale(a.cos() * rz * k))
-    };
-    for ri in 0..prof.len() - 1 {
-        for i in 0..sides {
-            let a0 = (i as f32 / sides as f32 - 0.5) * tau;
-            let a1 = ((i + 1) as f32 / sides as f32 - 0.5) * tau;
-            let (h0, x0, z0) = prof[ri];
-            let (h1, x1, z1) = prof[ri + 1];
-            let ps = [
-                point(h0, x0, z0, a0),
-                point(h0, x0, z0, a1),
-                point(h1, x1, z1, a1),
-                point(h1, x1, z1, a0),
-            ];
-            let uv = |a: f32, h: f32| (0.5 + a.sin() * 0.6, 1.0 - (h + 0.16) / 0.36);
-            let uvs = [uv(a0, h0), uv(a1, h0), uv(a1, h1), uv(a0, h1)];
-            let n0 = ps[1].sub(ps[0]).cross(ps[3].sub(ps[0])).norm();
-            let nrm = |p: V3| {
-                let r = p.sub(c).norm();
-                r.add(n0.scale(0.5)).norm()
-            };
-            for kk in [0usize, 1, 2, 0, 2, 3] {
-                m.vert(ps[kk], nrm(ps[kk]), uvs[kk], &skin);
-            }
-        }
-    }
-    // The open mouth: a black hollow behind the lip.
-    let lip = c.sub(hu.scale(0.06)).add(fwd.scale(0.095));
-    m.obox(
-        lip.sub(hu.scale(0.04)).sub(fwd.scale(0.06)),
-        hr.scale(0.04),
-        hu.scale(0.035),
-        fwd.scale(0.02),
-        dark,
-    );
-    // Upper teeth, small and uneven.
-    let tooth = mtl(tex::FLAT, [0.42 * shade, 0.38 * shade, 0.28 * shade]).room(room);
-    for i in 0..7 {
-        let x = (i as f32 - 3.0) * 0.012;
-        let len = 0.012 + (((i * 7) % 5) as f32) * 0.003;
-        let p = lip
-            .add(hr.scale(x))
-            .sub(hu.scale(len * 0.5))
-            .sub(fwd.scale(0.004 + x.abs() * 0.2));
-        m.obox(
-            p,
-            hr.scale(0.005),
-            hu.scale(len * 0.5),
-            fwd.scale(0.004),
-            tooth,
-        );
-    }
-    // The jaw, hanging open, slack, moving a little as if he were chewing.
-    let open = 0.55 + (t * 1.7).sin() * 0.08;
-    let (so, co) = open.sin_cos();
-    let jfwd = fwd.scale(co).sub(hu.scale(so));
-    let jup = hu.scale(co).add(fwd.scale(so));
-    let hinge = c.sub(hu.scale(0.05)).sub(fwd.scale(0.02));
-    let jaw_skin = mtl(tex::COAT, [0.2 * shade, 0.18 * shade, 0.17 * shade])
-        .density(3.0)
-        .room(room);
-    let jaw_rings: [(f32, f32, f32); 4] = [
-        (0.0, 0.085, 0.1),
-        (-0.04, 0.075, 0.1),
-        (-0.08, 0.05, 0.085),
-        (-0.1, 0.02, 0.05),
-    ];
-    for ri in 0..jaw_rings.len() - 1 {
-        for i in 0..sides {
-            let a0 = (i as f32 / sides as f32 - 0.5) * tau * 0.6;
-            let a1 = ((i + 1) as f32 / sides as f32 - 0.5) * tau * 0.6;
-            let pt = |r: (f32, f32, f32), a: f32| {
-                hinge
-                    .add(jup.scale(r.0))
-                    .add(hr.scale(a.sin() * r.1))
-                    .add(jfwd.scale(a.cos() * r.2))
-            };
-            let ps = [
-                pt(jaw_rings[ri], a0),
-                pt(jaw_rings[ri], a1),
-                pt(jaw_rings[ri + 1], a1),
-                pt(jaw_rings[ri + 1], a0),
-            ];
-            for kk in [0usize, 1, 2, 0, 2, 3] {
-                let nn = ps[kk].sub(hinge).norm();
-                m.vert(ps[kk], nn, (0.5, 0.95), &jaw_skin);
-            }
-        }
-    }
-    for i in 0..6 {
-        let x = (i as f32 - 2.5) * 0.013;
-        let p = hinge
-            .add(jfwd.scale(0.093 - x.abs() * 0.2))
-            .add(hr.scale(x))
-            .add(jup.scale(0.005));
-        m.obox(
-            p,
-            hr.scale(0.005),
-            jup.scale(0.008),
-            jfwd.scale(0.004),
-            tooth,
-        );
-    }
-    // Eyes, far back in the sockets.
-    for side in [-1.0f32, 1.0] {
-        let e = c
-            .add(hr.scale(side * 0.043))
-            .add(hu.scale(0.035))
-            .add(fwd.scale(0.085));
-        m.obox(
-            e,
-            hr.scale(0.005),
-            hu.scale(0.004),
-            fwd.scale(0.002),
-            mtl(tex::FLAT, [0.9, 0.85, 0.65]).glow(5.0).room(room),
-        );
-    }
+    crate::keeper::keeper(m, pos, yaw, pose, room);
 }
 
 /// The pale thing from the cellar: on all fours, too thin, a smooth head
@@ -1423,6 +1184,11 @@ pub fn scare(m: &mut Mesh, eye: V3, yaw: f32, pitch: f32, k: f32, t: f32, room: 
             still: false,
             t: t * 6.0,
             shade: 1.0,
+            fall: 0.0,
+            reel: 0.0,
+            listen: 0.0,
+            peek: 0.0,
+            grip: None,
         },
         room,
     );

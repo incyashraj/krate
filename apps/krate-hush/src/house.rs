@@ -662,6 +662,8 @@ pub struct Fixtures {
     pub rocking: V3,
     pub sheet: V3,
     pub tv: V3,
+    /// The tin box on the garage bench the flare gun is locked in.
+    pub flare_box: V3,
 }
 
 pub struct House {
@@ -2838,6 +2840,7 @@ pub fn build() -> House {
             rocking: v3(4.5, 3.0, 7.2),
             sheet,
             tv: v3(5.4, 0.75, 7.0),
+            flare_box: v3(21.05, 0.91, 1.62),
         },
         patrol: Vec::new(),
     };

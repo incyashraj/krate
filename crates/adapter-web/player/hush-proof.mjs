@@ -80,6 +80,14 @@ const SCENES = [
   ['difficulty', ['screen=difficulty'], 2500],
   ['keeper-face-close', ['screen=play', 'at=8,0,10.0,0', 'pitch=30', 'light', 'keeper=8,0,9.3', 'freeze'], 300],
   ['keeper-close', ['screen=play', 'at=8,0,10.7,0', 'pitch=16', 'light', 'keeper=8,0,9.5', 'freeze'], 300],
+  ['keeper-whole', ['screen=play', 'at=8,0,11.6,0', 'pitch=8', 'light', 'keeper=8,0,8.3', 'freeze'], 300],
+  ['keeper-side', ['screen=play', 'at=9.6,0,10.6,40', 'pitch=10', 'light', 'keeper=8,0,9.3', 'freeze'], 300],
+  ['keeper-felled', ['screen=play', 'at=8,0,11.6,0', 'pitch=-22', 'light', 'keeper=8,0,9.8', 'kpose=fall', 'freeze'], 300],
+  ['keeper-reeling', ['screen=play', 'at=8,0,11.4,0', 'pitch=12', 'light', 'keeper=8,0,9.5', 'kpose=reel', 'freeze'], 300],
+  ['peek-hand', ['screen=play', 'at=5.2,0,9.0,-64', 'pitch=6', 'light', 'keeper=13,3,9', 'peek=hand', 'open=1', 'freeze'], 600],
+  ['peek-face', ['screen=play', 'at=5.2,0,9.0,-116', 'pitch=6', 'light', 'keeper=13,3,9', 'peek=face', 'open=1', 'freeze'], 600],
+  ['peek-hand-dark', ['screen=play', 'at=5.2,0,9.0,-64', 'pitch=6', 'keeper=13,3,9', 'peek=hand', 'open=1', 'freeze'], 600],
+  ['keeper-listening', ['screen=play', 'at=8,0,11.6,0', 'pitch=10', 'light', 'keeper=8,0,9.5', 'kpose=listen', 'freeze'], 300],
   ['keeper-head-turn', ['screen=play', 'at=7.4,0,10.4,-20', 'pitch=12', 'light', 'keeper=8.4,0,8.6', 'freeze'], 300],
   ['keeper-silhouette', ['screen=play', 'at=8,3,11.5,0', 'pitch=4', 'glimpse=7.7,3,2.6', 'keeper=13,0,9', 'freeze'], 600],
   ['glimpse-doorway', ['screen=play', 'at=8,0,11.2,0', 'glimpse=8.0,0,6.3', 'keeper=13,3,9', 'freeze'], 600],
@@ -144,6 +152,9 @@ if (want('shots')) {
     await page.waitForTimeout(wait);
     await shot(page, name);
     const l = await last(page);
+    const said = (await outText(page)).split('\n').filter((x) => x.startsWith('peek:'));
+    if (said.length) console.log(`     ${name}: ${said.join('; ')}`);
+    if (name.startsWith('peek-')) check(said.some((x) => /^peek:(hand|face) at/.test(x)), `${name}: he shows himself at a doorway in view`, said);
     check(errors.length === 0 && !(await page.evaluate(() => window.__krate.trap)), `scene ${name}: ${l.room || ''} ${l.kstate || ''} ${l.fps || ''} fps`, errors.slice(0, 3));
     await context.close();
   }

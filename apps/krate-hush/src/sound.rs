@@ -451,6 +451,8 @@ pub const S_CRUNCH: usize = 41;
 pub const S_BELL: usize = 42;
 pub const S_SNAP: usize = 43;
 pub const S_YELL: usize = 44;
+pub const S_FLARE: usize = 45;
+pub const S_SPRAY: usize = 46;
 
 struct Voice {
     sound: usize,
@@ -648,6 +650,33 @@ impl Sound {
             c
         });
         clips.push(yell());
+        clips.push({
+            // A flare gun: a hard crack, then the fizz of it burning.
+            let mut r = Noise(71);
+            let mut c = vec![0.0; n(2.2)];
+            for (i, s) in c.iter_mut().enumerate() {
+                let t = i as f32 / RATE;
+                let crack = r.next() * env(t, 0.0005, 30.0) * 1.3
+                    + (TAU * 70.0 * t).sin() * env(t, 0.001, 9.0) * 0.9;
+                let fizz = r.next() * 0.22 * (t / 0.15).min(1.0) * (1.0 - t / 2.2).max(0.0);
+                *s = crack + fizz;
+            }
+            c
+        });
+        clips.push({
+            // A burst from an aerosol can.
+            let mut r = Noise(72);
+            let mut c = vec![0.0; n(0.7)];
+            let mut hp = 0.0f32;
+            for (i, s) in c.iter_mut().enumerate() {
+                let t = i as f32 / RATE;
+                let x = r.next();
+                let hi = x - hp;
+                hp += (x - hp) * 0.25;
+                *s = hi * 0.7 * (t / 0.02).min(1.0) * (1.0 - t / 0.7).max(0.0).sqrt();
+            }
+            c
+        });
         Some(Sound {
             talks: Default::default(),
             heard: [0.0; 5],

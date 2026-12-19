@@ -28,6 +28,7 @@ mod font;
 mod game;
 mod house;
 mod hud;
+mod keeper;
 mod math;
 mod mesh;
 mod net;
@@ -76,6 +77,112 @@ const PLAYER_COLOURS: [[f32; 3]; 4] = [
 
 // ---- options ----------------------------------------------------------------------
 
+/// The Keeper showing himself in pieces before you see all of him: stood
+/// behind the wall beside a doorway, only a long hand curled round the
+/// frame, or half his face leaning out past it. Gone when the torch finds it.
+#[derive(Clone, Copy)]
+struct Peek {
+    pos: V3,
+    yaw: f32,
+    age: f32,
+    life: f32,
+    /// How far his head leans out sideways (signed, his right).
+    lean: f32,
+    /// For a hand: wrist, elbow, finger direction, palm facing.
+    grip: Option<(V3, V3, V3, V3)>,
+    /// The part of him that shows, for the torch.
+    shows: V3,
+}
+
+/// Find a doorway in view for him to show himself at: `hand` for a hand
+/// round the frame, else half a face.
+fn find_peek(app: &App, eye: V3, yaw: f32, hand: bool) -> Option<Peek> {
+    let doors = app.game.door_boxes(&app.house);
+    let look = look_dir(yaw, 0.0);
+    let mut best: Option<(f32, Peek)> = None;
+    for (di, d) in app.house.doors.iter().enumerate() {
+        if (d.hinge.y - (eye.y - 1.6)).abs() > 1.0 {
+            continue;
+        }
+        // Only a door stood open: he comes round the frame, never through
+        // the wood.
+        if app.game.door_open.get(di).copied().unwrap_or(0.0) < 0.5 {
+            continue;
+        }
+        let dist = flat_dist(d.centre, eye);
+        if !(3.6..6.8).contains(&dist) {
+            continue;
+        }
+        let ad = d.along.norm();
+        let mut n = v3(ad.z, 0.0, -ad.x);
+        if n.dot(d.centre.sub(eye)) < 0.0 {
+            n = n.scale(-1.0);
+        }
+        for (j, out) in [(d.hinge, ad.scale(-1.0)), (d.hinge.add(ad.scale(d.w)), ad)] {
+            let pos = j
+                .add(out.scale(if hand { 0.25 } else { 0.34 }))
+                .add(n.scale(0.32));
+            let yaw_k = yaw_to(pos, pos.sub(n));
+            let fwd = look_dir(yaw_k, 0.0);
+            let right = v3(-fwd.z, 0.0, fwd.x);
+            let open_on_right = out.scale(-1.0).dot(right) > 0.0;
+            if hand && open_on_right {
+                continue;
+            }
+            let shows = if hand {
+                j.sub(n.scale(0.12))
+                    .add(v3(0.0, 1.5, 0.0))
+                    .sub(out.scale(0.035))
+            } else {
+                j.sub(out.scale(0.07))
+                    .add(n.scale(0.04))
+                    .add(v3(0.0, 1.85, 0.0))
+            };
+            // Seen from here: for the hand, the face of the frame on this
+            // side; for the face, the gap itself (a shut door hides it).
+            let probe = if hand {
+                shows.sub(n.scale(0.1)).sub(out.scale(0.05))
+            } else {
+                shows
+            };
+            let to = shows.sub(eye);
+            let c = to.norm().dot(look);
+            // In the edge of the torch's beam, where it is half lit; the
+            // middle of the beam sends him back.
+            if !(0.86..0.955).contains(&c) || app.house.blocked(eye, probe, &doors) {
+                continue;
+            }
+            let side = if open_on_right { 1.0 } else { -1.0 };
+            let pk = Peek {
+                pos,
+                yaw: yaw_k,
+                age: 0.0,
+                life: if hand { 3.2 } else { 2.6 },
+                lean: if hand { side * 0.1 } else { side * 0.5 },
+                grip: if hand {
+                    Some((
+                        shows,
+                        j.sub(out.scale(0.09))
+                            .add(n.scale(0.04))
+                            .add(v3(0.0, 1.38, 0.0)),
+                        out.add(v3(0.0, 0.12, 0.0)).norm(),
+                        n,
+                    ))
+                } else {
+                    None
+                },
+                shows,
+            };
+            // Close enough to make out, not so close it is a fright.
+            let score = -(to.len() - 4.8).abs();
+            if best.map(|b| score > b.0).unwrap_or(true) {
+                best = Some((score, pk));
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
 struct Options {
     quick: bool,
     seconds: Option<f32>,
@@ -100,6 +207,12 @@ struct Options {
     freeze: bool,
     hide: Option<u8>,
     kneel: bool,
+    /// A shot of him stopped: 1 felled, 2 reeling, 3 listening.
+    kpose: u8,
+    /// Make him show himself at a doorway now: 1 a hand, 2 a face.
+    peek: u8,
+    /// Doors to stand open for a shot.
+    open_doors: Vec<usize>,
     tame: bool,
     level: u8,
     /// quality=auto|low|medium|high for this run.
@@ -153,6 +266,9 @@ fn options() -> Options {
         freeze: false,
         hide: None,
         kneel: false,
+        kpose: 0,
+        peek: 0,
+        open_doors: Vec::new(),
         tame: false,
         level: 0,
         quality: None,
@@ -183,6 +299,11 @@ fn options() -> Options {
             "tour" => o.tour = Some(String::from("door")),
             "freeze" => o.freeze = true,
             "kneel" => o.kneel = true,
+            "kpose=fall" => o.kpose = 1,
+            "kpose=reel" => o.kpose = 2,
+            "kpose=listen" => o.kpose = 3,
+            "peek=hand" => o.peek = 1,
+            "peek=face" => o.peek = 2,
             "tame" => o.tame = true,
             "openmic" => o.open_mic = true,
             "quality=auto" => o.quality = Some(0),
@@ -211,6 +332,9 @@ fn options() -> Options {
             if n.len() >= 3 {
                 o.keeper = Some((v3(n[0], n[1], n[2]), v.ends_with("chase")));
             }
+        }
+        if let Some(v) = w.strip_prefix("open=") {
+            o.open_doors = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
         }
         if let Some(v) = w.strip_prefix("screen=") {
             o.screen = Some(String::from(v));
@@ -981,8 +1105,13 @@ struct App {
     /// A shape at the edge of the torch, there and gone (yours alone).
     glimpse: Option<(V3, f32, f32, f32)>,
     glimpse_t: f32,
+    /// Him in pieces at a doorway: a hand round the frame or half a face.
+    peek: Option<Peek>,
+    peek_done: bool,
     /// Someone came in and has not told us their name yet: since when.
     greet: [f32; 5],
+    /// A flare just fired: a white flash fading over a moment.
+    flash: f32,
     scuttle_t: f32,
     trapped_seen: bool,
     /// Sounds waiting to be played: (when, sound, where, gain, reach).
@@ -1078,7 +1207,10 @@ impl App {
             bot_run: false,
             glimpse: None,
             glimpse_t: 50.0,
+            peek: None,
+            peek_done: false,
             greet: [0.0; 5],
+            flash: 0.0,
             scuttle_t: 0.0,
             trapped_seen: false,
             later: Vec::new(),
@@ -1227,6 +1359,12 @@ impl App {
                 w.u(c as u32);
             }
             Act::Battery => w.s("B"),
+            Act::Fire(p, d) => {
+                w.s("W");
+                for x in [p.x, p.y, p.z, d.x, d.y, d.z] {
+                    w.f(x);
+                }
+            }
             Act::Noise(p, l) => {
                 w.s("N");
                 w.f(p.x);
@@ -1392,6 +1530,14 @@ impl App {
                     Some("C") => r.u().map(|c| Act::Code(c as u16)),
                     Some("F") => r.u().map(|c| Act::SafeCode(c as u16)),
                     Some("B") => Some(Act::Battery),
+                    Some("W") => {
+                        let v: Vec<f32> = (0..6).filter_map(|_| r.f()).collect();
+                        if v.len() == 6 {
+                            Some(Act::Fire(v3(v[0], v[1], v[2]), v3(v[3], v[4], v[5])))
+                        } else {
+                            None
+                        }
+                    }
                     Some("N") => match (r.f(), r.f(), r.f(), r.f()) {
                         (Some(x), Some(y), Some(z), Some(l)) => {
                             Some(Act::Noise(v3(x, y, z), l.min(1.2)))
@@ -1609,6 +1755,70 @@ impl App {
             ),
             EV_BELL => snd(&mut self.sound, S_BELL, e.pos, 1.0, 22.0),
             EV_DISARM => snd(&mut self.sound, S_SNAP, e.pos, 0.6, 10.0),
+            EV_FLARE => {
+                snd(&mut self.sound, S_FLARE, e.pos, 1.5, 60.0);
+                self.flash = 1.0;
+                line(
+                    out,
+                    &format!(
+                        "flare:{} from {:.1},{:.1},{:.1}",
+                        if e.a == 1 { "hit" } else { "miss" },
+                        e.pos.x,
+                        e.pos.y,
+                        e.pos.z
+                    ),
+                );
+                if e.a == 1 {
+                    self.say("HE GOES DOWN. THE WHOLE HOUSE HEARD THAT");
+                } else {
+                    self.say("MISSED. THE WHOLE HOUSE HEARD THAT");
+                }
+            }
+            EV_SPRAY => {
+                snd(&mut self.sound, S_SPRAY, e.pos, 1.0, 8.0);
+                line(
+                    out,
+                    &format!("spray:{}", if e.a == 1 { "hit" } else { "miss" }),
+                );
+                if e.a == 1 {
+                    self.say("RIGHT IN HIS EYES. GO");
+                } else if self.game.keeper.pos.sub(e.pos).len() > 1.9 {
+                    self.say("TOO FAR. IT HAS TO BE ARM'S LENGTH");
+                }
+            }
+            EV_TUNE => {
+                snd(&mut self.sound, S_MUSIC, e.pos, 1.0, 40.0);
+                self.later
+                    .push((self.time + 4.2, S_MUSIC, e.pos, 0.8, 40.0));
+                line(out, "musicbox:wound");
+                if e.a == me {
+                    self.say("HER TUNE. HE STOPS TO LISTEN");
+                }
+            }
+            EV_FELL => {
+                snd(&mut self.sound, S_SLAM, e.pos, 1.2, 24.0);
+                line(out, &format!("keeper:stopped {} s", e.a));
+            }
+            EV_RISE => {
+                snd(
+                    &mut self.sound,
+                    S_SCREAM,
+                    e.pos.add(v3(0.0, 2.0, 0.0)),
+                    0.9,
+                    40.0,
+                );
+                line(out, &format!("keeper:up angrier {}", e.a));
+                self.say("HE IS UP AGAIN. ANGRIER");
+            }
+            EV_DRY => {
+                snd(&mut self.sound, S_CLICK, e.pos, 0.6, 6.0);
+                let k = e.a as u8;
+                self.say(match k {
+                    FLARE_GUN => "EMPTY. FIND ANOTHER FLARE",
+                    MUSIC_BOX => "IT WILL NOT WIND AGAIN TONIGHT",
+                    _ => "EMPTY",
+                });
+            }
             EV_SHUT_BEHIND => {
                 snd(&mut self.sound, S_DOOR_SHUT, e.pos, 1.0, 18.0);
                 snd(
@@ -1760,6 +1970,26 @@ impl App {
                 mask: l.mask,
             });
         }
+        // A spent flare burning red where it fell, and the flash of one fired.
+        if let Some((p, left)) = g.flare_burn {
+            let fl = 0.85 + 0.15 * (t * 23.0).sin() * (t * 7.3).cos();
+            let k = fl * (left / 4.0).min(1.0);
+            lights.push(Light {
+                pos: p.add(v3(0.0, 0.25, 0.0)),
+                radius: 7.0,
+                color: [2.6 * k, 0.42 * k, 0.22 * k],
+                mask: u32::MAX >> 1,
+            });
+        }
+        if self.flash > 0.0 {
+            let f = self.flash;
+            lights.push(Light {
+                pos: eye.add(look_dir(yaw, pitch).scale(0.6)),
+                radius: 9.0,
+                color: [3.0 * f, 1.6 * f, 1.1 * f],
+                mask: u32::MAX >> 1,
+            });
+        }
         // More lamps than the shader takes: keep the nearest.
         if lights.len() > render::MAX_LIGHTS {
             lights.sort_by(|a, b| {
@@ -1824,6 +2054,11 @@ impl App {
                     still: k.halt > 0.0,
                     t,
                     shade: 1.0,
+                    fall: k.fall,
+                    reel: k.reel_k,
+                    listen: if k.listen > 0.0 { 1.0 } else { 0.0 },
+                    peek: 0.0,
+                    grip: None,
                 },
                 kroom,
             );
@@ -1871,8 +2106,37 @@ impl App {
                     still: true,
                     t,
                     shade: 0.35,
+                    fall: 0.0,
+                    reel: 0.0,
+                    listen: 0.0,
+                    peek: 0.0,
+                    grip: None,
                 },
                 gr,
+            );
+        }
+        if let Some(pk) = self.peek {
+            let pr = house.room_at(pk.pos.add(v3(0.0, 0.3, 0.0)));
+            draw::keeper(
+                dynamic,
+                pk.pos,
+                pk.yaw,
+                draw::Pose {
+                    stride: 0.0,
+                    reach: 0.0,
+                    // Stooped to look round under the top of the frame.
+                    kneel: if pk.grip.is_some() { 0.0 } else { 0.4 },
+                    head: 0.0,
+                    still: true,
+                    t,
+                    shade: 1.5,
+                    fall: 0.0,
+                    reel: 0.0,
+                    listen: 0.0,
+                    peek: pk.lean,
+                    grip: pk.grip,
+                },
+                pr,
             );
         }
         let casters = dynamic.verts();
@@ -2304,6 +2568,141 @@ fn quick(out: &OutputStream) -> i32 {
             &mut fails,
         );
     }
+    // What stops him. Each is tried in the hall: the Keeper four metres
+    // off, you at the front door end with the thing in your hand.
+    let armed = |kind: u8, seed: u32| -> Game {
+        let mut g = Game::new(&house, seed);
+        g.players[0].present = true;
+        g.players[0].pos = v3(8.0, 0.0, 11.0);
+        g.players[0].yaw = PI;
+        g.keeper.pos = v3(8.0, 0.0, 7.0);
+        g.keeper.yaw = 0.0;
+        g.keeper.state = KState::Patrol;
+        g.day_time = 30.0;
+        if let Some(i) = g.items.iter().position(|it| it.kind == kind && !it.gone) {
+            g.items[i].holder = 1;
+            g.items[i].in_safe = false;
+            g.items[i].charges = full_charges(kind);
+        }
+        g
+    };
+    // How long he stays stopped, and that he gets up angrier and goes to
+    // where it came from.
+    let stopped_for = |g: &mut Game, state: KState| -> (f32, bool) {
+        let mut t = 0.0;
+        let anger0 = g.keeper.anger;
+        while g.keeper.state == state && t < 200.0 {
+            g.step(&house, 1.0 / 30.0);
+            t += 1.0 / 30.0;
+        }
+        let rose =
+            g.events.iter().any(|e| e.kind == EV_RISE) || g.keeper.state == KState::Investigate;
+        (t, rose && g.keeper.anger >= anger0)
+    };
+    {
+        let mut g = armed(FLARE_GUN, 301);
+        let from = g.players[0].eye();
+        let at = g.keeper.pos.add(v3(0.0, 1.4, 0.0));
+        g.act(&house, me, Act::Fire(from, at.sub(from)));
+        let down = g.keeper.state == KState::Down;
+        let (t, rose) = stopped_for(&mut g, KState::Down);
+        line(
+            out,
+            &format!("flare:down {:.1} s, then {}", t, g.keeper.state.name()),
+        );
+        ok(
+            down && (55.0..=65.0).contains(&t) && rose,
+            "flare_drops_him_a_minute",
+            &mut fails,
+        );
+        ok(g.keeper.anger >= 1, "flare_makes_him_angrier", &mut fails);
+        // One shot: the gun is empty after.
+        let empty = g
+            .held_by(me)
+            .map(|i| g.items[i].charges == 0)
+            .unwrap_or(false);
+        ok(empty, "flare_gun_one_shot", &mut fails);
+        // A miss still wakes him: he goes to where it was fired.
+        let mut g = armed(FLARE_GUN, 302);
+        g.keeper.pos = v3(4.0, 3.0, 9.0);
+        let from = g.players[0].eye();
+        g.act(&house, me, Act::Fire(from, v3(0.0, 0.2, 1.0)));
+        let mut went = false;
+        for _ in 0..60 {
+            g.step(&house, 1.0 / 30.0);
+            went |= matches!(g.keeper.state, KState::Investigate | KState::Chase);
+        }
+        ok(
+            went && g.keeper.state != KState::Down,
+            "flare_miss_wakes_him",
+            &mut fails,
+        );
+    }
+    {
+        let mut g = armed(SPRAY, 303);
+        g.keeper.pos = v3(8.0, 0.0, 9.6);
+        let from = g.players[0].eye();
+        let face = g.keeper.pos.add(v3(0.0, 2.05, 0.0));
+        g.act(&house, me, Act::Fire(from, face.sub(from)));
+        let reel = g.keeper.state == KState::Reel;
+        let (t, rose) = stopped_for(&mut g, KState::Reel);
+        line(out, &format!("spray:reeled {:.1} s", t));
+        ok(
+            reel && (13.0..=17.0).contains(&t) && rose,
+            "spray_reels_him",
+            &mut fails,
+        );
+        // Out of reach the burst is wasted.
+        let mut g = armed(SPRAY, 304);
+        let from = g.players[0].eye();
+        let face = g.keeper.pos.add(v3(0.0, 2.05, 0.0));
+        g.act(&house, me, Act::Fire(from, face.sub(from)));
+        let left = g.held_by(me).map(|i| g.items[i].charges).unwrap_or(0);
+        ok(
+            g.keeper.state != KState::Reel && left == 2,
+            "spray_miss_is_wasted",
+            &mut fails,
+        );
+        g.act(&house, me, Act::Fire(from, face.sub(from)));
+        g.act(&house, me, Act::Fire(from, face.sub(from)));
+        ok(g.held_by(me).is_none(), "spray_three_bursts", &mut fails);
+    }
+    {
+        let mut g = armed(MUSIC_BOX, 305);
+        let from = g.players[0].eye();
+        g.act(&house, me, Act::Fire(from, v3(0.0, 0.0, -1.0)));
+        let k0 = g.keeper.pos;
+        let mut t = 0.0;
+        while g.keeper.listen > 0.0 && t < 60.0 {
+            g.step(&house, 1.0 / 30.0);
+            t += 1.0 / 30.0;
+        }
+        let held = g.keeper.pos.sub(k0).len() < 0.05;
+        line(out, &format!("musicbox:listened {:.1} s", t));
+        ok(
+            (7.0..=9.0).contains(&t) && held && g.keeper.state == KState::Investigate,
+            "music_box_holds_him",
+            &mut fails,
+        );
+        let before = g.keeper.listen;
+        g.act(&house, me, Act::Fire(from, v3(0.0, 0.0, -1.0)));
+        ok(
+            g.keeper.listen == before,
+            "music_box_once_a_night",
+            &mut fails,
+        );
+    }
+    // Nightmare leaves you only the music box.
+    {
+        let mut g = Game::new(&house, 306);
+        g.set_difficulty(&house, 2);
+        let none = !g
+            .items
+            .iter()
+            .any(|it| !it.gone && matches!(it.kind, FLARE_GUN | FLARE | SPRAY));
+        let tune = g.items.iter().any(|it| !it.gone && it.kind == MUSIC_BOX);
+        ok(none && tune, "nightmare_only_the_music_box", &mut fails);
+    }
     // The house survives the wire: a snapshot read back is the same house.
     let mut a = Game::new(&house, 55);
     a.flags = F_POWER | F_CHAIN;
@@ -2610,6 +3009,27 @@ impl Guest for Component {
             }
             if opt.kneel {
                 app.game.keeper.kneel = 1.0;
+            }
+            for &d in &opt.open_doors {
+                if d < app.game.door_open.len() {
+                    app.game.door_open[d] = 1.0;
+                    app.game.door_want[d] = true;
+                }
+            }
+            let k = &mut app.game.keeper;
+            match opt.kpose {
+                1 => {
+                    k.state = KState::Down;
+                    k.stop_for = 1.0e6;
+                    k.fall = 1.0;
+                }
+                2 => {
+                    k.state = KState::Reel;
+                    k.stop_for = 1.0e6;
+                    k.reel_k = 1.0;
+                }
+                3 => k.listen = 1.0e6,
+                _ => {}
             }
             for (kind, p) in &opt.place {
                 match kind.as_str() {
@@ -4506,8 +4926,14 @@ impl Guest for Component {
                     if (pressed("q") || touch.pressed.contains(&T_THROW))
                         && app.game.held_by(me).is_some()
                     {
-                        let from = eye.add(dir.scale(0.35));
-                        app.act(Act::Throw(from, dir.scale(8.5).add(v3(0.0, 1.5, 0.0))));
+                        let kind = app.game.held_by(me).map(|i| app.game.items[i].kind);
+                        if matches!(kind, Some(FLARE_GUN | SPRAY | MUSIC_BOX)) {
+                            // Use it on him: fire, spray, wind.
+                            app.act(Act::Fire(eye, dir));
+                        } else {
+                            let from = eye.add(dir.scale(0.35));
+                            app.act(Act::Throw(from, dir.scale(8.5).add(v3(0.0, 1.5, 0.0))));
+                        }
                     }
                 }
                 if let Some((t, _)) = aim {
@@ -4649,6 +5075,7 @@ impl Guest for Component {
                         app.chat_line(0, "SOMEONE CAME INTO THE HOUSE");
                     }
                 }
+                app.flash = (app.flash - dt * 3.0).max(0.0);
                 if let Some(gl) = app.glimpse.as_mut() {
                     gl.2 += dt;
                     let crossing = gl.3 > 3.0;
@@ -4671,9 +5098,78 @@ impl Guest for Component {
                 // him to that one and as nothing to the rest.
                 if app.net.online() {
                     app.glimpse = None;
+                    app.peek = None;
                 }
-                if app.glimpse.is_none() && app.glimpse_t <= 0.0 && calm && !app.net.online() {
+                if let Some(pk) = app.peek.as_mut() {
+                    pk.age += dt;
+                    let to = pk.shows.sub(eye);
+                    let lit_on = app.me.light && to.norm().dot(dir) > 0.975 && to.len() < 11.0;
+                    let held = opt.peek > 0 && opt.freeze;
+                    if !held && (pk.age > pk.life || lit_on || to.len() < 2.8) {
+                        line(
+                            &out,
+                            if lit_on {
+                                "peek:gone in the torch"
+                            } else {
+                                "peek:gone"
+                            },
+                        );
+                        app.peek = None;
+                    }
+                }
+                let forced = opt.peek > 0 && app.peek.is_none() && !app.peek_done;
+                if forced {
+                    app.peek_done = true;
+                    app.peek = find_peek(&app, eye, yaw, opt.peek == 1);
+                    match app.peek {
+                        Some(pk) => line(
+                            &out,
+                            &format!(
+                                "peek:{} at {:.1},{:.1},{:.1}",
+                                if pk.grip.is_some() { "hand" } else { "face" },
+                                pk.shows.x,
+                                pk.shows.y,
+                                pk.shows.z
+                            ),
+                        ),
+                        None => line(&out, "peek:none in view"),
+                    }
+                }
+                if app.glimpse.is_none()
+                    && app.peek.is_none()
+                    && app.glimpse_t <= 0.0
+                    && calm
+                    && !app.net.online()
+                {
                     app.glimpse_t = 40.0 + hash2((app.time * 7.0) as i32, 9, 21) * 50.0;
+                    // Half the time he shows a piece of himself at a doorway
+                    // instead: a hand round the frame, or half a face.
+                    let roll = hash2((app.time * 5.0) as i32, 3, 17);
+                    if roll < 0.5 {
+                        app.peek = find_peek(&app, eye, yaw, roll < 0.25);
+                    }
+                }
+                if let Some(pk) = app.peek.filter(|p| p.age == 0.0 && !forced) {
+                    line(
+                        &out,
+                        &format!(
+                            "peek:{} at {:.1},{:.1},{:.1}",
+                            if pk.grip.is_some() { "hand" } else { "face" },
+                            pk.shows.x,
+                            pk.shows.y,
+                            pk.shows.z
+                        ),
+                    );
+                    if let Some(p) = app.peek.as_mut() {
+                        p.age = 0.0001;
+                    }
+                }
+                if app.glimpse.is_none()
+                    && app.peek.is_none()
+                    && app.glimpse_t <= 0.0
+                    && calm
+                    && !app.net.online()
+                {
                     let lvl = level_of(app.me.pos.y + 0.2);
                     let mut best: Option<(f32, V3)> = None;
                     for n in &app.house.nodes {
@@ -5276,7 +5772,19 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
     let y = h - px * 14.0;
     match held {
         Some(k) => {
-            ui.text(ITEM_NAMES[k as usize], px * 4.0, y - px * 10.0, px, PALE);
+            let it = g.held_by(me).map(|i| g.items[i]);
+            let name = match (k, it.map(|i| i.charges)) {
+                (FLARE_GUN, Some(0)) => String::from("FLARE GUN, EMPTY"),
+                (SPRAY, Some(c)) => format!("SPRAY CAN, {} LEFT", c),
+                (MUSIC_BOX, Some(0)) => String::from("MUSIC BOX, RUN DOWN"),
+                _ => String::from(ITEM_NAMES[k as usize]),
+            };
+            let name = if matches!(k, FLARE_GUN | SPRAY | MUSIC_BOX) && !touch.seen {
+                format!("{}   Q TO USE", name)
+            } else {
+                name
+            };
+            ui.text(&name, px * 4.0, y - px * 10.0, px, PALE);
             ui.text(
                 ITEM_HINTS[k as usize],
                 px * 4.0,
@@ -5634,10 +6142,17 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
             [0.9, 0.9, 0.9, 0.4],
             false,
         );
+        let weapon = app.game.held_by(app.me_n()).map(|i| app.game.items[i].kind);
         for &(id, bx, by, r, label) in &touch.spots {
             if !touch_shown(id, app.net.online()) {
                 continue;
             }
+            let label = match (id, weapon) {
+                (T_THROW, Some(FLARE_GUN)) => "FIRE",
+                (T_THROW, Some(SPRAY)) => "SPRAY",
+                (T_THROW, Some(MUSIC_BOX)) => "WIND",
+                _ => label,
+            };
             // The spots are window pixels; the HUD draws inside the safe part.
             let (bx, by) = (bx - ui.origin.0, by - ui.origin.1);
             let held = touch.held.contains(&id);

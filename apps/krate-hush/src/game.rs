@@ -23,7 +23,21 @@ pub const FUEL: u8 = 7;
 pub const BOTTLE: u8 = 8;
 pub const BATTERY: u8 = 9;
 pub const CROWBAR: u8 = 10;
-pub const KINDS: usize = 11;
+/// One flare in it; a hit puts him down for about a minute, and the bang
+/// wakes the whole house.
+pub const FLARE_GUN: u8 = 11;
+/// The spare cartridge, hidden somewhere else.
+pub const FLARE: u8 = 12;
+/// Three bursts; in his face from arm's length he reels for a while.
+pub const SPRAY: u8 = 13;
+/// Her tune: wound, he stands and listens. Once a night.
+pub const MUSIC_BOX: u8 = 14;
+pub const KINDS: usize = 15;
+
+/// What a weapon does to him, in seconds.
+pub const FLARE_DOWN: f32 = 60.0;
+pub const SPRAY_REEL: f32 = 15.0;
+pub const TUNE_LISTEN: f32 = 8.0;
 
 pub const ITEM_NAMES: [&str; KINDS] = [
     "BRASS KEY",
@@ -37,6 +51,10 @@ pub const ITEM_NAMES: [&str; KINDS] = [
     "GLASS BOTTLE",
     "BATTERY",
     "CROWBAR",
+    "FLARE GUN",
+    "FLARE",
+    "SPRAY CAN",
+    "MUSIC BOX",
 ];
 
 pub const ITEM_HINTS: [&str; KINDS] = [
@@ -51,10 +69,14 @@ pub const ITEM_HINTS: [&str; KINDS] = [
     "THROW IT TO MAKE A NOISE ELSEWHERE",
     "FOR YOUR TORCH",
     "STRONG ENOUGH TO PRISE BOARDS",
+    "ONE SHOT. IT PUTS HIM DOWN FOR A MINUTE. VERY LOUD",
+    "A CARTRIDGE. IT FITS A FLARE GUN",
+    "WASP SPRAY. IN HIS FACE, FROM ARM'S LENGTH",
+    "HER TUNE. HE STOPS TO LISTEN. ONCE A NIGHT",
 ];
 
 /// Which item kinds each instance is, in order.
-pub const INSTANCES: [u8; 14] = [
+pub const INSTANCES: [u8; 18] = [
     PADLOCK_KEY,
     CUTTERS,
     HAMMER,
@@ -69,7 +91,21 @@ pub const INSTANCES: [u8; 14] = [
     BATTERY,
     BATTERY,
     CROWBAR,
+    FLARE_GUN,
+    FLARE,
+    SPRAY,
+    MUSIC_BOX,
 ];
+
+/// How many uses a fresh one of each kind holds.
+pub fn full_charges(kind: u8) -> u8 {
+    match kind {
+        FLARE_GUN => 1,
+        SPRAY => 3,
+        MUSIC_BOX => 1,
+        _ => 0,
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct ItemState {
@@ -80,8 +116,10 @@ pub struct ItemState {
     pub gone: bool,
     pub flying: bool,
     pub vel: V3,
-    /// Locked in the safe until it opens.
+    /// Locked away until it opens (the safe; the flare gun's tin box).
     pub in_safe: bool,
+    /// Shots, bursts or windings left.
+    pub charges: u8,
 }
 
 // ---- the house's state flags --------------------------------------------------------
@@ -101,6 +139,8 @@ pub const F_CELLAR: u32 = 1 << 11;
 pub const F_LAMP_DEAD: u32 = 1 << 12;
 pub const F_LOST: u32 = 1 << 13;
 pub const F_TV: u32 = 1 << 14;
+/// The tin box in the garage, prised open.
+pub const F_FLAREBOX: u32 = 1 << 15;
 
 pub const FRONT_LOCKS: u32 = F_PADLOCK | F_CHAIN | F_PLANK | F_KEYPAD;
 
@@ -152,6 +192,18 @@ pub const EV_PALE: u8 = 40;
 /// He shut a door someone left open, and knows.
 pub const EV_SHUT_BEHIND: u8 = 41;
 pub const EV_DISARM: u8 = 42;
+/// A flare fired (pos where from, a 1 if it hit him).
+pub const EV_FLARE: u8 = 43;
+/// A burst of spray (a 1 if it caught his face).
+pub const EV_SPRAY: u8 = 44;
+/// The music box wound (a = player).
+pub const EV_TUNE: u8 = 45;
+/// He went down, or reeled (a = seconds).
+pub const EV_FELL: u8 = 46;
+/// He is back up, angrier (a = how angry).
+pub const EV_RISE: u8 = 47;
+/// Nothing left in it: a dry click.
+pub const EV_DRY: u8 = 48;
 
 #[derive(Clone, Copy)]
 pub struct Ev {
@@ -373,6 +425,10 @@ pub enum KState {
     Stare,
     /// Carrying someone back (a moment after a catch).
     Catch,
+    /// On the floor, felled by a flare.
+    Down,
+    /// Clawing at his face after the spray.
+    Reel,
 }
 
 impl KState {
@@ -386,6 +442,8 @@ impl KState {
             KState::Check => 5,
             KState::Stare => 6,
             KState::Catch => 7,
+            KState::Down => 8,
+            KState::Reel => 9,
         }
     }
     pub fn from(c: u8) -> KState {
@@ -397,6 +455,8 @@ impl KState {
             5 => KState::Check,
             6 => KState::Stare,
             7 => KState::Catch,
+            8 => KState::Down,
+            9 => KState::Reel,
             _ => KState::Patrol,
         }
     }
@@ -410,6 +470,8 @@ impl KState {
             KState::Check => "check",
             KState::Stare => "stare",
             KState::Catch => "catch",
+            KState::Down => "down",
+            KState::Reel => "reel",
         }
     }
 }
@@ -455,6 +517,16 @@ pub struct Keeper {
     stuck: f32,
     /// A watchdog: where he was, and how long he has been there.
     watch: (V3, f32),
+    /// Each time something stops him he comes back angrier (faster, sharper).
+    pub anger: u8,
+    /// Standing still, listening to the music box, for this long.
+    pub listen: f32,
+    /// How long the flare or the spray holds him, and where he goes after.
+    pub stop_for: f32,
+    wake_to: Option<V3>,
+    /// As drawn, on every machine: 0..1 on the floor, 0..1 reeling.
+    pub fall: f32,
+    pub reel_k: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -528,6 +600,8 @@ pub struct Game {
     glass_t: [f32; 4],
     /// Where the host last said the pale thing is (other machines glide to it).
     pub pale_goal: V3,
+    /// A spent flare burning red where it landed, and for how long more.
+    pub flare_burn: Option<(V3, f32)>,
     /// The host's clock for the snapshot being written; a joiner's copy of
     /// what the last snapshot said.
     pub sent_at: f64,
@@ -627,6 +701,7 @@ pub enum Target {
     Note(u8),
     Hide(u8),
     Trap(u8),
+    FlareBox,
 }
 
 impl Target {
@@ -649,6 +724,7 @@ impl Target {
             Target::Note(i) => (14, i),
             Target::Hide(i) => (15, i),
             Target::Trap(i) => (16, i),
+            Target::FlareBox => (17, 0),
         }
     }
     pub fn decode(k: u8, i: u8) -> Option<Target> {
@@ -670,6 +746,7 @@ impl Target {
             14 => Target::Note(i),
             15 => Target::Hide(i),
             16 => Target::Trap(i),
+            17 => Target::FlareBox,
             _ => return None,
         })
     }
@@ -685,6 +762,8 @@ pub enum Act {
     SafeCode(u16),
     Battery,
     Noise(V3, f32),
+    /// Use what is in hand on him: fire, spray, wind (from the eye, along `dir`).
+    Fire(V3, V3),
 }
 
 // ---- the story -----------------------------------------------------------------------
@@ -770,10 +849,15 @@ impl Game {
                     &[KITCHEN, NURSERY, BATH_G, CORRIDOR, STUDY, MASTER, BASEMENT],
                 ),
                 BATTERY => spots_in(house, &upstairs_ground),
+                FLARE => spots_in(house, &[ATTIC, CELLAR, BOILER, STUDY, MASTER]),
+                SPRAY => spots_in(house, &[LAUNDRY, KITCHEN, BATH_G, BATH_U]),
+                MUSIC_BOX => spots_in(house, &[NURSERY]),
                 _ => spots_in(house, &upstairs_ground),
             };
             let (pos, in_safe) = if kind == CAR_KEY {
                 (house.fix.safe.add(v3(0.0, 0.3, 0.0)), true)
+            } else if kind == FLARE_GUN {
+                (house.fix.flare_box.add(v3(0.0, 0.06, 0.0)), true)
             } else {
                 (pick(&mut rng, pool, &mut used), false)
             };
@@ -785,6 +869,7 @@ impl Game {
                 flying: false,
                 vel: v3(0.0, 0.0, 0.0),
                 in_safe,
+                charges: full_charges(kind),
             });
         }
         let mut keypad_code = [0u8; 4];
@@ -869,6 +954,12 @@ impl Game {
                 alert: 0.0,
                 stuck: 0.0,
                 watch: (v3(0.0, 0.0, 0.0), 0.0),
+                anger: 0,
+                listen: 0.0,
+                stop_for: 0.0,
+                wake_to: None,
+                fall: 0.0,
+                reel_k: 0.0,
             },
             players: [
                 PlayerPub::empty(),
@@ -918,6 +1009,7 @@ impl Game {
             guarded_items: 0,
             glass_t: [0.0; 4],
             pale_goal: v3(14.6, -3.0, 11.2),
+            flare_burn: None,
             sent_at: 0.0,
         };
         // Some doors start open, some shut, the same in every game of a seed.
@@ -965,6 +1057,16 @@ impl Game {
 
     pub fn has(&self, f: u32) -> bool {
         self.flags & f != 0
+    }
+
+    /// Still shut away: in the safe, or in the tin box in the garage.
+    pub fn locked(&self, it: &ItemState) -> bool {
+        it.in_safe
+            && !self.has(if it.kind == FLARE_GUN {
+                F_FLAREBOX
+            } else {
+                F_SAFE
+            })
     }
 
     pub fn emit(&mut self, kind: u8, pos: V3, a: i32) {
@@ -1060,7 +1162,16 @@ impl Game {
         k.halt = 0.0;
         k.head = 0.0;
         k.head_want = 0.0;
+        k.listen = 0.0;
+        k.wake_to = None;
+        k.fall = 0.0;
+        k.reel_k = 0.0;
         self.noises.clear();
+        for it in self.items.iter_mut() {
+            if it.kind == MUSIC_BOX {
+                it.charges = 1;
+            }
+        }
         self.next_haunt = 18.0;
         self.last_heard = None;
         self.pale.pos = self.pale.home;
@@ -1073,10 +1184,21 @@ impl Game {
         self.difficulty = d.min(2);
         let keep = rules(self.difficulty).batteries;
         let mut seen = 0;
+        let d = self.difficulty;
         for it in self.items.iter_mut() {
             if it.kind == BATTERY {
                 seen += 1;
                 it.gone = seen > keep;
+            }
+            // Hard has fewer of each; Nightmare only the music box.
+            match it.kind {
+                FLARE_GUN => it.gone = d >= 2,
+                FLARE => it.gone = d >= 1,
+                SPRAY => {
+                    it.gone = d >= 2;
+                    it.charges = if d == 1 { 2 } else { 3 };
+                }
+                _ => {}
             }
         }
         self.traps.clear();
@@ -1318,7 +1440,7 @@ impl Game {
     /// The Keeper's speeds grow a little each day.
     fn speed(&self, s: KState) -> f32 {
         let d = (self.day as f32 - 1.0) * 0.1;
-        let k = rules(self.difficulty).speed;
+        let k = rules(self.difficulty).speed * (1.0 + 0.06 * self.keeper.anger as f32);
         k * match s {
             KState::Chase => [2.95, 3.25, 3.4][self.difficulty.min(2) as usize] + d * 1.0,
             KState::Investigate => 1.85 + d,
@@ -1334,7 +1456,7 @@ impl Game {
     fn targets(&self, house: &House) -> Vec<(Target, V3)> {
         let mut out = Vec::new();
         for (i, it) in self.items.iter().enumerate() {
-            if it.holder == 0 && !it.gone && !it.flying && !(it.in_safe && !self.has(F_SAFE)) {
+            if it.holder == 0 && !it.gone && !it.flying && !self.locked(it) {
                 out.push((Target::Item(i as u8), it.pos.add(v3(0.0, 0.05, 0.0))));
             }
         }
@@ -1377,6 +1499,12 @@ impl Game {
         out.push((Target::Safe, house.fix.safe.add(v3(-0.1, 0.4, 0.0))));
         out.push((Target::Car, house.fix.car.add(v3(1.0, 0.9, 0.6))));
         out.push((Target::GarageButton, house.fix.garage_button));
+        if !self.has(F_FLAREBOX) {
+            out.push((
+                Target::FlareBox,
+                house.fix.flare_box.add(v3(0.0, 0.08, 0.0)),
+            ));
+        }
         for (i, s) in house.notes.iter().enumerate() {
             out.push((Target::Note(i as u8), s.pos.add(v3(0.0, 0.02, 0.0))));
         }
@@ -1433,8 +1561,23 @@ impl Game {
         let s = |x: &str| String::from(x);
         match t {
             Target::Item(i) => {
-                let k = self.items[i as usize].kind as usize;
-                alloc::format!("TAKE {}", ITEM_NAMES[k])
+                let k = self.items[i as usize].kind;
+                let empty_gun = self
+                    .held_by(p)
+                    .map(|g| self.items[g].kind == FLARE_GUN && self.items[g].charges == 0)
+                    .unwrap_or(false);
+                if k == FLARE && empty_gun {
+                    s("LOAD THE FLARE")
+                } else {
+                    alloc::format!("TAKE {}", ITEM_NAMES[k as usize])
+                }
+            }
+            Target::FlareBox => {
+                if held == Some(CROWBAR) {
+                    s("PRISE OPEN THE TIN BOX")
+                } else {
+                    s("A LOCKED TIN BOX. A CROWBAR WOULD OPEN IT")
+                }
             }
             Target::Door(i) => {
                 if self.door_want.get(i as usize).copied().unwrap_or(false) {
@@ -1611,6 +1754,7 @@ impl Game {
                 }
             }
             Act::Use(t) => self.use_target(house, p, t),
+            Act::Fire(from, dir) => self.fire(house, p, from, dir),
         }
     }
 
@@ -1623,8 +1767,19 @@ impl Game {
                 let Some(it) = self.items.get(i).copied() else {
                     return;
                 };
-                if it.holder != 0 || it.gone || (it.in_safe && !self.has(F_SAFE)) {
+                if it.holder != 0 || it.gone || self.locked(&it) {
                     return;
+                }
+                // A flare picked up with an empty flare gun in hand goes in it.
+                if it.kind == FLARE {
+                    if let Some(g) = held.filter(|g| self.items[*g].kind == FLARE_GUN) {
+                        if self.items[g].charges == 0 {
+                            self.items[g].charges = 1;
+                            self.items[i].gone = true;
+                            self.emit(EV_PICKUP, it.pos, p as i32);
+                            return;
+                        }
+                    }
                 }
                 // One thing at a time: what was in hand goes where this was.
                 if let Some(h) = held {
@@ -1763,7 +1918,155 @@ impl Game {
                     }
                 }
             }
+            Target::FlareBox => {
+                if held_kind == Some(CROWBAR) && !self.has(F_FLAREBOX) {
+                    self.flags |= F_FLAREBOX;
+                    let c = house.fix.flare_box;
+                    self.emit(EV_PRY, c, 0);
+                    self.noise(c, 0.6);
+                }
+            }
             Target::Note(_) | Target::Hide(_) => {}
+        }
+    }
+
+    // ---- what stops him -----------------------------------------------------------
+
+    /// Where a line from `from` along `dir` first meets him, within `max`
+    /// metres and not through a wall or a shut door.
+    pub fn ray_keeper(&self, house: &House, from: V3, dir: V3, max: f32) -> Option<V3> {
+        let k = &self.keeper;
+        let a = k.pos.add(v3(0.0, 0.25, 0.0));
+        let b = k.pos.add(v3(0.0, 2.2 - 0.9 * k.kneel, 0.0));
+        let d = dir.norm();
+        // Closest points between the line and his spine.
+        let u = b.sub(a);
+        let w = from.sub(a);
+        let (aa, bb, cc, dd, ee) = (d.dot(d), d.dot(u), u.dot(u), d.dot(w), u.dot(w));
+        let den = aa * cc - bb * bb;
+        let (mut sc, mut tc) = if den.abs() < 1e-6 {
+            (0.0, ee / cc)
+        } else {
+            ((bb * ee - cc * dd) / den, (aa * ee - bb * dd) / den)
+        };
+        tc = tc.clamp(0.0, 1.0);
+        sc = sc.max(0.0);
+        let on_ray = from.add(d.scale(sc));
+        let on_him = a.add(u.scale(tc));
+        if sc > max || on_ray.sub(on_him).len() > 0.38 {
+            return None;
+        }
+        let doors = self.door_boxes(house);
+        if house.blocked(from, on_ray, &doors) {
+            return None;
+        }
+        Some(on_ray)
+    }
+
+    /// Where a flare that missed comes to rest: the first wall along the line.
+    fn flare_lands(&self, house: &House, from: V3, dir: V3, max: f32) -> V3 {
+        let doors = self.door_boxes(house);
+        let d = dir.norm();
+        let mut last = from;
+        let mut s = 0.3;
+        while s < max {
+            let p = from.add(d.scale(s));
+            if house.blocked(last, p, &doors) {
+                break;
+            }
+            last = p;
+            s += 0.3;
+        }
+        let floor = house
+            .floor_at(last.x, last.z, last.y + 0.2, self.hatch_open > 0.5)
+            .unwrap_or(last.y - 1.0);
+        v3(last.x, floor + 0.03, last.z)
+    }
+
+    /// He stops: on the floor for the flare, clawing at his face for the
+    /// spray. He is never killed; he gets up angrier and goes looking.
+    fn stop_keeper(&mut self, state: KState, secs: f32, from: V3) {
+        let k = &mut self.keeper;
+        k.state = state;
+        k.timer = 0.0;
+        k.stop_for = secs;
+        k.path.clear();
+        k.path_i = 0;
+        k.halt = 0.0;
+        k.listen = 0.0;
+        k.startle = 0.0;
+        k.check = None;
+        k.wake_to = Some(from);
+        k.anger = (k.anger + 1).min(4);
+        let at = k.pos;
+        self.emit(EV_FELL, at, secs as i32);
+    }
+
+    /// Use what is in hand on him.
+    fn fire(&mut self, house: &House, p: u8, from: V3, dir: V3) {
+        let Some(i) = self.held_by(p) else {
+            return;
+        };
+        let kind = self.items[i].kind;
+        if !matches!(kind, FLARE_GUN | SPRAY | MUSIC_BOX) {
+            return;
+        }
+        if self.items[i].charges == 0 {
+            self.emit(EV_DRY, from, kind as i32);
+            return;
+        }
+        self.items[i].charges -= 1;
+        let dir = dir.norm();
+        match kind {
+            FLARE_GUN => {
+                let hit = self.ray_keeper(house, from, dir, 18.0);
+                self.emit(EV_FLARE, from, hit.is_some() as i32);
+                // The bang wakes the house: he hears it from anywhere.
+                self.noise(from, 1.8);
+                let land = match hit {
+                    Some(h) => {
+                        let f = house
+                            .floor_at(h.x, h.z, h.y + 0.2, self.hatch_open > 0.5)
+                            .unwrap_or(h.y - 1.0);
+                        v3(h.x, f + 0.03, h.z)
+                    }
+                    None => self.flare_lands(house, from, dir, 18.0),
+                };
+                self.flare_burn = Some((land, FLARE_DOWN));
+                if hit.is_some() {
+                    self.stop_keeper(KState::Down, FLARE_DOWN, from);
+                }
+            }
+            SPRAY => {
+                let k = &self.keeper;
+                let face = k.pos.add(v3(0.0, 2.05 - 0.9 * k.kneel, 0.0));
+                let to = face.sub(from);
+                let doors = self.door_boxes(house);
+                let hit = !matches!(k.state, KState::Down)
+                    && to.len() < 1.9
+                    && to.norm().dot(dir) > 0.82
+                    && !house.blocked(from, face, &doors);
+                self.emit(EV_SPRAY, from, hit as i32);
+                self.noise(from, 0.3);
+                if hit {
+                    self.stop_keeper(KState::Reel, SPRAY_REEL, from);
+                }
+                if self.items[i].charges == 0 {
+                    self.items[i].gone = true;
+                    self.items[i].holder = 0;
+                }
+            }
+            _ => {
+                // Her tune. Wherever he is, he stops and listens; then he
+                // comes to find who wound it.
+                self.emit(EV_TUNE, from, p as i32);
+                let k = &mut self.keeper;
+                if !matches!(k.state, KState::Down | KState::Catch) {
+                    k.listen = TUNE_LISTEN;
+                    k.wake_to = Some(from);
+                    k.head_want = clamp(wrap_angle(yaw_to(k.pos, from) - k.yaw), -1.5, 1.5);
+                }
+            }
         }
     }
 
@@ -1846,6 +2149,17 @@ impl Game {
         self.haunt.rock_t += dt;
         self.haunt.rock *= 1.0 - (dt * 0.15).min(1.0);
         self.haunt.flicker = (self.haunt.flicker - dt).max(0.0);
+        let k = &mut self.keeper;
+        let down = if k.state == KState::Down { 1.0 } else { 0.0 };
+        let reel = if k.state == KState::Reel { 1.0 } else { 0.0 };
+        k.fall += (down - k.fall) * (dt * if down > 0.5 { 3.2 } else { 1.1 }).min(1.0);
+        k.reel_k += (reel - k.reel_k) * (dt * 4.0).min(1.0);
+        if let Some((_, left)) = self.flare_burn.as_mut() {
+            *left -= dt;
+            if *left <= 0.0 {
+                self.flare_burn = None;
+            }
+        }
     }
 
     fn step_items(&mut self, house: &House, dt: f32) {
@@ -2010,7 +2324,21 @@ impl Game {
         // behind it, and the head straightens as it does.
         let hw = self.keeper.head_want;
         let hd = hw - self.keeper.head;
-        self.keeper.head += hd.signum() * (dt * 9.0).min(hd.abs());
+        self.keeper.head += hd.signum() * (dt * 16.0).min(hd.abs());
+        // Her tune: he stands quite still and listens, whatever he was
+        // doing; when it ends he goes to find who wound it.
+        let was_listening = self.keeper.listen > 0.0;
+        self.keeper.listen = (self.keeper.listen - dt).max(0.0);
+        let listening = self.keeper.listen > 0.0;
+        if was_listening && !listening {
+            let to = self.keeper.wake_to.take().unwrap_or(self.keeper.pos);
+            self.keeper.state = KState::Investigate;
+            self.keeper.timer = 0.0;
+            self.keeper.heard = 1.0;
+            self.keeper.alert = 15.0;
+            self.plan_to(house, to);
+        }
+        let stopped = listening || matches!(self.keeper.state, KState::Down | KState::Reel);
         if self.keeper.halt <= 0.0 {
             self.keeper.head_want *= 1.0 - (dt * 1.5).min(1.0);
         }
@@ -2035,7 +2363,8 @@ impl Game {
             }
         }
         let st = self.keeper.state;
-        let can_hunt = !matches!(st, KState::Stare | KState::Catch) && self.keeper.grace <= 0.0;
+        let can_hunt =
+            !matches!(st, KState::Stare | KState::Catch) && self.keeper.grace <= 0.0 && !stopped;
         if let Some((q, _)) = best {
             if can_hunt
                 && self.keeper.seen[q] > [0.75f32, 0.5, 0.35][self.difficulty.min(2) as usize]
@@ -2058,10 +2387,12 @@ impl Game {
         }
 
         // Listen (not while chasing someone he can see).
-        if !matches!(
-            self.keeper.state,
-            KState::Chase | KState::Stare | KState::Catch | KState::Check
-        ) {
+        if !stopped
+            && !matches!(
+                self.keeper.state,
+                KState::Chase | KState::Stare | KState::Catch | KState::Check
+            )
+        {
             let k = self.keeper.pos;
             let mut loudest: Option<(V3, f32)> = None;
             for n in &self.noises {
@@ -2300,6 +2631,21 @@ impl Game {
                     self.start_day(house);
                 }
             }
+            KState::Down | KState::Reel => {
+                if self.keeper.timer > self.keeper.stop_for {
+                    // Up again, angrier, and straight to where it came from.
+                    let anger = self.keeper.anger as i32;
+                    let at = self.keeper.pos;
+                    self.emit(EV_RISE, at, anger);
+                    let to = self.keeper.wake_to.take().unwrap_or(at);
+                    self.keeper.state = KState::Investigate;
+                    self.keeper.timer = 0.0;
+                    self.keeper.heard = 1.0;
+                    self.keeper.alert = 20.0;
+                    self.keeper.lost = 0.0;
+                    self.plan_to(house, to);
+                }
+            }
         }
 
         // Move along the path.
@@ -2308,6 +2654,7 @@ impl Game {
         // jerking to one side; he never glides: searching, his pace is stiff
         // and uneven; hunting, he lurches.
         if matches!(st, KState::Patrol | KState::Search | KState::Away)
+            && !stopped
             && self.keeper.halt <= 0.0
             && self.rng.f() < dt * 0.13
         {
@@ -2326,13 +2673,15 @@ impl Game {
         self.keeper.startle = (self.keeper.startle - dt).max(0.0);
         let halted = (self.keeper.halt > 0.0 && st != KState::Chase)
             || (st == KState::Chase && self.keeper.startle > 0.0);
-        let speed =
-            if matches!(st, KState::Stare | KState::Catch) || self.keeper.door_wait > 0.0 || halted
-            {
-                0.0
-            } else {
-                self.speed(st) * gait
-            };
+        let speed = if matches!(st, KState::Stare | KState::Catch)
+            || self.keeper.door_wait > 0.0
+            || halted
+            || stopped
+        {
+            0.0
+        } else {
+            self.speed(st) * gait
+        };
         self.keeper.door_wait = (self.keeper.door_wait - dt).max(0.0);
         let mut moved = 0.0;
         let mut intent = false;
@@ -2461,7 +2810,7 @@ impl Game {
         } else {
             self.keeper.watch.1 += dt;
         }
-        if self.keeper.watch.1 > 20.0 && !matches!(st, KState::Catch | KState::Stare) {
+        if self.keeper.watch.1 > 20.0 && !matches!(st, KState::Catch | KState::Stare) && !stopped {
             self.keeper.watch.1 = 0.0;
             self.keeper.state = KState::Patrol;
             self.keeper.check = None;
@@ -2480,7 +2829,11 @@ impl Game {
             self.plan_to(house, g);
         }
         self.keeper.stride += moved * 2.2;
-        self.keeper.reach += ((if st == KState::Chase { 1.0 } else { 0.0 }) - self.keeper.reach)
+        self.keeper.reach += ((if st == KState::Chase && !stopped {
+            1.0
+        } else {
+            0.0
+        }) - self.keeper.reach)
             * (dt * 3.0).min(1.0);
         // Looking under a bed, he gets down on his knees.
         let under = st == KState::Check
@@ -2494,7 +2847,7 @@ impl Game {
             ((if under { 1.0 } else { 0.0 }) - self.keeper.kneel) * (dt * 2.5).min(1.0);
 
         // A catch.
-        if st == KState::Chase {
+        if st == KState::Chase && !stopped {
             let q = (self.keeper.target.max(1) - 1) as usize;
             let pl = &self.players[q];
             if pl.present
@@ -2905,7 +3258,8 @@ impl Game {
             w.u(it.holder as u32
                 | (it.gone as u32) << 3
                 | (it.flying as u32) << 4
-                | (it.in_safe as u32) << 5);
+                | (it.in_safe as u32) << 5
+                | (it.charges.min(7) as u32) << 6);
         }
         w.u(self.door_want.len() as u32);
         let mut bits = 0u32;
@@ -2942,7 +3296,7 @@ impl Game {
         }
         w.u(self.difficulty as u32);
         w.f(k.head);
-        w.u((k.halt > 0.0) as u32 | ((k.alert > 0.0) as u32) << 1);
+        w.u((k.halt > 0.0) as u32 | ((k.alert > 0.0) as u32) << 1 | ((k.listen > 0.0) as u32) << 2);
         w.f(self.pale.pos.x);
         w.f(self.pale.pos.y);
         w.f(self.pale.pos.z);
@@ -2960,6 +3314,20 @@ impl Game {
             w.f(t.pos.z);
             w.u(t.kind as u32 | (t.armed as u32) << 2 | (t.door as u32) << 3);
         }
+        match self.flare_burn {
+            Some((p, left)) => {
+                w.f(p.x);
+                w.f(p.y);
+                w.f(p.z);
+                w.f(left);
+            }
+            None => {
+                for _ in 0..4 {
+                    w.f(0.0);
+                }
+            }
+        }
+        w.u(k.anger as u32);
         let recent: Vec<&Ev> = self.events.iter().rev().take(12).collect();
         w.u(recent.len() as u32);
         for e in recent.iter().rev() {
@@ -3031,6 +3399,7 @@ impl Game {
                 it.gone = bits & 8 != 0;
                 it.flying = bits & 16 != 0;
                 it.in_safe = bits & 32 != 0;
+                it.charges = ((bits >> 6) & 7) as u8;
             }
         }
         let nd = r.u()? as usize;
@@ -3069,6 +3438,7 @@ impl Game {
         let kb = r.u()?;
         self.keeper.halt = if kb & 1 != 0 { 0.5 } else { 0.0 };
         self.keeper.alert = if kb & 2 != 0 { 5.0 } else { 0.0 };
+        self.keeper.listen = if kb & 4 != 0 { 0.5 } else { 0.0 };
         let pp = v3(r.f()?, r.f()?, r.f()?);
         if self.pale.pos.sub(pp).len() > 2.5 {
             self.pale.pos = pp;
@@ -3093,6 +3463,10 @@ impl Game {
                 door: (b >> 3) as u8,
             });
         }
+        let fp = v3(r.f()?, r.f()?, r.f()?);
+        let left = r.f()?;
+        self.flare_burn = if left > 0.0 { Some((fp, left)) } else { None };
+        self.keeper.anger = r.u()? as u8;
         let ne = r.u()? as usize;
         let mut fresh = Vec::new();
         let mut last = after;

@@ -243,7 +243,7 @@ impl Look {
 
 /// Two vectors square to `axis`, the second `axis × first`, the way lathe
 /// wants them (so its faces point out).
-fn frame(axis: V3, hint: V3) -> (V3, V3) {
+pub(crate) fn frame(axis: V3, hint: V3) -> (V3, V3) {
     let mut r = hint.sub(axis.scale(hint.dot(axis)));
     if r.len() < 1e-3 {
         r = if axis.y.abs() > 0.9 {
@@ -259,7 +259,7 @@ fn frame(axis: V3, hint: V3) -> (V3, V3) {
 
 /// Where the middle joint sits when a two-bone limb reaches from `a` to
 /// `c`: knees bend toward `bend`, elbows too.
-fn reach(a: V3, c: V3, l1: f32, l2: f32, bend: V3) -> V3 {
+pub(crate) fn reach(a: V3, c: V3, l1: f32, l2: f32, bend: V3) -> V3 {
     let d = c.sub(a);
     let dl = d.len().clamp(0.02, (l1 + l2) * 0.999);
     let dn = d.norm();
@@ -277,7 +277,7 @@ fn reach(a: V3, c: V3, l1: f32, l2: f32, bend: V3) -> V3 {
 /// A smooth shell round the bone a..b. Each ring is (t along the bone 0..1,
 /// width, depth, push toward `hint × bone`).
 #[allow(clippy::too_many_arguments)]
-fn shell(
+pub(crate) fn shell(
     m: &mut Mesh,
     a: V3,
     b: V3,
@@ -302,7 +302,7 @@ fn shell(
 
 /// An egg: centre, three half-sizes along (right, up, fwd).
 #[allow(clippy::too_many_arguments)]
-fn egg(
+pub(crate) fn egg(
     m: &mut Mesh,
     c: V3,
     right: V3,
