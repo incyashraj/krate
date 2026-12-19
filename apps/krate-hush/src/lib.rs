@@ -4477,6 +4477,31 @@ fn tour_jobs(kind: &str, house: &House) -> Vec<Job> {
     let fr = house.doors[D_FRONT as usize].centre;
     let stand_front = v3(fr.x, 0.0, fr.z - 1.0);
     match kind {
+        // The shortest way out, as a player who only wants to escape would
+        // go: every front-door lock, the power for the keypad, and out. No
+        // torch battery, bottle, petrol, safe or car.
+        "front" => {
+            let full = tour_jobs("door", house);
+            let mut jobs: Vec<Job> = Vec::new();
+            for j in full {
+                let extra = matches!(
+                    j,
+                    Job::Take(BATTERY)
+                        | Job::Battery
+                        | Job::Take(BOTTLE)
+                        | Job::Throw
+                        | Job::Hide(_)
+                );
+                if !extra {
+                    jobs.push(j);
+                }
+                if matches!(jobs.last(), Some(Job::Keypad)) {
+                    break;
+                }
+            }
+            jobs.push(Job::Out);
+            jobs
+        }
         "lose" => vec![
             Job::Wait(2.0),
             Job::Caught,
@@ -4687,7 +4712,10 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
                 k_state,
                 KState::Search | KState::Investigate | KState::Check
             ) && k_pos.sub(hd.exit).len() < 12.0);
-        if held < 6.0 || (near && held < 25.0) || hunted {
+        // Out only once he has gone: a minute at most while he is about,
+        // two if he is standing right outside.
+        let outside = k_pos.sub(hd.exit).len() < 6.0;
+        if held < 6.0 || (near && held < 60.0) || (outside && held < 120.0) || hunted {
             t.hiding = Some((h, held, true));
             return None;
         }

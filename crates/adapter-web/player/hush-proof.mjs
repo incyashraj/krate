@@ -216,8 +216,11 @@ if (want('tour')) {
   // keypad and the safe by their codes, then out of the front door.
   // TOUR_SEED picks another house (and names its files after it).
   const seed = process.env.TOUR_SEED || '4242';
-  const tag = `${process.env.LEVEL || 0}${process.env.TOUR_SEED ? `-s${seed}` : ''}`;
-  const { context, page, errors } = await open(['tour', 'stay', 'seconds=3300', `seed=${seed}`, `difficulty=${process.env.LEVEL || 0}`]);
+  const tag = `${process.env.LEVEL || 0}${process.env.TOUR_SEED ? `-s${seed}` : ''}${process.env.ROUTE === 'front' ? '-front' : ''}`;
+  // ROUTE=front: the shortest way out (front-door locks, power, keypad), as
+  // a player who only wants to escape goes; the default walks every thing.
+  const route = process.env.ROUTE === 'front' ? 'tour=front' : 'tour';
+  const { context, page, errors } = await open([route, 'stay', 'seconds=3300', `seed=${seed}`, `difficulty=${process.env.LEVEL || 0}`]);
   await waitFps(page);
   const snaps = [['took HAMMER', 'tour-hammer'], ['used Plank', 'tour-plank'], ['used Boards', 'tour-boards'], ['used Hatch', 'tour-hatch'], ['took FUSE', 'tour-fuse'], ['used FuseBox', 'tour-power'], ['hiding in', 'tour-hiding'], ['keypad code entered', 'tour-keypad'], ['safe code entered', 'tour-safe'], ['used GarageButton', 'tour-garage'], ['front door', 'tour-front-door']];
   let seen = 0;
@@ -238,7 +241,8 @@ if (want('tour')) {
   const o = await outText(page);
   results.tour = o.split('\n').filter((l) => /^(tour:|caught:|escaped:|stare:|trap:|pale:|glimpse:|lost:|spotted:)/.test(l));
   writeFileSync(join(out || '.', `tour-${tag}.log`), results.tour.join('\n'));
-  for (const what of ['took HAMMER', 'took CROWBAR', 'took BOLT CUTTERS', 'took BRASS KEY', 'took HOOK POLE', 'took CELLAR KEY', 'took FUSE', 'took BATTERY', 'took GLASS BOTTLE', 'took PETROL CAN', 'took CAR KEY', 'used Plank', 'used Boards', 'used Chain', 'used Padlock', 'used Hatch', 'used CellarLock', 'used FuseBox', 'battery fitted', 'bottle thrown', 'hiding in', 'keypad code entered', 'safe code entered', 'used Car', 'used GarageButton']) {
+  const needed = process.env.ROUTE === 'front' ? ['took HAMMER', 'took CROWBAR', 'took BOLT CUTTERS', 'took BRASS KEY', 'took HOOK POLE', 'took CELLAR KEY', 'took FUSE', 'used Plank', 'used Boards', 'used Chain', 'used Padlock', 'used Hatch', 'used CellarLock', 'used FuseBox', 'keypad code entered'] : null;
+  for (const what of needed || ['took HAMMER', 'took CROWBAR', 'took BOLT CUTTERS', 'took BRASS KEY', 'took HOOK POLE', 'took CELLAR KEY', 'took FUSE', 'took BATTERY', 'took GLASS BOTTLE', 'took PETROL CAN', 'took CAR KEY', 'used Plank', 'used Boards', 'used Chain', 'used Padlock', 'used Hatch', 'used CellarLock', 'used FuseBox', 'battery fitted', 'bottle thrown', 'hiding in', 'keypad code entered', 'safe code entered', 'used Car', 'used GarageButton']) {
     check(o.includes(what), `tour: ${what}`);
   }
   console.log(`     tour: caught ${(o.match(/caught:player 1 day/g) || []).length} times, ${(o.match(/^trap:/gm) || []).length} traps sprung, ${(o.match(/^glimpse:/gm) || []).length} glimpses, ${(o.match(/tour:stuck/g) || []).length} stuck`);
