@@ -32,6 +32,8 @@ mod keeper;
 mod math;
 mod mesh;
 mod net;
+mod people;
+mod people_gpu;
 mod person;
 mod render;
 mod sound;
@@ -223,7 +225,7 @@ struct Options {
     place: Vec<(String, V3)>,
     /// Stand-in people for pictures: where, facing, how they move
     /// (0 still, 1 walk, 2 run, 3 crouch), how they look.
-    figures: Vec<(V3, f32, u8, person::Look)>,
+    figures: Vec<(V3, f32, u8, person::Look, f32)>,
     /// The character screen's pose to start in.
     pose: u8,
     /// Say where every button and line of words is (for the layout probe).
@@ -390,8 +392,14 @@ fn options() -> Options {
                 o.figures.push((
                     v3(n[0], n[1], n[2]),
                     n[3].to_radians(),
-                    (n[4] as u8).min(3),
+                    // 10 more: holding a lit torch.
+                    (n[4] as u8).min(14),
                     look,
+                    // Where they look, up or down, in degrees.
+                    p.get(6)
+                        .and_then(|x| x.parse::<f32>().ok())
+                        .unwrap_or(0.0)
+                        .to_radians(),
                 ));
             }
         }
@@ -919,6 +927,20 @@ const B_CHARACTER: u32 = 56;
 const B_LOOK_ROW: u32 = 60;
 const B_CHAR_POSE: u32 = 76;
 const B_CHAR_RANDOM: u32 = 77;
+/// The body row came after the others had their numbers.
+const B_BODY_ROW: u32 = 78;
+
+/// A look row's two buttons (back, forward).
+fn look_row_id(row: usize) -> u32 {
+    if row < 8 {
+        B_LOOK_ROW + 2 * row as u32
+    } else {
+        B_BODY_ROW
+    }
+}
+
+/// The order the rows are shown in: the body first.
+const LOOK_ORDER: [usize; 9] = [8, 0, 1, 2, 3, 4, 5, 6, 7];
 
 const LEVEL_WORDS: [&str; 3] = [
     "FIVE DAYS. HE LEARNS AS YOU GO. FOR A FIRST TIME.",
@@ -2789,6 +2811,20 @@ fn quick(out: &OutputStream) -> i32 {
             return 1;
         }
     };
+    // The modelled people: read, on the GPU, or why not.
+    if let Some(why) = r.people_error.as_ref() {
+        line(out, &format!("people:failed {why}"));
+        return 1;
+    }
+    if let Some(l) = people::report() {
+        line(out, &l);
+    }
+    if let Some(l) = people::self_check() {
+        line(out, &l);
+        if l.contains("false") {
+            return 1;
+        }
+    }
     let (w, h) = (320u32, 180u32);
     if let Err(why) = r.resize(w, h) {
         line(out, &format!("resize:failed {why}"));
@@ -2836,6 +2872,35 @@ fn quick(out: &OutputStream) -> i32 {
             &mut spots,
             if f == 2 { Some(0.5) } else { None },
         );
+        // Someone else in the hall, walking with a torch, the modelled way.
+        let mut other = PlayerPub::empty();
+        other.shown = v3(8.0, 0.0, 9.2);
+        other.shown_yaw = 0.0;
+        other.light = true;
+        other.speed = 1.3;
+        other.stride = 1.0;
+        other.phase = f as f32;
+        let before = dynm.verts();
+        let look = person::Look::random(7 + f as u64);
+        let room = app.house.room_at(other.shown.add(v3(0.0, 0.3, 0.0)));
+        person::person(
+            &mut dynm,
+            &person::Pose::of(&other, f as f32),
+            &look,
+            room,
+            true,
+        );
+        if f == 0 {
+            line(
+                out,
+                &format!(
+                    "people:drawn {} modelled {} carried vertices {}",
+                    look.token(),
+                    people::ready(),
+                    dynm.verts() - before
+                ),
+            );
+        }
         let mut ui = Ui::new((w as f32, h as f32), 1.0);
         ui.centre("DAY 1", 10.0, 2.0, INK);
         ui.note(STORY[0]);
@@ -2975,6 +3040,12 @@ impl Guest for Component {
                 return 1;
             }
         };
+        if let Some(why) = r.people_error.as_ref() {
+            line(&out, &format!("people:old {why}"));
+        }
+        if let Some(l) = people::report() {
+            line(&out, &l);
+        }
         r.scale = 1.0;
         let touch_screen = matches!(screen::facts(win).input, screen::InputKind::Touch);
         let mut quality = Quality::new(opt.quality.unwrap_or(app.settings.quality), touch_screen);
@@ -3519,7 +3590,7 @@ impl Guest for Component {
                 Screen::Character => {
                     let mut changed = false;
                     for row in 0..person::ROWS.len() {
-                        let id = B_LOOK_ROW + 2 * row as u32;
+                        let id = look_row_id(row);
                         if clicked(id) || clicked(id + 1) {
                             app.settings.figure.step(row, clicked(id));
                             changed = true;
@@ -3614,9 +3685,10 @@ impl Guest for Component {
                     } else {
                         one
                     };
-                    for (row, (name, _)) in person::ROWS.iter().enumerate() {
-                        let id = B_LOOK_ROW + 2 * row as u32;
-                        let (c, line_no) = (row / per, row % per);
+                    for (slot, &row) in LOOK_ORDER.iter().enumerate() {
+                        let name = person::ROWS[row].0;
+                        let id = look_row_id(row);
+                        let (c, line_no) = (slot / per, slot % per);
                         let left = cx - w * 0.5 + c as f32 * (colw + px * 3.0);
                         let ry = y + line_no as f32 * px * 14.5;
                         ui.button(id, "<", left + small * 0.5, ry, small);
@@ -5351,22 +5423,29 @@ impl Guest for Component {
             }
             let title_torch = !spots.is_empty();
             let casters = app.scene(eye, yaw, pitch, &mut dynm, &mut lights, &mut spots, scare_k);
-            let speed_of = |pose: u8| [0.0, 1.3, 3.6, 0.0][pose.min(3) as usize];
-            app.char_phase += dt * speed_of(app.char_pose) * 5.2;
+            // Standing, walking, running, crouching (and creeping, 4).
+            let speed_of = |pose: u8| [0.0, 2.3, 3.9, 0.0, 1.25][pose.min(4) as usize];
+            let v = speed_of(app.char_pose);
+            app.char_phase += dt * v * people::step_rate(v, app.char_pose == 3);
             let stand_in = |at: V3, yaw: f32, pose: u8, phase: f32| {
                 let mut p = PlayerPub::empty();
+                p.light = pose >= 10;
+                let pose = pose % 10;
                 p.run = pose == 2;
-                p.crouch = pose == 3;
+                p.crouch = pose >= 3;
                 p.stride = if speed_of(pose) > 0.0 { 1.0 } else { 0.0 };
+                p.speed = speed_of(pose);
                 p.phase = phase;
                 p.shown = at;
                 p.shown_yaw = yaw;
                 p
             };
             if app.screen == Screen::Play {
-                for (i, (at, yaw, pose, look)) in opt.figures.iter().enumerate() {
-                    let ph = app.time * speed_of(*pose) * 5.2 + i as f32 * 1.3;
-                    let p = stand_in(*at, *yaw, *pose, ph);
+                for (i, (at, yaw, pose, look, pitch)) in opt.figures.iter().enumerate() {
+                    let v = speed_of(*pose % 10);
+                    let ph = app.time * v * people::step_rate(v, *pose % 10 >= 3) + i as f32 * 1.3;
+                    let mut p = stand_in(*at, *yaw, *pose, ph);
+                    p.pitch = *pitch;
                     let room = app.house.room_at(at.add(v3(0.0, 0.3, 0.0)));
                     let near = at.sub(eye).len() < 7.0;
                     person::person(&mut dynm, &person::Pose::of(&p, app.time), look, room, near);

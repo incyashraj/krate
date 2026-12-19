@@ -112,6 +112,30 @@ const SCENES = [
   ['face-cal', ['screen=play', 'at=8,0,11.25,0', 'light', 'pitch=2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.35,120,0,L54004222'], 2500],
   ['people-3m', ['screen=play', 'at=8,0,11.9,0', 'light', 'pitch=-4', 'keeper=13,3,9', 'freeze', 'figure=7.3,0,8.9,170,0,L10201000', 'figure=8.2,0,8.9,200,1,L42316111', 'figure=9.0,0,9.1,150,0,L54004222'], 2500],
   ['people-8m', ['screen=play', 'at=8,0,11.9,0', 'light', 'pitch=-2', 'keeper=13,3,9', 'freeze', 'figure=7.4,0,3.9,170,0,L10201000', 'figure=8.1,0,3.9,200,1,L42316111', 'figure=8.8,0,4.1,150,0,L54004222'], 2500],
+  ['gait-idle', ['screen=play', 'at=8,0,11.9,0', 'light', 'pitch=-4', 'keeper=13,3,9', 'freeze', 'figure=8,0,9.7,90,0,L10201000'], 2500],
+  ['gait-walk', ['screen=play', 'at=8,0,11.9,0', 'light', 'pitch=-4', 'keeper=13,3,9', 'freeze', 'figure=8,0,9.7,90,1,L10201000'], 2500],
+  ['gait-run', ['screen=play', 'at=8,0,11.9,0', 'light', 'pitch=-4', 'keeper=13,3,9', 'freeze', 'figure=8,0,9.7,90,2,L10201000'], 2500],
+  ['gait-crouch', ['screen=play', 'at=8,0,11.9,0', 'light', 'pitch=-4', 'keeper=13,3,9', 'freeze', 'figure=8,0,9.7,90,3,L10201000'], 2500],
+  ['gait-creep', ['screen=play', 'at=8,0,11.9,0', 'light', 'pitch=-4', 'keeper=13,3,9', 'freeze', 'figure=8,0,9.7,90,4,L10201000'], 2500],
+  ['gait-torch-walk', ['screen=play', 'at=8,0,11.9,0', 'light', 'pitch=-4', 'keeper=13,3,9', 'freeze', 'figure=8,0,9.7,90,11,L10201000'], 2500],
+  ['gait-torch-stand', ['screen=play', 'at=8,0,11.9,0', 'light', 'pitch=-4', 'keeper=13,3,9', 'freeze', 'figure=8,0,9.7,90,10,L10201000'], 2500],
+  ['look-up', ['screen=play', 'at=8,0,11.9,0', 'light', 'pitch=-4', 'keeper=13,3,9', 'freeze', 'figure=8,0,9.7,90,10,L10201000,35'], 2500],
+  ['look-down', ['screen=play', 'at=8,0,11.9,0', 'light', 'pitch=-4', 'keeper=13,3,9', 'freeze', 'figure=8,0,9.7,90,10,L10201000,-35'], 2500],
+  ['top-m-hoodie', ['screen=play', 'at=8,0,11.6,0', 'light', 'pitch=-2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.35,195,0,L101030000'], 2500],
+  ['top-f-hoodie', ['screen=play', 'at=8,0,11.6,0', 'light', 'pitch=-2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.35,195,0,L222051001'], 2500],
+  ['top-m-raincoat', ['screen=play', 'at=8,0,11.6,0', 'light', 'pitch=-2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.35,195,0,L310162000'], 2500],
+  ['top-f-raincoat', ['screen=play', 'at=8,0,11.6,0', 'light', 'pitch=-2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.35,195,0,L034123001'], 2500],
+  ['top-m-jumper', ['screen=play', 'at=8,0,11.6,0', 'light', 'pitch=-2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.35,195,0,L441274000'], 2500],
+  ['top-f-jumper', ['screen=play', 'at=8,0,11.6,0', 'light', 'pitch=-2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.35,195,0,L516215011'], 2500],
+  ['top-m-jacket', ['screen=play', 'at=8,0,11.6,0', 'light', 'pitch=-2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.35,195,0,L250300020'], 2500],
+  ['top-f-jacket', ['screen=play', 'at=8,0,11.6,0', 'light', 'pitch=-2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.35,195,0,L125341001'], 2500],
+  ['top-f-beanie', ['screen=play', 'at=8,0,11.6,0', 'light', 'pitch=-2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.35,195,0,L222051101'], 2500],
+  ['top-f-cap', ['screen=play', 'at=8,0,11.6,0', 'light', 'pitch=-2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.35,195,0,L034123201'], 2500],
+  ['top-m-flatcap', ['screen=play', 'at=8,0,11.6,0', 'light', 'pitch=-2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.35,195,0,L310162300'], 2500],
+  ['top-m-cap-glasses', ['screen=play', 'at=8,0,11.6,0', 'light', 'pitch=-2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.35,195,0,L441274210'], 2500],
+  ['back-three', ['screen=play', 'at=8,0,11.9,180', 'light', 'pitch=-4', 'keeper=13,3,9', 'freeze', 'figure=7.4,0,13.0,180,0,L101030000', 'figure=8.2,0,13.2,180,0,L034123001', 'figure=9.0,0,13.0,180,0,L250300020'], 2500],
+  ['look-up', ['screen=play', 'at=8,0,11.9,0', 'light', 'pitch=-4', 'keeper=13,3,9', 'freeze', 'figure=8,0,9.7,90,10,L10201000,35'], 2500],
+  ['look-down', ['screen=play', 'at=8,0,11.9,0', 'light', 'pitch=-4', 'keeper=13,3,9', 'freeze', 'figure=8,0,9.7,90,10,L10201000,-35'], 2500],
   ['wake-bedroom', ['screen=play', 'at=2.6,3,8.4,-90', 'pitch=-8'], 6500],
   ['bedroom-torch', ['screen=play', 'at=4.6,3,10.6,60', 'light', 'pitch=-10'], 2500],
   ['hall-front-door', ['screen=play', 'at=8,0,8.2,180', 'light', 'pitch=-4'], 2500],
@@ -187,6 +211,37 @@ if (want('fps')) {
       check(mean >= 30 && errors.length === 0, `${engine} ${label}: ${r.mean} fps (lowest ${r.min}), surface ${r.size}, drawn at ${r.render}`, { r, errors: errors.slice(0, 3) });
       await context.close();
     }
+  }
+  await webkit.close();
+}
+
+if (want('peoplefps')) {
+  // Three modelled people in view, walking and holding torches, at a
+  // phone's size, in Chromium and WebKit: frames a second.
+  const webkit = await engines.webkit.launch({ headless: true });
+  results.peopleFps = [];
+  const crowd = ['figure=7.3,0,9.2,170,11,L102010000', 'figure=8.3,0,8.6,200,1,L423161111', 'figure=8.9,0,9.6,150,14,L540042220'];
+  for (const [engine, b] of [['chromium', browser], ['webkit', webkit]]) {
+    const context = await b.newContext({ viewport: { width: 852, height: 393 }, deviceScaleFactor: 3, isMobile: engine === 'chromium', hasTouch: true });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('console', (m) => { if (consoleError(m) && !/Refused to apply a stylesheet/.test(m.text())) errors.push(m.text()); });
+    page.on('pageerror', (e) => errors.push(String(e)));
+    const q = ['screen=play', 'at=8,0,11.6,0', 'light', 'pitch=-6', 'stay', 'seconds=60', 'keeper=13,3,9', 'freeze', ...crowd].map((a) => `arg=${encodeURIComponent(a)}`).join('&');
+    await page.goto(`${HUB}/run/${hash}?probe=1&${q}`);
+    await page.waitForFunction(() => window.__krate && ['consent', 'app', 'refused'].includes(window.__krate.state), null, { timeout: 60000 }).catch(() => {});
+    if (await page.evaluate(() => window.__krate.state) === 'consent') await page.click('#consentAllow');
+    await waitFps(page);
+    await page.waitForTimeout(16000);
+    const all = await lines(page);
+    const steady = all.slice(4).map((l) => Number(l.fps));
+    const mean = steady.reduce((a, c) => a + c, 0) / Math.max(1, steady.length);
+    const r = { engine, mean: Number(mean.toFixed(1)), min: Math.min(...steady), seconds: steady.length, size: all.at(-1) && all.at(-1).size, render: all.at(-1) && all.at(-1).render };
+    results.peopleFps.push(r);
+    await shot(page, `people-fps-${engine}-phone`);
+    const said = (await outText(page)).split('\n').filter((x) => x.startsWith('people:'));
+    check(mean >= 55 && errors.length === 0, `${engine} phone, three people in view: ${r.mean} fps (lowest ${r.min}), surface ${r.size}, drawn at ${r.render}`, { r, said, errors: errors.slice(0, 3) });
+    await context.close();
   }
   await webkit.close();
 }
@@ -635,7 +690,7 @@ if (want('looks')) {
   // look chosen on the character screen is kept for the next open.
   const code = `l${Date.now().toString(36).slice(-4)}`;
   const base = [`hub=${WS}`, 'seed=99', 'seconds=70', 'stay', 'tame'];
-  const A = 'L10201000', B = 'L42316111', C = 'L54004222';
+  const A = 'L102010000', B = 'L423161111', C = 'L540042220';
   const host = await open([`host=${code}`, ...base, 'name=ANNA', `look=${A}`, 'light', 'at=8,0,11.7,0', 'pitch=-6'], { width: 1280, height: 720 });
   await host.page.waitForFunction(() => /room:/.test(window.__krate.out), null, { timeout: 40000 }).catch(() => {});
   await host.page.waitForTimeout(1500);
@@ -675,17 +730,17 @@ if (want('looks')) {
   };
   await go();
   await tap('Title', 56);
-  const first = ((await outText(page)).match(/character:open (L\d{8})/) || [])[1];
+  const first = ((await outText(page)).match(/character:open (L\d{8,9})/) || [])[1];
   await tap('Character', 63); // hair: one on
   await tap('Character', 75); // glasses: one on
   await tap('Character', 76); // walking
   await page.waitForTimeout(1500);
   await shot(page, 'character-screen-walking');
-  const chosen = ((await outText(page)).match(/character:look (L\d{8}) kept true/g) || []).at(-1)?.split(' ')[1];
+  const chosen = ((await outText(page)).match(/character:look (L\d{8,9}) kept true/g) || []).at(-1)?.split(' ')[1];
   const verts = ((await outText(page)).match(/character:verts (\d+)/) || [])[1];
   await go();
   await tap('Title', 56);
-  const again = ((await outText(page)).match(/character:open (L\d{8})/) || [])[1];
+  const again = ((await outText(page)).match(/character:open (L\d{8,9})/) || [])[1];
   check(first && chosen && chosen !== first && again === chosen, `a look chosen on the character screen is kept: ${first} became ${chosen}, the next open shows ${again}`, { first, chosen, again });
   console.log(`a near person is ${verts} vertices`);
   results.looks = { first, chosen, again, verts: Number(verts) };

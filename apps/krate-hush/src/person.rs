@@ -13,7 +13,8 @@ use core::f32::consts::{PI, TAU};
 use krate::prelude::*;
 
 /// How someone looks. Each field indexes one of the lists below; the
-/// whole thing travels as eight digits after an `L`.
+/// whole thing travels as nine digits after an `L` (eight from a copy
+/// older than the body row, which still reads).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Look {
     pub skin: u8,
@@ -24,6 +25,8 @@ pub struct Look {
     pub legs: u8,
     pub hat: u8,
     pub glasses: u8,
+    /// 0 a man's body, 1 a woman's.
+    pub body: u8,
 }
 
 pub const SKINS: [(&str, [f32; 3]); 6] = [
@@ -41,7 +44,7 @@ pub const HAIR_LONG: u8 = 2;
 pub const HAIR_TIED: u8 = 3;
 pub const HAIR_CURLS: u8 = 4;
 pub const HAIR_NONE: u8 = 5;
-pub const HAIRS: [&str; 6] = ["SHORT", "CROPPED", "LONG", "TIED BACK", "CURLS", "SHAVED"];
+pub const HAIRS: [&str; 6] = ["SHORT", "CROPPED", "LONG", "BUNS", "BEARD", "SHAVED"];
 
 pub const HAIR_COLS: [(&str, [f32; 3]); 7] = [
     ("BLACK", [0.035, 0.03, 0.028]),
@@ -87,8 +90,11 @@ pub const HATS: [&str; 4] = ["NONE", "BEANIE", "CAP", "FLAT CAP"];
 
 pub const GLASSES: [&str; 3] = ["NONE", "ROUND", "SQUARE"];
 
-/// The rows of the character screen: name, how many choices.
-pub const ROWS: [(&str, u8); 8] = [
+pub const BODIES: [&str; 2] = ["MAN", "WOMAN"];
+
+/// The rows of the character screen: name, how many choices. BODY came
+/// last, so the first eight digits of a look mean what they always did.
+pub const ROWS: [(&str, u8); 9] = [
     ("SKIN", SKINS.len() as u8),
     ("HAIR", HAIRS.len() as u8),
     ("HAIR COLOUR", HAIR_COLS.len() as u8),
@@ -97,6 +103,7 @@ pub const ROWS: [(&str, u8); 8] = [
     ("TROUSERS", LEGS.len() as u8),
     ("HAT", HATS.len() as u8),
     ("GLASSES", GLASSES.len() as u8),
+    ("BODY", BODIES.len() as u8),
 ];
 
 impl Look {
@@ -109,6 +116,7 @@ impl Look {
         legs: 0,
         hat: HAT_NONE,
         glasses: 0,
+        body: 0,
     };
 
     /// Someone whose machine sent no look (an older copy): told apart by
@@ -119,6 +127,8 @@ impl Look {
         l.top = [TOP_RAINCOAT, TOP_HOODIE, TOP_JUMPER, TOP_JACKET][q % 4];
         l.skin = [1u8, 3, 4, 0][q % 4];
         l.hair_col = [1u8, 0, 2, 4][q % 4];
+        l.body = [0u8, 1, 0, 1][q % 4];
+        l.hair = [HAIR_SHORT, HAIR_LONG, HAIR_CROP, HAIR_TIED][q % 4];
         l
     }
 
@@ -131,15 +141,22 @@ impl Look {
             s ^= s << 17;
             (s % n as u64) as u8
         };
+        let body = next(2);
+        let hair = if body == 1 {
+            [HAIR_LONG, HAIR_TIED, HAIR_CROP, HAIR_LONG][next(4) as usize]
+        } else {
+            [HAIR_SHORT, HAIR_CROP, HAIR_CURLS, HAIR_SHORT, HAIR_NONE][next(5) as usize]
+        };
         let mut l = Look {
             skin: next(6),
-            hair: next(5),
+            hair,
             hair_col: next(5),
             top: next(4),
             top_col: next(8),
             legs: next(6),
             hat: 0,
             glasses: 0,
+            body,
         };
         if next(4) == 0 {
             l.hat = 1 + next(3);
@@ -160,6 +177,7 @@ impl Look {
             self.legs,
             self.hat,
             self.glasses,
+            self.body,
         ][row]
     }
 
@@ -174,7 +192,8 @@ impl Look {
             4 => self.top_col = v,
             5 => self.legs = v,
             6 => self.hat = v,
-            _ => self.glasses = v,
+            7 => self.glasses = v,
+            _ => self.body = v,
         }
     }
 
@@ -195,7 +214,8 @@ impl Look {
             4 => COLOURS[v].0,
             5 => LEGS[v].0,
             6 => HATS[v],
-            _ => GLASSES[v],
+            7 => GLASSES[v],
+            _ => BODIES[v],
         }
     }
 
@@ -209,12 +229,13 @@ impl Look {
             4 => &["MUSTARD"],
             5 => &["KHAKI", "OLIVE"],
             6 => &HATS,
-            _ => &GLASSES,
+            7 => &GLASSES,
+            _ => &BODIES,
         };
         names.iter().copied().max_by_key(|n| n.len()).unwrap_or("")
     }
 
-    /// `L` and eight digits.
+    /// `L` and nine digits.
     pub fn token(&self) -> String {
         let mut s = String::from("L");
         for r in 0..ROWS.len() {
@@ -225,10 +246,14 @@ impl Look {
 
     pub fn parse(t: &str) -> Option<Look> {
         let d = t.strip_prefix('L')?.as_bytes();
-        if d.len() != ROWS.len() {
+        if d.len() != ROWS.len() && d.len() != ROWS.len() - 1 {
             return None;
         }
         let mut l = Look::DEFAULT;
+        // From a copy before the body row: long hair or buns, a woman.
+        if d.len() == ROWS.len() - 1 {
+            l.body = matches!(d.get(1), Some(b'2') | Some(b'3')) as u8;
+        }
         for (r, b) in d.iter().enumerate() {
             if !b.is_ascii_digit() || b - b'0' >= ROWS[r].1 {
                 return None;
@@ -339,6 +364,10 @@ pub struct Pose {
     /// Holding the torch out in front.
     pub light: bool,
     pub t: f32,
+    /// How fast they are drawn moving, m/s.
+    pub speed: f32,
+    /// Seconds still down after the Keeper took them.
+    pub down: f32,
 }
 
 impl Pose {
@@ -353,6 +382,8 @@ impl Pose {
             crouch: p.crouch,
             light: p.light,
             t,
+            speed: p.speed,
+            down: p.down,
         }
     }
 }
@@ -360,6 +391,10 @@ impl Pose {
 /// A person, as they chose to look. `fine` is near enough to see fingers
 /// and faces; far away the same body is drawn with fewer sides.
 pub fn person(m: &mut Mesh, ps: &Pose, look: &Look, room: u8, fine: bool) {
+    // The modelled people, when the model and the GPU side are there.
+    if crate::people::draw(m, ps, look, room) {
+        return;
+    }
     let lk = Look {
         skin: look.skin.min(5),
         hair: look.hair.min(5),
@@ -369,6 +404,7 @@ pub fn person(m: &mut Mesh, ps: &Pose, look: &Look, room: u8, fine: bool) {
         legs: look.legs.min(5),
         hat: look.hat.min(3),
         glasses: look.glasses.min(2),
+        body: look.body.min(1),
     };
     let fwd = look_dir(ps.yaw, 0.0);
     let right = v3(-fwd.z, 0.0, fwd.x).norm();

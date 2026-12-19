@@ -41,7 +41,7 @@ fn e(what: &str) -> impl Fn(t::GpuError) -> String + '_ {
     move |err| format!("{what}: {err:?}")
 }
 
-fn texture(
+pub(crate) fn texture(
     device: u64,
     w: u32,
     h: u32,
@@ -70,7 +70,7 @@ fn texture(
     .map_err(e("texture"))
 }
 
-fn view(tex: u64, dim: Option<t::TextureViewDimension>) -> R<u64> {
+pub(crate) fn view(tex: u64, dim: Option<t::TextureViewDimension>) -> R<u64> {
     g::create_texture_view(
         tex,
         &t::TextureViewDescriptor {
@@ -88,7 +88,7 @@ fn view(tex: u64, dim: Option<t::TextureViewDimension>) -> R<u64> {
     .map_err(e("view"))
 }
 
-fn sampler(
+pub(crate) fn sampler(
     device: u64,
     filter: t::FilterMode,
     mip: t::FilterMode,
@@ -116,7 +116,7 @@ fn sampler(
     .map_err(e("sampler"))
 }
 
-fn buffer(device: u64, size: u64, usage: t::BufferUsages) -> R<u64> {
+pub(crate) fn buffer(device: u64, size: u64, usage: t::BufferUsages) -> R<u64> {
     g::create_buffer(
         device,
         &t::BufferDescriptor {
@@ -130,7 +130,7 @@ fn buffer(device: u64, size: u64, usage: t::BufferUsages) -> R<u64> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn write_layers(
+pub(crate) fn write_layers(
     device: u64,
     tex: u64,
     mip: u32,
@@ -269,7 +269,7 @@ fn keep() -> t::StencilFaceState {
     }
 }
 
-fn depth_state(bias: i32, slope: f32) -> t::DepthStencilState {
+pub(crate) fn depth_state(bias: i32, slope: f32) -> t::DepthStencilState {
     t::DepthStencilState {
         format: String::from(DEPTH),
         depth_write_enabled: true,
@@ -284,7 +284,7 @@ fn depth_state(bias: i32, slope: f32) -> t::DepthStencilState {
     }
 }
 
-fn attr(format: &str, offset: u64, loc: u32) -> t::VertexAttribute {
+pub(crate) fn attr(format: &str, offset: u64, loc: u32) -> t::VertexAttribute {
     t::VertexAttribute {
         format: String::from(format),
         offset,
@@ -292,18 +292,18 @@ fn attr(format: &str, offset: u64, loc: u32) -> t::VertexAttribute {
     }
 }
 
-struct Pipe<'a> {
-    layouts: &'a [u64],
-    module: u64,
-    vs: &'a str,
-    fs: Option<&'a str>,
-    buffers: Vec<t::VertexBufferLayout>,
-    depth: Option<t::DepthStencilState>,
-    target: Option<&'a str>,
-    blend: Option<t::BlendState>,
+pub(crate) struct Pipe<'a> {
+    pub layouts: &'a [u64],
+    pub module: u64,
+    pub vs: &'a str,
+    pub fs: Option<&'a str>,
+    pub buffers: Vec<t::VertexBufferLayout>,
+    pub depth: Option<t::DepthStencilState>,
+    pub target: Option<&'a str>,
+    pub blend: Option<t::BlendState>,
 }
 
-fn pipeline(device: u64, p: Pipe) -> R<u64> {
+pub(crate) fn pipeline(device: u64, p: Pipe) -> R<u64> {
     let pl = g::create_pipeline_layout(
         device,
         &t::PipelineLayoutDescriptor {
@@ -494,6 +494,9 @@ pub struct Renderer {
     p_text: u64,
     sized: Option<Sized>,
     pub frame_no: u32,
+    /// The modelled people (None: they are drawn the old way).
+    pub people: Option<crate::people_gpu::Gpu>,
+    pub people_error: Option<String>,
 }
 
 pub struct Light {
@@ -813,6 +816,12 @@ impl Renderer {
                 blend: Some(alpha_blend()),
             },
         )?;
+        let (people, people_error) =
+            match crate::people_gpu::Gpu::new(device, [l_scene, l_frame], [g_scene, g_frame]) {
+                Ok(p) => (Some(p), None),
+                Err(why) => (None, Some(why)),
+            };
+        crate::people::set_ready(people.is_some());
         Ok(Renderer {
             device,
             surface,
@@ -843,6 +852,8 @@ impl Renderer {
             p_text,
             sized: None,
             frame_no: 0,
+            people,
+            people_error,
         })
     }
 
@@ -1015,6 +1026,10 @@ impl Renderer {
 
     pub fn draw(&mut self, v: &View, target: u64) -> R<()> {
         self.write_frame(v)?;
+        let crowd = crate::people::take();
+        if let Some(p) = self.people.as_mut() {
+            p.upload(&crowd)?;
+        }
         let dyn_verts = (v.dynamic.len() / FLOATS).min(MAX_DYN);
         if dyn_verts > 0 {
             g::write_buffer(
@@ -1061,6 +1076,9 @@ impl Renderer {
             if casters > 0 {
                 cmds.extend([set_vb(self.dyn_vb), draw(casters)]);
             }
+            if let Some(p) = &self.people {
+                cmds.extend(p.commands(&crowd, true));
+            }
             run(depth_only(self.shadow_view), cmds)?;
         }
         // 2. The house.
@@ -1072,6 +1090,9 @@ impl Renderer {
         ];
         if dyn_verts > 0 {
             scene.extend([set_vb(self.dyn_vb), draw(dyn_verts as u32)]);
+        }
+        if let Some(p) = &self.people {
+            scene.extend(p.commands(&crowd, false));
         }
         run(
             pass(
