@@ -75,7 +75,7 @@ pub fn keeper(m: &mut Mesh, pos: V3, yaw: f32, pose: Pose, room: u8) {
     let body = |x: f32, y: f32, z: f32| -> V3 {
         let yy = y - if y > 0.9 { sink } else { sink * y / 0.9 };
         let out = ((y - 1.1) / 0.9).clamp(0.0, 1.2);
-        pos.add(right.scale(x + sway * (y / 2.0) + pose.peek * out * out.sqrt()))
+        pos.add(right.scale(x + sway * (y / 2.0) + pose.peek * 0.3 * out * out.sqrt()))
             .add(up.scale(yy))
             .add(fwd.scale(z + lean(y) - reel * 0.12))
     };
@@ -367,6 +367,11 @@ pub fn keeper(m: &mut Mesh, pos: V3, yaw: f32, pose: Pose, room: u8) {
         if let Some(g) = grip {
             hand_at = g.0;
         }
+        // Looking round a frame, the arm on that side is drawn in across
+        // his chest, behind the wall, so only the face shows at the gap.
+        if pose.peek.abs() > 0.2 && side * pose.peek > 0.0 {
+            hand_at = body(-side * 0.06, 1.5, 0.14);
+        }
         if side > 0.0 {
             hand_at = hand_at.add(right.scale(pop * 0.05));
         }
@@ -461,11 +466,11 @@ pub fn keeper(m: &mut Mesh, pos: V3, yaw: f32, pose: Pose, room: u8) {
     let tilt0 = 0.28 + listen * 0.35 + (t * 0.5).sin() * 0.04 - pose.peek * 0.9;
     let n1 = n0
         .add(up.scale(0.085))
-        .add(right.scale(0.03))
+        .add(right.scale(0.03 + pose.peek * 0.3))
         .add(fwd.scale(0.035 + reach_k * 0.03));
     let n2 = n1
         .add(up.scale(0.07))
-        .add(right.scale(-0.012 + tilt0 * 0.06))
+        .add(right.scale(-0.012 + tilt0 * 0.06 + pose.peek * 0.25))
         .add(fwd.scale(0.03 + reach_k * 0.04));
     m.tube(n0, n1, 0.05, 0.043, 10, fwd, skin);
     m.tube(n1, n2, 0.043, 0.04, 10, fwd, skin);
