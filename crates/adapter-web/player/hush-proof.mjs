@@ -424,6 +424,15 @@ if (want('phonetalk')) {
   await page.waitForTimeout(800);
   const o = await outText(page);
   check(/chat:open/.test(o), `the CHAT button opens the typing line (${(o.match(/chat:open.*/) || [''])[0]})`, o.split('\n').filter((l) => /^chat/.test(l)));
+  // Type a line through the keyboard the button opened, and send it.
+  await page.keyboard.type('anyone here');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(800);
+  const o2 = await outText(page);
+  check(/chat:sent ANYONE HERE/.test(o2), 'a line typed on the phone is sent', o2.split('\n').filter((l) => /^chat/.test(l)));
+  await page.touchscreen.tap(box.x + box.w * 0.16, box.y + box.h * 0.1);
+  await page.keyboard.type('the door is open');
+  await page.waitForTimeout(500);
   await shot(page, 'phone-chat-open');
   check(errors.length === 0, 'no console errors on the phone online', errors.slice(0, 3));
   await context.close();

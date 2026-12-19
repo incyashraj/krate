@@ -404,7 +404,7 @@ const TOUCH_BUTTONS: [(u32, f32, f32, f32, &str); 9] = [
     (T_RUN, 0.7, 0.62, 0.065, "RUN"),
     (T_DROP, 0.8, 0.45, 0.055, "DROP"),
     (T_THROW, 0.63, 0.43, 0.055, "THROW"),
-    (T_PAUSE, 0.06, 0.1, 0.05, "II"),
+    (T_PAUSE, 0.06, 0.2, 0.05, "II"),
     (T_TALK, 0.95, 0.22, 0.06, "TALK"),
     (T_CHAT, 0.16, 0.1, 0.045, "CHAT"),
 ];
@@ -2930,7 +2930,12 @@ impl Guest for Component {
                     want_capture = false;
                 }
                 let modal = app.me.reading.is_some() || app.me.pad.is_some();
-                if pressed("escape") {
+                if pressed("escape") && app.chat_open {
+                    // Escape drops the line being typed; it does not pause.
+                    app.chat_open = false;
+                    app.chat_text.clear();
+                    text_entry::stop(win);
+                } else if pressed("escape") {
                     if modal {
                         app.me.reading = None;
                         app.me.pad = None;
@@ -3090,36 +3095,33 @@ impl Guest for Component {
 
                 // Moving and looking.
                 // Chat: T or Enter to type, Enter to send, Escape to drop it.
-                let mut chat_just_opened = false;
+                let chat_was_open = app.chat_open;
                 if app.net.online() && !app.paused && !modal {
                     if app.chat_open {
+                        // What was typed this frame lands before its Enter.
+                        for c in fr.typed.chars() {
+                            if app.chat_text.chars().count() < 80 && !c.is_control() {
+                                app.chat_text.push(c.to_ascii_uppercase());
+                            }
+                        }
+                        if pressed("backspace") {
+                            app.chat_text.pop();
+                        }
                         if pressed("enter") {
                             app.send_chat(&out);
                             app.chat_open = false;
                             text_entry::stop(win);
-                        } else if pressed("escape") {
-                            app.chat_open = false;
-                            app.chat_text.clear();
-                            text_entry::stop(win);
                         }
                     } else if pressed("t") || pressed("enter") || touch.pressed.contains(&T_CHAT) {
                         app.chat_open = true;
-                        chat_just_opened = true;
                         app.chat_text.clear();
                         let keyboard = text_entry::start(win);
                         line(&out, &format!("chat:open keyboard {}", keyboard));
                     }
                 }
-                if app.chat_open && !chat_just_opened {
-                    for c in fr.typed.chars() {
-                        if app.chat_text.chars().count() < 80 && !c.is_control() {
-                            app.chat_text.push(c.to_ascii_uppercase());
-                        }
-                    }
-                    if pressed("backspace") {
-                        app.chat_text.pop();
-                    }
-                }
+                // While typing, letters are words, not the torch or a door.
+                let typing = chat_was_open || app.chat_open;
+                let pressed = |k: &str| !typing && fr.keys.iter().any(|x| x == k);
                 // Online, `at=` places you once the house has started (a join
                 // builds the house and wakes you in bed first).
                 if let Some((p, yaw)) = opt.at {
@@ -4148,15 +4150,23 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
     // Chat: the last few lines, fading, bottom left.
     if app.net.online() || !app.chat.is_empty() {
         let cp = (px * 0.75).round().max(2.0);
-        let mut y = h - px * 36.0;
+        // On a phone the left thumb lives at the bottom left: chat reads
+        // from the upper left, downwards, instead.
+        let phone = touch.seen;
+        let step = if phone { -1.0 } else { 1.0 };
+        let mut y = if phone { h * 0.34 } else { h - px * 36.0 };
         if app.chat_open {
             let typed = format!("SAY: {}_", app.chat_text);
             let tw = ui.width(&typed, cp).max(px * 60.0);
             ui.panel(px * 3.0, y - cp * 2.0, tw + px * 3.0, cp * 11.0);
             ui.text(&typed, px * 4.5, y, cp, INK);
-            y -= cp * 12.0;
+            y -= step * cp * 12.0;
         }
-        for (p, name, words, at) in app.chat.iter().rev().take(5) {
+        let mut shown: Vec<&(u8, String, String, f32)> = app.chat.iter().rev().take(5).collect();
+        if phone {
+            shown.reverse();
+        }
+        for (p, name, words, at) in shown {
             let age = app.time - at;
             let a = if app.chat_open {
                 1.0
@@ -4181,7 +4191,7 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
                 let ww = ui.width(&who, cp);
                 ui.text(words, px * 4.0 + ww, y, cp, [0.86, 0.82, 0.76, a]);
             }
-            y -= cp * 10.0;
+            y -= step * cp * 10.0;
         }
     }
     if app.net.online() {
