@@ -2692,6 +2692,59 @@ fn quick(out: &OutputStream) -> i32 {
             &mut fails,
         );
     }
+    // The gun is in a locked tin: shut to bare hands, open to the crowbar.
+    // It holds one flare; the spare hidden in the house loads it again.
+    {
+        let mut g = Game::new(&house, 307);
+        g.players[0].present = true;
+        let gun = g
+            .items
+            .iter()
+            .position(|it| it.kind == FLARE_GUN)
+            .unwrap_or(0);
+        g.players[0].pos = g.items[gun].pos;
+        g.act(&house, me, Act::Use(Target::Item(gun as u8)));
+        let shut = g.holding(me, FLARE_GUN).is_none();
+        g.act(&house, me, Act::Use(Target::FlareBox));
+        let still_shut = !g.has(F_FLAREBOX);
+        let took_bar = take(&mut g, CROWBAR);
+        g.players[0].pos = house.fix.flare_box;
+        g.act(&house, me, Act::Use(Target::FlareBox));
+        let opened = g.has(F_FLAREBOX);
+        if let Some(i) = g.held_by(me) {
+            g.items[i].holder = 0;
+            g.items[i].pos = v3(0.0, -50.0, 0.0);
+        }
+        g.players[0].pos = g.items[gun].pos;
+        g.act(&house, me, Act::Use(Target::Item(gun as u8)));
+        let have = g.holding(me, FLARE_GUN).map(|i| g.items[i].charges);
+        let from = g.players[0].eye();
+        g.act(&house, me, Act::Fire(from, v3(0.0, 0.0, 1.0)));
+        let fired = g.holding(me, FLARE_GUN).map(|i| g.items[i].charges);
+        let flare = g.items.iter().position(|it| it.kind == FLARE && !it.gone);
+        if let Some(f) = flare {
+            g.players[0].pos = g.items[f].pos;
+            g.act(&house, me, Act::Use(Target::Item(f as u8)));
+        }
+        let loaded = g.holding(me, FLARE_GUN).map(|i| g.items[i].charges);
+        line(
+            out,
+            &format!(
+                "flarebox:shut {} {}, crowbar {}, opened {}, gun {:?}, fired {:?}, reloaded {:?}",
+                shut, still_shut, took_bar, opened, have, fired, loaded
+            ),
+        );
+        ok(
+            shut && still_shut
+                && took_bar
+                && opened
+                && have == Some(1)
+                && fired == Some(0)
+                && loaded == Some(1),
+            "flare_gun_in_the_tin",
+            &mut fails,
+        );
+    }
     // Nightmare leaves you only the music box.
     {
         let mut g = Game::new(&house, 306);
