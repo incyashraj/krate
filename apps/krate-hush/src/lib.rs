@@ -2748,17 +2748,33 @@ fn puzzle_checks(house: &House, out: &OutputStream, fails: &mut Vec<&str>) {
     g.act(house, 2, Act::Use(Target::Lever(1)));
     run(&mut g, 3.0);
     let opened = g.has(F_LEVERS) && g.door_open[D_CART as usize] > 0.6;
-    g.players[0].pos = v3(36.8, 0.0, 18.0);
+    // Walk out east with a player's own legs: the same collisions and
+    // floor a person has, no stepping over anything.
+    let doors = g.door_boxes(house);
+    let mut at = v3(34.6, 0.0, 18.0);
+    for _ in 0..200 {
+        let next = house.collide(at.add(v3(0.03, 0.0, 0.0)), 0.27, 1.75, &doors);
+        match house.floor_at(next.x, next.z, at.y, false) {
+            Some(f) if f >= at.y - 0.35 => at = v3(next.x, f, next.z),
+            _ => break,
+        }
+    }
+    let walked = at.x > 37.0;
+    g.players[0].pos = at;
     run(&mut g, 0.2);
     let out_east = g.players[0].escaped;
     line(
         out,
         &format!(
-            "cart_gate:one lever springs back {} two together open {} out east {}",
-            alone_springs, opened, out_east
+            "cart_gate:one lever springs back {} two together open {} walked through to x {:.1} {} out east {}",
+            alone_springs, opened, at.x, walked, out_east
         ),
     );
-    ok(alone_springs && opened && out_east, "cart_gate", fails);
+    ok(
+        alone_springs && opened && walked && out_east,
+        "cart_gate",
+        fails,
+    );
     // The crypt's stone door: held from one side it stays aside; the one
     // holding it cannot walk through, so it takes two.
     let mut g = fresh();
@@ -4150,6 +4166,8 @@ impl Guest for Component {
             stair_wait: 0.0,
             catches_seen: 0,
             hiding: None,
+            hold_t: 0.0,
+            replan: 0.0,
         });
         loop {
             let mut fr = Frame::default();
@@ -6684,7 +6702,7 @@ impl Guest for Component {
                 let o = app.outdoor;
                 (
                     camera(eye, yaw, pitch, aspect),
-                    0.022 + 0.022 * o,
+                    0.075 + 0.01 * o,
                     0.11 - 0.065 * o,
                 )
             };
@@ -7790,6 +7808,16 @@ enum Job {
     /// Through the open gate and into the lane.
     Leave,
     Wait(f32),
+    /// Wait here until the house has this flag (a partner's work).
+    WaitFlag(u32),
+    /// Both of you through the crypt's stone door: whoever is on the far
+    /// side holds it for the other; if neither is, the lower number holds
+    /// it from below while the other goes up, then the other way round.
+    Cross,
+    /// Stand at this lever until the partner is at the other, then pull.
+    Lever(u8),
+    /// Out through the open cart gate into the fields.
+    Cart,
 }
 
 /// The tour's walker: follows the Keeper's paths with the player's own
@@ -7801,6 +7829,11 @@ struct Walker {
     stuck: f32,
     best: f32,
     reach: f32,
+    /// Doors it has pushed open on this walk, and when (a door he shut
+    /// again is tried once more after a pause, never every frame).
+    tried: Vec<(usize, f32)>,
+    /// Times it has chosen its way again after getting stuck.
+    replans: u8,
 }
 
 struct Tour {
@@ -7819,6 +7852,10 @@ struct Tour {
     catches_seen: u32,
     /// Hiding until he has gone: which place, how long in it, on the way to it.
     hiding: Option<(u8, f32, bool)>,
+    /// Holding the stone: how long the partner has been away from it.
+    hold_t: f32,
+    /// Seconds to the next look at whether the way ahead runs into him.
+    replan: f32,
 }
 
 fn tour_jobs(kind: &str, house: &House) -> Vec<Job> {
@@ -7850,6 +7887,26 @@ fn tour_jobs(kind: &str, house: &House) -> Vec<Job> {
             jobs.extend([Job::Glass, Job::Out, Job::Gate, Job::Leave]);
             jobs
         }
+        // Two people, no front door: one opens the cellar, the other breaks
+        // the bricked wall through to the crypt; one holds the stone while
+        // the other goes up, then the other way round; across the grounds
+        // to a lever each, pulled together, and out of the cart gate.
+        "team1" => vec![
+            Job::Take(CELLAR_KEY),
+            Job::Use(Target::CellarLock, v3(8.0, 0.0, 0.5)),
+            Job::WaitFlag(F_TUNNEL),
+            Job::Cross,
+            Job::Lever(0),
+            Job::Cart,
+        ],
+        "team2" => vec![
+            Job::Take(CROWBAR),
+            Job::WaitFlag(F_CELLAR),
+            Job::Use(Target::Bricks, v3(1.2, -3.0, 7.25)),
+            Job::Cross,
+            Job::Lever(1),
+            Job::Cart,
+        ],
         "lose" => vec![
             Job::Wait(2.0),
             Job::Caught,
@@ -7908,7 +7965,21 @@ impl App {
         let to = self.house.nearest_node(goal, &[]);
         let g = &self.game;
         let hatch = g.hatch_open > 0.9;
-        let path = self.house.path(from, to, &|e: &Edge| {
+        // A careful person goes round him: no way that passes within a few
+        // metres of where he stands, if there is another.
+        let k = g.keeper.pos;
+        let nodes = &self.house.nodes;
+        let clear_of_him = |e: &Edge| {
+            let (a, b) = (nodes[e.a], nodes[e.b]);
+            if (a.y - k.y).abs() > 1.6 && (b.y - k.y).abs() > 1.6 {
+                return true;
+            }
+            let ab = v3(b.x - a.x, 0.0, b.z - a.z);
+            let ak = v3(k.x - a.x, 0.0, k.z - a.z);
+            let t = clamp(ak.dot(ab) / ab.dot(ab).max(0.01), 0.0, 1.0);
+            ak.sub(ab.scale(t)).len() > 3.2
+        };
+        let open = |e: &Edge| {
             (!e.ladder || hatch)
                 && match e.door {
                     Some(D_BASEMENT) => g.has(F_CELLAR),
@@ -7917,9 +7988,21 @@ impl App {
                     Some(D_TUNNEL) => g.has(F_TUNNEL),
                     Some(D_BACKDOOR) => g.has(F_BACKBAR),
                     Some(D_GATE) => g.has(F_GATE),
+                    Some(D_CART) => g.has(F_LEVERS),
+                    Some(D_SLAB) => g.door_open[D_SLAB as usize] > 0.9 && g.slab_by != self.me_n(),
                     _ => true,
                 }
-        });
+        };
+        let near = g.keeper.state != KState::Down && k.sub(self.me.pos).len() < 14.0;
+        let mut path = if near {
+            self.house
+                .path(from, to, &|e: &Edge| open(e) && clear_of_him(e))
+        } else {
+            Vec::new()
+        };
+        if path.is_empty() {
+            path = self.house.path(from, to, &open);
+        }
         let mut points: Vec<V3> = path.iter().map(|n| self.house.nodes[*n]).collect();
         points.push(goal);
         Walker {
@@ -7929,8 +8012,33 @@ impl App {
             stuck: 0.0,
             best: f32::MAX,
             reach,
+            tried: Vec::new(),
+            replans: 0,
         }
     }
+}
+
+/// Past the crypt's stone: on the steps above it, in the chapel or out on
+/// the grounds (the team's way never opens the house's own doors).
+fn far_of_stone(app: &App, q: V3) -> bool {
+    let sl = app.house.fix.slab;
+    let on_steps = q.z > sl.z + 0.25 && q.x < -11.2 && q.x > -13.0 && q.y > -3.2 && q.y < 0.6;
+    on_steps
+        || matches!(
+            app.house.room_at(q.add(v3(0.0, 0.3, 0.0))),
+            house::OUTSIDE | house::CHAPEL | house::PORCH | house::GREENHOUSE | house::LODGE
+        )
+}
+
+/// Where the other player in the house is (the tour's partner), if anyone.
+fn partner_pos(app: &App) -> Option<V3> {
+    let me = app.me_n();
+    app.game
+        .players
+        .iter()
+        .enumerate()
+        .find(|(q, pl)| pl.present && *q as u8 + 1 != me && !pl.escaped)
+        .map(|(_, pl)| pl.pos)
 }
 
 /// Where the tour's legs go this frame: (forward, yaw), or None when there.
@@ -7959,22 +8067,39 @@ fn walker_drive(app: &mut App, w: &mut Walker, dt: f32, out: &OutputStream) -> O
     } else {
         w.stuck += dt;
     }
-    // A shut door in the way: open it, as a person would.
+    // A shut door in the way: open it, as a person would. Only the one on
+    // the way to the next point, and not again straight after he shut it.
     let me = app.me_n();
     let n_doors = app.house.doors.len();
+    let now = app.time;
     for i in 0..n_doors {
         let door_centre = app.house.doors[i].centre;
         if i == D_FRONT as usize
             || i == D_GARAGE as usize
             || i == D_TUNNEL as usize
             || i == D_GATE as usize
+            || special_door(i) && !matches!(i as u8, D_BASEMENT | D_CUPBOARD | D_BACKDOOR)
             || (i == D_BACKDOOR as usize && !app.game.has(F_BACKBAR))
             || app.game.door_want[i]
         {
             continue;
         }
         let to = door_centre.sub(p);
-        if v3(to.x, 0.0, to.z).len() < 1.3 && (door_centre.y - 1.0 - p.y).abs() < 1.0 {
+        let seg = v3(q.x - p.x, 0.0, q.z - p.z);
+        let along = clamp(
+            v3(to.x, 0.0, to.z).dot(seg) / seg.dot(seg).max(0.01),
+            0.0,
+            1.0,
+        );
+        let off = v3(to.x, 0.0, to.z).sub(seg.scale(along)).len();
+        let recent = w.tried.iter().any(|(d, at)| *d == i && now - *at < 2.5);
+        if v3(to.x, 0.0, to.z).len() < 1.3
+            && off < 0.9
+            && !recent
+            && (door_centre.y - 1.0 - p.y).abs() < 1.0
+        {
+            w.tried.retain(|(d, _)| *d != i);
+            w.tried.push((i, now));
             let t = if i == D_BASEMENT as usize && !app.game.has(F_CELLAR) {
                 continue;
             } else if i == D_CUPBOARD as usize && !app.game.has(F_BOARDS) {
@@ -7988,11 +8113,27 @@ fn walker_drive(app: &mut App, w: &mut Walker, dt: f32, out: &OutputStream) -> O
         }
     }
     if w.stuck > 4.0 {
+        // Far from the next point: think again before anything else (a
+        // door shut, a stone fell); only a short step is ever skipped.
+        let hop = p.sub(q).len();
+        if hop > 1.6 && w.replans < 3 {
+            let replans = w.replans + 1;
+            *w = app.walk_to(w.goal, w.reach);
+            w.replans = replans;
+            line(
+                out,
+                &format!(
+                    "tour:no way on at {:.1},{:.1},{:.1}, choosing again",
+                    p.x, p.y, p.z
+                ),
+            );
+            return Some((0.0, app.me.yaw));
+        }
         line(
             out,
             &format!(
-                "tour:stuck at {:.1},{:.1},{:.1} going to {:.1},{:.1},{:.1}; stepping on",
-                p.x, p.y, p.z, q.x, q.y, q.z
+                "tour:stuck at {:.1},{:.1},{:.1} going to {:.1},{:.1},{:.1}; stepping on {:.1} m",
+                p.x, p.y, p.z, q.x, q.y, q.z, hop
             ),
         );
         let f = app.house.floor_at(q.x, q.z, q.y + 0.3, true).unwrap_or(q.y);
@@ -8272,7 +8413,11 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
         let pale = app.game.pale.pos;
         let d = pale.sub(p).len();
         t.face_t -= dt;
-        if d < 10.0 && app.game.pale.moving && t.face_t <= -1.5 {
+        // It comes out of the dark at you: keep the torch on it until it
+        // is still, as the notes say.
+        if d < 8.0 && app.game.pale.moving {
+            t.face_t = t.face_t.max(0.6);
+        } else if d < 10.0 && app.game.pale.moving && t.face_t <= -1.5 {
             t.face_t = 1.2;
         }
         if t.face_t > 0.0 {
@@ -8283,6 +8428,30 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
     if t.wait > 0.0 {
         t.wait -= dt;
         return None;
+    }
+    // He has stepped into the way ahead: choose another way round.
+    t.replan -= dt;
+    if t.replan <= 0.0 {
+        t.replan = 1.5;
+        if let Some(w) = t.walk.as_ref() {
+            let in_way = w.points[w.i.min(w.points.len())..]
+                .iter()
+                .take(4)
+                .any(|q| q.sub(k_pos).len() < 3.0);
+            if in_way && k_pos.sub(p).len() < 12.0 {
+                let (goal, reach) = (w.goal, w.reach);
+                let fresh = app.walk_to(goal, reach);
+                if !fresh
+                    .points
+                    .iter()
+                    .take(4)
+                    .any(|q| q.sub(k_pos).len() < 3.0)
+                {
+                    line(out, "tour:he is in the way, going round");
+                    t.walk = Some(fresh);
+                }
+            }
+        }
     }
     if let Some(mut w) = t.walk.take() {
         let drive = walker_drive(app, &mut w, dt, out);
@@ -8534,6 +8703,151 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
                 line(out, "tour:out on the grounds, going to the lodge");
                 t.phase = 3;
             } else {
+                next(t);
+            }
+        }
+        Job::WaitFlag(f) => {
+            if app.game.has(f) {
+                line(out, &format!("tour:the house has flag {}, going on", f));
+                next(t);
+            } else {
+                t.wait = 0.5;
+            }
+        }
+        Job::Cross => {
+            let sl = app.house.fix.slab;
+            let partner = partner_pos(app);
+            let far = |q: V3| far_of_stone(app, q);
+            let me_far = far(p);
+            let p_far = partner.map(far).unwrap_or(true);
+            let holding = app.game.slab_by == me;
+            let up_for_me = app.game.door_open[D_SLAB as usize] > 0.9
+                && app.game.slab_by != 0
+                && app.game.slab_by != me;
+            let p_near = partner
+                .map(|q| flat_dist(q, sl) < 4.5 && (q.y - sl.y).abs() < 2.0)
+                .unwrap_or(false);
+            let partner_n = app
+                .game
+                .players
+                .iter()
+                .enumerate()
+                .find(|(q, pl)| pl.present && *q as u8 + 1 != me && !pl.escaped)
+                .map(|(q, _)| q as u8 + 1)
+                .unwrap_or(0);
+            // Where to stand: below (in the crypt) or above (on the steps).
+            let below = v3(sl.x + 0.1, LEVEL_Y[0], sl.z - 0.75);
+            let above = v3(-12.1, -2.45, 6.35);
+            let wait_below = v3(sl.x + 1.0, LEVEL_Y[0], sl.z - 1.1);
+            let go = |app: &App, t: &mut Tour, at: V3, why: &str| {
+                if flat_dist(app.me.pos, at) > 0.6 || (app.me.pos.y - at.y).abs() > 0.8 {
+                    t.walk = Some(app.walk_to(at, 0.4));
+                    line(out, &format!("tour:{}", why));
+                }
+            };
+            if me_far && p_far {
+                if holding {
+                    app.act(Act::Use(Target::Slab));
+                }
+                line(out, "tour:both through the stone door");
+                next(t);
+                t.wait = 1.2;
+            } else if holding {
+                // Hold until the partner is through (or has gone: caught).
+                if p_far || !p_near && t.hold_t > 4.0 {
+                    app.act(Act::Use(Target::Slab));
+                    line(
+                        out,
+                        &format!("tour:let the stone fall, partner through {}", p_far),
+                    );
+                    t.wait = 1.2;
+                } else {
+                    t.hold_t += dt;
+                    if p_near {
+                        t.hold_t = 0.0;
+                    }
+                }
+            } else if me_far {
+                // Hold it for the one below, once they are near.
+                go(app, t, above, "to the steps above the stone");
+                if t.walk.is_none() && p_near && app.game.slab_by == 0 {
+                    app.act(Act::Use(Target::Slab));
+                    t.hold_t = 0.0;
+                    line(out, "tour:holding the stone aside");
+                } else {
+                    t.wait = 0.3;
+                }
+            } else if up_for_me {
+                line(out, "tour:the stone is up, going through");
+                t.walk = Some(app.walk_to(above.add(v3(0.0, 0.0, 0.9)), 0.45));
+            } else if p_far || partner_n < me {
+                // Wait below for the partner to hold it.
+                go(app, t, wait_below, "waiting by the stone");
+                t.wait = 0.3;
+            } else {
+                // Neither through and I am first: hold it from below.
+                go(app, t, below, "to the stone, to hold it");
+                if t.walk.is_none() && p_near && app.game.slab_by == 0 {
+                    app.act(Act::Use(Target::Slab));
+                    t.hold_t = 0.0;
+                    line(out, "tour:holding the stone aside");
+                } else {
+                    t.wait = 0.3;
+                }
+            }
+        }
+        Job::Lever(i) => {
+            let l = app.house.fix.levers[i as usize];
+            let stand = |l: V3| v3(l.x - 0.7, 0.0, l.z);
+            let other = stand(app.house.fix.levers[1 - i as usize]);
+            if t.phase == 0 {
+                t.walk = Some(app.walk_to(stand(l), 0.4));
+                t.phase = 1;
+            } else if t.phase == 1 {
+                if app.game.has(F_LEVERS) {
+                    next(t);
+                    return None;
+                }
+                app.me.yaw = yaw_to(p, l);
+                if let Some(q) = partner_pos(app) {
+                    if !far_of_stone(app, q) && far_of_stone(app, p) {
+                        // Caught and woken inside: go back and hold the
+                        // stone for them.
+                        line(out, "tour:the partner is back inside, going to the stone");
+                        t.jobs.insert(t.at, Job::Cross);
+                        t.phase = 0;
+                        return None;
+                    }
+                }
+                let ready = partner_pos(app)
+                    .map(|q| flat_dist(q, other) < 1.6)
+                    .unwrap_or(false)
+                    || app.game.levers[1 - i as usize] > 0.0;
+                if ready {
+                    app.act(Act::Use(Target::Lever(i)));
+                    line(out, &format!("tour:pulled lever {}", i));
+                    t.phase = 2;
+                    t.wait = 3.6;
+                } else {
+                    t.wait = 0.2;
+                }
+            } else if app.game.has(F_LEVERS) {
+                line(out, "tour:the cart gate is open");
+                next(t);
+            } else {
+                // Too far apart in time: try again.
+                t.phase = 1;
+            }
+        }
+        Job::Cart => {
+            if t.phase == 0 {
+                t.walk = Some(app.walk_to(v3(37.6, 0.0, 18.0), 0.5));
+                t.phase = 1;
+            } else {
+                line(
+                    out,
+                    &format!("tour:out of the cart gate, flags {}", app.game.flags),
+                );
                 next(t);
             }
         }

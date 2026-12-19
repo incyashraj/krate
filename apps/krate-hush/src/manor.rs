@@ -509,24 +509,325 @@ fn dumb_shaft(b: &mut Build, y0: f32, plate: &str) {
 }
 
 fn stone_coffin(m: &mut Mesh, len: f32, w: f32, lid: f32) {
+    // A carved tomb chest: a moulded plinth, corner pilasters, sunk panels
+    // with a cross or a rosette in each, a rim, and a heavy chamfered lid.
     let hl = len * 0.5;
     let hw = w * 0.5;
-    let s = STONE.tint([0.46, 0.45, 0.43]);
-    m.cuboid(v3(-hw, 0.0, -hl), v3(hw, 0.08, hl), s);
-    m.cuboid(v3(-hw, 0.08, -hl), v3(-hw + 0.07, 0.6, hl), s);
-    m.cuboid(v3(hw - 0.07, 0.08, -hl), v3(hw, 0.6, hl), s);
-    m.cuboid(v3(-hw, 0.08, -hl), v3(hw, 0.6, -hl + 0.07), s);
-    m.cuboid(v3(-hw, 0.08, hl - 0.07), v3(hw, 0.6, hl), s);
+    let s = mtl(tex::WEATHERED, [0.62, 0.6, 0.57]).density(0.8);
+    let deep = mtl(tex::WEATHERED, [0.4, 0.39, 0.37]).density(0.8);
+    let hollow = mtl(tex::FLAT, [0.03, 0.025, 0.025]);
     m.cuboid(
-        v3(-hw + 0.07, 0.08, -hl + 0.07),
-        v3(hw - 0.07, 0.1, hl - 0.07),
-        mtl(tex::FLAT, [0.05, 0.04, 0.04]),
-    );
-    m.cuboid(
-        v3(-hw - 0.03 + lid, 0.6, -hl - 0.03),
-        v3(hw + 0.03 + lid, 0.7, hl + 0.03),
+        v3(-hw - 0.06, 0.0, -hl - 0.06),
+        v3(hw + 0.06, 0.08, hl + 0.06),
         s,
     );
+    m.bevel(
+        v3(-hw - 0.035, 0.08, -hl - 0.035),
+        v3(hw + 0.035, 0.14, hl + 0.035),
+        0.02,
+        &s,
+    );
+    // The chest walls, a little inside the pilasters and rim.
+    let (y0, y1) = (0.14f32, 0.56f32);
+    m.cuboid(v3(-hw, y0, -hl), v3(-hw + 0.07, y1, hl), deep);
+    m.cuboid(v3(hw - 0.07, y0, -hl), v3(hw, y1, hl), deep);
+    m.cuboid(v3(-hw, y0, -hl), v3(hw, y1, -hl + 0.07), deep);
+    m.cuboid(v3(-hw, y0, hl - 0.07), v3(hw, y1, hl), deep);
+    m.cuboid(
+        v3(-hw + 0.07, y0, -hl + 0.07),
+        v3(hw - 0.07, y0 + 0.02, hl - 0.07),
+        hollow,
+    );
+    m.bevel(
+        v3(-hw - 0.025, y1, -hl - 0.025),
+        v3(hw + 0.025, 0.6, hl + 0.025),
+        0.012,
+        &s,
+    );
+    for (x, z) in [(-hw, -hl), (hw, -hl), (-hw, hl), (hw, hl)] {
+        m.cuboid(
+            v3(x - 0.045, y0, z - 0.045),
+            v3(x + 0.045, y1, z + 0.045),
+            s,
+        );
+    }
+    // Panels along the long sides (x = +-hw), and one at each end.
+    let n = ((len / 0.55) as i32).max(2);
+    let pw = len / n as f32;
+    for side in [-1.0f32, 1.0] {
+        let x = side * (hw + 0.012);
+        for i in 0..n {
+            let zc = -hl + pw * (i as f32 + 0.5);
+            if i > 0 {
+                let zs = -hl + pw * i as f32;
+                m.cuboid(
+                    v3(x - 0.012, y0, zs - 0.025),
+                    v3(x + 0.012, y1, zs + 0.025),
+                    s,
+                );
+            }
+            // The panel's frame.
+            let (a, b) = (zc - pw * 0.5 + 0.07, zc + pw * 0.5 - 0.07);
+            for (za, zb, ya, yb) in [
+                (a, b, y0 + 0.05, y0 + 0.075),
+                (a, b, y1 - 0.075, y1 - 0.05),
+                (a, a + 0.025, y0 + 0.05, y1 - 0.05),
+                (b - 0.025, b, y0 + 0.05, y1 - 0.05),
+            ] {
+                m.cuboid(v3(x - 0.008, ya, za), v3(x + 0.008, yb, zb), s);
+            }
+            let yc = (y0 + y1) * 0.5;
+            if i % 2 == 0 {
+                m.cuboid(
+                    v3(x - 0.01, yc - 0.1, zc - 0.018),
+                    v3(x + 0.01, yc + 0.11, zc + 0.018),
+                    s,
+                );
+                m.cuboid(
+                    v3(x - 0.01, yc + 0.02, zc - 0.07),
+                    v3(x + 0.01, yc + 0.055, zc + 0.07),
+                    s,
+                );
+            } else {
+                for k in 0..4 {
+                    let a = k as f32 * FRAC_PI_2;
+                    let c = v3(x, yc + a.sin() * 0.045, zc + a.cos() * 0.045);
+                    m.prism(
+                        c.sub(v3(side * 0.01, 0.0, 0.0)),
+                        c.add(v3(side * 0.01, 0.0, 0.0)),
+                        0.04,
+                        0.04,
+                        8,
+                        s,
+                    );
+                }
+                let c = v3(x, yc, zc);
+                m.prism(c, c.add(v3(side * 0.018, 0.0, 0.0)), 0.025, 0.02, 8, deep);
+            }
+        }
+    }
+    for side in [-1.0f32, 1.0] {
+        let z = side * (hl + 0.012);
+        m.cuboid(
+            v3(-hw * 0.55, y0 + 0.05, z - 0.008),
+            v3(hw * 0.55, y1 - 0.05, z + 0.008),
+            s,
+        );
+        m.cuboid(
+            v3(-0.018, y0 + 0.09, z - 0.02),
+            v3(0.018, y1 - 0.08, z + 0.02),
+            deep,
+        );
+        m.cuboid(
+            v3(-hw * 0.3, y1 - 0.17, z - 0.02),
+            v3(hw * 0.3, y1 - 0.135, z + 0.02),
+            deep,
+        );
+    }
+    // The lid: a slab with chamfered edges, its top flat for the names,
+    // a raised border round it.
+    let (lx0, lx1) = (-hw - 0.04 + lid, hw + 0.04 + lid);
+    m.bevel(v3(lx0, 0.6, -hl - 0.04), v3(lx1, 0.7, hl + 0.04), 0.03, &s);
+    for (xa, xb, za, zb) in [
+        (lx0 + 0.04, lx1 - 0.04, -hl, -hl + 0.035),
+        (lx0 + 0.04, lx1 - 0.04, hl - 0.035, hl),
+        (lx0 + 0.04, lx0 + 0.075, -hl, hl),
+        (lx1 - 0.075, lx1 - 0.04, -hl, hl),
+    ] {
+        m.cuboid(v3(xa, 0.7, za), v3(xb, 0.712, zb), s);
+    }
+}
+
+/// A weeping angel on a stepped plinth, facing -z: a robe in deep folds,
+/// her head bowed into her hands, great feathered wings half folded.
+fn weeping_angel(m: &mut Mesh, p: V3) {
+    let s = mtl(tex::WEATHERED, [0.66, 0.65, 0.62]).density(1.6);
+    let deep = mtl(tex::WEATHERED, [0.42, 0.42, 0.4]).density(1.6);
+    // The plinth: a step, a die with a sunk panel, a cornice.
+    m.bevel(
+        p.add(v3(-0.5, 0.0, -0.5)),
+        p.add(v3(0.5, 0.18, 0.5)),
+        0.03,
+        &s,
+    );
+    m.cuboid(
+        p.add(v3(-0.38, 0.18, -0.38)),
+        p.add(v3(0.38, 0.78, 0.38)),
+        s,
+    );
+    m.cuboid(
+        p.add(v3(-0.28, 0.28, -0.39)),
+        p.add(v3(0.28, 0.68, -0.38)),
+        deep,
+    );
+    m.bevel(
+        p.add(v3(-0.45, 0.78, -0.45)),
+        p.add(v3(0.45, 0.9, 0.45)),
+        0.03,
+        &s,
+    );
+    letters(
+        m,
+        "AT REST",
+        p.add(v3(0.2, 0.52, -0.392)),
+        v3(-0.016, 0.0, 0.0),
+        v3(0.0, -0.016, 0.0),
+        &mtl(tex::FLAT, [0.06, 0.06, 0.055]),
+    );
+    let base = p.add(v3(0.0, 0.9, 0.0));
+    // The robe: wide at the hem, gathered at the waist, folds all down it.
+    m.lathe(
+        base,
+        v3(1.0, 0.0, 0.0),
+        v3(0.0, 1.0, 0.0),
+        v3(0.0, 0.0, 1.0),
+        &[
+            (0.0, 0.3, 0.27, 0.0),
+            (0.08, 0.29, 0.26, 0.0),
+            (0.5, 0.23, 0.2, 0.0),
+            (0.85, 0.17, 0.14, 0.0),
+            (1.0, 0.16, 0.12, 0.0),
+            (1.2, 0.19, 0.13, -0.01),
+            (1.32, 0.18, 0.12, -0.02),
+            (1.4, 0.07, 0.06, -0.04),
+        ],
+        20,
+        &|ri, a| {
+            if ri < 4 {
+                0.07 * (a * 7.0).sin() * (1.0 - ri as f32 * 0.2)
+            } else {
+                0.02 * (a * 5.0).sin()
+            }
+        },
+        s,
+    );
+    // The head, bowed forward, a veil over it.
+    let head = base.add(v3(0.0, 1.46, -0.1));
+    m.lathe(
+        head.sub(v3(0.0, 0.08, 0.0)),
+        v3(1.0, 0.0, 0.0),
+        v3(0.0, 0.94, -0.34),
+        v3(0.0, 0.34, 0.94),
+        &[
+            (0.0, 0.05, 0.05, 0.0),
+            (0.05, 0.095, 0.1, 0.01),
+            (0.14, 0.105, 0.115, 0.01),
+            (0.22, 0.08, 0.09, 0.0),
+            (0.27, 0.0, 0.0, 0.0),
+        ],
+        12,
+        &|_, _| 0.0,
+        s,
+    );
+    m.lathe(
+        head.sub(v3(0.0, 0.1, -0.04)),
+        v3(1.0, 0.0, 0.0),
+        v3(0.0, 0.94, -0.34),
+        v3(0.0, 0.34, 0.94),
+        &[
+            (0.0, 0.17, 0.16, 0.02),
+            (0.12, 0.13, 0.13, 0.02),
+            (0.24, 0.115, 0.12, 0.02),
+            (0.31, 0.0, 0.0, 0.02),
+        ],
+        12,
+        &|_, a| 0.03 * (a * 6.0).sin(),
+        deep,
+    );
+    for sx in [-1.0f32, 1.0] {
+        // Arms: shoulder down to the elbow, then up, the hands over her face.
+        let sh = base.add(v3(sx * 0.17, 1.3, -0.02));
+        let el = base.add(v3(sx * 0.15, 1.12, -0.2));
+        let hd = base.add(v3(sx * 0.045, 1.43, -0.22));
+        m.tube(sh, el, 0.055, 0.05, 8, v3(1.0, 0.0, 0.0), s);
+        m.tube(el, hd, 0.05, 0.035, 8, v3(1.0, 0.0, 0.0), s);
+        m.obox(
+            hd.add(v3(0.0, 0.03, -0.01)),
+            v3(0.04, 0.0, 0.0),
+            v3(0.0, 0.07, 0.0),
+            v3(0.0, 0.0, 0.018),
+            s,
+        );
+        // Sleeves hang from the forearms.
+        m.tube(
+            el.add(v3(0.0, -0.02, 0.0)),
+            el.add(v3(sx * 0.03, -0.25, 0.04)),
+            0.07,
+            0.02,
+            8,
+            v3(1.0, 0.0, 0.0),
+            s,
+        );
+        // The wing, raised and half folded behind her: a solid outline
+        // swept back from the shoulder blade, a second skin behind it for
+        // its thickness, and rows of long feathers along its lower edge.
+        let outline: [(f32, f32); 13] = [
+            (0.05, 1.32),
+            (0.16, 1.5),
+            (0.27, 1.72),
+            (0.34, 1.93),
+            (0.33, 2.06),
+            (0.27, 2.0),
+            (0.3, 1.78),
+            (0.33, 1.5),
+            (0.32, 1.15),
+            (0.27, 0.78),
+            (0.2, 0.42),
+            (0.12, 0.62),
+            (0.06, 1.0),
+        ];
+        let at = |u: f32, v: f32, back: f32| base.add(v3(sx * u, v, 0.1 + u * 0.32 + back));
+        let (cu, cv) = (0.2f32, 1.25f32);
+        for layer in [0.0f32, 0.035] {
+            let c = at(cu, cv, layer);
+            let mt = if layer == 0.0 { s } else { deep };
+            for i in 0..outline.len() {
+                let (a, bq) = (outline[i], outline[(i + 1) % outline.len()]);
+                let pa = at(a.0, a.1, layer);
+                let pb = at(bq.0, bq.1, layer);
+                crate::house::quad_out(
+                    m,
+                    [c, pa, pb, c.add(pb.sub(c).scale(0.001))],
+                    base.add(v3(0.0, cv, if layer == 0.0 { 3.0 } else { -3.0 })),
+                    &mt,
+                );
+            }
+        }
+        // The rim between the two skins.
+        for i in 0..outline.len() {
+            let (a, bq) = (outline[i], outline[(i + 1) % outline.len()]);
+            crate::house::quad_out(
+                m,
+                [
+                    at(a.0, a.1, 0.0),
+                    at(bq.0, bq.1, 0.0),
+                    at(bq.0, bq.1, 0.035),
+                    at(a.0, a.1, 0.035),
+                ],
+                at(cu, cv, 0.017),
+                &deep,
+            );
+        }
+        // Feathers: three overlapping rows hanging along the outer edge.
+        for row in 0..3 {
+            let n = 7 - row;
+            for k in 0..n {
+                let t = (k as f32 + 0.5) / n as f32;
+                let v = 1.75 - t * (1.2 - row as f32 * 0.25);
+                let u = 0.33 - (1.75 - v) * 0.08 - row as f32 * 0.05;
+                let top = at(u, v, -0.012 - row as f32 * 0.008);
+                let len = 0.28 - row as f32 * 0.06;
+                let dir = v3(sx * 0.12, -1.0, 0.12).norm();
+                m.obox(
+                    top.add(dir.scale(len * 0.5)),
+                    dir.scale(len * 0.5),
+                    v3(sx * 0.03, 0.0, -0.025),
+                    v3(0.0, 0.0, 0.008),
+                    if (k + row) % 2 == 0 { s } else { deep },
+                );
+            }
+        }
+    }
 }
 
 /// A skull, low and yellow, for a niche.
@@ -573,6 +874,8 @@ pub(crate) fn shell(b: &mut Build, walks: &mut Vec<Walk>) {
         ground = ground.into_iter().flat_map(|p| rect_minus(p, f)).collect();
     }
     ground.push((-16.0, 30.0, 36.0, 40.0));
+    // The field past the cart gate in the east wall.
+    ground.push((36.0, 14.0, 46.0, 22.0));
     for (x0, z0, x1, z1) in ground {
         walks.push(Walk {
             x0,
@@ -597,6 +900,60 @@ pub(crate) fn shell(b: &mut Build, walks: &mut Vec<Walk>) {
         m.cuboid(v3(-3.6, -0.05, 4.2), v3(0.0, -0.02, 5.8), gravel);
         m.cuboid(v3(-3.6, -0.05, 5.8), v3(-2.0, -0.02, 14.5), gravel);
         m.cuboid(v3(-2.0, -0.05, 12.9), v3(5.0, -0.02, 14.5), gravel);
+        // Beyond the cart gate: a rutted track off into the dark fields,
+        // rough grass either side, a leaning post and its wire.
+        m.cuboid(
+            v3(36.0, -0.05, 14.0),
+            v3(46.0, -0.03, 22.0),
+            mtl(tex::DIRT, [0.42, 0.4, 0.34]).density(0.8),
+        );
+        for dz in [-0.55f32, 0.55] {
+            m.cuboid(
+                v3(36.0, -0.03, 18.0 + dz - 0.18),
+                v3(46.0, -0.02, 18.0 + dz + 0.18),
+                mtl(tex::DIRT, [0.28, 0.24, 0.18]).density(1.2),
+            );
+        }
+        let mut rng = Rng::new(4711);
+        for _ in 0..70 {
+            let x = 36.4 + rng.f() * 9.4;
+            let z = if rng.f() < 0.5 {
+                14.2 + rng.f() * 2.6
+            } else {
+                19.2 + rng.f() * 2.6
+            };
+            let h = 0.15 + rng.f() * 0.35;
+            m.tube(
+                v3(x, 0.0, z),
+                v3(x + rng.s() * 0.12, h, z + rng.s() * 0.12),
+                0.025,
+                0.004,
+                3,
+                v3(1.0, 0.0, 0.0),
+                DEAD_LEAF,
+            );
+        }
+        for (i, x) in [38.0f32, 41.0, 44.0].iter().enumerate() {
+            let lean = [0.06f32, -0.1, 0.14][i];
+            m.tube(
+                v3(*x, 0.0, 21.6),
+                v3(*x + lean, 1.15, 21.6),
+                0.05,
+                0.04,
+                6,
+                v3(1.0, 0.0, 0.0),
+                BARK,
+            );
+        }
+        m.tube(
+            v3(38.0, 0.9, 21.6),
+            v3(44.1, 0.85, 21.6),
+            0.006,
+            0.006,
+            3,
+            v3(0.0, 1.0, 0.0),
+            IRON,
+        );
         // The lane beyond the gate.
         m.cuboid(
             v3(-16.0, -0.05, 31.5),
@@ -1052,48 +1409,8 @@ pub(crate) fn grounds(b: &mut Build, spots: &mut Vec<Spot>, notes: &mut Vec<Spot
             k += 1;
         }
     }
-    // A stone angel over them, her hands over her face.
-    here(b, |m| {
-        let p = v3(-6.0, 0.0, 16.5);
-        m.cuboid(p.add(v3(-0.4, 0.0, -0.4)), p.add(v3(0.4, 0.9, 0.4)), STONE);
-        let s = STONE.tint([0.55, 0.54, 0.52]);
-        m.lathe(
-            p.add(v3(0.0, 0.9, 0.0)),
-            v3(1.0, 0.0, 0.0),
-            v3(0.0, 1.0, 0.0),
-            v3(0.0, 0.0, 1.0),
-            &[
-                (0.0, 0.3, 0.26, 0.0),
-                (0.6, 0.22, 0.18, 0.0),
-                (1.05, 0.17, 0.13, 0.0),
-                (1.2, 0.1, 0.1, 0.0),
-                (1.45, 0.1, 0.1, -0.02),
-                (1.6, 0.0, 0.0, -0.02),
-            ],
-            10,
-            &|_, _| 0.0,
-            s,
-        );
-        for sx in [-1.0f32, 1.0] {
-            // Wings, folded; arms up to the face.
-            m.obox(
-                p.add(v3(sx * 0.22, 1.8, 0.16)),
-                v3(sx * 0.18, 0.1, 0.0),
-                v3(0.0, 0.55, 0.0),
-                v3(0.0, 0.0, 0.05),
-                s,
-            );
-            m.tube(
-                p.add(v3(sx * 0.17, 1.95, 0.0)),
-                p.add(v3(sx * 0.06, 2.3, -0.14)),
-                0.045,
-                0.04,
-                5,
-                v3(1.0, 0.0, 0.0),
-                s,
-            );
-        }
-    });
+    // A stone angel over them, weeping into her hands.
+    here(b, |m| weeping_angel(m, v3(-6.0, 0.0, 16.5)));
     b.solid(v3(-6.4, 0.0, 16.1), v3(-5.6, 2.6, 16.9));
     // The dry fountain on the lawn in front: a basin, a bowl, a stain.
     here(b, |m| {
@@ -1289,14 +1606,40 @@ pub(crate) fn grounds(b: &mut Build, spots: &mut Vec<Spot>, notes: &mut Vec<Spot
     b.solid(v3(13.6, 0.0, -6.9), v3(15.4, 1.0, -5.1));
     spot(spots, 14.5, 0.86, -5.5, OUTSIDE);
     // Hedges, long overgrown, along the path to the gate.
-    let hedge = mtl(tex::FABRIC, [0.1, 0.13, 0.08]).density(4.0);
+    let hedge = mtl(tex::LEAF, [0.62, 0.66, 0.55]).density(3.0);
     for (x0, z0, x1, z1) in [
         (5.0f32, 17.0f32, 6.4f32, 21.6f32),
         (9.6, 17.0, 11.0, 19.6),
         (12.0, 22.6, 16.0, 23.6),
     ] {
         here(b, |m| {
-            m.cuboid(v3(x0, 0.0, z0), v3(x1, 1.3, z1), hedge);
+            // Clipped once, years ago: a rounded block of small leaves,
+            // tufts pushing out of every face and a ragged top.
+            m.bevel(v3(x0, 0.0, z0), v3(x1, 1.3, z1), 0.12, &hedge);
+            let mut rng = Rng::new((x0 * 7.0 + z0) as u32);
+            let area = ((x1 - x0) + (z1 - z0)) * 2.0;
+            for _ in 0..(area * 9.0) as usize {
+                let face = rng.below(5);
+                let (u, v) = (rng.f(), rng.f());
+                let r = 0.07 + rng.f() * 0.09;
+                let c = match face {
+                    0 => v3(x0, 0.1 + v * 1.15, z0 + u * (z1 - z0)),
+                    1 => v3(x1, 0.1 + v * 1.15, z0 + u * (z1 - z0)),
+                    2 => v3(x0 + u * (x1 - x0), 0.1 + v * 1.15, z0),
+                    3 => v3(x0 + u * (x1 - x0), 0.1 + v * 1.15, z1),
+                    _ => v3(
+                        x0 + 0.1 + u * (x1 - x0 - 0.2),
+                        1.3,
+                        z0 + 0.1 + v * (z1 - z0 - 0.2),
+                    ),
+                };
+                m.bevel(
+                    c.sub(v3(r, r * 0.8, r)),
+                    c.add(v3(r, r * (if face == 4 { 1.4 } else { 0.8 }), r)),
+                    r * 0.5,
+                    &hedge,
+                );
+            }
             let mut rng = Rng::new((x0 * 13.0) as u32);
             for _ in 0..12 {
                 let p = v3(
@@ -2989,50 +3332,51 @@ pub(crate) fn nav(base: usize) -> (Vec<V3>, Vec<Edge>, Vec<usize>) {
         n(1, 26.5, 12.0), // 19 the back door
         n(1, 26.5, 13.2), // 20 outside the back door
         // The grounds.
-        n(1, 8.0, 12.0),   // 21 the front door
-        n(1, 8.0, 15.0),   // 22 the porch steps
-        n(1, 8.0, 19.5),   // 23 the path
-        n(1, 12.0, 21.0),  // 24 the path to the drive
-        n(1, 19.0, 8.0),   // 25 the drive by the garage
-        n(1, 19.0, 15.0),  // 26 the drive
-        n(1, 19.0, 21.0),  // 27 the drive, half way
-        n(1, 19.0, 28.6),  // 28 inside the gate
-        n(1, 21.4, 27.6),  // 29 outside the lodge
-        n(1, 22.0, 27.6),  // 30 lodge door
-        n(1, 23.8, 28.0),  // 31 lodge
-        n(1, 28.0, 14.5),  // 32 behind the wing
-        n(1, 34.0, 6.0),   // 33 east of the wing
-        n(1, 34.0, -1.5),  // 34 north-east corner
-        n(1, 17.0, -1.5),  // 35 behind the garage
-        n(1, 13.0, -1.0),  // 36 north of the kitchen
-        n(1, 7.0, -1.2),   // 37 outside the greenhouse
-        n(1, 7.0, -2.0),   // 38 greenhouse door
-        n(1, 7.0, -4.0),   // 39 greenhouse
-        n(1, 4.0, -6.0),   // 40 greenhouse west
-        n(1, 10.5, -6.0),  // 41 greenhouse east
-        n(1, -2.0, -1.0),  // 42 north-west of the house
-        n(1, -2.0, 5.0),   // 43 west of the house
-        n(1, -4.0, 5.0),   // 44 chapel door
-        n(1, -6.0, 5.0),   // 45 chapel, at the back
-        n(1, -11.0, 5.0),  // 46 chapel, before the altar
-        n(1, -10.9, 9.5),  // 47 the top of the crypt steps
-        n(1, -12.1, 9.6),  // 48 on the top step
-        n(0, -12.1, 4.7),  // 49 foot of the crypt steps
-        n(0, -10.3, 7.25), // 50 crypt, west aisle
-        n(0, -6.0, 7.25),  // 51 crypt, by the passage
-        n(0, -4.0, 7.25),  // 52 the passage, west end
-        n(0, -0.5, 7.25),  // 53 the passage, east end
-        n(0, -2.2, 7.25),  // 54 the passage, half way
-        n(0, 1.2, 7.25),   // 55 basement, by the bricked wall
-        n(1, -2.0, 14.0),  // 56 south-west of the house
-        n(1, -9.0, 11.2),  // 57 the graves
-        n(1, 3.0, 14.0),   // 58 front of the living room
-        n(1, 14.0, 14.0),  // 59 front of the kitchen
-        n(1, 20.6, 5.3),   // 60 garage, east of the car by the door
-        n(1, 8.0, 13.4),   // 61 the porch
-        n(1, 34.9, 18.0),  // 62 inside the cart gate
-        n(1, 37.6, 18.0),  // 63 the field beyond it
-        n(1, 15.0, -4.4),  // 64 by the well
+        n(1, 8.0, 12.0),        // 21 the front door
+        n(1, 8.0, 15.0),        // 22 the porch steps
+        n(1, 8.0, 19.5),        // 23 the path
+        n(1, 12.0, 21.0),       // 24 the path to the drive
+        n(1, 19.0, 8.0),        // 25 the drive by the garage
+        n(1, 19.0, 15.0),       // 26 the drive
+        n(1, 19.0, 21.0),       // 27 the drive, half way
+        n(1, 19.0, 28.6),       // 28 inside the gate
+        n(1, 21.4, 27.6),       // 29 outside the lodge
+        n(1, 22.0, 27.6),       // 30 lodge door
+        n(1, 23.8, 28.0),       // 31 lodge
+        n(1, 28.0, 14.5),       // 32 behind the wing
+        n(1, 34.0, 6.0),        // 33 east of the wing
+        n(1, 34.0, -1.5),       // 34 north-east corner
+        n(1, 17.0, -1.5),       // 35 behind the garage
+        n(1, 13.0, -1.0),       // 36 north of the kitchen
+        n(1, 7.0, -1.2),        // 37 outside the greenhouse
+        n(1, 7.0, -2.0),        // 38 greenhouse door
+        n(1, 7.0, -4.0),        // 39 greenhouse
+        n(1, 4.0, -6.0),        // 40 greenhouse west
+        n(1, 10.5, -6.0),       // 41 greenhouse east
+        n(1, -2.0, -1.0),       // 42 north-west of the house
+        n(1, -2.0, 5.0),        // 43 west of the house
+        n(1, -4.0, 5.0),        // 44 chapel door
+        n(1, -6.0, 5.0),        // 45 chapel, at the back
+        n(1, -11.0, 5.0),       // 46 chapel, before the altar
+        n(1, -10.9, 9.5),       // 47 the top of the crypt steps
+        n(1, -12.1, 9.6),       // 48 on the top step
+        n(0, -12.1, 4.7),       // 49 foot of the crypt steps
+        n(0, -10.3, 7.25),      // 50 crypt, west aisle
+        n(0, -6.0, 7.25),       // 51 crypt, by the passage
+        n(0, -4.0, 7.25),       // 52 the passage, west end
+        n(0, -0.5, 7.25),       // 53 the passage, east end
+        n(0, -2.2, 7.25),       // 54 the passage, half way
+        n(0, 1.2, 7.25),        // 55 basement, by the bricked wall
+        n(1, -2.0, 14.0),       // 56 south-west of the house
+        n(1, -9.0, 11.2),       // 57 the graves
+        n(1, 3.0, 14.0),        // 58 front of the living room
+        n(1, 14.0, 14.0),       // 59 front of the kitchen
+        n(1, 20.6, 5.3),        // 60 garage, east of the car by the door
+        n(1, 8.0, 13.4),        // 61 the porch
+        n(1, 34.9, 18.0),       // 62 inside the cart gate
+        n(1, 37.6, 18.0),       // 63 the field beyond it
+        n(1, 15.0, -4.4),       // 64 by the well
+        v3(-12.1, -2.45, 6.35), // 65 on the crypt steps, just above the stone
     ];
     let b = base;
     let e = |a: usize, c: usize| Edge {
@@ -3056,7 +3400,8 @@ pub(crate) fn nav(base: usize) -> (Vec<V3>, Vec<Edge>, Vec<usize>) {
         ladder: false,
     };
     let edges = vec![
-        x(0, 9, None),
+        // Round the back of the car, never through its boot.
+        e(0, 60),
         d(0, 1, D_SCULLERY),
         e(1, 2),
         e(2, 3),
@@ -3111,7 +3456,8 @@ pub(crate) fn nav(base: usize) -> (Vec<V3>, Vec<Edge>, Vec<usize>) {
         e(45, 46),
         e(46, 47),
         e(47, 48),
-        d(48, 49, D_SLAB),
+        e(48, 65),
+        d(65, 49, D_SLAB),
         e(49, 50),
         e(50, 51),
         e(51, 52),
@@ -3132,9 +3478,11 @@ pub(crate) fn nav(base: usize) -> (Vec<V3>, Vec<Edge>, Vec<usize>) {
         e(36, 64),
         e(35, 64),
     ];
-    let patrol = [2usize, 5, 11, 13, 16, 31, 39, 46, 50, 57, 27, 33]
-        .iter()
-        .map(|i| i + b)
-        .collect();
+    let patrol = [
+        2usize, 4, 5, 7, 9, 11, 13, 14, 16, 31, 39, 46, 50, 57, 27, 33,
+    ]
+    .iter()
+    .map(|i| i + b)
+    .collect();
     (nodes, edges, patrol)
 }

@@ -577,6 +577,23 @@ pub fn ready() -> bool {
     state().ready
 }
 
+/// Shrink the person queued last about a point (the film's child): every
+/// bone scaled by `k` toward `about`. False if nobody was queued.
+pub fn scale_last(about: V3, k: f32) -> bool {
+    let Some(p) = state().queue.last_mut() else {
+        return false;
+    };
+    let s = M34([
+        [k, 0.0, 0.0, about.x * (1.0 - k)],
+        [0.0, k, 0.0, about.y * (1.0 - k)],
+        [0.0, 0.0, k, about.z * (1.0 - k)],
+    ]);
+    for b in p.bones.iter_mut() {
+        *b = s.mul(b);
+    }
+    true
+}
+
 /// The people queued since the last call.
 pub fn take() -> Vec<Inst> {
     core::mem::take(&mut state().queue)

@@ -42,7 +42,11 @@ pub const DIRT: u8 = 25;
 pub const SKIN: u8 = 26;
 pub const CLOTH: u8 = 27;
 pub const HAIR: u8 = 28;
-pub const LAYERS: u32 = 29;
+/// Clipped box or yew: small overlapping leaves, dark between them.
+pub const LEAF: u8 = 29;
+/// Old carved stone out of doors: rain streaks and moss.
+pub const WEATHERED: u8 = 30;
+pub const LAYERS: u32 = 31;
 
 fn noise(x: f32, y: f32, period: i32, seed: u32) -> f32 {
     let (xi, yi) = (x.floor() as i32, y.floor() as i32);
@@ -498,6 +502,65 @@ fn dirt(x: f32, y: f32) -> Px {
     }
 }
 
+fn leaf(x: f32, y: f32) -> Px {
+    // Leaves on a jittered grid, each a small tilted oval with a midrib;
+    // where several overlap the one on top wins.
+    let cell = 6.4f32;
+    let (cx, cy) = ((x / cell).floor() as i32, (y / cell).floor() as i32);
+    let mut best: Option<(f32, f32, f32)> = None;
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let (gx, gy) = (cx + dx, cy + dy);
+            let w = |i: i32| i.rem_euclid((BASE / cell) as i32);
+            for k in 0..2u32 {
+                let h1 = hash2(w(gx), w(gy), 300 + k);
+                let h2 = hash2(w(gx), w(gy), 310 + k);
+                let h3 = hash2(w(gx), w(gy), 320 + k);
+                let px = (gx as f32 + h1) * cell;
+                let py = (gy as f32 + h2) * cell;
+                let a = h3 * core::f32::consts::TAU;
+                let (s, c) = a.sin_cos();
+                let (ux, uy) = (x - px, y - py);
+                let along = ux * c + uy * s;
+                let across = -ux * s + uy * c;
+                let (ra, rb) = (3.6 + h1 * 1.2, 1.7 + h2 * 0.5);
+                let d = (along / ra).powi(2) + (across / rb).powi(2);
+                if d < 1.0 {
+                    let depth = hash2(w(gx) * 7 + k as i32, w(gy), 330);
+                    if best.map(|b| depth > b.0).unwrap_or(true) {
+                        let rib = (across.abs() < 0.35) as i32 as f32;
+                        best = Some((depth, d, rib));
+                    }
+                }
+            }
+        }
+    }
+    match best {
+        Some((depth, d, rib)) => {
+            let c = mixc([0.12, 0.22, 0.08], [0.3, 0.42, 0.14], depth);
+            let c = mixc(c, [0.36, 0.46, 0.2], rib * 0.3);
+            shade(c, 1.05 - d * 0.35)
+        }
+        None => [0.02, 0.035, 0.015],
+    }
+}
+
+fn weathered(x: f32, y: f32) -> Px {
+    let n = fbm(x, y, 4, 340);
+    let base = shade([0.42, 0.42, 0.4], 0.86 + 0.18 * n);
+    // Rain runs: soft dark streaks, long in v, narrow in u.
+    let streak = noise(x * 0.25, y * 0.03, 16, 341);
+    let base = shade(base, 1.0 - (streak - 0.6).max(0.0) * 0.6);
+    // Moss in the hollows.
+    let moss = fbm(x, y, 4, 342);
+    let c = if moss > 0.64 {
+        mixc(base, [0.17, 0.2, 0.1], ((moss - 0.64) * 3.0).min(0.7))
+    } else {
+        base
+    };
+    grime(c, x, y, 343, 0.3)
+}
+
 /// Every layer, one after another, RGBA bytes.
 /// Every layer at every mip level: `levels[k]` holds all layers at
 /// SIZE >> k, one after another.
@@ -532,6 +595,8 @@ pub fn all_layers(size: u32) -> Vec<Vec<u8>> {
         skin,
         cloth,
         hair,
+        leaf,
+        weathered,
     ];
     let mips = 32 - size.leading_zeros();
     let mut levels: Vec<Vec<u8>> = (0..mips.min(MIPS)).map(|_| Vec::new()).collect();

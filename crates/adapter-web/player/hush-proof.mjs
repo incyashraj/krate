@@ -995,6 +995,54 @@ if (want('tour')) {
   await context.close();
 }
 
+if (want('team')) {
+  // Two bots, one house, no front door: the cellar key and the crowbar
+  // through the bricked wall to the crypt; one holds the stone while the
+  // other goes up, then the other way round; a lever each at once, and out
+  // of the cart gate. TOUR_SEED picks the house.
+  const seed = process.env.TOUR_SEED || '4242';
+  const code = `t${Date.now().toString(36).slice(-5)}`;
+  const base = [`hub=${WS}`, 'stay', 'seconds=1700', `seed=${seed}`, `difficulty=${process.env.LEVEL || 0}`];
+  const a = await open([`host=${code}`, ...base, 'name=ANNA', 'tour=team1']);
+  await a.page.waitForFunction(() => /room:/.test(window.__krate.out), null, { timeout: 40000 }).catch(() => {});
+  await a.page.waitForTimeout(1500);
+  const b = await open([`join=${code}`, ...base, 'name=BEN', 'tour=team2']);
+  const snaps = [['holding the stone aside', 'team-hold'], ['the stone is up, going through', 'team-pass'], ['pulled lever', 'team-lever'], ['the cart gate is open', 'team-cart']];
+  const seen = [0, 0];
+  const t0 = Date.now();
+  while (Date.now() - t0 < Number(process.env.TOUR_MS || 1500000)) {
+    const oa = await outText(a.page), ob = await outText(b.page);
+    writeFileSync(join(out || '.', `team-live-a-${seed}.log`), oa);
+    writeFileSync(join(out || '.', `team-live-b-${seed}.log`), ob);
+    for (const [i, t, o] of [[0, a, oa], [1, b, ob]]) {
+      while (seen[i] < snaps.length && o.includes(`tour:${snaps[seen[i]][0]}`)) {
+        await shot(t.page, `${snaps[seen[i]][1]}-${i ? 'b' : 'a'}`);
+        seen[i] += 1;
+      }
+    }
+    const both = /escaped:player 1/.test(oa) && /escaped:player 2/.test(oa);
+    if (both || /lost:day/.test(oa) || await a.page.evaluate(() => window.__krate.trap)) break;
+    await a.page.waitForTimeout(500);
+  }
+  await a.page.waitForTimeout(2500);
+  await shot(a.page, 'team-end-a');
+  await shot(b.page, 'team-end-b');
+  const oa = await outText(a.page), ob = await outText(b.page);
+  const keep = (o) => o.split('\n').filter((l) => /^(tour:|caught:|escaped:|lost:|spotted:|pale:|lever:|cart:|slab:)/.test(l));
+  results.team = { a: keep(oa), b: keep(ob) };
+  writeFileSync(join(out || '.', `team-${seed}.log`), ['ANNA', ...results.team.a, '', 'BEN', ...results.team.b].join('\n'));
+  for (const what of ['took CELLAR KEY', 'used CellarLock', 'the stone is up, going through', 'both through the stone door', 'pulled lever 0', 'the cart gate is open', 'out of the cart gate']) check(oa.includes(`tour:${what}`), `team, the host: ${what}`);
+  for (const what of ['took CROWBAR', 'used Bricks', 'holding the stone aside', 'both through the stone door', 'pulled lever 1', 'the cart gate is open', 'out of the cart gate']) check(ob.includes(`tour:${what}`), `team, the joiner: ${what}`);
+  const hops = (o) => [...o.matchAll(/stepping on ([\d.]+) m/g)].map((m) => Number(m[1]));
+  const long = [...hops(oa), ...hops(ob)].filter((h) => h > 1.6);
+  console.log(`     team: caught ${(oa.match(/caught:player \d day/g) || []).length} times, ${hops(oa).length}+${hops(ob).length} short steps skipped, longest ${Math.max(0, ...hops(oa), ...hops(ob)).toFixed(1)} m`);
+  check(long.length === 0, `team: no walking skipped past 1.6 m (${long.join(', ')})`);
+  check(/escaped:player 1/.test(oa) && /escaped:player 2/.test(oa), 'team: both out of the cart gate, without the front door', results.team.a.filter((l) => /escaped|lost/.test(l)));
+  check(!/tour:front door/.test(oa + ob) && !/used Padlock/.test(oa + ob), 'team: the front door was never opened');
+  check(a.errors.length === 0 && b.errors.length === 0, 'no console errors on either tab', [...a.errors, ...b.errors].slice(0, 3));
+  await a.context.close(); await b.context.close();
+}
+
 if (want('lose')) {
   const { context, page, errors } = await open(['tour=lose', 'stay', 'seconds=120', 'at=8,0,10,0']);
   await waitFps(page);

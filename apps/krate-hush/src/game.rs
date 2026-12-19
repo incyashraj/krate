@@ -692,6 +692,8 @@ pub struct Game {
     /// side of it (the host's own note).
     pub slab_by: u8,
     slab_side: f32,
+    /// A person held the stone up last frame (its fall is theirs to hear).
+    slab_held_was: bool,
     /// Seconds each cart-gate lever stays down before it springs back.
     pub levers: [f32; 2],
     /// Seconds left of the whole map showing everyone.
@@ -937,7 +939,7 @@ pub const STORY: [&str; 19] = [
     "THE CAR IN THE GARAGE STILL RUNS.\nI AM SURE OF IT.\n\nIT NEEDS PETROL, AND THE KEY.\nHE KEEPS THE KEY IN HIS SAFE.\nTHE GARAGE DOOR NEEDS THE POWER.\n\nTHE OLD GATE WILL NOT STOP A CAR.\nBUT HE WILL HEAR IT START FROM ANYWHERE.",
     "THE LIGHTS DIE HERE. ALL OF THEM, IN THE END.\nHE LEAVES BATTERIES IN THE ROOMS.\n\nTHERE IS SOMETHING ELSE IN THE HOUSE.\nSMALL. PALE. IT COMES OUT OF THE DARK\nAND IT SCREAMS WHEN THE TORCH FINDS IT.\n\nWHEN IT SCREAMS, HE COMES.\nI THINK IT IS AFRAID OF THE LIGHT. NOT OF US.",
     "I HEARD HIM ON THE STAIRS LAST NIGHT.\nHE STOPPED OUTSIDE MY DOOR AND HUMMED.\n\nTHE SAME TUNE AS THE MUSIC BOX IN THE NURSERY.\nWIND IT AND HE STANDS STILL TO LISTEN,\nTHE WAY HE STOOD AT HER DOOR.\n\nIT DOES NOT LAST. NOTHING HERE DOES.",
-    "HOUSEHOLD BOOK. MRS. HOLT.\n\nOCT 1979. CANDLES: NONE. MR WREN'S ORDERS.\nNOV 1979. THE NURSERY TO BE LOCKED\nFROM THE OUTSIDE. MR WREN KEEPS THE KEY.\nDEC 1979. NO CRYING THESE THREE NIGHTS.\nMR WREN SAYS THE CHILD IS AT HER AUNT'S.\n\nMRS WREN HAS NOT COME DOWN TO BREAKFAST.",
+    "HOUSEHOLD BOOK. MRS. HOLT.\n\nOCT 1979. CANDLES: NONE. MR WREN'S ORDERS.\nNOV 1979. THE NURSERY TO BE LOCKED\nFROM THE OUTSIDE. MR WREN KEEPS THE KEY.\nDEC 1979. NO CRYING THESE THREE NIGHTS.\nMR WREN SAYS THE CHILD IS AT HER AUNT'S.\nJAN 1980. THE HALL CLOCK STOPPED THE NIGHT\nSHE WENT. IT IS NOT TO BE WOUND OR SET.\n\nMRS WREN HAS NOT COME DOWN TO BREAKFAST.",
     "TO ALL STAFF.\n\nNO TALKING ABOVE A WHISPER IN THE HOUSE.\nNO SHOES ON THE MAIN STAIRS.\nANY BELL BUT THE NURSERY BELL\nIS TO BE ANSWERED AT ONCE.\n\nTHE NURSERY BELL IS NOT TO BE ANSWERED.\n\n- E. WREN",
     "ORDER OF SERVICE\n\nROSE MARGARET WREN\nAGED 7. FELL ASLEEP DECEMBER 1979.\n\nHYMN: HUSH, THE WINTER LAMB.\n\nTHE COFFIN CAME IN CLOSED.\nNOBODY BUT HER FATHER SAW HER.\nHER MOTHER DID NOT COME.",
     "I OPENED ROSE'S BOX. IT IS FULL OF STONES.\n\nSHE IS NOT IN THE BOX. SHE IS STILL IN THE HOUSE,\nIN THE DARK HE KEPT HER IN.\nTHAT IS WHAT CRIES UNDER THE FLOOR.\n\nIF SHE COULD SLEEP, MAYBE HE WOULD TOO.\nHER DOLL. HER SONG. HER OWN BED.\n\n- M.",
@@ -1031,37 +1033,16 @@ impl Game {
                 FUSE => spots_in(house, &[ATTIC]),
                 FUEL => spots_in(house, &[CELLAR, BOILER]),
                 CAR_KEY => Vec::new(),
-                HOOK => spots_in(
-                    house,
-                    &[LIVING, DINING, LAUNDRY, GARAGE, BATH_G, SERVANTS_HALL],
-                ),
-                CELLAR_KEY => spots_in(
-                    house,
-                    &[
-                        MASTER,
-                        STUDY,
-                        BATH_U,
-                        NURSERY,
-                        KITCHEN,
-                        BEDROOM,
-                        HOUSEKEEPER,
-                    ],
-                ),
-                CROWBAR => spots_in(house, &[GARAGE, STUDY, NURSERY, LIVING, LAUNDRY, SCULLERY]),
-                HAMMER => spots_in(house, &[KITCHEN, LAUNDRY, GARAGE, DINING, BATH_U, SCULLERY]),
+                // The front door's tools stay in the old house: the wing
+                // and the grounds hold the rest, so a person alone can get
+                // the door open without crossing the whole manor six times.
+                HOOK => spots_in(house, &[LIVING, DINING, LAUNDRY, GARAGE, BATH_G]),
+                CELLAR_KEY => spots_in(house, &[MASTER, STUDY, BATH_U, NURSERY, KITCHEN, BEDROOM]),
+                CROWBAR => spots_in(house, &[GARAGE, STUDY, NURSERY, LIVING, LAUNDRY]),
+                HAMMER => spots_in(house, &[KITCHEN, LAUNDRY, GARAGE, DINING, BATH_U]),
                 PADLOCK_KEY => spots_in(
                     house,
-                    &[
-                        KITCHEN,
-                        NURSERY,
-                        BATH_G,
-                        CORRIDOR,
-                        STUDY,
-                        MASTER,
-                        BASEMENT,
-                        GALLERY,
-                        SERVANTS_ROOMS,
-                    ],
+                    &[KITCHEN, NURSERY, BATH_G, CORRIDOR, STUDY, MASTER, BASEMENT],
                 ),
                 BATTERY => spots_in(house, &upstairs_ground),
                 FLARE => spots_in(house, &[ATTIC, CELLAR, BOILER, STUDY, MASTER, HOUSEKEEPER]),
@@ -1256,6 +1237,7 @@ impl Game {
             dumb_up: true,
             slab_by: 0,
             slab_side: 0.0,
+            slab_held_was: false,
             levers: [0.0; 2],
             map_live: 0.0,
             rest: -1.0,
@@ -2773,8 +2755,13 @@ impl Game {
         let open = self.slab_by != 0 || keeper_near;
         if self.door_want[ds] && !open {
             self.emit(EV_SLAB_DOWN, sl.add(v3(0.0, 1.0, 0.0)), 0);
-            self.noise(sl, 0.6);
+            // He hears it fall when someone let it go, never when it drops
+            // behind his own back (or he would come back for it all night).
+            if self.slab_held_was {
+                self.noise(sl, 0.6);
+            }
         }
+        self.slab_held_was = self.slab_by != 0;
         self.door_want[ds] = open;
         for i in 0..2 {
             if self.levers[i] > 0.0 {
@@ -3673,7 +3660,21 @@ impl Game {
         if options.is_empty() {
             return house.nodes[house.patrol[self.rng.below(house.patrol.len())]];
         }
-        let n = options[self.rng.below(options.len())];
+        // The manor is his, all of it: half his walks go out of the old
+        // house (the wing, and the chapel and grounds once a way is open),
+        // so the old house is not watched every minute of the day.
+        let (old, rest): (Vec<usize>, Vec<usize>) =
+            options.iter().partition(|n| **n < house.old_nodes);
+        let pool = if !old.is_empty() && !rest.is_empty() {
+            if self.rng.f() < 0.5 {
+                old
+            } else {
+                rest
+            }
+        } else {
+            options
+        };
+        let n = pool[self.rng.below(pool.len())];
         house.nodes[n]
     }
 

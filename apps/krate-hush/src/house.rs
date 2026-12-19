@@ -989,6 +989,8 @@ pub struct House {
     pub notes: Vec<Spot>,
     pub fix: Fixtures,
     pub patrol: Vec<usize>,
+    /// Nodes below this index are the old house's; the rest the manor's.
+    pub old_nodes: usize,
 }
 
 pub(crate) fn rect_minus(
@@ -1272,38 +1274,371 @@ pub(crate) fn lamp_shade(m: &mut Mesh, glow: f32) {
     );
 }
 
+/// A face with its corners turned so it faces away from `inside`.
+pub(crate) fn quad_out(m: &mut Mesh, mut p: [V3; 4], inside: V3, mt: &Mtl) {
+    let n = p[1].sub(p[0]).cross(p[2].sub(p[0]));
+    let c = p[0].add(p[1]).add(p[2]).add(p[3]).scale(0.25);
+    if n.dot(c.sub(inside)) < 0.0 {
+        p.swap(1, 3);
+    }
+    let uv = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+    m.quad(p, uv, mt);
+}
+
+/// Rings of (x, y) at each z, joined into a closed skin with its ends capped.
+pub(crate) fn loft(m: &mut Mesh, sections: &[(f32, Vec<(f32, f32)>)], mt: Mtl) {
+    let mid = |s: &(f32, Vec<(f32, f32)>)| {
+        let n = s.1.len() as f32;
+        let (sx, sy) = s.1.iter().fold((0.0, 0.0), |a, p| (a.0 + p.0, a.1 + p.1));
+        v3(sx / n, sy / n, s.0)
+    };
+    for w in sections.windows(2) {
+        let (a, b) = (&w[0], &w[1]);
+        let inside = mid(a).add(mid(b)).scale(0.5);
+        let n = a.1.len();
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let q = [
+                v3(a.1[i].0, a.1[i].1, a.0),
+                v3(a.1[j].0, a.1[j].1, a.0),
+                v3(b.1[j].0, b.1[j].1, b.0),
+                v3(b.1[i].0, b.1[i].1, b.0),
+            ];
+            quad_out(m, q, inside, &mt);
+        }
+    }
+    for (k, s) in [(0usize, -1.0f32), (sections.len() - 1, 1.0)] {
+        let sec = &sections[k];
+        let c = mid(sec);
+        let inside = c.sub(v3(0.0, 0.0, s));
+        let n = sec.1.len();
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let a = v3(sec.1[i].0, sec.1[i].1, sec.0);
+            let b = v3(sec.1[j].0, sec.1[j].1, sec.0);
+            quad_out(m, [c, a, b, c.add(b.sub(c).scale(0.001))], inside, &mt);
+        }
+    }
+}
+
 fn car(m: &mut Mesh) {
-    // An old estate car, its nose toward -z.
-    let body = mtl(tex::METAL, [0.35, 0.12, 0.1]).density(1.0);
-    m.cuboid(v3(-0.88, 0.3, -2.0), v3(0.88, 0.85, 2.0), body);
-    m.cuboid(
-        v3(-0.82, 0.85, -0.7),
-        v3(0.82, 1.35, 1.8),
-        mtl(tex::GLASS, [0.6, 0.6, 0.7]),
+    // An old estate car left to rot, its nose toward -z: a long bonnet, a
+    // raked windscreen, a glass cabin to the square back, chrome bumpers,
+    // round lamps, a grille, wheel arches and tyres gone soft.
+    let paint = mtl(tex::PLASTER, [0.3, 0.1, 0.085]).density(0.8);
+    let rust = mtl(tex::RUST, [0.45, 0.3, 0.22]).density(2.5);
+    let chrome = mtl(tex::METAL, [0.62, 0.62, 0.6]).density(3.0);
+    let glass = mtl(tex::GLASS, [0.13, 0.15, 0.17]);
+    let rubber = mtl(tex::FLAT, [0.035, 0.035, 0.035]);
+    let dark = mtl(tex::FLAT, [0.015, 0.015, 0.015]);
+    let half = |z: f32| {
+        if z < -1.7 {
+            0.88 - (-1.7 - z) * 0.33
+        } else if z > 1.75 {
+            0.88 - (z - 1.75) * 0.3
+        } else {
+            0.88
+        }
+    };
+    let top = |z: f32| {
+        if z < -0.78 {
+            let k = (z + 2.0) / 1.22;
+            0.74 + k.sqrt() * 0.16
+        } else if z > 1.9 {
+            0.86
+        } else {
+            0.9
+        }
+    };
+    let zs = [
+        -2.0f32, -1.98, -1.94, -1.86, -1.72, -1.5, -1.2, -0.78, 0.0, 1.0, 1.75, 1.9, 1.97, 2.0,
+    ];
+    let sections: Vec<(f32, Vec<(f32, f32)>)> = zs
+        .iter()
+        .map(|&z| {
+            let w = half(z);
+            let t = top(z);
+            let b = if z.abs() > 1.9 { 0.34 } else { 0.27 };
+            (
+                z,
+                vec![
+                    (-w + 0.03, b),
+                    (-w - 0.01, 0.52),
+                    (-w, t - 0.12),
+                    (-w + 0.08, t),
+                    (w - 0.08, t),
+                    (w, t - 0.12),
+                    (w + 0.01, 0.52),
+                    (w - 0.03, b),
+                ],
+            )
+        })
+        .collect();
+    loft(m, &sections, paint);
+    // The cabin: windscreen, side glass, the roof and its pillars.
+    let (bz0, bz1, rz0) = (-0.8f32, 1.88f32, -0.18f32);
+    let (yb, yr) = (0.9f32, 1.4f32);
+    let (wb, wr) = (0.84f32, 0.74f32);
+    let cin = v3(0.0, 1.1, 0.5);
+    quad_out(
+        m,
+        [
+            v3(-wb, yb, bz0),
+            v3(wb, yb, bz0),
+            v3(wr, yr, rz0),
+            v3(-wr, yr, rz0),
+        ],
+        cin,
+        &glass,
     );
-    m.cuboid(v3(-0.84, 1.33, -0.7), v3(0.84, 1.4, 1.8), body);
-    for (x, z) in [(-0.86, -1.3), (0.86, -1.3), (-0.86, 1.3), (0.86, 1.3)] {
+    for s in [-1.0f32, 1.0] {
+        quad_out(
+            m,
+            [
+                v3(s * wb, yb, bz0),
+                v3(s * wb, yb, bz1),
+                v3(s * wr, yr, bz1 - 0.04),
+                v3(s * wr, yr, rz0),
+            ],
+            cin,
+            &glass,
+        );
+        // Pillars, the roof's edge and the chrome along the waist.
+        m.tube(
+            v3(s * wb, yb, bz0),
+            v3(s * wr, yr, rz0),
+            0.035,
+            0.03,
+            6,
+            v3(s, 0.0, 0.0),
+            paint,
+        );
+        for z in [0.42f32, 1.18] {
+            m.obox(
+                v3(s * (wb + wr) * 0.5 + s * 0.005, (yb + yr) * 0.5, z),
+                v3(0.0, 0.0, 0.05),
+                v3(s * (wr - wb) * 0.5, (yr - yb) * 0.5, 0.0),
+                v3(0.012, 0.0, 0.0),
+                paint,
+            );
+        }
+        m.obox(
+            v3(s * (wb + wr) * 0.5 + s * 0.005, (yb + yr) * 0.5, bz1 - 0.04),
+            v3(0.0, 0.0, 0.06),
+            v3(s * (wr - wb) * 0.5, (yr - yb) * 0.5, 0.0),
+            v3(0.012, 0.0, 0.0),
+            paint,
+        );
+        m.tube(
+            v3(s * (half(-1.6) + 0.012), 0.8, -1.6),
+            v3(s * (half(1.7) + 0.012), 0.8, 1.7),
+            0.012,
+            0.012,
+            4,
+            v3(s, 0.0, 0.0),
+            chrome,
+        );
+        // Door seams and handles.
+        for z in [-0.78f32, 0.42, 1.18] {
+            m.cuboid(
+                v3(s * 0.885 - 0.006, 0.34, z - 0.006),
+                v3(s * 0.885 + 0.006, 0.88, z + 0.006),
+                dark,
+            );
+        }
+        for z in [0.2f32, 0.98] {
+            m.cuboid(
+                v3(s * 0.89 - 0.012, 0.76, z - 0.07),
+                v3(s * 0.89 + 0.012, 0.785, z + 0.01),
+                chrome,
+            );
+        }
+        // A wing mirror on its stalk.
+        m.tube(
+            v3(s * 0.86, 0.92, -0.7),
+            v3(s * 1.0, 1.0, -0.72),
+            0.012,
+            0.012,
+            4,
+            v3(0.0, 1.0, 0.0),
+            chrome,
+        );
         m.prism(
-            v3(x - 0.12, 0.32, z),
-            v3(x + 0.12, 0.32, z),
-            0.32,
-            0.32,
+            v3(s * 1.0, 1.0, -0.74),
+            v3(s * 1.0, 1.0, -0.7),
+            0.055,
+            0.055,
             10,
-            BLACK,
+            chrome,
         );
     }
-    m.cuboid(
-        v3(-0.7, 0.55, -2.03),
-        v3(-0.45, 0.7, -2.0),
-        mtl(tex::FLAT, [0.6, 0.6, 0.5]),
+    m.bevel(
+        v3(-wr - 0.02, yr - 0.01, rz0 - 0.03),
+        v3(wr + 0.02, yr + 0.05, bz1),
+        0.025,
+        &paint,
     );
-    m.cuboid(
-        v3(0.45, 0.55, -2.03),
-        v3(0.7, 0.7, -2.0),
-        mtl(tex::FLAT, [0.6, 0.6, 0.5]),
+    for x in [-0.45f32, 0.0, 0.45] {
+        m.cuboid(
+            v3(x - 0.015, yr + 0.05, 0.1),
+            v3(x + 0.015, yr + 0.07, 1.7),
+            chrome,
+        );
+    }
+    quad_out(
+        m,
+        [
+            v3(-wb + 0.04, yb + 0.02, bz1 + 0.005),
+            v3(wb - 0.04, yb + 0.02, bz1 + 0.005),
+            v3(wr - 0.02, yr - 0.02, bz1 + 0.005),
+            v3(-wr + 0.02, yr - 0.02, bz1 + 0.005),
+        ],
+        v3(0.0, 1.1, 0.0),
+        &glass,
     );
-    m.cuboid(v3(-0.9, 0.25, -2.05), v3(0.9, 0.35, -1.95), METAL_M);
-    m.cuboid(v3(-0.9, 0.25, 1.95), v3(0.9, 0.35, 2.05), METAL_M);
+    // A tailgate seam and its handle.
+    m.cuboid(
+        v3(-0.78, 0.86, bz1 + 0.006),
+        v3(0.78, 0.875, bz1 + 0.014),
+        dark,
+    );
+    m.cuboid(v3(-0.12, 0.8, 1.97), v3(0.12, 0.83, 2.01), chrome);
+    // The nose: grille, round lamps, bumper and its overriders.
+    m.cuboid(v3(-0.44, 0.44, -2.01), v3(0.44, 0.7, -1.99), chrome);
+    m.cuboid(v3(-0.41, 0.46, -2.02), v3(0.41, 0.68, -2.0), dark);
+    for i in 0..9 {
+        let x = -0.36 + i as f32 * 0.09;
+        m.cuboid(
+            v3(x - 0.008, 0.46, -2.025),
+            v3(x + 0.008, 0.68, -2.01),
+            chrome,
+        );
+    }
+    for s in [-1.0f32, 1.0] {
+        let c = v3(s * 0.6, 0.64, -1.98);
+        m.prism(c, c.add(v3(0.0, 0.0, -0.05)), 0.11, 0.115, 16, chrome);
+        m.prism(
+            c.add(v3(0.0, 0.0, -0.05)),
+            c.add(v3(0.0, 0.0, -0.06)),
+            0.09,
+            0.07,
+            16,
+            mtl(tex::GLASS, [0.55, 0.52, 0.42]).glow(0.02),
+        );
+        m.prism(
+            v3(s * 0.62, 0.45, -1.97),
+            v3(s * 0.62, 0.45, -2.01),
+            0.035,
+            0.035,
+            8,
+            mtl(tex::GLASS, [0.6, 0.38, 0.1]),
+        );
+        // Rear lamps.
+        m.cuboid(
+            v3(s * 0.62 - 0.08, 0.52, 1.95),
+            v3(s * 0.62 + 0.08, 0.78, 2.01),
+            mtl(tex::GLASS, [0.42, 0.05, 0.04]).glow(0.01),
+        );
+        for z in [-2.11f32, 2.11] {
+            m.prism(
+                v3(s * 0.36, 0.3, z),
+                v3(s * 0.36, 0.48, z),
+                0.04,
+                0.03,
+                8,
+                chrome,
+            );
+        }
+    }
+    for z in [-2.07f32, 2.07] {
+        m.prism(
+            v3(-0.9, 0.36, z),
+            v3(0.9, 0.36, z),
+            0.055,
+            0.055,
+            10,
+            chrome,
+        );
+        for s in [-1.0f32, 1.0] {
+            m.tube(
+                v3(s * 0.9, 0.36, z),
+                v3(s * 0.94, 0.36, z - z.signum() * -0.12),
+                0.05,
+                0.04,
+                8,
+                v3(0.0, 1.0, 0.0),
+                chrome,
+            );
+        }
+    }
+    // A number plate on the boot, letters long gone.
+    m.cuboid(
+        v3(-0.26, 0.52, 2.0),
+        v3(0.26, 0.64, 2.012),
+        mtl(tex::PAPER, [0.5, 0.48, 0.42]),
+    );
+    // Wheel arches (dark mouths with a lip) and the tyres in them.
+    let tau = core::f32::consts::TAU;
+    for (x, z) in [(-1.0f32, -1.3f32), (1.0, -1.3), (-1.0, 1.32), (1.0, 1.32)] {
+        let side = x * (half(z) + 0.015);
+        let hub = v3(side, 0.32, z);
+        let steps = 12;
+        for i in 0..steps {
+            let a0 = i as f32 / steps as f32 * tau * 0.5;
+            let a1 = (i + 1) as f32 / steps as f32 * tau * 0.5;
+            let r = 0.4;
+            let p0 = v3(side, 0.32 + a0.sin() * r, z + a0.cos() * r);
+            let p1 = v3(side, 0.32 + a1.sin() * r, z + a1.cos() * r);
+            quad_out(
+                m,
+                [hub, p0, p1, hub.add(p1.sub(hub).scale(0.001))],
+                v3(0.0, 0.5, z),
+                &dark,
+            );
+            let lip = |a: f32| v3(side + x * 0.03, 0.32 + a.sin() * 0.42, z + a.cos() * 0.42);
+            m.tube(
+                lip(a0),
+                lip(a1),
+                0.03,
+                0.03,
+                4,
+                v3(x, 0.0, 0.0),
+                if i % 5 == 2 { rust } else { paint },
+            );
+        }
+        let (xi, xo) = (x * 0.68, x * (half(z) + 0.07));
+        // Tyres sag a little: the bottom is flattened.
+        m.prism(v3(xi, 0.31, z), v3(xo, 0.31, z), 0.31, 0.31, 18, rubber);
+        m.cuboid(
+            v3(xi.min(xo), 0.0, z - 0.2),
+            v3(xi.max(xo), 0.06, z + 0.2),
+            rubber,
+        );
+        m.prism(
+            v3(xo, 0.31, z),
+            v3(xo + x * 0.012, 0.31, z),
+            0.2,
+            0.18,
+            16,
+            chrome,
+        );
+        m.prism(
+            v3(xo + x * 0.012, 0.31, z),
+            v3(xo + x * 0.03, 0.31, z),
+            0.06,
+            0.03,
+            8,
+            chrome,
+        );
+    }
+    // Rust bleeding along the sills.
+    for s in [-1.0f32, 1.0] {
+        m.cuboid(
+            v3(s * 0.885 - 0.01, 0.27, -0.85),
+            v3(s * 0.885 + 0.01, 0.36, 0.85),
+            rust,
+        );
+    }
 }
 
 pub(crate) fn grandfather_clock(m: &mut Mesh) {
@@ -3458,6 +3793,7 @@ pub fn build() -> House {
             levers: [v3(35.75, 1.1, 20.4), v3(15.72, 1.1, -6.0)],
         },
         patrol: Vec::new(),
+        old_nodes: 0,
     };
     for i in 0..house.lamps.len() {
         let m = house.mask_for(house.lamps[i].room);
@@ -3625,6 +3961,7 @@ fn nav(h: &mut House) {
     let mut patrol = vec![
         0, 2, 3, 4, 7, 8, 9, 22, 25, 31, 32, 33, 34, 35, 38, 40, 42, 43, 46, 48,
     ];
+    h.old_nodes = nodes.len();
     let (mn, me, mp) = crate::manor::nav(nodes.len());
     nodes.extend(mn);
     edges.extend(me);

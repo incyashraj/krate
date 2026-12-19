@@ -603,6 +603,7 @@ fn figure(m: &mut Mesh, at: V3, yaw: f32, look: &str, t: f32, room: u8, child: b
     person::person(m, &pose, &l, room, true);
     if child {
         shrink(m, s, at, 0.62);
+        crate::people::scale_last(at, 0.62);
     }
 }
 

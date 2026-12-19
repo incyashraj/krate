@@ -81,7 +81,7 @@ fn mask_of(i: u32) -> u32 {
 // How shiny each texture is, and how deep its relief: plaster and fabric
 // soak light up, tiles and metal and glass give a highlight back.
 fn surface(layer: i32) -> vec2<f32> {
-    var t = array<vec2<f32>, 29>(
+    var t = array<vec2<f32>, 31>(
         vec2<f32>(0.04, 1.0),  // plaster
         vec2<f32>(0.05, 0.6),  // stripe
         vec2<f32>(0.06, 0.6),  // damask
@@ -110,9 +110,11 @@ fn surface(layer: i32) -> vec2<f32> {
         vec2<f32>(0.04, 1.8),  // dirt
         vec2<f32>(0.03, 0.1),  // skin (a faint sheen)
         vec2<f32>(0.0, 0.0),   // cloth (matte: folds are in the shape, not the texture)
-        vec2<f32>(0.3, 0.06)   // hair
+        vec2<f32>(0.3, 0.06),  // hair
+        vec2<f32>(0.1, 1.5),   // leaf (a little waxy, deep between leaves)
+        vec2<f32>(0.03, 1.3)   // weathered stone
     );
-    return t[clamp(layer, 0, 28)];
+    return t[clamp(layer, 0, 30)];
 }
 
 fn ign(p: vec2<f32>, f: f32) -> f32 {
@@ -173,7 +175,9 @@ fn fs_scene(in: VsOut) -> @location(0) vec4<f32> {
         n = n0;
     }
     let bit = 1u << min(in.room, 31u);
-    var diffuse = vec3<f32>(frame.params.x) * (0.6 + 0.4 * n0.y);
+    // The night that gets in everywhere: a cool, faint moonlight from
+    // cracks and boarded windows, enough to see a room's shape by.
+    var diffuse = vec3<f32>(0.82, 0.9, 1.12) * frame.params.x * (0.55 + 0.45 * max(n.y, 0.0) + 0.15 * abs(n.x));
     var spec = vec3<f32>(0.0);
     let nl = frame.counts.x;
     for (var i = 0u; i < nl; i = i + 1u) {
