@@ -141,6 +141,21 @@ pub const F_LOST: u32 = 1 << 13;
 pub const F_TV: u32 = 1 << 14;
 /// The tin box in the garage, prised open.
 pub const F_FLAREBOX: u32 = 1 << 15;
+/// The bricks across the old passage from the basement to the crypt, broken.
+pub const F_TUNNEL: u32 = 1 << 16;
+/// The bar across the back door, lifted from the yard.
+pub const F_BACKBAR: u32 = 1 << 17;
+/// The gate's dial set right: the gate stands open.
+pub const F_GATE: u32 = 1 << 18;
+
+/// Doors the house opens and shuts by its own rules, never by a plain push.
+pub fn special_door(i: usize) -> bool {
+    [
+        D_FRONT, D_BASEMENT, D_CUPBOARD, D_GARAGE, D_TUNNEL, D_BACKDOOR, D_GATE,
+    ]
+    .iter()
+    .any(|d| *d as usize == i)
+}
 
 pub const FRONT_LOCKS: u32 = F_PADLOCK | F_CHAIN | F_PLANK | F_KEYPAD;
 
@@ -569,6 +584,7 @@ pub struct Game {
     pub players: [PlayerPub; 4],
     pub keypad_code: [u8; 4],
     pub safe_code: [u8; 3],
+    pub gate_code: [u8; 4],
     /// Which story each note spot carries.
     pub notes: Vec<u8>,
     pub events: Vec<Ev>,
@@ -707,6 +723,14 @@ pub enum Target {
     Hide(u8),
     Trap(u8),
     FlareBox,
+    /// The bricked-up passage in the basement wall.
+    Bricks,
+    /// The bar across the back door.
+    BackBar,
+    /// The four-wheel dial in the lodge that opens the gate.
+    GateDial,
+    /// The attic's round window, numbers scratched on it.
+    AtticWindow,
 }
 
 impl Target {
@@ -730,6 +754,10 @@ impl Target {
             Target::Hide(i) => (15, i),
             Target::Trap(i) => (16, i),
             Target::FlareBox => (17, 0),
+            Target::Bricks => (18, 0),
+            Target::BackBar => (19, 0),
+            Target::GateDial => (20, 0),
+            Target::AtticWindow => (21, 0),
         }
     }
     pub fn decode(k: u8, i: u8) -> Option<Target> {
@@ -752,6 +780,10 @@ impl Target {
             15 => Target::Hide(i),
             16 => Target::Trap(i),
             17 => Target::FlareBox,
+            18 => Target::Bricks,
+            19 => Target::BackBar,
+            20 => Target::GateDial,
+            21 => Target::AtticWindow,
             _ => return None,
         })
     }
@@ -765,6 +797,7 @@ pub enum Act {
     Throw(V3, V3),
     Code(u16),
     SafeCode(u16),
+    GateCode(u16),
     Battery,
     Noise(V3, f32),
     /// Use what is in hand on him: fire, spray, wind (from the eye, along `dir`).
@@ -774,22 +807,50 @@ pub enum Act {
 }
 
 // ---- the story -----------------------------------------------------------------------
+// Elias Wren, a piano tuner, built the house in 1974 and wanted it quiet.
+// His daughter Rose cried every night in the dark he kept her in; one
+// winter the crying stopped. He is the Keeper now, and hunts noise. The
+// pale thing is Rose, who cannot bear the light. The notes tell it in
+// pieces; the ones that belong to a room are always found there.
 
-pub const STORY: [&str; 10] = [
-    "IF YOU ARE READING THIS, HE HAS YOU TOO.\nHE CALLS HIMSELF THE KEEPER.\n\nHE GIVES EVERY GUEST FIVE DAYS TO LEAVE.\nNOBODY HAS.\nON THE SIXTH MORNING YOU STOP BEING A GUEST.\n\nI AM SORRY. I SCRATCHED THE DAYS ON THE WALL\nSO YOU WOULD KNOW HOW LONG I LASTED.\n\n- M.",
-    "HE DOES NOT SEE WELL IN THE DARK.\nBUT HE HEARS EVERYTHING.\n\nWALK. NEVER RUN UNLESS HE IS ALREADY COMING.\nCROUCH OVER THE LOOSE BOARDS.\nTHE DARK ONES. YOU WILL LEARN WHERE THEY ARE.\n\nIF YOUR TORCH IS ON, HE SEES YOU\nFROM THE OTHER END OF THE HOUSE.",
-    "MY DRAWING\n\nTHIS IS MUMMY AND DADDY AND ME\nAND THE TALL MAN WHO LIVES IN THE WALLS.\n\nHE SAYS WE CAN STAY FOREVER.\nHE SAYS FOREVER IS NOT LONG\nONCE YOU STOP COUNTING.\n\n- LILY, AGE 6",
-    "GUESTS ARE UNTIDY.\nTHEY BREAK MY THINGS. THEY RUN ON MY STAIRS.\nTHEY HIDE UNDER THE BEDS\nAS IF I DO NOT KNOW WHERE THE BEDS ARE.\n\nSTILL. A HOUSE NEEDS PEOPLE IN IT.\nAN EMPTY HOUSE IS JUST A BOX.\n\nI WILL MAKE UP THE SPARE ROOM.",
+/// Notes that are always in their own room: (room, note).
+pub const STORY_ROOMS: [(u8, u8); 9] = [
+    (NURSERY, 2),
+    (STUDY, 3),
+    (HOUSEKEEPER, 11),
+    (SERVANTS_HALL, 12),
+    (CHAPEL, 13),
+    (CRYPT, 14),
+    (BASEMENT, 15),
+    (GREENHOUSE, 17),
+    (LODGE, 18),
+];
+
+pub const STORY: [&str; 19] = [
+    "IF YOU ARE READING THIS, HE HAS YOU TOO.\nHIS NAME WAS ELIAS WREN. HE BUILT THIS HOUSE.\nNOW HE KEEPS IT, AND EVERYONE IN IT.\n\nHE GIVES EVERY GUEST FIVE DAYS TO LEAVE.\nNOBODY HAS.\n\nI SCRATCHED THE DAYS ON THE WALL\nSO YOU WOULD KNOW HOW LONG I LASTED.\n\n- M.",
+    "HE DOES NOT SEE WELL IN THE DARK.\nBUT HE TUNED PIANOS FOR FORTY YEARS.\nHE HEARS A FLOORBOARD THE WAY YOU HEAR YOUR NAME.\n\nWALK. NEVER RUN UNLESS HE IS ALREADY COMING.\nCROUCH OVER THE DARK BOARDS.\n\nIF YOUR TORCH IS ON, HE SEES YOU\nFROM THE OTHER END OF THE HOUSE.",
+    "MY DRAWING\n\nTHIS IS MUMMY AND DADDY AND ME.\nDADDY IS MAKING THE PIANO SING.\nI AM NOT ALLOWED TO SING.\n\nTHE CANDLE IS MINE. DADDY BLOWS IT OUT.\nTHE DARK IS FULL OF EYES.\n\n- ROSE, AGE 6",
+    "TUNING BOOK. E. WREN.\n\nMARCH 1974. DOUBLE BRICK, EVERY WALL.\nNOT ONE SOUND GETS IN FROM THE LANE.\n\nNOVEMBER 1978. THE CHILD CRIES EVERY NIGHT.\nA HOUSE IS AN INSTRUMENT. SHE IS THE ONE STRING\nTHAT WILL NOT HOLD ITS NOTE.\n\nI WILL FIND A WAY TO QUIET IT.",
+    "DEAR JUNE,\n\nELIAS HAS TAKEN THE BULBS OUT OF ROSE'S ROOM.\nHE SAYS THE LIGHT KEEPS HER AWAKE.\nSHE SCREAMS FOR IT. HE SITS ON THE STAIRS\nAND HUMS UNTIL SHE STOPS.\n\nI WANT TO BRING HER TO YOU AT CHRISTMAS.\nDO NOT WRITE BACK. HE READS THE POST.\n\n- MARGARET",
     "THE FUSE IN THE BOILER ROOM BLOWS EVERY WINTER.\nI KEEP THE SPARE IN THE ATTIC\nWHERE THE OLD THINGS SLEEP.\n\nTHE HATCH IS ON THE LANDING.\nTHE POLE IS ALWAYS WHERE I LEFT IT\nAND NEVER WHERE I LOOK.",
     "DAY 4.\nHE TAKES YOU BACK TO THE BED EVERY TIME.\nLIKE NOTHING HAPPENED.\n\nBUT HE REMEMBERS. HE IS FASTER NOW.\nAND HE IS ALWAYS CLOSER THAN THE LAST TIME.\n\nIF YOU HEAR BREATHING, DO NOT MOVE.",
-    "THE FRONT DOOR HAS FOUR LOCKS.\nA PADLOCK. A CHAIN. A BOARD NAILED ACROSS.\nAND A KEYPAD THAT NEEDS THE POWER ON.\n\nI FOUND THREE.\nI NEVER FOUND THE CODE.",
-    "THE CAR IN THE GARAGE STILL RUNS.\nI AM SURE OF IT.\n\nIT NEEDS PETROL, AND THE KEY.\nHE KEEPS THE KEY IN HIS SAFE.\nTHE GARAGE DOOR NEEDS THE POWER.\nIT IS VERY, VERY LOUD.",
-    "THE LIGHTS DIE HERE. ALL OF THEM, IN THE END.\nHE LEAVES BATTERIES IN THE ROOMS\nLIKE BREADCRUMBS.\n\nHE LIKES TO WATCH US LOOK FOR THEM.",
-    "I HEARD HIM ON THE STAIRS LAST NIGHT.\nHE STOPPED OUTSIDE MY DOOR\nAND STOOD THERE UNTIL MORNING.\n\nHE WAS HUMMING.\n\nI KNOW THE SONG NOW. IT COMES FROM THE NURSERY.",
+    "EVERY WAY OUT OF THIS HOUSE IS LOCKED.\n\nTHE FRONT DOOR: A PADLOCK, A CHAIN, A BOARD,\nAND A KEYPAD THAT NEEDS THE POWER ON.\nTHE BACK DOOR IS BARRED FROM THE YARD SIDE.\n\nAND PAST ALL THAT, THE GARDEN WALL.\nTHE GATE HAS A DIAL, IN THE LODGE.\nFOUR NUMBERS. HE KEEPS THEM UP HIGH.",
+    "THE CAR IN THE GARAGE STILL RUNS.\nI AM SURE OF IT.\n\nIT NEEDS PETROL, AND THE KEY.\nHE KEEPS THE KEY IN HIS SAFE.\nTHE GARAGE DOOR NEEDS THE POWER.\n\nTHE OLD GATE WILL NOT STOP A CAR.\nBUT HE WILL HEAR IT START FROM ANYWHERE.",
+    "THE LIGHTS DIE HERE. ALL OF THEM, IN THE END.\nHE LEAVES BATTERIES IN THE ROOMS.\n\nTHERE IS SOMETHING ELSE IN THE HOUSE.\nSMALL. PALE. IT COMES OUT OF THE DARK\nAND IT SCREAMS WHEN THE TORCH FINDS IT.\n\nWHEN IT SCREAMS, HE COMES.\nI THINK IT IS AFRAID OF THE LIGHT. NOT OF US.",
+    "I HEARD HIM ON THE STAIRS LAST NIGHT.\nHE STOPPED OUTSIDE MY DOOR AND HUMMED.\n\nTHE SAME TUNE AS THE MUSIC BOX IN THE NURSERY.\nWIND IT AND HE STANDS STILL TO LISTEN,\nTHE WAY HE STOOD AT HER DOOR.\n\nIT DOES NOT LAST. NOTHING HERE DOES.",
+    "HOUSEHOLD BOOK. MRS. HOLT.\n\nOCT 1979. CANDLES: NONE. MR WREN'S ORDERS.\nNOV 1979. THE NURSERY TO BE LOCKED\nFROM THE OUTSIDE. MR WREN KEEPS THE KEY.\nDEC 1979. NO CRYING THESE THREE NIGHTS.\nMR WREN SAYS THE CHILD IS AT HER AUNT'S.\n\nMRS WREN HAS NOT COME DOWN TO BREAKFAST.",
+    "TO ALL STAFF.\n\nNO TALKING ABOVE A WHISPER IN THE HOUSE.\nNO SHOES ON THE MAIN STAIRS.\nANY BELL BUT THE NURSERY BELL\nIS TO BE ANSWERED AT ONCE.\n\nTHE NURSERY BELL IS NOT TO BE ANSWERED.\n\n- E. WREN",
+    "ORDER OF SERVICE\n\nROSE MARGARET WREN\nAGED 7. FELL ASLEEP DECEMBER 1979.\n\nHYMN: HUSH, THE WINTER LAMB.\n\nTHE COFFIN CAME IN CLOSED.\nNOBODY BUT HER FATHER SAW HER.\nHER MOTHER DID NOT COME.",
+    "I OPENED ROSE'S BOX. IT IS FULL OF STONES.\n\nSHE IS NOT IN THE BOX. SHE IS STILL IN THE HOUSE,\nIN THE DARK HE KEPT HER IN.\nTHAT IS WHAT CRIES UNDER THE FLOOR.\n\nIF SHE COULD SLEEP, MAYBE HE WOULD TOO.\nHER DOLL. HER SONG. HER OWN BED.\n\n- M.",
+    "THE BASEMENT RUNS UNDER THE GARDEN.\nA PASSAGE WENT TO THE FAMILY VAULT.\nHE BRICKED IT UP IN 1980.\n\nTHE MORTAR IS SOFT. A CROWBAR WOULD DO IT.\nBUT THE WHOLE HOUSE WILL HEAR THE BRICKS GO.\nHAVE SOMEONE ELSE BE SOMEWHERE ELSE.",
+    "HE SCRATCHED THE GATE NUMBERS ON THE ATTIC GLASS,\nTHE ROUND WINDOW THAT LOOKS AT THE CHAPEL.\nTHE DIAL IS IN THE LODGE, BY THE GATE.\n\nTHE WHOLE HOUSE AND THE GARDEN LIE BETWEEN.\nWITH A FRIEND IT IS EASY:\nONE READS, ONE RUNS.",
+    "MARGARET GREW ROSES IN HERE FOR THE GIRL.\nAFTER THAT WINTER SHE CAME IN EVERY DAY\nAND SAT WITH THE DEAD ONES.\n\nIN THE SPRING SHE WAS GONE TOO.\nHE TOLD THE LANE SHE WENT TO HER SISTER.\nHER SISTER NEVER HEARD FROM HER.",
+    "GATE BOOK.\n\n12 DECEMBER 1979.\nMR WREN DROVE IN AT 11.40 AT NIGHT,\nNO LIGHTS ON THE CAR. HE TOLD ME TO\nLOCK THE GATE AND TAKE THE NIGHT OFF.\n\nI HEARD THE CHAPEL BELL AT MIDNIGHT.\nNOBODY RINGS IT. IT HAS NO ROPE.",
 ];
 
 pub const NOTE_KEYPAD: u8 = 100;
 pub const NOTE_SAFE: u8 = 101;
+pub const NOTE_GATE: u8 = 102;
 
 pub fn note_text(id: u8, g: &Game) -> String {
     match id {
@@ -805,6 +866,13 @@ pub fn note_text(id: u8, g: &Game) -> String {
             alloc::format!(
                 "A PAGE TORN FROM A HYMN BOOK.\nNUMBERS CIRCLED IN PENCIL:\n\n   {}  -  {}  -  {}\n\nHE HUMS THEM WHEN HE OPENS THE SAFE.",
                 c[0], c[1], c[2]
+            )
+        }
+        NOTE_GATE => {
+            let c = g.gate_code;
+            alloc::format!(
+                "SCRATCHED INTO THE GLASS, DEEP, AGAIN AND AGAIN:\n\n   GATE   {} {} {} {}\n\nUNDER IT, SMALLER: SHE MUST NOT GET OUT.",
+                c[0], c[1], c[2], c[3]
             )
         }
         n => String::from(*STORY.get(n as usize).unwrap_or(&"")),
@@ -837,8 +905,24 @@ impl Game {
             house.spots[i].pos
         };
         let upstairs_ground = [
-            LIVING, HALL, KITCHEN, DINING, BATH_G, LAUNDRY, GARAGE, CORRIDOR, BEDROOM, MASTER,
-            NURSERY, BATH_U, STUDY,
+            LIVING,
+            HALL,
+            KITCHEN,
+            DINING,
+            BATH_G,
+            LAUNDRY,
+            GARAGE,
+            CORRIDOR,
+            BEDROOM,
+            MASTER,
+            NURSERY,
+            BATH_U,
+            STUDY,
+            SCULLERY,
+            SERVANTS_HALL,
+            SERVANTS_ROOMS,
+            HOUSEKEEPER,
+            GALLERY,
         ];
         let mut items = Vec::new();
         for kind in INSTANCES {
@@ -847,17 +931,41 @@ impl Game {
                 FUSE => spots_in(house, &[ATTIC]),
                 FUEL => spots_in(house, &[CELLAR, BOILER]),
                 CAR_KEY => Vec::new(),
-                HOOK => spots_in(house, &[LIVING, DINING, LAUNDRY, GARAGE, BATH_G]),
-                CELLAR_KEY => spots_in(house, &[MASTER, STUDY, BATH_U, NURSERY, KITCHEN, BEDROOM]),
-                CROWBAR => spots_in(house, &[GARAGE, STUDY, NURSERY, LIVING, LAUNDRY]),
-                HAMMER => spots_in(house, &[KITCHEN, LAUNDRY, GARAGE, DINING, BATH_U]),
+                HOOK => spots_in(
+                    house,
+                    &[LIVING, DINING, LAUNDRY, GARAGE, BATH_G, SERVANTS_HALL],
+                ),
+                CELLAR_KEY => spots_in(
+                    house,
+                    &[
+                        MASTER,
+                        STUDY,
+                        BATH_U,
+                        NURSERY,
+                        KITCHEN,
+                        BEDROOM,
+                        HOUSEKEEPER,
+                    ],
+                ),
+                CROWBAR => spots_in(house, &[GARAGE, STUDY, NURSERY, LIVING, LAUNDRY, SCULLERY]),
+                HAMMER => spots_in(house, &[KITCHEN, LAUNDRY, GARAGE, DINING, BATH_U, SCULLERY]),
                 PADLOCK_KEY => spots_in(
                     house,
-                    &[KITCHEN, NURSERY, BATH_G, CORRIDOR, STUDY, MASTER, BASEMENT],
+                    &[
+                        KITCHEN,
+                        NURSERY,
+                        BATH_G,
+                        CORRIDOR,
+                        STUDY,
+                        MASTER,
+                        BASEMENT,
+                        GALLERY,
+                        SERVANTS_ROOMS,
+                    ],
                 ),
                 BATTERY => spots_in(house, &upstairs_ground),
-                FLARE => spots_in(house, &[ATTIC, CELLAR, BOILER, STUDY, MASTER]),
-                SPRAY => spots_in(house, &[LAUNDRY, KITCHEN, BATH_G, BATH_U]),
+                FLARE => spots_in(house, &[ATTIC, CELLAR, BOILER, STUDY, MASTER, HOUSEKEEPER]),
+                SPRAY => spots_in(house, &[LAUNDRY, KITCHEN, BATH_G, BATH_U, SCULLERY]),
                 MUSIC_BOX => spots_in(house, &[NURSERY]),
                 _ => spots_in(house, &upstairs_ground),
             };
@@ -887,6 +995,10 @@ impl Game {
         for d in safe_code.iter_mut() {
             *d = 1 + rng.below(9) as u8;
         }
+        let mut gate_code = [0u8; 4];
+        for d in gate_code.iter_mut() {
+            *d = rng.below(10) as u8;
+        }
         // Notes: the first spot (the spare room's bedside) is always the
         // first letter; the codes go to two random others; the story fills
         // the rest.
@@ -898,26 +1010,32 @@ impl Game {
             .position(|s| s.room == BEDROOM)
             .unwrap_or(0);
         notes[first] = 0;
-        let others: Vec<usize> = (0..n).filter(|i| *i != first).collect();
+        for (room, id) in STORY_ROOMS {
+            if let Some(i) = (0..n).find(|i| notes[*i] == 255 && house.notes[*i].room == room) {
+                notes[i] = id;
+            }
+        }
+        let others: Vec<usize> = (0..n).filter(|i| notes[*i] == 255).collect();
         let mut order = others.clone();
         for i in (1..order.len()).rev() {
             let j = rng.below(i + 1);
             order.swap(i, j);
         }
         // The two code notes must not be in rooms their locks guard.
-        let mut code_spots = order
-            .iter()
-            .copied()
-            .filter(|i| house.notes[*i].room != BASEMENT);
+        let mut code_spots = order.iter().copied().filter(|i| {
+            !matches!(
+                house.notes[*i].room,
+                BASEMENT | CRYPT | CHAPEL | GREENHOUSE | LODGE | OUTSIDE
+            )
+        });
         let k = code_spots.next().unwrap_or(1);
         let s = code_spots.next().unwrap_or(2);
         notes[k] = NOTE_KEYPAD;
         notes[s] = NOTE_SAFE;
-        let mut story = 1u8;
+        let mut loose = (1..STORY.len() as u8).filter(|id| !STORY_ROOMS.iter().any(|r| r.1 == *id));
         for i in order {
             if notes[i] == 255 {
-                notes[i] = story;
-                story += 1;
+                notes[i] = loose.next().unwrap_or(1);
             }
         }
         let doors = house.doors.len();
@@ -976,6 +1094,7 @@ impl Game {
             ],
             keypad_code,
             safe_code,
+            gate_code,
             notes,
             events: Vec::new(),
             next_ev: 1,
@@ -1022,11 +1141,7 @@ impl Game {
         };
         // Some doors start open, some shut, the same in every game of a seed.
         for i in 0..doors {
-            let open = i != D_FRONT as usize
-                && i != D_BASEMENT as usize
-                && i != D_CUPBOARD as usize
-                && i != D_GARAGE as usize
-                && g.rng.f() < 0.4;
+            let open = !special_door(i) && g.rng.f() < 0.4;
             g.door_want[i] = open;
             g.door_open[i] = if open { 1.0 } else { 0.0 };
         }
@@ -1114,6 +1229,10 @@ impl Game {
             }
             let shut = if i == D_GARAGE as usize {
                 self.garage_lift < 0.7
+            } else if i == D_TUNNEL as usize {
+                !self.has(F_TUNNEL)
+            } else if i == D_GATE as usize {
+                self.door_open.get(i).copied().unwrap_or(0.0) < 0.7
             } else {
                 self.door_open.get(i).copied().unwrap_or(0.0) < 0.25
             };
@@ -1267,11 +1386,7 @@ impl Game {
         while have(&self.traps, 2) < bells && tries < 40 {
             tries += 1;
             let d = 1 + self.rng.below(house.doors.len() - 1);
-            if d == D_GARAGE as usize
-                || d == D_CUPBOARD as usize
-                || d == D_BASEMENT as usize
-                || house.doors[d].centre.y < -50.0
-            {
+            if special_door(d) || house.doors[d].centre.y < -50.0 {
                 continue;
             }
             if !self
@@ -1472,7 +1587,17 @@ impl Game {
             if d.centre.y < -50.0 || i == D_GARAGE as usize {
                 continue;
             }
-            if i == D_FRONT as usize {
+            if i == D_FRONT as usize || i == D_GATE as usize {
+                continue;
+            }
+            if i == D_TUNNEL as usize {
+                if !self.has(F_TUNNEL) {
+                    out.push((Target::Bricks, d.centre));
+                }
+                continue;
+            }
+            if i == D_BACKDOOR as usize && !self.has(F_BACKBAR) {
+                out.push((Target::BackBar, d.centre));
                 continue;
             }
             if i == D_CUPBOARD as usize && !self.has(F_BOARDS) {
@@ -1507,6 +1632,8 @@ impl Game {
         out.push((Target::Safe, house.fix.safe.add(v3(-0.1, 0.4, 0.0))));
         out.push((Target::Car, house.fix.car.add(v3(1.0, 0.9, 0.6))));
         out.push((Target::GarageButton, house.fix.garage_button));
+        out.push((Target::GateDial, house.fix.gate_dial));
+        out.push((Target::AtticWindow, house.fix.attic_scratch));
         if !self.has(F_FLAREBOX) {
             out.push((
                 Target::FlareBox,
@@ -1539,7 +1666,8 @@ impl Game {
             let off = to.sub(dir.scale(along)).len();
             let slack = match t {
                 Target::Door(_) | Target::Hide(_) | Target::Car | Target::FrontDoor => 0.55,
-                Target::Boards | Target::CellarLock => 0.45,
+                Target::Boards | Target::CellarLock | Target::Bricks | Target::BackBar => 0.45,
+                Target::AtticWindow => 0.4,
                 _ => 0.28,
             };
             if off > slack + along * 0.06 {
@@ -1690,6 +1818,28 @@ impl Game {
                     s("A BUTTON. NOTHING HAPPENS")
                 }
             }
+            Target::Bricks => {
+                if held == Some(CROWBAR) {
+                    s("BREAK THROUGH THE BRICKS (VERY LOUD)")
+                } else {
+                    s("NEW BRICKS IN AN OLD ARCH. THE MORTAR IS SOFT")
+                }
+            }
+            Target::BackBar => {
+                if self.outside_back(p) {
+                    s("LIFT THE BAR OFF THE BACK DOOR")
+                } else {
+                    s("BARRED FROM THE YARD SIDE")
+                }
+            }
+            Target::GateDial => {
+                if self.has(F_GATE) {
+                    s("THE GATE IS OPEN")
+                } else {
+                    s("THE GATE'S DIAL. FOUR NUMBERS")
+                }
+            }
+            Target::AtticWindow => s("LOOK AT THE GLASS"),
             Target::Note(_) => s("READ"),
             Target::Hide(_) => s("HIDE"),
             Target::Trap(_) => s("A TRAP. SPRING IT SHUT (CAREFULLY)"),
@@ -1762,9 +1912,38 @@ impl Game {
                     self.emit(EV_SAFE, pos, 0);
                 }
             }
+            Act::GateCode(code) => {
+                if self.has(F_GATE) {
+                    return;
+                }
+                let c = self.gate_code;
+                let want = c[0] as u16 * 1000 + c[1] as u16 * 100 + c[2] as u16 * 10 + c[3] as u16;
+                let pos = house.fix.gate_dial;
+                if code == want {
+                    self.flags |= F_GATE;
+                    self.door_want[D_GATE as usize] = true;
+                    self.emit(EV_BEEP_OK, pos, 0);
+                    let g = house.doors[D_GATE as usize].centre;
+                    self.emit(EV_DOOR_OPEN, g, D_GATE as i32);
+                    // Iron on iron: the whole garden hears the gate go.
+                    self.noise(g, 0.9);
+                } else {
+                    self.emit(EV_BEEP_BAD, pos, 0);
+                    self.noise(pos, 0.35);
+                }
+            }
             Act::Use(t) => self.use_target(house, p, t),
             Act::Fire(from, dir) => self.fire(house, p, from, dir),
         }
+    }
+
+    /// Whether player p stands in the yard behind the wing, where the bar
+    /// across the back door can be lifted.
+    fn outside_back(&self, p: u8) -> bool {
+        self.players
+            .get((p as usize).wrapping_sub(1))
+            .map(|pl| pl.pos.z > 12.0 && pl.pos.x > 22.0 && pl.pos.x < 32.0)
+            .unwrap_or(false)
     }
 
     fn use_target(&mut self, house: &House, p: u8, t: Target) {
@@ -1883,6 +2062,27 @@ impl Game {
                 }
             }
             Target::Safe => {}
+            Target::GateDial | Target::AtticWindow => {}
+            Target::Bricks => {
+                if held_kind == Some(CROWBAR) && !self.has(F_TUNNEL) {
+                    self.flags |= F_TUNNEL;
+                    let d = D_TUNNEL as usize;
+                    self.door_want[d] = true;
+                    self.door_open[d] = 1.0;
+                    let c = house.doors[d].centre;
+                    self.emit(EV_PRY, c, 0);
+                    self.noise(c, 1.0);
+                }
+            }
+            Target::BackBar => {
+                if self.outside_back(p) && !self.has(F_BACKBAR) {
+                    self.flags |= F_BACKBAR;
+                    let d = D_BACKDOOR as usize;
+                    let c = house.doors[d].centre;
+                    self.emit(EV_UNLOCK, c, 0);
+                    self.noise(c, 0.3);
+                }
+            }
             Target::Car => {
                 if !self.has(F_FUELED) && held_kind == Some(FUEL) {
                     self.flags |= F_FUELED;
@@ -2134,17 +2334,11 @@ impl Game {
         self.step_keeper(house, dt);
         self.step_pale(house, dt);
         self.director(house, dt);
-        // Out through the front door: onto the porch and away.
-        if self.door_open[0] > 0.6 {
+        // Out through the gate and into the lane: away.
+        if self.door_open[D_GATE as usize] > 0.6 {
             for q in 0..4 {
                 let pl = &self.players[q];
-                if pl.present
-                    && !pl.escaped
-                    && pl.pos.z > 12.9
-                    && level_of(pl.pos.y + 0.2) == 1
-                    && pl.pos.x > 5.0
-                    && pl.pos.x < 11.0
-                {
+                if pl.present && !pl.escaped && pl.pos.z > 30.6 && level_of(pl.pos.y + 0.2) == 1 {
                     self.escape(q as u8 + 1);
                 }
             }
@@ -2155,7 +2349,11 @@ impl Game {
     pub fn animate(&mut self, dt: f32) {
         for i in 0..self.door_open.len() {
             let want = if self.door_want[i] { 1.0 } else { 0.0 };
-            let rate = if i == D_FRONT as usize { 0.6 } else { 1.6 };
+            let rate = if i == D_FRONT as usize || i == D_GATE as usize {
+                0.6
+            } else {
+                1.6
+            };
             let d = want - self.door_open[i];
             self.door_open[i] += d.signum() * (dt * rate).min(d.abs());
         }
@@ -2246,8 +2444,46 @@ impl Game {
         }
         match e.door {
             Some(D_BASEMENT) => self.has(F_CELLAR),
+            Some(D_FRONT) => self.door_want[D_FRONT as usize],
+            Some(D_GARAGE) => self.garage_lift > 0.7,
+            Some(D_TUNNEL) => self.has(F_TUNNEL),
+            Some(D_BACKDOOR) => self.has(F_BACKBAR),
+            // He never lets himself out.
+            Some(D_GATE) => false,
             _ => true,
         }
+    }
+
+    /// Which nodes he can walk to from where he stands, through the doors
+    /// that are open to him now.
+    fn reachable(&self, house: &House) -> Vec<bool> {
+        let k = self.keeper.pos;
+        let lvl = level_of(k.y + 0.2);
+        let start = house
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| level_of(n.y + 0.2) == lvl)
+            .min_by(|a, b| {
+                let (da, db) = (a.1.sub(k).len(), b.1.sub(k).len());
+                da.partial_cmp(&db).unwrap_or(core::cmp::Ordering::Equal)
+            })
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        let mut seen = vec![false; house.nodes.len()];
+        seen[start] = true;
+        let mut grew = true;
+        while grew {
+            grew = false;
+            for e in &house.edges {
+                if seen[e.a] != seen[e.b] && self.edge_open(e) {
+                    seen[e.a] = true;
+                    seen[e.b] = true;
+                    grew = true;
+                }
+            }
+        }
+        seen
     }
 
     fn plan_to(&mut self, house: &House, goal: V3) {
@@ -2919,10 +3155,12 @@ impl Game {
                     [0.05f32, 0.12, 0.12][self.difficulty.min(2) as usize],
                     [0.25f32, 0.7, 0.85][self.difficulty.min(2) as usize],
                 );
+        let reach = self.reachable(house);
         let options: Vec<usize> = house
             .patrol
             .iter()
             .copied()
+            .filter(|n| reach[*n])
             .filter(|n| {
                 let p = house.nodes[*n];
                 let lvl = level_of(p.y + 0.2);
@@ -3085,12 +3323,7 @@ impl Game {
                 // A door somewhere near, out of sight, swings by itself.
                 let mut options = Vec::new();
                 for (i, d) in house.doors.iter().enumerate() {
-                    if i == D_FRONT as usize
-                        || i == D_GARAGE as usize
-                        || i == D_BASEMENT as usize
-                        || i == D_CUPBOARD as usize
-                        || d.centre.y < -50.0
-                    {
+                    if special_door(i) || d.centre.y < -50.0 {
                         continue;
                     }
                     let dist = d.centre.sub(pl.pos).len();
@@ -3267,6 +3500,9 @@ impl Game {
         for c in self.safe_code {
             w.u(c as u32);
         }
+        for c in self.gate_code {
+            w.u(c as u32);
+        }
         w.u(self.items.len() as u32);
         for it in &self.items {
             w.f(it.pos.x);
@@ -3405,6 +3641,9 @@ impl Game {
             *c = r.u()? as u8;
         }
         for c in self.safe_code.iter_mut() {
+            *c = r.u()? as u8;
+        }
+        for c in self.gate_code.iter_mut() {
             *c = r.u()? as u8;
         }
         let n = r.u()? as usize;

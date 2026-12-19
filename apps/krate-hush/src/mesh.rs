@@ -56,9 +56,72 @@ pub struct Mesh {
     pub v: Vec<f32>,
 }
 
+/// A run of the house's triangles that sit together on the ground, and
+/// the box round them: the renderer leaves out the runs it cannot see.
+#[derive(Clone, Copy, Debug)]
+pub struct Cell {
+    pub lo: V3,
+    pub hi: V3,
+    pub first: u32,
+    pub count: u32,
+    /// Which part of the manor it belongs to (see house::part_of).
+    pub part: u8,
+}
+
 impl Mesh {
     pub fn new() -> Mesh {
         Mesh { v: Vec::new() }
+    }
+
+    /// Reorder the triangles so each `size` metre square of the ground is
+    /// one run, and say where the runs are. The picture does not change.
+    /// `part` sorts a room into its part of the manor, so a whole part
+    /// can be left out when it cannot be seen.
+    pub fn into_cells(self, size: f32, part: &dyn Fn(u8) -> u8) -> (Mesh, Vec<Cell>) {
+        let tri = FLOATS * 3;
+        let n = self.v.len() / tri;
+        let key = |t: usize| -> (u8, i32, i32) {
+            let b = t * tri;
+            let cx = (self.v[b] + self.v[b + FLOATS] + self.v[b + 2 * FLOATS]) / 3.0;
+            let cz = (self.v[b + 2] + self.v[b + FLOATS + 2] + self.v[b + 2 * FLOATS + 2]) / 3.0;
+            (
+                part(self.v[b + 3] as u8),
+                (cx / size).floor() as i32,
+                (cz / size).floor() as i32,
+            )
+        };
+        let mut order: Vec<(u8, i32, i32, usize)> = (0..n)
+            .map(|t| {
+                let (p, x, z) = key(t);
+                (p, x, z, t)
+            })
+            .collect();
+        order.sort_by(|a, b| (a.0, a.1, a.2, a.3).cmp(&(b.0, b.1, b.2, b.3)));
+        let mut out = Vec::with_capacity(self.v.len());
+        let mut cells: Vec<Cell> = Vec::new();
+        let mut last: Option<(u8, i32, i32)> = None;
+        for (p, x, z, t) in order {
+            if last != Some((p, x, z)) {
+                cells.push(Cell {
+                    lo: v3(f32::MAX, f32::MAX, f32::MAX),
+                    hi: v3(f32::MIN, f32::MIN, f32::MIN),
+                    first: (out.len() / FLOATS) as u32,
+                    count: 0,
+                    part: p,
+                });
+                last = Some((p, x, z));
+            }
+            let c = cells.last_mut().unwrap();
+            let b = t * tri;
+            for k in 0..3 {
+                let p = &self.v[b + k * FLOATS..b + k * FLOATS + 3];
+                c.lo = v3(c.lo.x.min(p[0]), c.lo.y.min(p[1]), c.lo.z.min(p[2]));
+                c.hi = v3(c.hi.x.max(p[0]), c.hi.y.max(p[1]), c.hi.z.max(p[2]));
+            }
+            out.extend_from_slice(&self.v[b..b + tri]);
+            c.count += 3;
+        }
+        (Mesh { v: out }, cells)
     }
 
     pub fn verts(&self) -> usize {

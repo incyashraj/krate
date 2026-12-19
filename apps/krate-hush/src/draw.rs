@@ -338,6 +338,267 @@ fn door_box(d: &DoorDef, open: f32) -> (V3, V3, V3, V3) {
     )
 }
 
+/// The manor's doors that are not doors: the bricked arch, the iron gate,
+/// the bookcase, the chapel's oak, the greenhouse glass, the barred back
+/// door. Draws it and says so, or leaves it to the plain door.
+fn odd_door(
+    m: &mut Mesh,
+    house: &House,
+    g: &Game,
+    i: usize,
+    d: &DoorDef,
+    open: f32,
+    room: u8,
+) -> bool {
+    let iron = mtl(tex::METAL, [0.15, 0.15, 0.16]).density(2.0);
+    if i == D_TUNNEL as usize {
+        let n = v3(d.along.z, 0.0, -d.along.x);
+        if !g.has(F_TUNNEL) {
+            // New bricks, redder than the old, mortar slopped between.
+            let a = d.hinge.sub(n.scale(0.07));
+            let b = d
+                .hinge
+                .add(d.along.scale(d.w))
+                .add(n.scale(0.07))
+                .add(v3(0.0, d.h, 0.0));
+            let lo = v3(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z));
+            let hi = v3(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z));
+            m.cuboid(
+                lo,
+                hi,
+                mtl(tex::BRICK, [0.7, 0.38, 0.3])
+                    .density(1.6)
+                    .room(BASEMENT),
+            );
+            for k in 0..6 {
+                let y = d.hinge.y + 0.15 + k as f32 * 0.32;
+                let p = d
+                    .hinge
+                    .add(d.along.scale(0.1 + (k % 3) as f32 * 0.3))
+                    .add(v3(0.0, y - d.hinge.y, 0.0));
+                m.cuboid(
+                    p.sub(n.scale(0.09)).sub(v3(0.0, 0.02, 0.0)),
+                    p.add(d.along.scale(0.25))
+                        .sub(n.scale(0.075))
+                        .add(v3(0.0, 0.02, 0.0)),
+                    mtl(tex::PLASTER, [0.75, 0.72, 0.64]).room(BASEMENT),
+                );
+            }
+        } else {
+            // What is left of them, kicked to the sides.
+            let mut r = Rng::new(31);
+            for _ in 0..14 {
+                let p = d
+                    .hinge
+                    .add(d.along.scale(r.f() * d.w))
+                    .add(n.scale(r.s() * 0.9));
+                let sz = v3(0.11, 0.035, 0.055);
+                m.cuboid(
+                    p.sub(sz),
+                    p.add(sz).add(v3(0.0, 0.04, 0.0)),
+                    mtl(tex::BRICK, [0.62, 0.34, 0.28]).density(6.0).room(room),
+                );
+            }
+        }
+        return true;
+    }
+    if i == D_GATE as usize {
+        // Two iron leaves on the posts, swinging in toward the house.
+        let th = open * 1.55;
+        let (sn, cs) = th.sin_cos();
+        let half = d.w * 0.5;
+        for (hinge, dir) in [
+            (d.hinge, v3(cs * d.along.x, 0.0, -sn)),
+            (
+                d.hinge.add(d.along.scale(d.w)),
+                v3(-cs * d.along.x, 0.0, -sn),
+            ),
+        ] {
+            let bars = 12;
+            for k in 0..=bars {
+                let u = 0.05 + k as f32 / bars as f32 * (half - 0.1);
+                let p = hinge.add(dir.scale(u));
+                let top = 2.55 + (k as f32 / bars as f32 * PI).sin() * 0.25;
+                m.prism(
+                    p,
+                    p.add(v3(0.0, top, 0.0)),
+                    0.016,
+                    0.016,
+                    5,
+                    iron.room(OUTSIDE),
+                );
+                m.prism(
+                    p.add(v3(0.0, top, 0.0)),
+                    p.add(v3(0.0, top + 0.16, 0.0)),
+                    0.03,
+                    0.0,
+                    4,
+                    iron.room(OUTSIDE),
+                );
+            }
+            for y in [0.25f32, 1.25, 2.4] {
+                m.tube(
+                    hinge.add(v3(0.0, y, 0.0)),
+                    hinge.add(dir.scale(half - 0.03)).add(v3(0.0, y, 0.0)),
+                    0.025,
+                    0.025,
+                    5,
+                    v3(0.0, 1.0, 0.0),
+                    iron.room(OUTSIDE),
+                );
+            }
+            // Scrollwork between the lower rails.
+            for k in 0..3 {
+                let p = hinge
+                    .add(dir.scale(0.4 + k as f32 * 0.6))
+                    .add(v3(0.0, 0.75, 0.0));
+                let mut prev = p;
+                for j in 1..=8 {
+                    let a = j as f32 / 8.0 * PI * 1.6;
+                    let q =
+                        p.add(dir.scale(a.sin() * 0.2))
+                            .add(v3(0.0, (1.0 - a.cos()) * 0.2, 0.0));
+                    m.tube(
+                        prev,
+                        q,
+                        0.012,
+                        0.012,
+                        4,
+                        v3(0.0, 0.0, 1.0),
+                        iron.room(OUTSIDE),
+                    );
+                    prev = q;
+                }
+            }
+        }
+        // The chain and the lock where the leaves meet, gone once open.
+        if !g.has(F_GATE) {
+            let c = d.hinge.add(d.along.scale(half)).add(v3(0.0, 1.25, 0.0));
+            m.cuboid(
+                c.add(v3(-0.09, -0.12, -0.05)),
+                c.add(v3(0.09, 0.08, 0.05)),
+                mtl(tex::METAL, [0.5, 0.42, 0.24])
+                    .density(3.0)
+                    .room(OUTSIDE),
+            );
+        }
+        return true;
+    }
+    let (c, ax, ay, az) = door_box(d, open);
+    let n = az.norm();
+    if i == D_BOOKCASE as usize {
+        // A bookcase, books and all, that swings on a hidden pin.
+        let wood = mtl(tex::WOOD, [0.36, 0.25, 0.17]).density(2.0).room(room);
+        m.obox(c, ax, ay, az.scale(5.0), wood);
+        let mut r = Rng::new(77);
+        for shelf in 0..5 {
+            let y = -ay.y + 0.12 + shelf as f32 * (ay.y * 2.0 - 0.2) / 5.0;
+            for side in [-1.0f32, 1.0] {
+                let face = c.add(n.scale(side * 0.125)).add(v3(0.0, y, 0.0));
+                m.obox(face, ax, v3(0.0, 0.012, 0.0), n.scale(0.06), wood);
+                let mut x = -0.92;
+                while x < 0.9 {
+                    let bw = 0.035 + r.f() * 0.04;
+                    let bh = 0.18 + r.f() * 0.12;
+                    let col = [
+                        [0.4f32, 0.12, 0.1],
+                        [0.15, 0.22, 0.3],
+                        [0.3, 0.28, 0.16],
+                        [0.18, 0.25, 0.15],
+                    ][r.below(4)];
+                    m.obox(
+                        face.add(ax.scale(x + bw))
+                            .add(v3(0.0, bh * 0.5 + 0.012, 0.0)),
+                        ax.norm().scale(bw * 0.9),
+                        v3(0.0, bh * 0.5, 0.0),
+                        n.scale(0.05),
+                        mtl(tex::FABRIC, col).density(3.0).room(room),
+                    );
+                    x += bw * 2.0 + 0.005;
+                }
+            }
+        }
+        return true;
+    }
+    if i == D_CHAPEL as usize {
+        // Oak planks, black iron straps.
+        let oak = mtl(tex::BOARDS, [0.42, 0.3, 0.2]).density(1.2).room(room);
+        m.obox(c, ax, ay, az.scale(2.4), oak);
+        for y in [-0.75f32, 0.0, 0.75] {
+            m.obox(
+                c.add(v3(0.0, y * ay.y, 0.0)),
+                ax.scale(0.96),
+                v3(0.0, 0.035, 0.0),
+                az.scale(2.8),
+                iron.room(room),
+            );
+        }
+        m.prism(
+            c.add(ax.scale(0.75)).add(n.scale(0.09)),
+            c.add(ax.scale(0.75)).add(n.scale(0.12)),
+            0.07,
+            0.07,
+            10,
+            iron.room(room),
+        );
+        return true;
+    }
+    if i == D_GREENHOUSE as usize {
+        // A glass door in a thin iron frame.
+        let glass = mtl(tex::GLASS, [0.45, 0.55, 0.6]).glow(0.25).room(room);
+        m.obox(c, ax.scale(0.9), ay.scale(0.92), az.scale(0.3), glass);
+        for (u, v) in [(1.0f32, 0.0f32), (-1.0, 0.0)] {
+            m.obox(
+                c.add(ax.scale(u * 0.95)),
+                ax.scale(0.05),
+                ay,
+                az.scale(1.2),
+                iron.room(room),
+            );
+            let _ = v;
+        }
+        for y in [-1.0f32, 0.0, 1.0] {
+            m.obox(
+                c.add(ay.scale(y * 0.96)),
+                ax,
+                v3(0.0, 0.03, 0.0),
+                az.scale(1.2),
+                iron.room(room),
+            );
+        }
+        return true;
+    }
+    if i == D_BACKDOOR as usize && !g.has(F_BACKBAR) {
+        // The bar across it, on the yard side, in its two iron cradles.
+        let out = v3(0.0, 0.0, 1.0);
+        let mid = d
+            .hinge
+            .add(d.along.scale(d.w * 0.5))
+            .add(v3(0.0, 1.05, 0.0))
+            .add(out.scale(0.14));
+        m.obox(
+            mid,
+            d.along.scale(d.w * 0.62),
+            v3(0.0, 0.07, 0.0),
+            out.scale(0.05),
+            mtl(tex::WOOD, [0.35, 0.28, 0.2]).density(2.0).room(OUTSIDE),
+        );
+        for sx in [-1.0f32, 1.0] {
+            let p = mid.add(d.along.scale(sx * d.w * 0.55));
+            m.obox(
+                p,
+                d.along.scale(0.04),
+                v3(0.0, 0.11, 0.0),
+                out.scale(0.07),
+                iron.room(OUTSIDE),
+            );
+        }
+        let _ = house;
+        return false;
+    }
+    false
+}
+
 pub struct Looks {
     /// Each lamp's brightness now, 0..1.
     pub lamps: alloc::vec::Vec<f32>,
@@ -373,6 +634,9 @@ pub fn world(m: &mut Mesh, house: &House, g: &Game, looks: &Looks) {
             .find(|o| o.0 == i)
             .map(|o| o.1)
             .unwrap_or_else(|| g.door_open.get(i).copied().unwrap_or(0.0));
+        if odd_door(m, house, g, i, d, open, room) {
+            continue;
+        }
         let (c, ax, ay, az) = door_box(d, open);
         let front = i == D_FRONT as usize;
         let mt = if front {
@@ -840,6 +1104,25 @@ pub fn world(m: &mut Mesh, house: &House, g: &Game, looks: &Looks) {
                 .room(LIVING),
         );
     }
+    // The gate's numbers, scratched into the attic's round window.
+    {
+        let c = house.fix.attic_scratch;
+        let gc = g.gate_code;
+        let digits = alloc::format!("{} {} {} {}", gc[0], gc[1], gc[2], gc[3]);
+        let px = 0.02;
+        let scratch = mtl(tex::FLAT, [0.75, 0.78, 0.85]).glow(0.25).room(ATTIC);
+        for (text, y) in [("GATE", 0.3f32), (digits.as_str(), 0.14)] {
+            let w = (text.len() * 6 - 1) as f32 * px;
+            crate::manor::letters(
+                m,
+                text,
+                v3(c.x + 0.04, c.y + y, c.z + w * 0.5),
+                v3(0.0, 0.0, -px),
+                v3(0.0, -px, 0.0),
+                &scratch,
+            );
+        }
+    }
     // Lamps, as bright as they are now.
     for (i, l) in house.lamps.iter().enumerate() {
         if matches!(l.kind, LampKind::Moon | LampKind::Fire) {
@@ -867,8 +1150,14 @@ pub fn world(m: &mut Mesh, house: &House, g: &Game, looks: &Looks) {
         ) && l.room != BEDROOM
             && l.room != STUDY
             && l.room != NURSERY
+            && l.room != crate::house::OUTSIDE
         {
-            let ceiling = LEVEL_Y[crate::house::level_of(l.pos.y)] + WALL_H;
+            // Up to the ceiling of the room it hangs in, not the floor above.
+            let ceiling = if l.room == crate::house::CHAPEL {
+                4.2
+            } else {
+                LEVEL_Y[crate::house::level_of(l.pos.y - 1.2)] + WALL_H
+            };
             m.prism(
                 l.pos.add(v3(0.0, 0.05, 0.0)),
                 v3(l.pos.x, ceiling, l.pos.z),

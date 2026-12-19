@@ -159,6 +159,29 @@ const SCENES = [
   ['basement', ['screen=play', 'at=6.7,-3,5.6,150', 'light', 'pitch=-6', 'keeper=13,0,9', 'freeze'], 2500],
   ['boiler-room', ['screen=play', 'at=10.8,-3,3.6,-95', 'light', 'pitch=0'], 2500],
   ['cellar', ['screen=play', 'at=10.6,-3,9,250', 'light', 'pitch=-8'], 2500],
+  // The manor beyond the old house (IC-1013): the servants' wing, the
+  // gallery, the chapel and crypt, the greenhouse, the lodge, the grounds.
+  ['scullery', ['screen=play', 'at=26.6,0,5.4,33', 'light', 'pitch=-10', 'keeper=26.5,3,4.6', 'freeze'], 2500],
+  ['servants-hall', ['screen=play', 'at=31.2,0,7.0,110', 'light', 'pitch=-8', 'keeper=29,3,9', 'freeze'], 2500],
+  ['back-stairs', ['screen=play', 'at=28.2,0,5.2,-55', 'light', 'pitch=12', 'keeper=24.5,3,3', 'freeze'], 2500],
+  ['servants-rooms', ['screen=play', 'at=28.6,3,7.0,139', 'light', 'pitch=-10', 'keeper=26,0,9', 'freeze'], 2500],
+  ['back-landing', ['screen=play', 'at=28.0,3,4.6,-40', 'light', 'pitch=-4', 'keeper=26,0,9', 'freeze'], 2500],
+  ['housekeeper', ['screen=play', 'at=26.4,3,5.3,39', 'light', 'pitch=-10', 'keeper=26,0,9', 'freeze'], 2500],
+  ['gallery', ['screen=play', 'at=21.6,3,1.0,139', 'light', 'pitch=-2', 'keeper=19,0,3', 'freeze'], 2500],
+  ['chapel', ['screen=play', 'at=-4.7,0,5.0,90', 'light', 'pitch=4', 'keeper=-8,-3,2', 'freeze'], 2500],
+  ['chapel-organ', ['screen=play', 'at=-8.0,0,3.6,0', 'light', 'pitch=8', 'keeper=-8,-3,2', 'freeze'], 2500],
+  ['crypt', ['screen=play', 'at=-5.0,-3,7.3,56', 'light', 'pitch=-12', 'keeper=-8,0,8', 'freeze'], 2500],
+  ['crypt-steps', ['screen=play', 'at=-10.0,-3,4.0,145', 'light', 'pitch=20', 'keeper=-6,0,2', 'freeze'], 2500],
+  ['tunnel', ['screen=play', 'at=-1.0,-3,7.25,90', 'light', 'pitch=-2', 'flags=67584', 'keeper=2,0,9', 'freeze'], 2500],
+  ['bricked-passage', ['screen=play', 'at=2.0,-3,7.25,90', 'light', 'pitch=-4', 'keeper=2,0,9', 'freeze'], 2500],
+  ['greenhouse', ['screen=play', 'at=7.0,0,-2.8,0', 'light', 'pitch=-10', 'keeper=7,0,3', 'freeze'], 2500],
+  ['lodge', ['screen=play', 'at=22.6,0,26.6,-107', 'light', 'pitch=-6', 'keeper=27.5,0,24', 'freeze'], 2500],
+  ['attic-window', ['screen=play', 'at=2.3,6,6.0,90', 'light', 'pitch=-2', 'flags=512', 'keeper=3,3,9', 'freeze'], 2500],
+  ['grounds-front', ['screen=play', 'at=8,0,22.5,0', 'pitch=10', 'keeper=8,0,29', 'freeze'], 2500],
+  ['grounds-gate', ['screen=play', 'at=19,0,23.5,180', 'pitch=6', 'keeper=19,0,16', 'freeze'], 2500],
+  ['grounds-graves', ['screen=play', 'at=-3.5,0,22.5,41', 'pitch=4', 'keeper=2,0,27', 'freeze'], 2500],
+  ['grounds-chapel', ['screen=play', 'at=-1.0,0,15.0,38', 'pitch=12', 'keeper=4,0,20', 'freeze'], 2500],
+  ['grounds-wing', ['screen=play', 'at=24.0,0,22.0,0', 'pitch=10', 'keeper=20,0,29', 'freeze'], 2500],
   ['keeper-chase', ['screen=play', 'at=8,0,11,0', 'light', 'keeper=8,0,1.2,chase', 'day=2'], 900],
   ['keeper-near', ['screen=play', 'at=8,0,11,0', 'keeper=8,0,8.0', 'freeze'], 300],
   ['keeper-face', ['screen=play', 'at=8,0,10.6,0', 'pitch=14', 'light', 'keeper=8,0,9.2', 'freeze'], 300],
@@ -188,7 +211,7 @@ if (want('shots')) {
     const said = (await outText(page)).split('\n').filter((x) => x.startsWith('peek:'));
     if (said.length) console.log(`     ${name}: ${said.join('; ')}`);
     if (name.startsWith('peek-')) check(said.some((x) => /^peek:(hand|face) at/.test(x)), `${name}: he shows himself at a doorway in view`, said);
-    check(errors.length === 0 && !(await page.evaluate(() => window.__krate.trap)), `scene ${name}: ${l.room || ''} ${l.kstate || ''} ${l.fps || ''} fps`, errors.slice(0, 3));
+    check(errors.length === 0 && !(await page.evaluate(() => window.__krate.trap)), `scene ${name}: ${l.room || ''} ${l.kstate || ''} ${l.fps || ''} fps${l.drawn ? `, ${l.drawn} of the house's triangles drawn, seen ${l.seen}` : ''}`, errors.slice(0, 3));
     await context.close();
   }
 }
@@ -931,7 +954,8 @@ if (want('play')) {
 if (want('tour')) {
   // The whole game, played by a walking bot with the player's own legs:
   // every item taken and used, every lock, a hiding place, a catch, the
-  // keypad and the safe by their codes, then out of the front door.
+  // keypad and the safe by their codes, the gate's numbers off the attic
+  // glass, then out of the front door, across the grounds and the gate.
   // TOUR_SEED picks another house (and names its files after it).
   const seed = process.env.TOUR_SEED || '4242';
   const tag = `${process.env.LEVEL || 0}${process.env.TOUR_SEED ? `-s${seed}` : ''}${process.env.ROUTE === 'front' ? '-front' : ''}`;
@@ -940,7 +964,7 @@ if (want('tour')) {
   const route = process.env.ROUTE === 'front' ? 'tour=front' : 'tour';
   const { context, page, errors } = await open([route, 'stay', 'seconds=3300', `seed=${seed}`, `difficulty=${process.env.LEVEL || 0}`]);
   await waitFps(page);
-  const snaps = [['took HAMMER', 'tour-hammer'], ['used Plank', 'tour-plank'], ['used Boards', 'tour-boards'], ['used Hatch', 'tour-hatch'], ['took FUSE', 'tour-fuse'], ['used FuseBox', 'tour-power'], ['hiding in', 'tour-hiding'], ['keypad code entered', 'tour-keypad'], ['safe code entered', 'tour-safe'], ['used GarageButton', 'tour-garage'], ['front door', 'tour-front-door']];
+  const snaps = [['took HAMMER', 'tour-hammer'], ['used Plank', 'tour-plank'], ['used Boards', 'tour-boards'], ['used Hatch', 'tour-hatch'], ['took FUSE', 'tour-fuse'], ['used FuseBox', 'tour-power'], ['hiding in', 'tour-hiding'], ['keypad code entered', 'tour-keypad'], ['safe code entered', 'tour-safe'], ['used GarageButton', 'tour-garage'], ['read the attic glass', 'tour-glass'], ['front door', 'tour-front-door'], ['going to the lodge', 'tour-grounds'], ['gate code entered', 'tour-gate']];
   let seen = 0;
   const t0 = Date.now();
   while (Date.now() - t0 < Number(process.env.TOUR_MS || 3200000)) {
@@ -959,12 +983,12 @@ if (want('tour')) {
   const o = await outText(page);
   results.tour = o.split('\n').filter((l) => /^(tour:|caught:|escaped:|stare:|trap:|pale:|glimpse:|lost:|spotted:)/.test(l));
   writeFileSync(join(out || '.', `tour-${tag}.log`), results.tour.join('\n'));
-  const needed = process.env.ROUTE === 'front' ? ['took HAMMER', 'took CROWBAR', 'took BOLT CUTTERS', 'took BRASS KEY', 'took HOOK POLE', 'took CELLAR KEY', 'took FUSE', 'used Plank', 'used Boards', 'used Chain', 'used Padlock', 'used Hatch', 'used CellarLock', 'used FuseBox', 'keypad code entered'] : null;
-  for (const what of needed || ['took HAMMER', 'took CROWBAR', 'took BOLT CUTTERS', 'took BRASS KEY', 'took HOOK POLE', 'took CELLAR KEY', 'took FUSE', 'took BATTERY', 'took GLASS BOTTLE', 'took PETROL CAN', 'took CAR KEY', 'used Plank', 'used Boards', 'used Chain', 'used Padlock', 'used Hatch', 'used CellarLock', 'used FuseBox', 'battery fitted', 'bottle thrown', 'hiding in', 'keypad code entered', 'safe code entered', 'used Car', 'used GarageButton']) {
+  const needed = process.env.ROUTE === 'front' ? ['took HAMMER', 'took CROWBAR', 'took BOLT CUTTERS', 'took BRASS KEY', 'took HOOK POLE', 'took CELLAR KEY', 'took FUSE', 'used Plank', 'used Boards', 'used Chain', 'used Padlock', 'used Hatch', 'used CellarLock', 'used FuseBox', 'keypad code entered', 'read the attic glass', 'gate wrong code', 'gate code entered'] : null;
+  for (const what of needed || ['took HAMMER', 'took CROWBAR', 'took BOLT CUTTERS', 'took BRASS KEY', 'took HOOK POLE', 'took CELLAR KEY', 'took FUSE', 'took BATTERY', 'took GLASS BOTTLE', 'took PETROL CAN', 'took CAR KEY', 'used Plank', 'used Boards', 'used Chain', 'used Padlock', 'used Hatch', 'used CellarLock', 'used FuseBox', 'battery fitted', 'bottle thrown', 'hiding in', 'keypad code entered', 'safe code entered', 'used Car', 'used GarageButton', 'read the attic glass', 'gate wrong code', 'gate code entered']) {
     check(o.includes(what), `tour: ${what}`);
   }
   console.log(`     tour: caught ${(o.match(/caught:player 1 day/g) || []).length} times, ${(o.match(/^trap:/gm) || []).length} traps sprung, ${(o.match(/^glimpse:/gm) || []).length} glimpses, ${(o.match(/tour:stuck/g) || []).length} stuck`);
-  check(/escaped:player 1/.test(o), 'tour: out of the front door');
+  check(/escaped:player 1/.test(o), 'tour: out of the front door, across the grounds and through the gate');
   const l = await last(page);
   check(l.screen === 'Won', `the win screen shows (${l.screen})`, l);
   check(errors.length === 0, 'no console errors on the tour', errors.slice(0, 3));

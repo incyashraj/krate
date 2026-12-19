@@ -30,6 +30,7 @@ mod game;
 mod house;
 mod hud;
 mod keeper;
+mod manor;
 mod math;
 mod mesh;
 mod net;
@@ -697,7 +698,9 @@ struct Me {
     caught: Option<f32>,
     wake: f32,
     reading: Option<u8>,
-    pad: Option<(bool, String)>,
+    /// The number pad open: which lock (PAD_KEYPAD, PAD_SAFE, PAD_GATE)
+    /// and the digits so far.
+    pad: Option<(u8, String)>,
     pad_said: Option<(bool, f32)>,
     escaped: Option<bool>,
 }
@@ -1109,6 +1112,9 @@ struct App {
     joined_once: bool,
     toast: Option<(String, f32)>,
     dead_at: f32,
+    /// How far out under the sky the eye is (0 indoors, 1 in the grounds),
+    /// eased so the air changes over a step or two.
+    outdoor: f32,
     keeper_step: f32,
     breath_t: f32,
     heart_t: f32,
@@ -1236,6 +1242,7 @@ impl App {
             joined_once: false,
             toast: None,
             dead_at: -100.0,
+            outdoor: 0.0,
             keeper_step: 0.0,
             breath_t: 0.0,
             heart_t: 0.0,
@@ -1475,6 +1482,10 @@ impl App {
                 w.s("F");
                 w.u(c as u32);
             }
+            Act::GateCode(c) => {
+                w.s("G");
+                w.u(c as u32);
+            }
             Act::Battery => w.s("B"),
             Act::Skip => w.s("K"),
             Act::Fire(p, d) => {
@@ -1662,6 +1673,7 @@ impl App {
                     }
                     Some("C") => r.u().map(|c| Act::Code(c as u16)),
                     Some("F") => r.u().map(|c| Act::SafeCode(c as u16)),
+                    Some("G") => r.u().map(|c| Act::GateCode(c as u16)),
                     Some("B") => Some(Act::Battery),
                     Some("K") => Some(Act::Skip),
                     Some("W") => {
@@ -2094,9 +2106,18 @@ impl App {
             .enumerate()
             .map(|(i, l)| lamp_level(i, l, g, t, self.dead_at, g.keeper.pos))
             .collect();
+        // The moon over the grounds only counts from out under it: indoors
+        // it would take a light the rooms need.
+        let under_sky = matches!(
+            house.room_at(eye),
+            house::OUTSIDE | house::PORCH | house::GREENHOUSE | house::LODGE | house::CHAPEL
+        );
         for (i, l) in house.lamps.iter().enumerate() {
             let v = levels[i];
             if v < 0.02 {
+                continue;
+            }
+            if l.room == house::OUTSIDE && l.kind == LampKind::Moon && !under_sky {
                 continue;
             }
             let k = if l.kind == LampKind::Moon { 0.55 } else { 1.0 };
@@ -2318,6 +2339,66 @@ impl App {
     }
 }
 
+// ---- what can be seen --------------------------------------------------------------
+
+/// The rooms the eye could see into, as bits: its own, and on through
+/// every door that stands open, arch and stairwell; the grounds through a
+/// window. Out under the sky, or with a way out standing open, everything.
+fn seen_parts(house: &House, g: &Game, eye: V3) -> u32 {
+    // The room of the body under the eye: a standing eye is nearly at the
+    // next floor's height.
+    let start = house.room_at(eye.sub(v3(0.0, 0.6, 0.0)));
+    if matches!(start, house::OUTSIDE | house::PORCH | house::GREENHOUSE) {
+        return u32::MAX;
+    }
+    let open = |l: &house::RoomLink| match l.door {
+        Some(D_GARAGE) => g.garage_lift > 0.02,
+        Some(d) => g.door_open.get(d as usize).copied().unwrap_or(0.0) > 0.02,
+        None => !l.hatch || g.hatch_open > 0.02,
+    };
+    let mut seen = 1u32 << start;
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for l in &house.links {
+            let (a, b) = (1u32 << l.a, 1u32 << l.b);
+            if (seen & a != 0) != (seen & b != 0) && open(l) {
+                seen |= a | b;
+                grew = true;
+            }
+        }
+    }
+    if seen & 1 != 0 {
+        return u32::MAX;
+    }
+    if seen & house.windowed != 0 {
+        seen |= 1;
+    }
+    seen
+}
+
+// ---- the number pad ----------------------------------------------------------------
+
+const PAD_KEYPAD: u8 = 0;
+const PAD_SAFE: u8 = 1;
+const PAD_GATE: u8 = 2;
+
+fn pad_len(mode: u8) -> usize {
+    if mode == PAD_SAFE {
+        3
+    } else {
+        4
+    }
+}
+
+fn pad_act(mode: u8, v: u16) -> Act {
+    match mode {
+        PAD_SAFE => Act::SafeCode(v),
+        PAD_GATE => Act::GateCode(v),
+        _ => Act::Code(v),
+    }
+}
+
 // ---- the check run ---------------------------------------------------------------
 
 fn quick(out: &OutputStream) -> i32 {
@@ -2346,7 +2427,7 @@ fn quick(out: &OutputStream) -> i32 {
     ok(all_paths, "paths", &mut fails);
     // Walking: stairs up from the hall carry you up a floor.
     let mut p = v3(9.3, 0.0, 5.8);
-    for _ in 0..200 {
+    for _ in 0..175 {
         let next = v3(p.x, p.y, p.z - 0.03);
         if let Some(f) = house.floor_at(next.x, next.z, p.y, false) {
             p = v3(next.x, f, next.z);
@@ -2472,7 +2553,8 @@ fn quick(out: &OutputStream) -> i32 {
     let k0 = g.keeper.pos;
     g.noise(v3(8.0, 0.0, 10.5), 1.0);
     let mut heard = false;
-    for _ in 0..60 {
+    // He stands and listens first (up to 1.7 s), then goes.
+    for _ in 0..90 {
         g.step(&house, 1.0 / 30.0);
         if g.keeper.state == KState::Investigate {
             heard = true;
@@ -2527,7 +2609,8 @@ fn quick(out: &OutputStream) -> i32 {
         g.step(&house, 1.0 / 30.0);
     }
     ok(g.phase == Phase::Lost, "day_five_lost", &mut fails);
-    // Out of the front door: escaped.
+    // Out of the front door is only the garden: the walls hold you until
+    // the gate's numbers are set at the lodge; then out into the lane.
     let mut g = Game::new(&house, 10);
     g.players[0].present = true;
     g.flags |= FRONT_LOCKS;
@@ -2537,7 +2620,187 @@ fn quick(out: &OutputStream) -> i32 {
     }
     g.players[0].pos = v3(8.0, 0.0, 13.2);
     g.step(&house, 1.0 / 30.0);
-    ok(g.players[0].escaped, "front_door_escape", &mut fails);
+    let porch_holds = !g.players[0].escaped;
+    let gc = g.gate_code;
+    let gate_v = gc[0] as u16 * 1000 + gc[1] as u16 * 100 + gc[2] as u16 * 10 + gc[3] as u16;
+    g.players[0].pos = v3(25.2, 0.0, 27.6);
+    g.act(&house, 1, Act::GateCode((gate_v + 1) % 10000));
+    let gate_refused = !g.has(F_GATE);
+    g.act(&house, 1, Act::GateCode(gate_v));
+    for _ in 0..90 {
+        g.step(&house, 1.0 / 30.0);
+    }
+    let shown = note_text(NOTE_GATE, &g).contains(&alloc::format!(
+        "{} {} {} {}",
+        gc[0],
+        gc[1],
+        gc[2],
+        gc[3]
+    ));
+    g.players[0].pos = v3(19.0, 0.0, 31.0);
+    g.step(&house, 1.0 / 30.0);
+    line(
+        out,
+        &format!(
+            "gate:porch holds {} wrong refused {} glass shows code {} open {:.2}",
+            porch_holds, gate_refused, shown, g.door_open[D_GATE as usize]
+        ),
+    );
+    ok(
+        porch_holds && gate_refused && shown && g.players[0].escaped,
+        "gate_escape",
+        &mut fails,
+    );
+    // The old passage: bricked until a crowbar breaks it, then he can use it
+    // too. The back door's bar only lifts from the yard.
+    let mut g = Game::new(&house, 12);
+    g.players[0].present = true;
+    let bricked = g.door_boxes(&house).len();
+    g.act(&house, 1, Act::Use(Target::Bricks));
+    let no_bar_bare_hands = !g.has(F_TUNNEL);
+    if let Some(i) = g.items.iter().position(|it| it.kind == CROWBAR) {
+        g.players[0].pos = g.items[i].pos;
+        g.act(&house, 1, Act::Use(Target::Item(i as u8)));
+    }
+    g.act(&house, 1, Act::Use(Target::Bricks));
+    let broke = g.has(F_TUNNEL) && g.door_boxes(&house).len() + 1 == bricked;
+    g.players[0].pos = v3(26.5, 0.0, 10.0);
+    g.act(&house, 1, Act::Use(Target::BackBar));
+    let inside_cannot = !g.has(F_BACKBAR);
+    g.players[0].pos = v3(26.5, 0.0, 13.0);
+    g.act(&house, 1, Act::Use(Target::BackBar));
+    line(
+        out,
+        &format!(
+            "passages:bricks hold bare hands {} crowbar breaks {} bar holds from inside {} lifts from yard {}",
+            no_bar_bare_hands,
+            broke,
+            inside_cannot,
+            g.has(F_BACKBAR)
+        ),
+    );
+    ok(
+        no_bar_bare_hands && broke && inside_cannot && g.has(F_BACKBAR),
+        "passages",
+        &mut fails,
+    );
+    // The plan, for drawing the floor plan from (scripts read these lines).
+    for (i, r) in house.rooms.iter().enumerate().skip(1) {
+        line(
+            out,
+            &format!(
+                "plan:room {} {} {:.1} {:.1} {:.1} {:.1} {}",
+                i,
+                r.lvl,
+                r.x0,
+                r.z0,
+                r.x1,
+                r.z1,
+                r.name.replace(' ', "_")
+            ),
+        );
+    }
+    for (i, d) in house.doors.iter().enumerate() {
+        line(
+            out,
+            &format!(
+                "plan:door {} {} {:.2} {:.2}",
+                i, d.lvl, d.centre.x, d.centre.z
+            ),
+        );
+    }
+    for lvl in 1..4 {
+        for h in house::floor_holes(lvl) {
+            line(
+                out,
+                &format!(
+                    "plan:hole {} {:.1} {:.1} {:.1} {:.1}",
+                    lvl, h.0, h.1, h.2, h.3
+                ),
+            );
+        }
+    }
+    for h in &house.hides {
+        line(
+            out,
+            &format!(
+                "plan:hide {} {:.2} {:.2}",
+                level_of(h.at.y + 0.2),
+                h.at.x,
+                h.at.z
+            ),
+        );
+    }
+    for n in &house.notes {
+        line(
+            out,
+            &format!(
+                "plan:note {} {:.2} {:.2}",
+                level_of(n.pos.y - 0.5),
+                n.pos.x,
+                n.pos.z
+            ),
+        );
+    }
+    let f = &house.fix;
+    for (name, p) in [
+        ("keypad", f.keypad),
+        ("fuse_box", f.fuse_box),
+        ("safe", f.safe),
+        ("car", f.car),
+        ("garage_button", f.garage_button),
+        ("hatch", f.hatch_pull),
+        ("clock", f.clock),
+        ("flare_gun", f.flare_box),
+        ("gate_dial", f.gate_dial),
+        ("attic_glass", f.attic_scratch),
+    ] {
+        line(
+            out,
+            &format!(
+                "plan:fix {} {} {:.2} {:.2}",
+                name,
+                level_of(p.y - 0.3),
+                p.x,
+                p.z
+            ),
+        );
+    }
+    // The story: every note spot has a note with words, each story note
+    // turns up once, and the ones that belong to a room are found there.
+    let mut story_ok = true;
+    let mut seen_notes = 0usize;
+    for seed in [3u32, 77, 1234, 9001] {
+        let g = Game::new(&house, seed);
+        let mut ids: Vec<u8> = g.notes.clone();
+        story_ok &= g.notes.iter().all(|id| !note_text(*id, &g).is_empty());
+        for (room, id) in STORY_ROOMS {
+            story_ok &= g
+                .notes
+                .iter()
+                .enumerate()
+                .any(|(i, n)| *n == id && house.notes[i].room == room);
+        }
+        ids.sort();
+        let before = ids.len();
+        ids.dedup();
+        story_ok &= ids.len() == before;
+        seen_notes = ids.len();
+    }
+    line(
+        out,
+        &format!(
+            "story:{} note spots, {} story notes, every one once with words and in its room {}",
+            seen_notes,
+            STORY.len(),
+            story_ok
+        ),
+    );
+    ok(
+        story_ok && seen_notes == STORY.len() + 2,
+        "story_notes",
+        &mut fails,
+    );
     // A bear trap shuts on a foot, holds it, and he hears it.
     let mut g = Game::new(&house, 21);
     g.players[0].present = true;
@@ -2651,6 +2914,8 @@ fn quick(out: &OutputStream) -> i32 {
     g.keeper.pos = v3(9.3, 2.9, 1.0);
     g.keeper.state = KState::Chase;
     g.keeper.target = 1;
+    // He saw them go down: he heads for where they were.
+    g.keeper.last_seen = g.players[0].pos;
     g.day_time = 300.0;
     let mut low = 9.0f32;
     for _ in 0..(30 * 12) {
@@ -2995,6 +3260,7 @@ fn quick(out: &OutputStream) -> i32 {
             return 1;
         }
     }
+    r.set_cells(house.cells.clone());
     let (w, h) = (320u32, 180u32);
     if let Err(why) = r.resize(w, h) {
         line(out, &format!("resize:failed {why}"));
@@ -3217,6 +3483,7 @@ impl Guest for Component {
             line(&out, &l);
         }
         r.scale = 1.0;
+        r.set_cells(app.house.cells.clone());
         let touch_screen = matches!(screen::facts(win).input, screen::InputKind::Touch);
         let mut quality = Quality::new(opt.quality.unwrap_or(app.settings.quality), touch_screen);
         app.sound = Sound::open();
@@ -5247,13 +5514,13 @@ impl Guest for Component {
                     if use_press || pressed("enter") || pressed("space") || !clicks.is_empty() {
                         app.me.reading = None;
                     }
-                } else if let Some((safe, code)) = app.me.pad.as_mut() {
-                    let len = if *safe { 3 } else { 4 };
+                } else if let Some((mode, code)) = app.me.pad.as_mut() {
+                    let len = pad_len(*mode);
                     take_typing(code, &fr.typed, len, true);
                     if pressed("backspace") {
                         code.pop();
                     }
-                    let (safe, code_now) = (*safe, code.clone());
+                    let (mode, code_now) = (*mode, code.clone());
                     // Buttons on screen for a mouse or a finger.
                     for (id, rect) in prev_buttons.iter() {
                         if *id >= B_PAD
@@ -5275,7 +5542,7 @@ impl Guest for Component {
                     if let Some((_, c)) = app.me.pad.as_ref() {
                         if c.len() == len {
                             let v: u16 = c.parse().unwrap_or(0);
-                            app.act(if safe { Act::SafeCode(v) } else { Act::Code(v) });
+                            app.act(pad_act(mode, v));
                             if let Some(s) = app.sound.as_mut() {
                                 s.play(S_TICK, 0.6);
                             }
@@ -5310,12 +5577,18 @@ impl Guest for Component {
                                 app.noise(pos, 0.08);
                             }
                             Target::Keypad if app.game.has(F_POWER) && !app.game.has(F_KEYPAD) => {
-                                app.me.pad = Some((false, String::new()))
+                                app.me.pad = Some((PAD_KEYPAD, String::new()))
                             }
                             Target::Safe if !app.game.has(F_SAFE) => {
-                                app.me.pad = Some((true, String::new()))
+                                app.me.pad = Some((PAD_SAFE, String::new()))
                             }
-                            Target::Keypad | Target::Safe => {}
+                            Target::GateDial if !app.game.has(F_GATE) => {
+                                app.me.pad = Some((PAD_GATE, String::new()))
+                            }
+                            Target::AtticWindow => {
+                                app.me.reading = Some(NOTE_GATE);
+                            }
+                            Target::Keypad | Target::Safe | Target::GateDial => {}
                             _ => {
                                 app.act(Act::Use(t));
                                 if let Some(s) = app.sound.as_mut() {
@@ -5881,7 +6154,20 @@ impl Guest for Component {
                     shot.fog,
                 )
             } else {
-                (camera(eye, yaw, pitch, aspect), 0.022, 0.11)
+                // Under the sky the air is thinner and the moon reaches
+                // further than any lamp indoors.
+                let out_room = matches!(
+                    app.house.room_at(eye),
+                    house::OUTSIDE | house::PORCH | house::GREENHOUSE
+                );
+                let want = if out_room { 1.0 } else { 0.0 };
+                app.outdoor += (want - app.outdoor) * (dt * 3.0).min(1.0);
+                let o = app.outdoor;
+                (
+                    camera(eye, yaw, pitch, aspect),
+                    0.022 + 0.022 * o,
+                    0.11 - 0.065 * o,
+                )
             };
             let v = View {
                 view_proj,
@@ -5911,6 +6197,11 @@ impl Guest for Component {
                 }
                 s.pump(dt);
             }
+            r.parts = if film_now.is_some() {
+                u32::MAX
+            } else {
+                seen_parts(&app.house, &app.game, eye)
+            };
             let began = clock::monotonic_nanos();
             match r.present(&v) {
                 Ok(true) => frames += 1,
@@ -6004,7 +6295,7 @@ impl Guest for Component {
                 line(
                     &out,
                     &format!(
-                        "fps={:.1} frame-ms={:.2} size={}x{} render={}x{} quality={} screen={:?} film={:.1} day={} me={} host={} players={} pos={:.1},{:.1},{:.1} yaw={:.0} pitch={:.0} captured={} room={} keeper={:.1},{:.1},{:.1} kstate={} flags={} held={} light={} hidden={} net={:?} sent={} recv={} paused={} still={}",
+                        "fps={:.1} frame-ms={:.2} size={}x{} render={}x{} quality={} screen={:?} film={:.1} day={} me={} host={} players={} pos={:.1},{:.1},{:.1} yaw={:.0} pitch={:.0} captured={} room={} keeper={:.1},{:.1},{:.1} kstate={} flags={} held={} light={} hidden={} net={:?} sent={} recv={} paused={} still={} drawn={} seen={:x}",
                         fps,
                         busy as f32 / 1e6 / frames.max(1) as f32,
                         sw,
@@ -6037,7 +6328,9 @@ impl Guest for Component {
                         app.net.sent,
                         app.net.received,
                         app.paused,
-                        still_shot
+                        still_shot,
+                        r.drawn,
+                        r.parts
                     ),
                 );
                 frames = 0;
@@ -6091,8 +6384,8 @@ fn draw_film(ui: &mut Ui, i: usize, local: f32, online: bool, touch: bool, safe:
     let px = if w < h {
         (ui.density * 2.0).round().max(2.0)
     } else {
-        (h.min(w * 0.75) / 220.0)
-            .max(ui.density * 1.8)
+        (h.min(w * 0.75) / 165.0)
+            .max(ui.density * 2.2)
             .round()
             .max(2.0)
     };
@@ -6637,17 +6930,17 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
             DIM,
         );
     }
-    if let Some((safe, code)) = app.me.pad.as_ref() {
-        let len = if *safe { 3 } else { 4 };
+    if let Some((mode, code)) = app.me.pad.as_ref() {
+        let len = pad_len(*mode);
         let pw = px * 70.0;
         let ph = px * 100.0;
         let (x0, y0) = ((w - pw) * 0.5, (h - ph) * 0.5);
         ui.panel(x0, y0, pw, ph);
         ui.centre(
-            if *safe {
-                "THE SAFE'S DIAL"
-            } else {
-                "THE KEYPAD"
+            match *mode {
+                PAD_SAFE => "THE SAFE'S DIAL",
+                PAD_GATE => "THE GATE'S DIAL",
+                _ => "THE KEYPAD",
             },
             y0 + px * 5.0,
             px,
@@ -6816,10 +7109,17 @@ enum Job {
     Hide(u8),
     Keypad,
     Safe,
+    /// The four numbers at the gate's dial, in the lodge.
+    Gate,
+    /// Read the numbers off the attic's round window.
+    Glass,
     Battery,
     Throw,
     Caught,
+    /// Out of the front door and down the path to the lodge.
     Out,
+    /// Through the open gate and into the lane.
+    Leave,
     Wait(f32),
 }
 
@@ -6878,7 +7178,7 @@ fn tour_jobs(kind: &str, house: &House) -> Vec<Job> {
                     break;
                 }
             }
-            jobs.push(Job::Out);
+            jobs.extend([Job::Glass, Job::Out, Job::Gate, Job::Leave]);
             jobs
         }
         "lose" => vec![
@@ -6924,7 +7224,10 @@ fn tour_jobs(kind: &str, house: &House) -> Vec<Job> {
             Job::Use(Target::Car, v3(20.2, 0.0, 3.2)),
             Job::Use(Target::GarageButton, v3(16.8, 0.0, 5.2)),
             Job::Wait(3.0),
+            Job::Glass,
             Job::Out,
+            Job::Gate,
+            Job::Leave,
         ],
     }
 }
@@ -6934,10 +7237,19 @@ impl App {
         let doors = self.game.door_boxes(&self.house);
         let from = self.house.nearest_node(self.me.pos, &doors);
         let to = self.house.nearest_node(goal, &[]);
-        let hatch = self.game.hatch_open > 0.9;
-        let cellar = self.game.has(F_CELLAR);
+        let g = &self.game;
+        let hatch = g.hatch_open > 0.9;
         let path = self.house.path(from, to, &|e: &Edge| {
-            (!e.ladder || hatch) && (e.door != Some(D_BASEMENT) || cellar)
+            (!e.ladder || hatch)
+                && match e.door {
+                    Some(D_BASEMENT) => g.has(F_CELLAR),
+                    Some(D_FRONT) => g.door_want[D_FRONT as usize],
+                    Some(D_GARAGE) => g.garage_lift > 0.7,
+                    Some(D_TUNNEL) => g.has(F_TUNNEL),
+                    Some(D_BACKDOOR) => g.has(F_BACKBAR),
+                    Some(D_GATE) => g.has(F_GATE),
+                    _ => true,
+                }
         });
         let mut points: Vec<V3> = path.iter().map(|n| self.house.nodes[*n]).collect();
         points.push(goal);
@@ -6983,7 +7295,13 @@ fn walker_drive(app: &mut App, w: &mut Walker, dt: f32, out: &OutputStream) -> O
     let n_doors = app.house.doors.len();
     for i in 0..n_doors {
         let door_centre = app.house.doors[i].centre;
-        if i == D_FRONT as usize || i == D_GARAGE as usize || app.game.door_want[i] {
+        if i == D_FRONT as usize
+            || i == D_GARAGE as usize
+            || i == D_TUNNEL as usize
+            || i == D_GATE as usize
+            || (i == D_BACKDOOR as usize && !app.game.has(F_BACKBAR))
+            || app.game.door_want[i]
+        {
             continue;
         }
         let to = door_centre.sub(p);
@@ -7430,68 +7748,74 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
                 next(t);
             }
         }
-        Job::Keypad | Job::Safe => {
-            let keypad = matches!(job, Job::Keypad);
+        Job::Glass => {
             if t.phase == 0 {
-                let stand = if keypad {
-                    v3(9.0, 0.0, 11.2)
-                } else {
-                    v3(14.9, 3.0, 11.3)
+                t.walk = Some(app.walk_to(v3(0.9, 6.0, 6.0), 0.5));
+                t.phase = 1;
+            } else if t.phase == 1 {
+                app.me.yaw = FRAC_PI_2;
+                app.me.pitch = 0.0;
+                app.me.reading = Some(NOTE_GATE);
+                let c = app.game.gate_code;
+                line(
+                    out,
+                    &format!(
+                        "tour:read the attic glass, gate {}{}{}{}",
+                        c[0], c[1], c[2], c[3]
+                    ),
+                );
+                t.phase = 2;
+                t.wait = 3.0;
+            } else {
+                app.me.reading = None;
+                next(t);
+            }
+        }
+        Job::Keypad | Job::Safe | Job::Gate => {
+            let mode = match job {
+                Job::Keypad => PAD_KEYPAD,
+                Job::Safe => PAD_SAFE,
+                _ => PAD_GATE,
+            };
+            let keypad = mode == PAD_KEYPAD;
+            let what = ["keypad", "safe", "gate"][mode as usize];
+            if t.phase == 0 {
+                let stand = match mode {
+                    PAD_KEYPAD => v3(9.0, 0.0, 11.2),
+                    PAD_SAFE => v3(14.9, 3.0, 11.3),
+                    _ => v3(25.2, 0.0, 27.6),
                 };
                 t.walk = Some(app.walk_to(stand, 0.5));
                 t.phase = 1;
             } else if t.phase == 1 {
                 // Wrong first, then right, through the same pad a person uses.
-                let code: String = if keypad {
-                    app.game
-                        .keypad_code
-                        .iter()
-                        .map(|d| (b'0' + d) as char)
-                        .collect()
-                } else {
-                    app.game
-                        .safe_code
-                        .iter()
-                        .map(|d| (b'0' + d) as char)
-                        .collect()
+                let digits: &[u8] = match mode {
+                    PAD_KEYPAD => &app.game.keypad_code,
+                    PAD_SAFE => &app.game.safe_code,
+                    _ => &app.game.gate_code,
                 };
+                let code: String = digits.iter().map(|d| (b'0' + d) as char).collect();
                 let wrong: String = code
                     .chars()
                     .map(|c| if c == '9' { '0' } else { (c as u8 + 1) as char })
                     .collect();
                 let v: u16 = wrong.parse().unwrap_or(0);
-                app.act(if keypad {
-                    Act::Code(v)
-                } else {
-                    Act::SafeCode(v)
-                });
-                app.me.pad = Some((!keypad, code.clone()));
+                app.act(pad_act(mode, v));
+                app.me.pad = Some((mode, code.clone()));
                 line(
                     out,
-                    &format!(
-                        "tour:{} wrong code {} then {}",
-                        if keypad { "keypad" } else { "safe" },
-                        wrong,
-                        code
-                    ),
+                    &format!("tour:{} wrong code {} then {}", what, wrong, code),
                 );
                 t.phase = 2;
                 t.wait = 1.5;
             } else {
                 let code = app.me.pad.take().map(|p| p.1).unwrap_or_default();
                 let v: u16 = code.parse().unwrap_or(0);
-                app.act(if keypad {
-                    Act::Code(v)
-                } else {
-                    Act::SafeCode(v)
-                });
+                app.act(pad_act(mode, v));
+                let _ = keypad;
                 line(
                     out,
-                    &format!(
-                        "tour:{} code entered, flags {}",
-                        if keypad { "keypad" } else { "safe" },
-                        app.game.flags
-                    ),
+                    &format!("tour:{} code entered, flags {}", what, app.game.flags),
                 );
                 next(t);
             }
@@ -7536,16 +7860,23 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
                 t.phase = 2;
                 t.wait = 2.5;
             } else if t.phase == 2 {
-                t.walk = Some(Walker {
-                    goal: v3(8.0, 0.0, 14.0),
-                    points: vec![v3(8.0, 0.0, 14.0)],
-                    i: 0,
-                    stuck: 0.0,
-                    best: f32::MAX,
-                    reach: 0.4,
-                });
+                // Down the path, along the drive, to the lodge by the gate.
+                t.walk = Some(app.walk_to(v3(24.0, 0.0, 27.8), 0.6));
+                line(out, "tour:out on the grounds, going to the lodge");
                 t.phase = 3;
             } else {
+                next(t);
+            }
+        }
+        Job::Leave => {
+            if t.phase == 0 {
+                t.walk = Some(app.walk_to(v3(19.0, 0.0, 33.0), 0.5));
+                t.phase = 1;
+            } else {
+                line(
+                    out,
+                    &format!("tour:through the gate, flags {}", app.game.flags),
+                );
                 next(t);
             }
         }
