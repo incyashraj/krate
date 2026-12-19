@@ -2431,7 +2431,10 @@ impl Guest for Component {
 
         // The first time, before anything else: a name for the others.
         // Not for check runs and scenes, which bring their own.
-        let ask_name = app.settings.name.is_empty() && opt.screen.is_none() && !opt.quick && opt.tour.is_none();
+        let ask_name = app.settings.name.is_empty()
+            && opt.screen.is_none()
+            && !opt.quick
+            && opt.tour.is_none();
         // Straight in, when asked (once there is a name).
         if ask_name {
             app.after_name = opt
