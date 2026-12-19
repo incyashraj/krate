@@ -608,9 +608,8 @@ fn figure(m: &mut Mesh, at: V3, yaw: f32, look: &str, t: f32, room: u8, child: b
 
 fn tuning(m: &mut Mesh, lights: &mut Vec<Light>, t: f32) {
     let room = LIVING;
-    piano(m, v3(4.4, 0.0, 6.06), 0.0, room, true);
-    // Elias, young, at the open piano, a hand in its works.
-    figure(m, v3(4.25, 0.0, 7.05), 0.08, "L10134401", t, room, false);
+    // Elias, young, at his piano (the house's own, against the wall).
+    figure(m, v3(3.45, 0.0, 7.05), 0.08, "L10134401", t, room, false);
     // His wife and his girl at the window, looking out at the lane.
     figure(m, v3(0.5, 0.0, 6.85), 1.75, "L12326400", t, room, false);
     figure(m, v3(0.7, 0.0, 7.45), 1.4, "L13427000", t, room, true);

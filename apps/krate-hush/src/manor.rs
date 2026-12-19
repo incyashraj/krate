@@ -413,6 +413,101 @@ fn pew(m: &mut Mesh, w: f32) {
 }
 
 /// A stone coffin; `lid` shoved aside by this much (0 shut).
+/// The dumbwaiter's shaft on one floor: a panelled box against the east
+/// wall, a hatch in its west face, a brass plate, the bell-pull beside it.
+fn dumb_shaft(b: &mut Build, y0: f32, plate: &str) {
+    let (x0, x1) = (26.42f32, 26.92f32);
+    let (z0, z1) = (2.25f32, 3.05f32);
+    let (h0, h1) = (y0 + 0.8, y0 + 1.48);
+    let panel = mtl(tex::PANEL, [0.5, 0.4, 0.3]).density(2.0);
+    let trim = DARK_WOOD;
+    here(b, |m| {
+        // The west face, round the hatch.
+        m.cuboid(v3(x0, y0, z0), v3(x0 + 0.05, h0, z1), panel);
+        m.cuboid(v3(x0, h1, z0), v3(x0 + 0.05, y0 + 2.9, z1), panel);
+        m.cuboid(v3(x0, h0, z0), v3(x0 + 0.05, h1, z0 + 0.08), panel);
+        m.cuboid(v3(x0, h0, z1 - 0.08), v3(x0 + 0.05, h1, z1), panel);
+        // The sides, back to the wall.
+        m.cuboid(v3(x0, y0, z0 - 0.04), v3(x1, y0 + 2.9, z0), panel);
+        m.cuboid(v3(x0, y0, z1), v3(x1, y0 + 2.9, z1 + 0.04), panel);
+        // The dark inside, and the guide rails the car runs in.
+        m.cuboid(
+            v3(x1 - 0.02, y0, z0),
+            v3(x1, y0 + 2.9, z1),
+            mtl(tex::FLAT, [0.03, 0.025, 0.02]),
+        );
+        for z in [z0 + 0.03, z1 - 0.03] {
+            m.cuboid(
+                v3(x1 - 0.06, y0, z - 0.015),
+                v3(x1 - 0.02, y0 + 2.9, z + 0.015),
+                IRON,
+            );
+        }
+        // A moulded frame round the hatch and a sill.
+        m.cuboid(
+            v3(x0 - 0.03, h0 - 0.05, z0 + 0.02),
+            v3(x0 + 0.02, h0, z1 - 0.02),
+            trim,
+        );
+        m.cuboid(
+            v3(x0 - 0.03, h1, z0 + 0.02),
+            v3(x0 + 0.02, h1 + 0.05, z1 - 0.02),
+            trim,
+        );
+        for z in [z0 + 0.02, z1 - 0.07] {
+            m.cuboid(v3(x0 - 0.03, h0, z), v3(x0 + 0.02, h1, z + 0.05), trim);
+        }
+        // Skirting and a cornice so it reads as built in.
+        m.cuboid(
+            v3(x0 - 0.02, y0, z0 - 0.06),
+            v3(x0 + 0.02, y0 + 0.16, z1 + 0.06),
+            trim,
+        );
+        m.cuboid(
+            v3(x0 - 0.04, y0 + 2.75, z0 - 0.06),
+            v3(x0 + 0.02, y0 + 2.82, z1 + 0.06),
+            trim,
+        );
+        // The brass plate over the hatch.
+        let brass = mtl(tex::METAL, [0.62, 0.48, 0.24]).density(3.0);
+        m.cuboid(
+            v3(x0 - 0.035, h1 + 0.1, z0 + 0.1),
+            v3(x0 - 0.03, h1 + 0.22, z1 - 0.1),
+            brass,
+        );
+        let px = 0.0085;
+        let w = (plate.len() * 6 - 1) as f32 * px;
+        letters(
+            m,
+            plate,
+            v3(x0 - 0.036, h1 + 0.19, (z0 + z1) * 0.5 + w * 0.5),
+            v3(0.0, 0.0, -px),
+            v3(0.0, -px, 0.0),
+            &mtl(tex::FLAT, [0.1, 0.08, 0.05]),
+        );
+        // The bell-pull: a cord down the wall to a wooden toggle.
+        let rope = mtl(tex::FABRIC, [0.5, 0.44, 0.34]);
+        m.tube(
+            v3(x0 - 0.04, y0 + 2.6, z1 + 0.15),
+            v3(x0 - 0.04, y0 + 1.2, z1 + 0.15),
+            0.008,
+            0.008,
+            4,
+            v3(1.0, 0.0, 0.0),
+            rope,
+        );
+        m.prism(
+            v3(x0 - 0.04, y0 + 1.2, z1 + 0.15),
+            v3(x0 - 0.04, y0 + 1.06, z1 + 0.15),
+            0.02,
+            0.016,
+            8,
+            WOOD_M,
+        );
+    });
+    b.solid(v3(x0, y0, z0 - 0.04), v3(x1, y0 + 2.9, z1 + 0.04));
+}
+
 fn stone_coffin(m: &mut Mesh, len: f32, w: f32, lid: f32) {
     let hl = len * 0.5;
     let hw = w * 0.5;
@@ -1042,6 +1137,94 @@ pub(crate) fn grounds(b: &mut Build, spots: &mut Vec<Spot>, notes: &mut Vec<Spot
     });
     b.solid(v3(6.5, 0.0, 23.0), v3(9.5, 0.6, 26.0));
     spot(spots, 8.0, 0.14, 23.6, OUTSIDE);
+    // The cart gate's two levers: one in an iron box on the wall by the
+    // gate, its twin on a post by the well, a chain under the lawn between.
+    here(b, |m| {
+        let rust = mtl(tex::RUST, [0.5, 0.42, 0.36]).density(2.0);
+        let brass = mtl(tex::FLAT, [0.5, 0.38, 0.17]).glow(0.02);
+        let ink = mtl(tex::FLAT, [0.04, 0.03, 0.02]);
+        // By the gate: the box on the wall's inside face.
+        let a = v3(35.92, 0.0, 20.4);
+        m.cuboid(
+            v3(a.x - 0.16, 0.55, a.z - 0.16),
+            v3(a.x, 1.45, a.z + 0.16),
+            rust,
+        );
+        m.cuboid(
+            v3(a.x - 0.17, 0.95, a.z - 0.03),
+            v3(a.x - 0.16, 1.4, a.z + 0.03),
+            BLACK,
+        );
+        m.prism(
+            v3(a.x - 0.04, 0.0, a.z),
+            v3(a.x - 0.04, 0.55, a.z),
+            0.03,
+            0.03,
+            6,
+            IRON,
+        );
+        for (text, y, px) in [
+            ("CART GATE", 2.05f32, 0.016f32),
+            ("BOTH LEVERS", 1.82, 0.012),
+            ("AT ONCE", 1.68, 0.012),
+        ] {
+            let w = (text.len() * 6 - 1) as f32 * px;
+            letters(
+                m,
+                text,
+                v3(35.895, y, a.z - w * 0.5 - 0.6),
+                v3(0.0, 0.0, px),
+                v3(0.0, -px, 0.0),
+                &ink,
+            );
+        }
+        m.cuboid(v3(35.9, 1.6, a.z - 1.5), v3(35.912, 2.14, a.z + 0.3), brass);
+        // By the well: a post, the box on top, its plate.
+        let p = v3(15.85, 0.0, -6.0);
+        m.cuboid(
+            v3(p.x - 0.06, 0.0, p.z - 0.06),
+            v3(p.x + 0.06, 0.95, p.z + 0.06),
+            IRON,
+        );
+        m.cuboid(
+            v3(p.x - 0.12, 0.55, p.z - 0.16),
+            v3(p.x + 0.04, 1.45, p.z + 0.16),
+            rust,
+        );
+        m.cuboid(
+            v3(p.x - 0.13, 0.95, p.z - 0.03),
+            v3(p.x - 0.12, 1.4, p.z + 0.03),
+            BLACK,
+        );
+        m.cuboid(
+            v3(p.x - 0.12, 1.5, p.z + 0.17),
+            v3(p.x + 0.04, 1.75, p.z + 0.175),
+            brass,
+        );
+        let px = 0.0075;
+        for (text, y) in [("TO THE", 1.72f32), ("CART GATE", 1.63)] {
+            let w = (text.len() * 6 - 1) as f32 * px;
+            letters(
+                m,
+                text,
+                v3(p.x - 0.04 - w * 0.5, y, p.z + 0.176),
+                v3(px, 0.0, 0.0),
+                v3(0.0, -px, 0.0),
+                &ink,
+            );
+        }
+        // The chain's trench, a line of sunk turf toward the east.
+        for k in 0..10 {
+            let x = p.x + 0.6 + k as f32 * 0.5;
+            m.cuboid(
+                v3(x, 0.004, p.z - 0.05 + (k as f32 * 0.7).sin() * 0.04),
+                v3(x + 0.35, 0.012, p.z + 0.05 + (k as f32 * 0.7).sin() * 0.04),
+                mtl(tex::FLAT, [0.07, 0.06, 0.05]),
+            );
+        }
+    });
+    b.solid(v3(35.76, 0.0, 20.24), v3(35.92, 1.45, 20.56));
+    b.solid(v3(15.73, 0.0, -6.16), v3(15.91, 1.45, -5.84));
     // The well, by the greenhouse, boarded, a bucket on the rope.
     here(b, |m| {
         let c = v3(14.5, 0.0, -6.0);
@@ -1301,6 +1484,7 @@ pub(crate) fn rooms(
             RUST_M,
         );
     });
+    dumb_shaft(b, 0.0, "HOUSEKEEPER");
     spot(spots, 22.4, 1.21, 3.0, SCULLERY);
     spot(spots, 26.2, 1.16, 0.6, SCULLERY);
     spot(spots, 26.4, 0.0, 4.6, SCULLERY);
@@ -1550,6 +1734,7 @@ pub(crate) fn rooms(
 
     // ---- the housekeeper's room: her bed, her ledger, her keys.
     b.room = HOUSEKEEPER;
+    dumb_shaft(b, 3.0, "SCULLERY");
     b.put(23.1, 1.1, 3, Some((0.5, 1.0, 0.65)), |m| {
         bed(m, 1.0, 2.0, [0.25, 0.28, 0.35])
     });
@@ -1788,6 +1973,7 @@ pub(crate) fn rooms(
     // ---- the crypt: the family, and the passage he used.
     b.room = CRYPT;
     b.y = -3.0;
+    b.solid(v3(-11.47, -3.0, 5.15), v3(-11.33, -0.1, 9.1));
     for (i, (z, len, w, lid)) in [
         (2.5f32, 2.1f32, 0.8f32, 0.0f32),
         (4.3, 2.1, 0.8, 0.0),
@@ -1813,20 +1999,20 @@ pub(crate) fn rooms(
     });
     here(b, |m| {
         // Names cut in the lids.
-        let cut = mtl(tex::FLAT, [0.14, 0.13, 0.12]);
+        let cut = mtl(tex::FLAT, [0.03, 0.03, 0.03]);
         for (z, name) in [
             (2.5f32, "ADA"),
             (4.3, "MARGARET"),
             (6.3, "ROSE"),
             (8.3, "ELIAS"),
         ] {
-            let w = name.len() as f32 * 6.0 * 0.02;
+            let w = name.len() as f32 * 6.0 * 0.022;
             letters(
                 m,
                 name,
-                v3(-8.2 - w * 0.5, -2.299, z - 0.07),
-                v3(0.02, 0.0, 0.0),
-                v3(0.0, 0.0, 0.02),
+                v3(-8.05 - w * 0.5, -2.293, z - 0.1),
+                v3(0.022, 0.0, 0.0),
+                v3(0.0, 0.0, 0.022),
                 &cut,
             );
         }
@@ -1864,23 +2050,31 @@ pub(crate) fn rooms(
                 );
             }
         }
-        // Her coffin: small, and a doll laid on it.
-        let d = v3(-8.2, -2.3, 6.3);
-        m.prism(
-            d,
-            d.add(v3(0.0, 0.07, 0.0)),
-            0.06,
-            0.05,
-            6,
-            mtl(tex::FABRIC, [0.7, 0.6, 0.62]),
+        // The stairwell walled on its east side, so the foot of the
+        // stairs is the only way in or out; a lintel over the stone door
+        // and the groove it slides in.
+        m.cuboid(
+            v3(-11.47, -3.0, 5.15),
+            v3(-11.33, -0.1, 9.1),
+            STONE.tint([0.5, 0.49, 0.47]),
         );
-        m.prism(
-            d.add(v3(0.0, 0.0, -0.13)),
-            d.add(v3(0.0, 0.07, -0.13)),
-            0.045,
-            0.045,
-            8,
-            mtl(tex::FLAT, [0.75, 0.68, 0.62]),
+        m.cuboid(
+            v3(-12.85, -0.45, 4.9),
+            v3(-11.33, -0.1, 5.2),
+            STONE.tint([0.42, 0.41, 0.4]),
+        );
+        m.cuboid(
+            v3(-12.85, -3.0, 4.96),
+            v3(-10.0, -2.995, 5.14),
+            mtl(tex::FLAT, [0.05, 0.05, 0.05]),
+        );
+        letters(
+            m,
+            "REST",
+            v3(-12.1 + 0.115, -0.2, 4.895),
+            v3(-0.01, 0.0, 0.0),
+            v3(0.0, -0.01, 0.0),
+            &mtl(tex::FLAT, [0.12, 0.11, 0.1]),
         );
         // The passage east: old brick, a rope along the wall to hold.
         m.tube(
@@ -2836,6 +3030,9 @@ pub(crate) fn nav(base: usize) -> (Vec<V3>, Vec<Edge>, Vec<usize>) {
         n(1, 14.0, 14.0),  // 59 front of the kitchen
         n(1, 20.6, 5.3),   // 60 garage, east of the car by the door
         n(1, 8.0, 13.4),   // 61 the porch
+        n(1, 34.9, 18.0),  // 62 inside the cart gate
+        n(1, 37.6, 18.0),  // 63 the field beyond it
+        n(1, 15.0, -4.4),  // 64 by the well
     ];
     let b = base;
     let e = |a: usize, c: usize| Edge {
@@ -2914,7 +3111,7 @@ pub(crate) fn nav(base: usize) -> (Vec<V3>, Vec<Edge>, Vec<usize>) {
         e(45, 46),
         e(46, 47),
         e(47, 48),
-        e(48, 49),
+        d(48, 49, D_SLAB),
         e(49, 50),
         e(50, 51),
         e(51, 52),
@@ -2929,6 +3126,11 @@ pub(crate) fn nav(base: usize) -> (Vec<V3>, Vec<Edge>, Vec<usize>) {
         e(58, 22),
         e(22, 59),
         e(59, 26),
+        e(32, 62),
+        e(33, 62),
+        d(62, 63, D_CART),
+        e(36, 64),
+        e(35, 64),
     ];
     let patrol = [2usize, 5, 11, 13, 16, 31, 39, 46, 50, 57, 27, 33]
         .iter()

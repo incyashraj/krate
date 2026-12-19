@@ -32,7 +32,22 @@ pub const FLARE: u8 = 12;
 pub const SPRAY: u8 = 13;
 /// Her tune: wound, he stands and listens. Once a night.
 pub const MUSIC_BOX: u8 = 14;
-pub const KINDS: usize = 15;
+/// Rose's doll, laid on her coffin. It belongs in her bed.
+pub const DOLL: u8 = 15;
+/// A torn piece of Elias's chalk map. Three make it whole; taken, it goes
+/// into the map everyone shares, not into a hand.
+pub const MAP_PIECE: u8 = 16;
+pub const KINDS: usize = 17;
+/// Seconds into each night the chapel bell strikes twelve (every night
+/// starts at two minutes to midnight).
+pub const MIDNIGHT: f32 = 120.0;
+/// How long the whole chalk map shows everyone after the bell.
+pub const MAP_LIVE: f32 = 45.0;
+/// Her tune's first phrase on the piano's keys (C D E F G A B = 1..7):
+/// E G B A G.
+pub const TUNE: u16 = 35765;
+/// Seconds two levers may be apart and still open the cart gate.
+pub const LEVER_WINDOW: f32 = 3.0;
 
 /// What a weapon does to him, in seconds.
 pub const FLARE_DOWN: f32 = 60.0;
@@ -55,6 +70,8 @@ pub const ITEM_NAMES: [&str; KINDS] = [
     "FLARE",
     "SPRAY CAN",
     "MUSIC BOX",
+    "ROSE'S DOLL",
+    "TORN MAP",
 ];
 
 pub const ITEM_HINTS: [&str; KINDS] = [
@@ -73,10 +90,12 @@ pub const ITEM_HINTS: [&str; KINDS] = [
     "A CARTRIDGE. IT FITS A FLARE GUN",
     "WASP SPRAY. IN HIS FACE, FROM ARM'S LENGTH",
     "HER TUNE. HE STOPS TO LISTEN. ONCE A NIGHT",
+    "HER DOLL. IT BELONGS IN HER BED",
+    "A PIECE OF A CHALK MAP. THREE MAKE IT WHOLE",
 ];
 
 /// Which item kinds each instance is, in order.
-pub const INSTANCES: [u8; 18] = [
+pub const INSTANCES: [u8; 22] = [
     PADLOCK_KEY,
     CUTTERS,
     HAMMER,
@@ -95,6 +114,10 @@ pub const INSTANCES: [u8; 18] = [
     FLARE,
     SPRAY,
     MUSIC_BOX,
+    DOLL,
+    MAP_PIECE,
+    MAP_PIECE,
+    MAP_PIECE,
 ];
 
 /// How many uses a fresh one of each kind holds.
@@ -147,11 +170,21 @@ pub const F_TUNNEL: u32 = 1 << 16;
 pub const F_BACKBAR: u32 = 1 << 17;
 /// The gate's dial set right: the gate stands open.
 pub const F_GATE: u32 = 1 << 18;
+/// The hall clock set to her hour: its case stands open.
+pub const F_CLOCK: u32 = 1 << 19;
+/// The nails pulled from the dumbwaiter's hatch upstairs.
+pub const F_DUMB: u32 = 1 << 21;
+/// The cart gate's two levers pulled together: it stands open.
+pub const F_LEVERS: u32 = 1 << 22;
+/// Her doll is in her bed.
+pub const F_DOLLBED: u32 = 1 << 23;
+/// Her tune played on the piano with her doll in her bed: she sleeps.
+pub const F_REST: u32 = 1 << 24;
 
 /// Doors the house opens and shuts by its own rules, never by a plain push.
 pub fn special_door(i: usize) -> bool {
     [
-        D_FRONT, D_BASEMENT, D_CUPBOARD, D_GARAGE, D_TUNNEL, D_BACKDOOR, D_GATE,
+        D_FRONT, D_BASEMENT, D_CUPBOARD, D_GARAGE, D_TUNNEL, D_BACKDOOR, D_GATE, D_SLAB, D_CART,
     ]
     .iter()
     .any(|d| *d as usize == i)
@@ -219,6 +252,29 @@ pub const EV_FELL: u8 = 46;
 pub const EV_RISE: u8 = 47;
 /// Nothing left in it: a dry click.
 pub const EV_DRY: u8 = 48;
+/// A torn piece of the map found (a = how many found now).
+pub const EV_MAP_PIECE: u8 = 49;
+/// Twelve on the chapel bell.
+pub const EV_MIDNIGHT: u8 = 50;
+/// The hall clock's hands set (a = the hour; the case opens if it was hers).
+pub const EV_CLOCK: u8 = 51;
+pub const EV_CLOCK_OPEN: u8 = 52;
+/// The piano played (a: 0 wrong, 1 her tune with her bed empty, 2 she sleeps).
+pub const EV_PIANO: u8 = 53;
+/// Her doll laid in her bed.
+pub const EV_DOLLBED: u8 = 54;
+/// A lever pulled (a = which), and one that sprang back alone.
+pub const EV_LEVER: u8 = 55;
+pub const EV_LEVER_BACK: u8 = 56;
+/// The cart gate swings open.
+pub const EV_CART: u8 = 57;
+/// The stone door at the foot of the crypt stairs heaved up, and let fall.
+pub const EV_SLAB_UP: u8 = 58;
+pub const EV_SLAB_DOWN: u8 = 59;
+/// The dumbwaiter's rope, running (a = where it goes: 0 down, 1 up).
+pub const EV_DUMB: u8 = 60;
+/// She sleeps: the house goes quiet.
+pub const EV_REST: u8 = 61;
 
 #[derive(Clone, Copy)]
 pub struct Ev {
@@ -626,6 +682,22 @@ pub struct Game {
     /// playing. The host's clock: every machine shows the same still, and
     /// the house waits until it ends or someone skips it.
     pub film: f32,
+    /// The hour Rose died, 1..12: the hall clock's case opens to it.
+    pub death_hour: u8,
+    /// The dumbwaiter's car, 0 at the scullery to 1 at the housekeeper's
+    /// room, and which way it is going.
+    pub dumb: f32,
+    pub dumb_up: bool,
+    /// Who holds the crypt's stone door aside (0 nobody), and from which
+    /// side of it (the host's own note).
+    pub slab_by: u8,
+    slab_side: f32,
+    /// Seconds each cart-gate lever stays down before it springs back.
+    pub levers: [f32; 2],
+    /// Seconds left of the whole map showing everyone.
+    pub map_live: f32,
+    /// Seconds since she was put to rest, or -1.
+    pub rest: f32,
 }
 
 /// The rules each difficulty plays by.
@@ -731,6 +803,17 @@ pub enum Target {
     GateDial,
     /// The attic's round window, numbers scratched on it.
     AtticWindow,
+    /// The hall clock, its hands stopped.
+    Clock,
+    Piano,
+    /// The dumbwaiter's hatch: 0 in the scullery, 1 upstairs.
+    Dumbwaiter(u8),
+    /// Her cot in the nursery.
+    Cot,
+    /// The stone door at the foot of the crypt stairs.
+    Slab,
+    /// A cart-gate lever: 0 by the gate, 1 by the well.
+    Lever(u8),
 }
 
 impl Target {
@@ -758,6 +841,12 @@ impl Target {
             Target::BackBar => (19, 0),
             Target::GateDial => (20, 0),
             Target::AtticWindow => (21, 0),
+            Target::Clock => (22, 0),
+            Target::Piano => (23, 0),
+            Target::Dumbwaiter(i) => (24, i),
+            Target::Cot => (25, 0),
+            Target::Slab => (26, 0),
+            Target::Lever(i) => (27, i),
         }
     }
     pub fn decode(k: u8, i: u8) -> Option<Target> {
@@ -784,6 +873,12 @@ impl Target {
             19 => Target::BackBar,
             20 => Target::GateDial,
             21 => Target::AtticWindow,
+            22 => Target::Clock,
+            23 => Target::Piano,
+            24 => Target::Dumbwaiter(i.min(1)),
+            25 => Target::Cot,
+            26 => Target::Slab,
+            27 => Target::Lever(i.min(1)),
             _ => return None,
         })
     }
@@ -798,6 +893,10 @@ pub enum Act {
     Code(u16),
     SafeCode(u16),
     GateCode(u16),
+    /// The hall clock's hands set to an hour.
+    Clock(u16),
+    /// Five keys played on the piano, C..B as 1..7.
+    Piano(u16),
     Battery,
     Noise(V3, f32),
     /// Use what is in hand on him: fire, spray, wind (from the eye, along `dir`).
@@ -845,7 +944,7 @@ pub const STORY: [&str; 19] = [
     "THE BASEMENT RUNS UNDER THE GARDEN.\nA PASSAGE WENT TO THE FAMILY VAULT.\nHE BRICKED IT UP IN 1980.\n\nTHE MORTAR IS SOFT. A CROWBAR WOULD DO IT.\nBUT THE WHOLE HOUSE WILL HEAR THE BRICKS GO.\nHAVE SOMEONE ELSE BE SOMEWHERE ELSE.",
     "HE SCRATCHED THE GATE NUMBERS ON THE ATTIC GLASS,\nTHE ROUND WINDOW THAT LOOKS AT THE CHAPEL.\nTHE DIAL IS IN THE LODGE, BY THE GATE.\n\nTHE WHOLE HOUSE AND THE GARDEN LIE BETWEEN.\nWITH A FRIEND IT IS EASY:\nONE READS, ONE RUNS.",
     "MARGARET GREW ROSES IN HERE FOR THE GIRL.\nAFTER THAT WINTER SHE CAME IN EVERY DAY\nAND SAT WITH THE DEAD ONES.\n\nIN THE SPRING SHE WAS GONE TOO.\nHE TOLD THE LANE SHE WENT TO HER SISTER.\nHER SISTER NEVER HEARD FROM HER.",
-    "GATE BOOK.\n\n12 DECEMBER 1979.\nMR WREN DROVE IN AT 11.40 AT NIGHT,\nNO LIGHTS ON THE CAR. HE TOLD ME TO\nLOCK THE GATE AND TAKE THE NIGHT OFF.\n\nI HEARD THE CHAPEL BELL AT MIDNIGHT.\nNOBODY RINGS IT. IT HAS NO ROPE.",
+    "GATE BOOK.\n\n12 DECEMBER 1979.\nMR WREN DROVE IN LATE AT NIGHT,\nNO LIGHTS ON THE CAR. HE TOLD ME TO\nLOCK THE GATE AND TAKE THE NIGHT OFF.\n\nI HEARD THE CHAPEL BELL AT MIDNIGHT.\nNOBODY RINGS IT. IT HAS NO ROPE.",
 ];
 
 pub const NOTE_KEYPAD: u8 = 100;
@@ -861,13 +960,13 @@ pub fn note_text(id: u8, g: &Game) -> String {
                 c[0], c[1], c[2], c[3]
             )
         }
-        NOTE_SAFE => {
-            let c = g.safe_code;
-            alloc::format!(
-                "A PAGE TORN FROM A HYMN BOOK.\nNUMBERS CIRCLED IN PENCIL:\n\n   {}  -  {}  -  {}\n\nHE HUMS THEM WHEN HE OPENS THE SAFE.",
-                c[0], c[1], c[2]
-            )
-        }
+        NOTE_SAFE => String::from(
+            "A PAGE TORN FROM A HYMN BOOK. IN PENCIL:\n\nHE NUMBERS EVERYTHING HE OWNS,\nLIKE THE PIANOS HE TUNED. EVEN THE FAMILY\nIN THE GALLERY HAS A NUMBER ON ITS FRAME.\n\nHIS SAFE OPENS TO HIS WOMEN, OLDEST FIRST:\nHIS MOTHER, HIS WIFE, HIS GIRL.",
+        ),
+        13 => alloc::format!(
+            "ORDER OF SERVICE\n\nROSE MARGARET WREN\nAGED 7. FELL ASLEEP AT {} O'CLOCK,\nDECEMBER 1979.\n\nHYMN: HUSH, THE WINTER LAMB.\nTHE TUNE OF HER MUSIC BOX.\n\nTHE COFFIN CAME IN CLOSED.\nNOBODY BUT HER FATHER SAW HER.",
+            g.death_hour
+        ),
         NOTE_GATE => {
             let c = g.gate_code;
             alloc::format!(
@@ -925,6 +1024,7 @@ impl Game {
             GALLERY,
         ];
         let mut items = Vec::new();
+        let mut pieces = 0u8;
         for kind in INSTANCES {
             let pool = match kind {
                 CUTTERS => spots_in(house, &[STAIRS]),
@@ -969,7 +1069,20 @@ impl Game {
                 MUSIC_BOX => spots_in(house, &[NURSERY]),
                 _ => spots_in(house, &upstairs_ground),
             };
-            let (pos, in_safe) = if kind == CAR_KEY {
+            // The puzzles' rewards and her doll never move: no draw from
+            // the seed, so every other spot stays where it was.
+            let mut charges = full_charges(kind);
+            let (pos, in_safe) = if kind == MAP_PIECE {
+                charges = pieces;
+                pieces += 1;
+                match charges {
+                    0 => (house.fix.safe.add(v3(0.12, 0.3, 0.1)), true),
+                    1 => (house.fix.clock.add(v3(0.08, 0.42, 0.0)), true),
+                    _ => (house.fix.dumb.add(v3(0.0, 3.02, 0.0)), false),
+                }
+            } else if kind == DOLL {
+                (house.fix.doll_tomb, false)
+            } else if kind == CAR_KEY {
                 (house.fix.safe.add(v3(0.0, 0.3, 0.0)), true)
             } else if kind == FLARE_GUN {
                 (house.fix.flare_box.add(v3(0.0, 0.06, 0.0)), true)
@@ -984,7 +1097,7 @@ impl Game {
                 flying: false,
                 vel: v3(0.0, 0.0, 0.0),
                 in_safe,
-                charges: full_charges(kind),
+                charges,
             });
         }
         let mut keypad_code = [0u8; 4];
@@ -1138,6 +1251,14 @@ impl Game {
             flare_burn: None,
             sent_at: 0.0,
             film: -1.0,
+            death_hour: 1,
+            dumb: 1.0,
+            dumb_up: true,
+            slab_by: 0,
+            slab_side: 0.0,
+            levers: [0.0; 2],
+            map_live: 0.0,
+            rest: -1.0,
         };
         // Some doors start open, some shut, the same in every game of a seed.
         for i in 0..doors {
@@ -1145,6 +1266,8 @@ impl Game {
             g.door_want[i] = open;
             g.door_open[i] = if open { 1.0 } else { 0.0 };
         }
+        // Drawn last, so the rest of a seed's house is as it always was.
+        g.death_hour = 1 + g.rng.below(12) as u8;
         g.start_day(house);
         g
     }
@@ -1184,12 +1307,38 @@ impl Game {
 
     /// Still shut away: in the safe, or in the tin box in the garage.
     pub fn locked(&self, it: &ItemState) -> bool {
+        if it.kind == MAP_PIECE && it.in_safe {
+            return !self.has(if it.charges == 1 { F_CLOCK } else { F_SAFE });
+        }
+        if it.holder == 0 && !self.has(F_DUMB) && self.dumb > 0.95 && self.in_car(it.pos) {
+            // Behind the boards nailed over the hatch upstairs.
+            return true;
+        }
         it.in_safe
             && !self.has(if it.kind == FLARE_GUN {
                 F_FLAREBOX
             } else {
                 F_SAFE
             })
+    }
+
+    /// Where the dumbwaiter's car floor is now.
+    pub fn car_floor(&self, house: &House) -> V3 {
+        house.fix.dumb.add(v3(0.0, 3.0 * self.dumb, 0.0))
+    }
+
+    /// Whether a point lies in the dumbwaiter's car, wherever it is.
+    pub fn in_car(&self, p: V3) -> bool {
+        let c = v3(DUMB_AT.0, 0.85 + 3.0 * self.dumb, DUMB_AT.1);
+        (p.x - c.x).abs() < 0.3 && (p.z - c.z).abs() < 0.36 && p.y > c.y - 0.12 && p.y < c.y + 0.6
+    }
+
+    /// How many torn pieces of the map have been found.
+    pub fn map_pieces(&self) -> u8 {
+        self.items
+            .iter()
+            .filter(|it| it.kind == MAP_PIECE && it.gone)
+            .count() as u8
     }
 
     pub fn emit(&mut self, kind: u8, pos: V3, a: i32) {
@@ -1231,7 +1380,7 @@ impl Game {
                 self.garage_lift < 0.7
             } else if i == D_TUNNEL as usize {
                 !self.has(F_TUNNEL)
-            } else if i == D_GATE as usize {
+            } else if i == D_GATE as usize || i == D_CART as usize {
                 self.door_open.get(i).copied().unwrap_or(0.0) < 0.7
             } else {
                 self.door_open.get(i).copied().unwrap_or(0.0) < 0.25
@@ -1245,6 +1394,15 @@ impl Game {
                     end.add(side).add(v3(0.0, d.h, 0.0)),
                 ));
             }
+        }
+        // The crypt's stone door, wherever it has slid to.
+        if let Some(o) = self.door_open.get(D_SLAB as usize) {
+            let sl = house.fix.slab;
+            let x = sl.x + o * SLAB_SLIDE;
+            out.push(aabb(
+                v3(x - 0.7, sl.y, sl.z - 0.1),
+                v3(x + 0.7, sl.y + 2.6, sl.z + 0.1),
+            ));
         }
         // The attic hatch, shut, is part of the floor.
         if self.hatch_open < 0.5 {
@@ -1303,6 +1461,9 @@ impl Game {
         self.last_heard = None;
         self.pale.pos = self.pale.home;
         self.pale.moving = false;
+        self.slab_by = 0;
+        self.levers = [0.0; 2];
+        self.map_live = 0.0;
         self.place_traps(house);
     }
 
@@ -1587,7 +1748,7 @@ impl Game {
             if d.centre.y < -50.0 || i == D_GARAGE as usize {
                 continue;
             }
-            if i == D_FRONT as usize || i == D_GATE as usize {
+            if i == D_FRONT as usize || i == D_GATE as usize || i == D_CART as usize {
                 continue;
             }
             if i == D_TUNNEL as usize {
@@ -1634,6 +1795,25 @@ impl Game {
         out.push((Target::GarageButton, house.fix.garage_button));
         out.push((Target::GateDial, house.fix.gate_dial));
         out.push((Target::AtticWindow, house.fix.attic_scratch));
+        let ck = house.fix.clock;
+        out.push((Target::Clock, v3(ck.x + 0.22, 1.75, ck.z)));
+        out.push((Target::Piano, house.fix.piano));
+        let d = house.fix.dumb;
+        out.push((Target::Dumbwaiter(0), v3(d.x - 0.3, d.y + 0.3, d.z)));
+        out.push((Target::Dumbwaiter(1), v3(d.x - 0.3, d.y + 3.3, d.z)));
+        out.push((Target::Cot, house.fix.cot));
+        let sl = house.fix.slab;
+        out.push((
+            Target::Slab,
+            v3(
+                sl.x + SLAB_SLIDE * self.door_open[D_SLAB as usize],
+                -1.9,
+                sl.z,
+            ),
+        ));
+        for (i, l) in house.fix.levers.iter().enumerate() {
+            out.push((Target::Lever(i as u8), l.add(v3(-0.22, 0.16, 0.0))));
+        }
         if !self.has(F_FLAREBOX) {
             out.push((
                 Target::FlareBox,
@@ -1667,7 +1847,8 @@ impl Game {
             let slack = match t {
                 Target::Door(_) | Target::Hide(_) | Target::Car | Target::FrontDoor => 0.55,
                 Target::Boards | Target::CellarLock | Target::Bricks | Target::BackBar => 0.45,
-                Target::AtticWindow => 0.4,
+                Target::AtticWindow | Target::Piano | Target::Cot | Target::Slab => 0.45,
+                Target::Clock | Target::Dumbwaiter(_) | Target::Lever(_) => 0.35,
                 _ => 0.28,
             };
             if off > slack + along * 0.06 {
@@ -1840,6 +2021,73 @@ impl Game {
                 }
             }
             Target::AtticWindow => s("LOOK AT THE GLASS"),
+            Target::Clock => {
+                if self.has(F_CLOCK) {
+                    s("THE CLOCK'S CASE STANDS OPEN")
+                } else {
+                    s("THE CLOCK STOPPED. SET ITS HANDS")
+                }
+            }
+            Target::Piano => {
+                if self.has(F_REST) {
+                    s("THE PIANO IS QUIET")
+                } else {
+                    s("PLAY THE PIANO (IT CARRIES)")
+                }
+            }
+            Target::Dumbwaiter(end) => {
+                let here = if end == 0 {
+                    self.dumb < 0.05
+                } else {
+                    self.dumb > 0.95
+                };
+                if end == 1 && !self.has(F_DUMB) {
+                    if matches!(held, Some(HAMMER) | Some(CROWBAR)) {
+                        s("PULL THE NAILS OUT OF THE HATCH (LOUD)")
+                    } else {
+                        s("A HATCH, NAILED SHUT. SOMETHING IS INSIDE")
+                    }
+                } else if here && held.is_some() {
+                    s("PUT IT IN THE DUMBWAITER")
+                } else if here {
+                    if end == 0 {
+                        s("HAUL IT UP")
+                    } else {
+                        s("LET IT DOWN")
+                    }
+                } else if (end == 0 && self.dumb_up) || (end == 1 && !self.dumb_up) {
+                    s("PULL THE ROPE: CALL IT BACK")
+                } else {
+                    s("THE ROPE IS RUNNING")
+                }
+            }
+            Target::Cot => {
+                if self.has(F_DOLLBED) {
+                    s("HER DOLL IS IN HER BED")
+                } else if held == Some(DOLL) {
+                    s("LAY HER DOLL IN HER BED")
+                } else {
+                    s("HER COT. IT IS EMPTY")
+                }
+            }
+            Target::Slab => {
+                if self.slab_by == p {
+                    s("LET GO OF THE STONE")
+                } else if self.slab_by != 0 {
+                    s("SOMEONE IS HOLDING IT")
+                } else {
+                    s("HEAVE THE STONE ASIDE AND HOLD IT")
+                }
+            }
+            Target::Lever(i) => {
+                if self.has(F_LEVERS) {
+                    s("THE CART GATE IS OPEN")
+                } else if self.levers[i as usize] > 0.0 {
+                    s("IT IS DOWN. PULL THE OTHER ONE NOW")
+                } else {
+                    s("PULL THE LEVER. ITS TWIN IS FAR AWAY")
+                }
+            }
             Target::Note(_) => s("READ"),
             Target::Hide(_) => s("HIDE"),
             Target::Trap(_) => s("A TRAP. SPRING IT SHUT (CAREFULLY)"),
@@ -1932,6 +2180,45 @@ impl Game {
                     self.noise(pos, 0.35);
                 }
             }
+            Act::Clock(hour) => {
+                if self.has(F_CLOCK) {
+                    return;
+                }
+                let ck = house.fix.clock.add(v3(0.2, 1.7, 0.0));
+                if hour == self.death_hour as u16 {
+                    self.flags |= F_CLOCK;
+                    self.emit(EV_CLOCK_OPEN, ck, hour as i32);
+                    self.noise(ck, 0.55);
+                } else {
+                    // It strikes the wrong hour, loud through the hall.
+                    self.emit(EV_CLOCK, ck, hour.min(12) as i32);
+                    self.noise(ck, 0.85);
+                }
+            }
+            Act::Piano(keys) => {
+                if self.has(F_REST) {
+                    return;
+                }
+                let at = house.fix.piano;
+                if keys == TUNE && self.has(F_DOLLBED) {
+                    self.flags |= F_REST;
+                    self.rest = 0.0;
+                    self.emit(EV_PIANO, at, 2);
+                    self.emit(EV_REST, house.fix.cot, 0);
+                } else if keys == TUNE {
+                    // Her tune: he stops to hear it, then comes to the keys.
+                    self.emit(EV_PIANO, at, 1);
+                    self.noise(at, 0.5);
+                    let k = &mut self.keeper;
+                    if !matches!(k.state, KState::Down | KState::Catch) {
+                        k.listen = TUNE_LISTEN * 0.6;
+                        k.wake_to = Some(at);
+                    }
+                } else {
+                    self.emit(EV_PIANO, at, 0);
+                    self.noise(at, 0.8);
+                }
+            }
             Act::Use(t) => self.use_target(house, p, t),
             Act::Fire(from, dir) => self.fire(house, p, from, dir),
         }
@@ -1956,6 +2243,14 @@ impl Game {
                     return;
                 };
                 if it.holder != 0 || it.gone || self.locked(&it) {
+                    return;
+                }
+                // A torn piece of the map goes into the one everyone shares.
+                if it.kind == MAP_PIECE {
+                    self.items[i].gone = true;
+                    self.items[i].in_safe = false;
+                    let n = self.map_pieces();
+                    self.emit(EV_MAP_PIECE, it.pos, n as i32);
                     return;
                 }
                 // A flare picked up with an empty flare gun in hand goes in it.
@@ -2133,6 +2428,83 @@ impl Game {
                     let c = house.fix.flare_box;
                     self.emit(EV_PRY, c, 0);
                     self.noise(c, 0.6);
+                }
+            }
+            Target::Clock | Target::Piano => {}
+            Target::Dumbwaiter(end) => {
+                let d = house.fix.dumb.add(v3(0.0, 3.0 * end as f32, 0.0));
+                if end == 1 && !self.has(F_DUMB) {
+                    if matches!(held_kind, Some(HAMMER) | Some(CROWBAR)) {
+                        self.flags |= F_DUMB;
+                        self.emit(EV_PRY, d, 0);
+                        self.noise(d, 0.8);
+                    }
+                    return;
+                }
+                let here = if end == 0 {
+                    self.dumb < 0.05
+                } else {
+                    self.dumb > 0.95
+                };
+                if here {
+                    if let Some(h) = held {
+                        let n = self
+                            .items
+                            .iter()
+                            .filter(|it| it.holder == 0 && !it.gone && self.in_car(it.pos))
+                            .count();
+                        let slot = [-0.15f32, 0.15, 0.0][n.min(2)];
+                        self.items[h].holder = 0;
+                        self.items[h].pos = d.add(v3(0.0, 0.02, slot));
+                        self.emit(EV_DROP, d, 0);
+                        return;
+                    }
+                    self.dumb_up = end == 0;
+                } else {
+                    self.dumb_up = end == 1;
+                }
+                self.emit(EV_DUMB, d, self.dumb_up as i32);
+                self.noise(d, 0.35);
+            }
+            Target::Cot => {
+                if held_kind == Some(DOLL) && !self.has(F_DOLLBED) {
+                    self.flags |= F_DOLLBED;
+                    self.consume(held);
+                    self.emit(EV_DOLLBED, house.fix.cot, 0);
+                }
+            }
+            Target::Slab => {
+                let me = self.players[(p - 1) as usize].pos;
+                if self.slab_by == p {
+                    self.slab_by = 0;
+                } else if self.slab_by == 0 && flat_dist(me, house.fix.slab) < 2.0 {
+                    self.slab_by = p;
+                    self.slab_side = (me.z - house.fix.slab.z).signum();
+                    self.emit(EV_SLAB_UP, house.fix.slab, p as i32);
+                    self.noise(house.fix.slab, 0.4);
+                }
+            }
+            Target::Lever(i) => {
+                let i = i as usize;
+                if self.has(F_LEVERS) || self.levers[i] > 0.0 {
+                    return;
+                }
+                self.levers[i] = LEVER_WINDOW;
+                let l = house.fix.levers[i];
+                self.emit(EV_LEVER, l, i as i32);
+                self.noise(l, 0.4);
+                if self.levers[1 - i] > 0.0 {
+                    self.flags |= F_LEVERS;
+                    let d = D_CART as usize;
+                    self.door_want[d] = true;
+                    let c = house.doors[d].centre;
+                    self.emit(EV_CART, c, 0);
+                    self.emit(EV_DOOR_OPEN, c, d as i32);
+                    self.noise(c, 0.9);
+                } else {
+                    // Its chain runs off under the lawn to the gate.
+                    let c = house.doors[D_CART as usize].centre;
+                    self.noise(c, 0.3);
                 }
             }
             Target::Note(_) | Target::Hide(_) => {}
@@ -2317,7 +2689,20 @@ impl Game {
         if self.phase != Phase::Playing {
             return;
         }
+        let before = self.day_time;
         self.day_time += dt;
+        if before < MIDNIGHT && self.day_time >= MIDNIGHT {
+            // Twelve on a bell with no rope. If the map is whole, the chalk
+            // wakes and shows everyone in the house, for a while.
+            self.emit(EV_MIDNIGHT, v3(-4.6, 6.5, 5.0), self.map_pieces() as i32);
+            if self.map_pieces() >= 3 {
+                self.map_live = MAP_LIVE;
+            }
+        }
+        if self.rest >= 0.0 {
+            self.step_rest(house, dt);
+            return;
+        }
         self.since_contact += dt;
         for n in self.noises.iter_mut() {
             n.age += dt;
@@ -2334,6 +2719,16 @@ impl Game {
         self.step_keeper(house, dt);
         self.step_pale(house, dt);
         self.director(house, dt);
+        self.step_puzzles(house, dt);
+        // Out through the cart gate, east into the fields.
+        if self.door_open[D_CART as usize] > 0.6 {
+            for q in 0..4 {
+                let pl = &self.players[q];
+                if pl.present && !pl.escaped && pl.pos.x > 36.4 && level_of(pl.pos.y + 0.2) == 1 {
+                    self.escape(q as u8 + 1);
+                }
+            }
+        }
         // Out through the gate and into the lane: away.
         if self.door_open[D_GATE as usize] > 0.6 {
             for q in 0..4 {
@@ -2345,12 +2740,95 @@ impl Game {
         }
     }
 
+    /// The dumbwaiter's rope, the stone door someone holds aside, the cart
+    /// gate's levers springing back.
+    fn step_puzzles(&mut self, house: &House, dt: f32) {
+        let want = if self.dumb_up { 1.0 } else { 0.0 };
+        let d = clamp(want - self.dumb, -dt * 0.3, dt * 0.3);
+        if d != 0.0 {
+            let riders: Vec<usize> = (0..self.items.len())
+                .filter(|i| {
+                    let it = &self.items[*i];
+                    it.holder == 0 && !it.gone && !it.flying && self.in_car(it.pos)
+                })
+                .collect();
+            self.dumb += d;
+            for i in riders {
+                self.items[i].pos.y += d * 3.0;
+            }
+        }
+        let sl = house.fix.slab;
+        if self.slab_by != 0 {
+            let pl = &self.players[(self.slab_by - 1) as usize];
+            let dz = pl.pos.z - sl.z;
+            let crossed = dz.abs() > 0.2 && dz.signum() != self.slab_side;
+            if !pl.present || pl.escaped || pl.down > 0.0 || flat_dist(pl.pos, sl) > 2.3 || crossed
+            {
+                self.slab_by = 0;
+            }
+        }
+        let k = self.keeper.pos;
+        let keeper_near = flat_dist(k, sl) < 2.4 && (k.y - sl.y).abs() < 1.6;
+        let ds = D_SLAB as usize;
+        let open = self.slab_by != 0 || keeper_near;
+        if self.door_want[ds] && !open {
+            self.emit(EV_SLAB_DOWN, sl.add(v3(0.0, 1.0, 0.0)), 0);
+            self.noise(sl, 0.6);
+        }
+        self.door_want[ds] = open;
+        for i in 0..2 {
+            if self.levers[i] > 0.0 {
+                self.levers[i] -= dt;
+                if self.levers[i] <= 0.0 {
+                    self.levers[i] = 0.0;
+                    if !self.has(F_LEVERS) {
+                        let l = house.fix.levers[i];
+                        self.emit(EV_LEVER_BACK, l, i as i32);
+                    }
+                }
+            }
+        }
+    }
+
+    /// She sleeps: the pale thing goes to her cot, he sits down where he
+    /// stands, and after a little while the house lets everyone go.
+    fn step_rest(&mut self, house: &House, dt: f32) {
+        self.rest += dt;
+        self.map_live = 0.0;
+        let cot = house.fix.cot.add(v3(0.0, -0.55, 0.0));
+        self.pale.pos = self.pale.pos.lerp(cot, (dt * 0.4).min(1.0));
+        self.pale.moving = false;
+        self.pale_goal = self.pale.pos;
+        let k = &mut self.keeper;
+        k.speed_now = 0.0;
+        k.path.clear();
+        if k.state != KState::Down {
+            k.state = KState::Down;
+        }
+        k.goal = k.pos;
+        if self.rest > 7.0 {
+            for q in 0..4 {
+                let pl = &self.players[q];
+                if pl.present && !pl.escaped {
+                    self.escape(q as u8 + 1);
+                }
+            }
+        }
+    }
+
     /// Doors swing, the garage door lifts, the hatch drops: on every machine.
     pub fn animate(&mut self, dt: f32) {
         for i in 0..self.door_open.len() {
             let want = if self.door_want[i] { 1.0 } else { 0.0 };
-            let rate = if i == D_FRONT as usize || i == D_GATE as usize {
+            let rate = if i == D_FRONT as usize || i == D_GATE as usize || i == D_CART as usize {
                 0.6
+            } else if i == D_SLAB as usize {
+                // Stone: slow to heave aside, quick to fall back.
+                if self.door_want[i] {
+                    0.9
+                } else {
+                    2.6
+                }
             } else {
                 1.6
             };
@@ -2369,6 +2847,7 @@ impl Game {
         let reel = if k.state == KState::Reel { 1.0 } else { 0.0 };
         k.fall += (down - k.fall) * (dt * if down > 0.5 { 3.2 } else { 1.1 }).min(1.0);
         k.reel_k += (reel - k.reel_k) * (dt * 4.0).min(1.0);
+        self.map_live = (self.map_live - dt).max(0.0);
         if let Some((_, left)) = self.flare_burn.as_mut() {
             *left -= dt;
             if *left <= 0.0 {
@@ -2447,6 +2926,9 @@ impl Game {
             Some(D_FRONT) => self.door_want[D_FRONT as usize],
             Some(D_GARAGE) => self.garage_lift > 0.7,
             Some(D_TUNNEL) => self.has(F_TUNNEL),
+            // He heaves the stone aside himself.
+            Some(D_SLAB) => true,
+            Some(D_CART) => false,
             Some(D_BACKDOOR) => self.has(F_BACKBAR),
             // He never lets himself out.
             Some(D_GATE) => false,
@@ -3595,6 +4077,14 @@ impl Game {
         // joiner can place it in time whatever the network did on the way.
         w.s(&alloc::format!("{:.3}", self.sent_at));
         w.f(self.film);
+        w.u(self.death_hour as u32);
+        w.f(self.dumb);
+        w.u(self.dumb_up as u32);
+        w.u(self.slab_by as u32);
+        w.f(self.levers[0]);
+        w.f(self.levers[1]);
+        w.f(self.map_live);
+        w.f(self.rest);
         w.0
     }
 
@@ -3744,6 +4234,17 @@ impl Game {
         self.sent_at = r.word().and_then(|w| w.parse::<f64>().ok()).unwrap_or(0.0);
         // Older hosts say nothing of the story: it is not playing.
         self.film = r.f().unwrap_or(-1.0);
+        // Older hosts know no puzzles: keep what this machine has.
+        if let Some(h) = r.u() {
+            self.death_hour = h.clamp(1, 12) as u8;
+            self.dumb = r.f().unwrap_or(self.dumb);
+            self.dumb_up = r.u().map(|v| v != 0).unwrap_or(self.dumb_up);
+            self.slab_by = r.u().unwrap_or(0) as u8;
+            self.levers[0] = r.f().unwrap_or(0.0);
+            self.levers[1] = r.f().unwrap_or(0.0);
+            self.map_live = r.f().unwrap_or(0.0);
+            self.rest = r.f().unwrap_or(-1.0);
+        }
         Some((last, fresh))
     }
 

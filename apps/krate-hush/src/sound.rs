@@ -525,6 +525,10 @@ pub const S_SPRAY: usize = 46;
 pub const S_PIANO: usize = 47;
 /// A child crying behind a wall.
 pub const S_CRY: usize = 54;
+/// The living-room piano's keys, C to B: 55..61.
+pub const S_KEYS: usize = 55;
+/// A stone door grinding over the floor.
+pub const S_STONE: usize = 62;
 
 struct Voice {
     sound: usize,
@@ -756,6 +760,16 @@ impl Sound {
             clips.push(piano_note(*midi, 80 + k as u32));
         }
         clips.push(cry(90));
+        // The living-room piano's white keys, C5 to B5, a little out of
+        // tune after forty years.
+        for (k, midi) in [72.0f32, 74.1, 76.0, 76.9, 79.0, 81.1, 82.9]
+            .iter()
+            .enumerate()
+        {
+            clips.push(piano_note(*midi, 120 + k as u32));
+        }
+        // Stone dragged over stone.
+        clips.push(creak(140, 1.4, 60.0, 0.9));
         Some(Sound {
             talks: Default::default(),
             heard: [0.0; 5],

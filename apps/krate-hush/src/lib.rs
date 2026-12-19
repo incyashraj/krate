@@ -218,6 +218,14 @@ struct Options {
     /// Doors to stand open for a shot.
     open_doors: Vec<usize>,
     tame: bool,
+    /// The chalk map: pieces found, open on screen, and live for this long.
+    pieces: u8,
+    map: bool,
+    map_live: f32,
+    /// The dumbwaiter's car, placed (0 down .. 1 up).
+    dumb: Option<f32>,
+    /// The crypt's stone door, held aside.
+    slab: bool,
     level: u8,
     /// quality=auto|low|medium|high for this run.
     quality: Option<u8>,
@@ -284,6 +292,11 @@ fn options() -> Options {
         peek: 0,
         open_doors: Vec::new(),
         tame: false,
+        pieces: 0,
+        map: false,
+        map_live: 0.0,
+        dumb: None,
+        slab: false,
         level: 0,
         quality: None,
         open_mic: false,
@@ -324,6 +337,8 @@ fn options() -> Options {
             "peek=hand" => o.peek = 1,
             "peek=face" => o.peek = 2,
             "tame" => o.tame = true,
+            "map" => o.map = true,
+            "slab" => o.slab = true,
             "openmic" => o.open_mic = true,
             "quality=auto" => o.quality = Some(0),
             "quality=low" => o.quality = Some(1),
@@ -402,6 +417,15 @@ fn options() -> Options {
         }
         if let Some(v) = w.strip_prefix("flags=").and_then(|s| s.parse().ok()) {
             o.flags = v;
+        }
+        if let Some(v) = w.strip_prefix("pieces=").and_then(|s| s.parse().ok()) {
+            o.pieces = v;
+        }
+        if let Some(v) = w.strip_prefix("maplive=").and_then(|s| s.parse().ok()) {
+            o.map_live = v;
+        }
+        if let Some(v) = w.strip_prefix("dumb=").and_then(|s| s.parse().ok()) {
+            o.dumb = Some(v);
         }
         if let Some(v) = w.strip_prefix("tour=") {
             o.tour = Some(String::from(v));
@@ -702,6 +726,10 @@ struct Me {
     /// and the digits so far.
     pad: Option<(u8, String)>,
     pad_said: Option<(bool, f32)>,
+    /// When this person last played a piano key (the app's clock).
+    played_at: f32,
+    /// The chalk map open.
+    map: bool,
     escaped: Option<bool>,
 }
 
@@ -729,6 +757,8 @@ impl Me {
             reading: None,
             pad: None,
             pad_said: None,
+            played_at: -99.0,
+            map: false,
             escaped: None,
         }
     }
@@ -785,6 +815,7 @@ const T_PAUSE: u32 = 7;
 const T_TALK: u32 = 8;
 const T_CHAT: u32 = 9;
 const T_WHO: u32 = 10;
+const T_MAP: u32 = 11;
 /// The buttons for two thumbs, sized in points so a thumb finds them on
 /// any phone (48 to 72 points across, USE bigger), kept inside the part of
 /// the screen the notch and the home bar leave, and clear of the words in
@@ -812,6 +843,7 @@ fn touch_layout(
         (T_PAUSE, left + s * 1.2, row, s * 0.8, "II"),
         (T_CHAT, left + s * 3.2, row, s * 0.8, "CHAT"),
         (T_WHO, left + s * 5.2, row, s * 0.8, "WHO"),
+        (T_MAP, left + s * 7.2, row, s * 0.8, "MAP"),
     ]
 }
 
@@ -1486,6 +1518,14 @@ impl App {
                 w.s("G");
                 w.u(c as u32);
             }
+            Act::Clock(c) => {
+                w.s("H");
+                w.u(c as u32);
+            }
+            Act::Piano(c) => {
+                w.s("P");
+                w.u(c as u32);
+            }
             Act::Battery => w.s("B"),
             Act::Skip => w.s("K"),
             Act::Fire(p, d) => {
@@ -1674,6 +1714,8 @@ impl App {
                     Some("C") => r.u().map(|c| Act::Code(c as u16)),
                     Some("F") => r.u().map(|c| Act::SafeCode(c as u16)),
                     Some("G") => r.u().map(|c| Act::GateCode(c as u16)),
+                    Some("H") => r.u().map(|c| Act::Clock(c as u16)),
+                    Some("P") => r.u().map(|c| Act::Piano(c as u16)),
                     Some("B") => Some(Act::Battery),
                     Some("K") => Some(Act::Skip),
                     Some("W") => {
@@ -1825,8 +1867,15 @@ impl App {
                         self.game.has(F_IGNITION)
                             && flat_dist(self.me.pos, self.house.fix.car) < 5.0,
                     );
-                    self.win_how = String::from(if self.me.escaped == Some(true) {
+                    let at = self.me.pos;
+                    self.win_how = String::from(if self.game.has(F_REST) {
+                        "SHE SLEEPS. HE SITS DOWN AT HER DOOR, AND THE HOUSE LETS YOU GO"
+                    } else if self.me.escaped == Some(true) {
                         "YOU DROVE OUT THROUGH THE GARAGE"
+                    } else if at.x > 35.5 {
+                        "THROUGH THE CART GATE, OUT INTO THE FIELDS"
+                    } else if at.z > 29.5 {
+                        "THROUGH THE IRON GATE AND DOWN THE LANE"
                     } else {
                         "OUT OF THE FRONT DOOR, INTO THE DARK"
                     });
@@ -1937,8 +1986,12 @@ impl App {
                 self.later
                     .push((self.time + 4.2, S_MUSIC, e.pos, 0.8, 40.0));
                 line(out, "musicbox:wound");
-                if e.a == me {
-                    self.say("HER TUNE. HE STOPS TO LISTEN");
+                if e.a == me || near(e.pos) < 6.0 {
+                    // The notes, as a tuner would write them on the lid.
+                    self.toast = Some((
+                        String::from("HER TUNE: E G B A G ... HE STOPS TO LISTEN"),
+                        6.0,
+                    ));
                 }
             }
             EV_FELL => {
@@ -1955,6 +2008,127 @@ impl App {
                 );
                 line(out, &format!("keeper:up angrier {}", e.a));
                 self.say("HE IS UP AGAIN. ANGRIER");
+            }
+            EV_MAP_PIECE => {
+                snd(&mut self.sound, S_PICKUP, e.pos, 0.6, 6.0);
+                line(out, &format!("map:piece {}", e.a));
+                self.say(match e.a {
+                    1 => "A TORN PIECE OF A CHALK MAP. ONE OF THREE",
+                    2 => "ANOTHER PIECE OF THE MAP. ONE MORE",
+                    _ => "THE MAP IS WHOLE. IT IS ONLY CHALK. FOR NOW",
+                });
+            }
+            EV_MIDNIGHT => {
+                let pos = e.pos;
+                for k in 0..12 {
+                    self.later
+                        .push((self.time + k as f32 * 2.2, S_BELL, pos, 1.0, 80.0));
+                }
+                line(out, &format!("midnight:pieces {}", e.a));
+                self.say(if e.a >= 3 {
+                    "MIDNIGHT. THE CHALK ON THE MAP IS MOVING (M)"
+                } else {
+                    "THE CHAPEL BELL. MIDNIGHT"
+                });
+            }
+            EV_CLOCK | EV_CLOCK_OPEN => {
+                let n = e.a.clamp(1, 12);
+                for k in 0..n {
+                    self.later
+                        .push((self.time + k as f32 * 1.1, S_CHIME, e.pos, 1.0, 30.0));
+                }
+                line(
+                    out,
+                    &format!("clock:set {} open {}", e.a, e.kind == EV_CLOCK_OPEN),
+                );
+                if e.kind == EV_CLOCK_OPEN {
+                    self.later
+                        .push((self.time + n as f32 * 1.1, S_CREAK_DOOR, e.pos, 0.8, 10.0));
+                    if near(e.pos) < 6.0 {
+                        self.say("THE CLOCK STRIKES HER HOUR. ITS CASE SWINGS OPEN");
+                    }
+                } else if near(e.pos) < 6.0 {
+                    self.say("IT STRIKES, LOUD. NOTHING ELSE HAPPENS");
+                }
+            }
+            EV_PIANO => {
+                line(out, &format!("piano:played {}", e.a));
+                // The one who played heard each key go down already.
+                let played_here = self.me.played_at > self.time - 3.0;
+                if !played_here {
+                    let keys: &[usize] = if e.a >= 1 {
+                        &[2, 4, 6, 5, 4]
+                    } else {
+                        &[0, 1, 5, 2, 6]
+                    };
+                    for (k, n) in keys.iter().enumerate() {
+                        self.later.push((
+                            self.time + k as f32 * 0.42,
+                            S_KEYS + *n,
+                            e.pos,
+                            0.9,
+                            30.0,
+                        ));
+                    }
+                }
+                if e.a == 1 && near(e.pos) < 8.0 {
+                    self.say("SHE STIRS UPSTAIRS. SOMETHING IS MISSING FROM HER BED");
+                } else if e.a == 0 && played_here {
+                    self.say("WRONG NOTES. THE WHOLE HOUSE HEARD THEM");
+                }
+            }
+            EV_DOLLBED => {
+                snd(&mut self.sound, S_FLOOR, e.pos, 0.5, 6.0);
+                line(out, "doll:in her bed");
+                if near(e.pos) < 4.0 {
+                    self.say("HER DOLL IN HER BED. SOMEWHERE, A PIANO KEY SOUNDS");
+                }
+                self.later
+                    .push((self.time + 1.5, S_KEYS + 2, self.house.fix.piano, 0.5, 40.0));
+            }
+            EV_REST => {
+                line(out, "rest:she sleeps");
+                snd(&mut self.sound, S_MUSIC, e.pos, 1.0, 80.0);
+                self.say("SHE IS ASLEEP");
+            }
+            EV_LEVER => {
+                snd(&mut self.sound, S_CHAIN, e.pos, 0.9, 20.0);
+                line(out, &format!("lever:pulled {}", e.a));
+            }
+            EV_LEVER_BACK => {
+                snd(&mut self.sound, S_CLICK, e.pos, 1.0, 14.0);
+                line(out, &format!("lever:back {}", e.a));
+                if near(e.pos) < 4.0 {
+                    self.say("IT SPRINGS BACK. BOTH AT ONCE, THEN");
+                }
+            }
+            EV_CART => {
+                snd(&mut self.sound, S_CREAK_DOOR, e.pos, 1.3, 60.0);
+                snd(&mut self.sound, S_CHAIN, e.pos, 1.2, 60.0);
+                line(out, "cart:open");
+                self.say("THE CART GATE GROANS OPEN. EAST WALL");
+            }
+            EV_SLAB_UP => {
+                snd(&mut self.sound, S_STONE, e.pos, 1.0, 20.0);
+                line(out, &format!("slab:held {}", e.a));
+            }
+            EV_SLAB_DOWN => {
+                snd(&mut self.sound, S_SLAM, e.pos, 1.2, 24.0);
+                line(out, "slab:fell");
+            }
+            EV_DUMB => {
+                snd(&mut self.sound, S_CREAK_DOOR, e.pos, 0.8, 14.0);
+                self.later.push((
+                    self.time + 1.6,
+                    S_CREAK_DOOR,
+                    e.pos.add(v3(0.0, 1.5, 0.0)),
+                    0.6,
+                    14.0,
+                ));
+                line(
+                    out,
+                    &format!("dumbwaiter:going {}", if e.a != 0 { "up" } else { "down" }),
+                );
             }
             EV_DRY => {
                 snd(&mut self.sound, S_CLICK, e.pos, 0.6, 6.0);
@@ -2382,12 +2556,17 @@ fn seen_parts(house: &House, g: &Game, eye: V3) -> u32 {
 const PAD_KEYPAD: u8 = 0;
 const PAD_SAFE: u8 = 1;
 const PAD_GATE: u8 = 2;
+/// The hall clock's hands: two figures, 01 to 12.
+const PAD_CLOCK: u8 = 3;
+/// The piano: seven white keys, C to B, five notes.
+const PAD_PIANO: u8 = 4;
 
 fn pad_len(mode: u8) -> usize {
-    if mode == PAD_SAFE {
-        3
-    } else {
-        4
+    match mode {
+        PAD_SAFE => 3,
+        PAD_CLOCK => 2,
+        PAD_PIANO => 5,
+        _ => 4,
     }
 }
 
@@ -2395,11 +2574,246 @@ fn pad_act(mode: u8, v: u16) -> Act {
     match mode {
         PAD_SAFE => Act::SafeCode(v),
         PAD_GATE => Act::GateCode(v),
+        PAD_CLOCK => Act::Clock(v),
+        PAD_PIANO => Act::Piano(v),
         _ => Act::Code(v),
     }
 }
 
+/// The piano's keys, as the pad shows them.
+const KEYS: [&str; 7] = ["C", "D", "E", "F", "G", "A", "B"];
+
 // ---- the check run ---------------------------------------------------------------
+
+/// The puzzles, the teamwork doors, both endings and the chalk map, each
+/// played by the rules on a fresh house.
+fn puzzle_checks(house: &House, out: &OutputStream, fails: &mut Vec<&str>) {
+    let ok = |cond: bool, what: &'static str, fails: &mut Vec<&str>| {
+        line(
+            out,
+            &format!("{}:{}", what, if cond { "yes" } else { "no" }),
+        );
+        if !cond {
+            fails.push(what);
+        }
+    };
+    let take = |g: &mut Game, kind: u8, nth: usize| -> bool {
+        let Some(i) = g
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, it)| it.kind == kind)
+            .nth(nth)
+            .map(|(i, _)| i)
+        else {
+            return false;
+        };
+        let was = g.items[i];
+        g.players[0].pos = was.pos;
+        g.act(house, 1, Act::Use(Target::Item(i as u8)));
+        g.items[i].holder == 1 || (g.items[i].gone && !was.gone)
+    };
+    let run = |g: &mut Game, secs: f32| {
+        let mut t = 0.0;
+        while t < secs {
+            g.step(house, 0.05);
+            t += 0.05;
+        }
+    };
+    let fresh = || {
+        let mut g = Game::new(house, 4242);
+        g.players[0].present = true;
+        g.players[0].pos = v3(8.0, 0.0, 9.0);
+        g.keeper.pos = v3(30.0, -3.0, 30.0);
+        g
+    };
+    // The portraits' safe: the plates say the code in the riddle's order.
+    let mut g = fresh();
+    let piece0_shut = !take(&mut g, MAP_PIECE, 0);
+    let sc = g.safe_code;
+    g.act(
+        house,
+        1,
+        Act::SafeCode(sc[0] as u16 * 100 + sc[1] as u16 * 10 + sc[2] as u16),
+    );
+    let piece0 = take(&mut g, MAP_PIECE, 0) && g.map_pieces() == 1;
+    // The clock: the wrong hour strikes and stays shut; hers opens it.
+    let wrong = g.death_hour % 12 + 1;
+    g.act(house, 1, Act::Clock(wrong as u16));
+    let clock_holds = !g.has(F_CLOCK) && !take(&mut g, MAP_PIECE, 1);
+    g.act(house, 1, Act::Clock(g.death_hour as u16));
+    let piece1 = g.has(F_CLOCK) && take(&mut g, MAP_PIECE, 2 - 1) && g.map_pieces() == 2;
+    // The dumbwaiter: its piece sits upstairs behind nails; called down
+    // from the scullery it can be taken.
+    let up_locked = !take(&mut g, MAP_PIECE, 2);
+    g.players[0].pos = v3(25.8, 0.0, 2.65);
+    g.act(house, 1, Act::Use(Target::Dumbwaiter(0)));
+    run(&mut g, 4.0);
+    let came_down = g.dumb < 0.05;
+    let piece2 = take(&mut g, MAP_PIECE, 2) && g.map_pieces() == 3;
+    // It carries: a crowbar put in below rides up.
+    let carried = take(&mut g, CROWBAR, 0) && {
+        g.players[0].pos = v3(25.8, 0.0, 2.65);
+        g.act(house, 1, Act::Use(Target::Dumbwaiter(0)));
+        g.act(house, 1, Act::Use(Target::Dumbwaiter(0)));
+        run(&mut g, 4.0);
+        let i = g
+            .items
+            .iter()
+            .position(|it| it.kind == CROWBAR)
+            .unwrap_or(0);
+        g.dumb > 0.95 && g.items[i].pos.y > 3.5 && g.locked(&g.items[i])
+    };
+    g.players[0].pos = v3(25.8, 3.0, 2.65);
+    g.act(house, 1, Act::Use(Target::Dumbwaiter(1)));
+    let nails_hold = !g.has(F_DUMB);
+    line(
+        out,
+        &format!(
+            "puzzles:safe piece shut {} opens {} clock wrong holds {} hour {} opens {} dumbwaiter piece locked up {} called down {} taken {} carries {} nails hold bare hands {}",
+            piece0_shut, piece0, clock_holds, g.death_hour, piece1, up_locked, came_down, piece2, carried, nails_hold
+        ),
+    );
+    ok(
+        piece0_shut
+            && piece0
+            && clock_holds
+            && piece1
+            && up_locked
+            && came_down
+            && piece2
+            && carried
+            && nails_hold,
+        "puzzles",
+        fails,
+    );
+    // The chalk map: whole, it wakes at midnight for 45 s, once a night.
+    g.day_time = MIDNIGHT - 1.0;
+    run(&mut g, 2.0);
+    let woke = g.map_live > 40.0;
+    run(&mut g, 50.0);
+    let slept = g.map_live == 0.0;
+    run(&mut g, 120.0);
+    let once = g.map_live == 0.0;
+    let mut h = fresh();
+    h.day_time = MIDNIGHT - 1.0;
+    run(&mut h, 2.0);
+    let torn_stays_cold = h.map_live == 0.0;
+    line(
+        out,
+        &format!(
+            "chalk_map:whole wakes at midnight {} sleeps after {} once a night {} torn stays cold {}",
+            woke, slept, once, torn_stays_cold
+        ),
+    );
+    ok(woke && slept && once && torn_stays_cold, "chalk_map", fails);
+    // Put her to rest: her tune alone only stops him; with her doll in
+    // her bed, she sleeps and everyone is let go.
+    let mut g = fresh();
+    g.act(house, 1, Act::Piano(TUNE));
+    let tune_alone = !g.has(F_REST) && g.keeper.listen > 0.0;
+    let doll = take(&mut g, DOLL, 0);
+    g.players[0].pos = house.fix.cot.add(v3(0.0, -0.55, 0.8));
+    g.act(house, 1, Act::Use(Target::Cot));
+    let in_bed = g.has(F_DOLLBED);
+    g.act(house, 1, Act::Piano(11111));
+    let wrong_notes = !g.has(F_REST);
+    g.act(house, 1, Act::Piano(TUNE));
+    run(&mut g, 8.0);
+    let rested = g.has(F_REST) && g.players[0].escaped;
+    line(
+        out,
+        &format!(
+            "rest_ending:tune alone stops him {} doll {} in bed {} wrong notes nothing {} she sleeps and all go {}",
+            tune_alone, doll, in_bed, wrong_notes, rested
+        ),
+    );
+    ok(
+        tune_alone && doll && in_bed && wrong_notes && rested,
+        "rest_ending",
+        fails,
+    );
+    // The cart gate: two levers within 3 s; one alone springs back.
+    let mut g = fresh();
+    g.players[1].present = true;
+    g.players[0].pos = v3(35.2, 0.0, 20.4);
+    g.players[1].pos = v3(15.0, 0.0, -5.0);
+    g.act(house, 1, Act::Use(Target::Lever(0)));
+    run(&mut g, 3.5);
+    g.act(house, 2, Act::Use(Target::Lever(1)));
+    let alone_springs = !g.has(F_LEVERS);
+    run(&mut g, 3.5);
+    g.act(house, 1, Act::Use(Target::Lever(0)));
+    run(&mut g, 1.0);
+    g.act(house, 2, Act::Use(Target::Lever(1)));
+    run(&mut g, 3.0);
+    let opened = g.has(F_LEVERS) && g.door_open[D_CART as usize] > 0.6;
+    g.players[0].pos = v3(36.8, 0.0, 18.0);
+    run(&mut g, 0.2);
+    let out_east = g.players[0].escaped;
+    line(
+        out,
+        &format!(
+            "cart_gate:one lever springs back {} two together open {} out east {}",
+            alone_springs, opened, out_east
+        ),
+    );
+    ok(alone_springs && opened && out_east, "cart_gate", fails);
+    // The crypt's stone door: held from one side it stays aside; the one
+    // holding it cannot walk through, so it takes two.
+    let mut g = fresh();
+    g.players[1].present = true;
+    let sl = house.fix.slab;
+    let shut_box = g
+        .door_boxes(house)
+        .iter()
+        .any(|b| b.hit(v3(-12.1, -2.0, 4.4), v3(-12.1, -2.0, 5.8)).is_some());
+    g.players[0].pos = v3(sl.x, -3.0, sl.z + 0.9);
+    g.act(house, 1, Act::Use(Target::Slab));
+    run(&mut g, 2.5);
+    let open_box = g
+        .door_boxes(house)
+        .iter()
+        .any(|b| b.hit(v3(-12.1, -2.0, 4.4), v3(-12.1, -2.0, 5.8)).is_some());
+    let held = g.door_open[D_SLAB as usize] > 0.95 && !open_box;
+    g.players[1].pos = v3(sl.x, -3.0, sl.z - 0.9);
+    run(&mut g, 0.5);
+    let other_passes = g.door_open[D_SLAB as usize] > 0.95;
+    g.players[0].pos = v3(sl.x, -3.0, sl.z - 0.9);
+    run(&mut g, 1.0);
+    let holder_cannot = g.slab_by == 0 && g.door_open[D_SLAB as usize] < 0.5;
+    line(
+        out,
+        &format!(
+            "slab:shut blocks {} held aside {} the other passes {} the holder cannot follow {}",
+            shut_box, held, other_passes, holder_cannot
+        ),
+    );
+    ok(
+        shut_box && held && other_passes && holder_cannot,
+        "slab",
+        fails,
+    );
+    // Everything new crosses the wire.
+    let mut g = fresh();
+    g.dumb = 0.4;
+    g.dumb_up = false;
+    g.slab_by = 2;
+    g.levers = [1.5, 0.0];
+    g.map_live = 12.0;
+    let text = g.snapshot(1);
+    let mut j = Game::new(house, 4242);
+    j.apply_snapshot(&text, 0);
+    let synced = j.death_hour == g.death_hour
+        && (j.dumb - 0.4).abs() < 0.01
+        && !j.dumb_up
+        && j.slab_by == 2
+        && (j.levers[0] - 1.5).abs() < 0.01
+        && (j.map_live - 12.0).abs() < 0.01
+        && j.rest < 0.0;
+    line(out, &format!("puzzle_sync:{}", synced));
+    ok(synced, "puzzle_sync", fails);
+}
 
 fn quick(out: &OutputStream) -> i32 {
     let started = clock::monotonic_nanos();
@@ -2684,6 +3098,7 @@ fn quick(out: &OutputStream) -> i32 {
         "passages",
         &mut fails,
     );
+    puzzle_checks(&house, out, &mut fails);
     // The plan, for drawing the floor plan from (scripts read these lines).
     for (i, r) in house.rooms.iter().enumerate().skip(1) {
         line(
@@ -2701,6 +3116,9 @@ fn quick(out: &OutputStream) -> i32 {
         );
     }
     for (i, d) in house.doors.iter().enumerate() {
+        if d.centre.y < -50.0 {
+            continue;
+        }
         line(
             out,
             &format!(
@@ -3534,6 +3952,25 @@ impl Guest for Component {
             app.new_house(seed);
             app.game.day = opt.day;
             app.game.flags |= opt.flags;
+            let mut left = opt.pieces;
+            for it in app.game.items.iter_mut() {
+                if it.kind == MAP_PIECE && left > 0 {
+                    it.gone = true;
+                    left -= 1;
+                }
+            }
+            app.game.map_live = opt.map_live;
+            app.me.map = opt.map;
+            if let Some(d) = opt.dumb {
+                app.game.dumb = d;
+                app.game.dumb_up = d > 0.5;
+            }
+            if opt.slab {
+                app.game.slab_by = 2;
+                let d = D_SLAB as usize;
+                app.game.door_want[d] = true;
+                app.game.door_open[d] = 1.0;
+            }
             if opt.flags & F_HATCH != 0 {
                 app.game.hatch_open = 1.0;
             }
@@ -4515,7 +4952,7 @@ impl Guest for Component {
                     ui.right(&c);
                     let mut y = if c.two { c.ry } else { y + px * 4.0 };
                     let kx = if c.two { c.rx } else { menu_screen.0 * 0.5 };
-                    let rows: [(&str, &str); 9] = [
+                    let rows: [(&str, &str); 10] = [
                         ("MOUSE", "LOOK"),
                         ("W A S D", "WALK"),
                         ("SHIFT", "RUN (HE HEARS IT)"),
@@ -4524,6 +4961,7 @@ impl Guest for Component {
                         ("F", "TORCH"),
                         ("G, Q", "DROP, THROW"),
                         ("R", "FIT A BATTERY"),
+                        ("M", "THE CHALK MAP"),
                         ("ESC", "PAUSE"),
                     ];
                     // Keys and what they do, both halves fitted to the column.
@@ -4750,7 +5188,16 @@ impl Guest for Component {
                     ui.left(&c);
                     let won = app.screen == Screen::Won;
                     if won {
-                        ui.centre("YOU GOT OUT", c.ly, px * 3.0, PALE);
+                        ui.centre(
+                            if app.game.has(F_REST) {
+                                "SHE IS AT REST"
+                            } else {
+                                "YOU GOT OUT"
+                            },
+                            c.ly,
+                            px * 3.0,
+                            PALE,
+                        );
                         ui.centre(&app.win_how.clone(), c.ly + px * 30.0, px, INK);
                     } else {
                         ui.centre("THE HOUSE KEEPS YOU", c.ly, px * 3.0, RED);
@@ -5184,6 +5631,19 @@ impl Guest for Component {
                 if touch.pressed.contains(&T_WHO) {
                     app.roster_open = !app.roster_open;
                 }
+                if touch.pressed.contains(&T_MAP) || (!typing && fr.keys.iter().any(|x| x == "m")) {
+                    app.me.map = !app.me.map;
+                    if app.me.map {
+                        line(
+                            &out,
+                            &format!(
+                                "map:open pieces {} live {:.0}",
+                                app.game.map_pieces(),
+                                app.game.map_live
+                            ),
+                        );
+                    }
+                }
                 app.roster_shown = app.net.online()
                     && (app.roster_open
                         || (!typing && (events::key_held("tab") || events::key_held("Tab"))));
@@ -5362,6 +5822,20 @@ impl Guest for Component {
                         app.me.yaw += wrap_angle(yaw - app.me.yaw) * (dt * 8.0).min(1.0);
                     }
                 }
+                // Holding the crypt's stone aside: you stand braced. A step
+                // lets it go.
+                if app.game.slab_by == me && (mv.0 != 0.0 || mv.1 != 0.0) {
+                    let moving = pressed("w")
+                        || pressed("s")
+                        || pressed("a")
+                        || pressed("d")
+                        || touch.stick.0.abs() + touch.stick.1.abs() > 0.6;
+                    if moving {
+                        app.act(Act::Use(Target::Slab));
+                        app.game.slab_by = 0;
+                    }
+                    mv = (0.0, 0.0);
+                }
                 if pressed("c") || touch.pressed.contains(&T_CROUCH) {
                     app.me.crouch = !app.me.crouch;
                 }
@@ -5516,7 +5990,30 @@ impl Guest for Component {
                     }
                 } else if let Some((mode, code)) = app.me.pad.as_mut() {
                     let len = pad_len(*mode);
-                    take_typing(code, &fr.typed, len, true);
+                    let mut keys_hit: Vec<usize> = Vec::new();
+                    if *mode == PAD_PIANO {
+                        // Letters as the keys are named, or 1..7.
+                        for c in fr.typed.chars() {
+                            let k = match c.to_ascii_uppercase() {
+                                'C' | '1' => Some(0),
+                                'D' | '2' => Some(1),
+                                'E' | '3' => Some(2),
+                                'F' | '4' => Some(3),
+                                'G' | '5' => Some(4),
+                                'A' | '6' => Some(5),
+                                'B' | '7' => Some(6),
+                                _ => None,
+                            };
+                            if let Some(k) = k {
+                                if code.len() < len {
+                                    code.push((b'1' + k as u8) as char);
+                                    keys_hit.push(k);
+                                }
+                            }
+                        }
+                    } else {
+                        take_typing(code, &fr.typed, len, true);
+                    }
                     if pressed("backspace") {
                         code.pop();
                     }
@@ -5529,7 +6026,11 @@ impl Guest for Component {
                         {
                             let d = *id - B_PAD;
                             if let Some((_, c)) = app.me.pad.as_mut() {
-                                if d < 10 && c.len() < len {
+                                if mode == PAD_PIANO && (1..=7).contains(&d) && c.len() < len {
+                                    c.push((b'0' + d as u8) as char);
+                                    keys_hit.push(d as usize - 1);
+                                } else if mode == PAD_PIANO && d < 10 {
+                                } else if d < 10 && c.len() < len {
                                     c.push((b'0' + d as u8) as char);
                                 } else if d == 10 {
                                     c.pop();
@@ -5537,6 +6038,14 @@ impl Guest for Component {
                                     app.me.pad = None;
                                 }
                             }
+                        }
+                    }
+                    for k in keys_hit {
+                        app.me.played_at = app.time;
+                        let at = app.house.fix.piano;
+                        let ear = app.ear();
+                        if let Some(s) = app.sound.as_mut() {
+                            s.at(S_KEYS + k, at, 1.0, 30.0, &ear);
                         }
                     }
                     if let Some((_, c)) = app.me.pad.as_ref() {
@@ -5585,10 +6094,20 @@ impl Guest for Component {
                             Target::GateDial if !app.game.has(F_GATE) => {
                                 app.me.pad = Some((PAD_GATE, String::new()))
                             }
+                            Target::Clock if !app.game.has(F_CLOCK) => {
+                                app.me.pad = Some((PAD_CLOCK, String::new()))
+                            }
+                            Target::Piano if !app.game.has(F_REST) => {
+                                app.me.pad = Some((PAD_PIANO, String::new()))
+                            }
                             Target::AtticWindow => {
                                 app.me.reading = Some(NOTE_GATE);
                             }
-                            Target::Keypad | Target::Safe | Target::GateDial => {}
+                            Target::Keypad
+                            | Target::Safe
+                            | Target::GateDial
+                            | Target::Clock
+                            | Target::Piano => {}
                             _ => {
                                 app.act(Act::Use(t));
                                 if let Some(s) = app.sound.as_mut() {
@@ -6605,6 +7124,134 @@ fn draw_roster(ui: &mut Ui, app: &App, cx: f32, top: f32, px: f32, playing: bool
     top + h
 }
 
+/// Elias's chalk map: the pieces found so far, the floor you stand on, and
+/// for a little while after the bell strikes twelve, everyone in the house.
+fn draw_map(ui: &mut Ui, app: &App, w: f32, h: f32, px: f32) {
+    let g = &app.game;
+    let pieces = g.map_pieces();
+    let lvl = level_of(app.me.pos.y + 0.2);
+    let (gx0, gz0, gx1, gz1) = GROUNDS;
+    let (mw, mh) = (gx1 - gx0, gz1 - gz0);
+    let k = ((w * 0.92) / mw).min((h * 0.72) / mh);
+    let (pw, ph) = (mw * k, mh * k);
+    let (x0, y0) = ((w - pw) * 0.5, (h - ph) * 0.5 + px * 6.0);
+    ui.rect(0.0, 0.0, w, h, [0.0, 0.0, 0.0, 0.55]);
+    ui.rect(
+        x0 - px * 3.0,
+        y0 - px * 3.0,
+        pw + px * 6.0,
+        ph + px * 6.0,
+        [0.018, 0.02, 0.022, 0.97],
+    );
+    let to = |x: f32, z: f32| (x0 + (x - gx0) * k, y0 + (z - gz0) * k);
+    let third = |x: f32| -> u8 {
+        if x < gx0 + mw / 3.0 {
+            0
+        } else if x < gx0 + mw * 2.0 / 3.0 {
+            1
+        } else {
+            2
+        }
+    };
+    // Which thirds are found: the pieces in the order they were taken.
+    let found = |t: u8| t < pieces;
+    let chalk: Rgba = [0.86, 0.86, 0.8, 0.9];
+    let faint: Rgba = [0.86, 0.86, 0.8, 0.25];
+    let line_w = (px * 0.5).max(1.0);
+    let outline = |ui: &mut Ui, ax: f32, az: f32, bx: f32, bz: f32, col: Rgba| {
+        let (a, b) = (to(ax, az), to(bx, bz));
+        ui.rect(a.0, a.1, b.0 - a.0, line_w, col);
+        ui.rect(a.0, b.1 - line_w, b.0 - a.0, line_w, col);
+        ui.rect(a.0, a.1, line_w, b.1 - a.1, col);
+        ui.rect(b.0 - line_w, a.1, line_w, b.1 - a.1, col);
+    };
+    for t in 0..3u8 {
+        if !found(t) {
+            // A torn gap where a piece is missing.
+            let (a, _) = to(gx0 + mw * t as f32 / 3.0, gz0);
+            ui.rect(a, y0, pw / 3.0, ph, [0.0, 0.0, 0.0, 0.95]);
+        }
+    }
+    if lvl == 1 {
+        for t in 0..3u8 {
+            if found(t) {
+                let ax = gx0 + mw * t as f32 / 3.0;
+                outline(ui, ax, gz0, ax + mw / 3.0, gz1, faint);
+            }
+        }
+    }
+    for r in app.house.rooms.iter().skip(1) {
+        let cx = (r.x0 + r.x1) * 0.5;
+        if r.lvl as usize != lvl || !found(third(cx)) {
+            continue;
+        }
+        outline(ui, r.x0, r.z0, r.x1, r.z1, chalk);
+        let tpx = (px * 0.5).max(ui.density).round();
+        let name = r.name.to_uppercase();
+        if ui.width(&name, tpx) < (r.x1 - r.x0) * k * 0.92 {
+            let (c, m) = (to(cx, (r.z0 + r.z1) * 0.5), tpx * 3.5);
+            ui.centre_at(&name, c.0, c.1 - m, tpx, faint);
+        }
+    }
+    let live = g.map_live > 0.0 && pieces >= 3;
+    if live {
+        let dot = |ui: &mut Ui, p: V3, col: Rgba, r: f32| {
+            let (x, y) = to(p.x, p.z);
+            let here = level_of(p.y + 0.2) == lvl;
+            ui.disc(x, y, r, col, !here);
+        };
+        let tpx = (px * 0.6).max(ui.density).round();
+        let mut tag = |ui: &mut Ui, p: V3, s: &str, col: Rgba| {
+            let (x, y) = to(p.x, p.z);
+            ui.text(s, x + px * 2.6, y - tpx * 3.5, tpx, col);
+        };
+        for (i, pl) in g.players.iter().enumerate() {
+            if pl.present && !pl.escaped {
+                let c = PLAYER_COLOURS[i];
+                let col = [c[0], c[1], c[2], 1.0];
+                dot(ui, pl.pos, col, px * 1.6);
+                if i as u8 + 1 == app.me_n() {
+                    tag(ui, pl.pos, "YOU", col);
+                } else if !pl.name.is_empty() {
+                    tag(ui, pl.pos, &pl.name.clone(), col);
+                }
+            }
+        }
+        dot(ui, g.keeper.pos, RED, px * 2.4);
+        tag(ui, g.keeper.pos, "HIM", RED);
+        dot(ui, g.pale.pos, [0.9, 0.9, 1.0, 0.85], px * 1.2);
+        tag(ui, g.pale.pos, "HER", [0.9, 0.9, 1.0, 0.85]);
+    }
+    let floor = [
+        "THE CRYPT AND CELLARS",
+        "THE GROUND FLOOR AND GROUNDS",
+        "UPSTAIRS",
+        "THE ATTIC",
+    ];
+    ui.centre("THE CHALK MAP", y0 - px * 20.0, px * 1.4, INK);
+    ui.centre(
+        &format!("{}  -  {} OF 3 PIECES", floor[lvl.min(3)], pieces),
+        y0 - px * 9.0,
+        (px * 0.75).round().max(2.0),
+        DIM,
+    );
+    let foot = if pieces == 0 {
+        String::from("NOTHING YET. ITS PIECES ARE LOCKED AWAY IN THE HOUSE")
+    } else if live {
+        format!("THE CHALK IS MOVING. {} SECONDS", g.map_live.ceil() as u32)
+    } else if pieces < 3 {
+        String::from("TORN. FIND THE REST OF IT")
+    } else {
+        String::from("THE CHALK IS COLD. IT WAKES WHEN THE CHAPEL BELL STRIKES TWELVE")
+    };
+    ui.centre(
+        &foot,
+        y0 + ph + px * 6.0,
+        (px * 0.75).round().max(2.0),
+        if live { PALE } else { DIM },
+    );
+}
+
 fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f32) {
     let (w, h) = ui.screen;
     let px = ui.px;
@@ -6930,6 +7577,9 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
             DIM,
         );
     }
+    if app.me.map {
+        draw_map(ui, app, w, h, px);
+    }
     if let Some((mode, code)) = app.me.pad.as_ref() {
         let len = pad_len(*mode);
         let pw = px * 70.0;
@@ -6940,23 +7590,42 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
             match *mode {
                 PAD_SAFE => "THE SAFE'S DIAL",
                 PAD_GATE => "THE GATE'S DIAL",
+                PAD_CLOCK => "SET THE HANDS: AN HOUR, 01 TO 12",
+                PAD_PIANO => "THE PIANO: FIVE NOTES",
                 _ => "THE KEYPAD",
             },
             y0 + px * 5.0,
             px,
             DIM,
         );
-        let mut shown = code.clone();
+        let mut shown: String = if *mode == PAD_PIANO {
+            code.chars()
+                .map(|c| {
+                    let k = (c as u8).saturating_sub(b'1') as usize;
+                    KEYS[k.min(6)]
+                })
+                .collect::<Vec<&str>>()
+                .join("")
+        } else {
+            code.clone()
+        };
         while shown.chars().count() < len {
             shown.push('-');
         }
         ui.centre(&shown, y0 + px * 16.0, px * 2.0, PALE);
-        let keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "<", "0", "X"];
+        let keys: &[&str] = if *mode == PAD_PIANO {
+            &["C", "D", "E", "F", "G", "A", "B", "<", "X"]
+        } else {
+            &["1", "2", "3", "4", "5", "6", "7", "8", "9", "<", "0", "X"]
+        };
         for (i, label) in keys.iter().enumerate() {
             let (col, row) = (i % 3, i / 3);
             let id = match *label {
                 "<" => B_PAD + 10,
                 "X" => B_PAD + 11,
+                d if *mode == PAD_PIANO => {
+                    B_PAD + 1 + KEYS.iter().position(|k| *k == d).unwrap_or(0) as u32
+                }
                 d => B_PAD + d.parse::<u32>().unwrap_or(0),
             };
             let cx = x0 + pw * (0.25 + col as f32 * 0.25);

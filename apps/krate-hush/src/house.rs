@@ -669,6 +669,11 @@ pub const D_GREENHOUSE: u8 = 25;
 pub const D_LODGE: u8 = 26;
 /// The iron gate in the grounds' wall: the way out to the lane.
 pub const D_GATE: u8 = 27;
+/// The stone door at the foot of the crypt stairs: it falls shut unless
+/// someone holds it up.
+pub const D_SLAB: u8 = 29;
+/// The cart gate in the east wall: two levers, pulled together.
+pub const D_CART: u8 = 30;
 
 const WALLS: &[Wall] = &[
     // ground floor, outside
@@ -814,7 +819,10 @@ const WALLS: &[Wall] = &[
         3.2,
     ),
     tall(wz(1, -16.0, -12.0, 30.0, &[]), 3.2),
-    tall(wz(1, 36.0, -12.0, 30.0, &[]), 3.2),
+    tall(
+        wz(1, 36.0, -12.0, 30.0, &[door_w(18.0, 2.6, 2.6, D_CART)]),
+        3.2,
+    ),
 ];
 
 // ---- doors -----------------------------------------------------------------------
@@ -936,7 +944,24 @@ pub struct Fixtures {
     pub gate_dial: V3,
     /// Where the gate's numbers are scratched on the attic's round window.
     pub attic_scratch: V3,
+    /// The dumbwaiter car's floor when it is down in the scullery.
+    pub dumb: V3,
+    /// Her doll, on her coffin in the crypt.
+    pub doll_tomb: V3,
+    /// The upright piano in the living room (its keys' middle) and her cot.
+    pub piano: V3,
+    pub cot: V3,
+    /// The crypt's stone door, shut: its middle at the floor.
+    pub slab: V3,
+    /// The cart gate's levers: by the gate, and by the well.
+    pub levers: [V3; 2],
 }
+
+/// The dumbwaiter's shaft (x, z of the car's middle), scullery to the
+/// housekeeper's room, its hatches facing west.
+pub const DUMB_AT: (f32, f32) = (26.72, 2.65);
+/// The crypt's stone door slides this far east when it is held aside.
+pub const SLAB_SLIDE: f32 = 1.35;
 
 pub struct House {
     /// The house mesh's runs of triangles, by room and where they stand.
@@ -1282,18 +1307,115 @@ fn car(m: &mut Mesh) {
 }
 
 pub(crate) fn grandfather_clock(m: &mut Mesh) {
-    m.cuboid(v3(-0.25, 0.0, -0.2), v3(0.25, 2.1, 0.2), DARK_WOOD);
+    // Front toward -z. A plinth on bracket feet, a narrow trunk (its glass
+    // door is drawn with the moving parts), a hood with turned columns, a
+    // painted dial and a broken-arch top with three brass finials.
+    let case = mtl(tex::WOOD, [0.36, 0.2, 0.12]).density(2.5);
+    let dark = mtl(tex::WOOD, [0.2, 0.11, 0.07]).density(2.5);
+    let brass = mtl(tex::METAL, [0.7, 0.55, 0.28]).density(3.0);
+    for (x, z) in [
+        (-0.24f32, -0.19f32),
+        (0.24, -0.19),
+        (-0.24, 0.17),
+        (0.24, 0.17),
+    ] {
+        m.cuboid(
+            v3(x - 0.04, 0.0, z - 0.03),
+            v3(x + 0.04, 0.07, z + 0.03),
+            dark,
+        );
+    }
+    m.cuboid(v3(-0.27, 0.07, -0.22), v3(0.27, 0.36, 0.2), case);
+    m.cuboid(v3(-0.29, 0.34, -0.24), v3(0.29, 0.4, 0.21), dark);
+    m.cuboid(v3(-0.18, 0.14, -0.225), v3(0.18, 0.3, -0.22), dark);
+    // The trunk: sides and back, open at the front for the door.
+    m.cuboid(v3(-0.21, 0.4, -0.17), v3(-0.17, 1.45, 0.18), case);
+    m.cuboid(v3(0.17, 0.4, -0.17), v3(0.21, 1.45, 0.18), case);
+    m.cuboid(v3(-0.21, 0.4, 0.14), v3(0.21, 1.45, 0.18), case);
+    m.cuboid(v3(-0.17, 0.4, -0.17), v3(0.17, 0.42, 0.14), dark);
     m.cuboid(
-        v3(-0.18, 1.55, -0.21),
-        v3(0.18, 1.9, -0.2),
-        mtl(tex::PAPER, [0.9, 0.85, 0.7]),
+        v3(-0.17, 0.42, 0.12),
+        v3(0.17, 1.45, 0.14),
+        mtl(tex::FLAT, [0.05, 0.035, 0.025]),
     );
-    m.cuboid(v3(-0.01, 1.72, -0.215), v3(0.01, 1.85, -0.21), BLACK);
-    m.cuboid(v3(-0.01, 1.72, -0.215), v3(0.09, 1.74, -0.21), BLACK);
-    m.cuboid(
-        v3(-0.15, 0.3, -0.21),
-        v3(0.15, 1.45, -0.205),
-        mtl(tex::GLASS, [0.5, 0.5, 0.5]),
+    m.cuboid(v3(-0.25, 1.43, -0.22), v3(0.25, 1.5, 0.2), dark);
+    // The hood: a box round the dial, columns at its corners.
+    m.cuboid(v3(-0.25, 1.5, -0.18), v3(0.25, 1.98, 0.19), case);
+    for x in [-0.23f32, 0.23] {
+        m.prism(v3(x, 1.5, -0.2), v3(x, 1.98, -0.2), 0.022, 0.022, 8, dark);
+        m.prism(v3(x, 1.5, -0.2), v3(x, 1.53, -0.2), 0.03, 0.03, 8, brass);
+        m.prism(v3(x, 1.95, -0.2), v3(x, 1.98, -0.2), 0.03, 0.03, 8, brass);
+    }
+    // The dial: a brass bezel, a yellowed face, the hours as ticks.
+    let c = v3(0.0, 1.74, -0.19);
+    m.prism(c, c.add(v3(0.0, 0.0, -0.012)), 0.19, 0.19, 24, brass);
+    m.prism(
+        c.add(v3(0.0, 0.0, -0.012)),
+        c.add(v3(0.0, 0.0, -0.016)),
+        0.17,
+        0.17,
+        24,
+        mtl(tex::CONCRETE, [0.8, 0.74, 0.58]).density(0.3),
+    );
+    for h in 0..12 {
+        let a = h as f32 / 12.0 * core::f32::consts::TAU;
+        let (s, co) = a.sin_cos();
+        let (r0, r1) = if h % 3 == 0 {
+            (0.12, 0.16)
+        } else {
+            (0.14, 0.16)
+        };
+        m.tube(
+            c.add(v3(s * r0, co * r0, -0.017)),
+            c.add(v3(s * r1, co * r1, -0.017)),
+            0.006,
+            0.006,
+            3,
+            v3(0.0, 0.0, -1.0),
+            BLACK,
+        );
+    }
+    // The broken arch over it, and the finials.
+    for s in [-1.0f32, 1.0] {
+        m.obox(
+            v3(s * 0.15, 2.04, 0.0),
+            v3(0.11, s * -0.035, 0.0),
+            v3(0.03, 0.06, 0.0),
+            v3(0.0, 0.0, 0.19),
+            case,
+        );
+        m.prism(
+            v3(s * 0.25, 1.98, -0.1),
+            v3(s * 0.25, 2.05, -0.1),
+            0.025,
+            0.02,
+            8,
+            brass,
+        );
+        m.prism(
+            v3(s * 0.25, 2.05, -0.1),
+            v3(s * 0.25, 2.1, -0.1),
+            0.02,
+            0.0,
+            8,
+            brass,
+        );
+    }
+    m.prism(
+        v3(0.0, 2.05, -0.1),
+        v3(0.0, 2.12, -0.1),
+        0.03,
+        0.025,
+        8,
+        brass,
+    );
+    m.prism(
+        v3(0.0, 2.12, -0.1),
+        v3(0.0, 2.2, -0.1),
+        0.025,
+        0.0,
+        8,
+        brass,
     );
 }
 
@@ -2582,6 +2704,13 @@ pub fn build() -> House {
     b.put(3.0, 6.06, 2, None, |m| {
         m.cuboid(v3(-10.0, 0.0, 0.0), v3(-10.0, 0.0, 0.0), WHITE)
     });
+    // His upright piano against the north wall, the lid down on the keys.
+    {
+        let s = b.mesh.verts();
+        crate::film::piano(&mut b.mesh, v3(3.6, 0.0, 6.06), 0.0, LIVING, false);
+        b.mesh.set_room(s, LIVING);
+        b.solid(v3(2.86, 0.0, 6.06), v3(4.34, 1.34, 6.7));
+    }
     b.put(3.0, 11.94, 0, None, |m| {
         let mut p = Mesh::new();
         crate::manor::scratched_portrait(&mut p, 0.8, 1.0, 91);
@@ -3321,6 +3450,12 @@ pub fn build() -> House {
             flare_box: v3(21.05, 0.91, 1.62),
             gate_dial: mfix.gate_dial,
             attic_scratch: mfix.attic_scratch,
+            dumb: v3(DUMB_AT.0, 0.85, DUMB_AT.1),
+            doll_tomb: v3(-8.62, -2.3, 6.3),
+            piano: v3(3.6, 0.75, 6.62),
+            cot: v3(4.6, 3.55, 0.75),
+            slab: v3(-12.1, -3.0, 5.05),
+            levers: [v3(35.75, 1.1, 20.4), v3(15.72, 1.1, -6.0)],
         },
         patrol: Vec::new(),
     };
