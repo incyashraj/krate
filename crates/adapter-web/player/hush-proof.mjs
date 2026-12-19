@@ -1031,7 +1031,7 @@ if (want('team')) {
   const keep = (o) => o.split('\n').filter((l) => /^(tour:|caught:|escaped:|lost:|spotted:|pale:|lever:|cart:|slab:)/.test(l));
   results.team = { a: keep(oa), b: keep(ob) };
   writeFileSync(join(out || '.', `team-${seed}.log`), ['ANNA', ...results.team.a, '', 'BEN', ...results.team.b].join('\n'));
-  for (const what of ['took CELLAR KEY', 'used CellarLock', 'the stone is up, going through', 'both through the stone door', 'pulled lever 0', 'the cart gate is open', 'out of the cart gate']) check(oa.includes(`tour:${what}`), `team, the host: ${what}`);
+  for (const what of ['took CELLAR KEY', 'used CellarLock', 'the stone is up, going through', 'both through the stone door', 'pulled lever 0', 'the cart gate is open']) check(oa.includes(`tour:${what}`), `team, the host: ${what}`);
   for (const what of ['took CROWBAR', 'used Bricks', 'holding the stone aside', 'both through the stone door', 'pulled lever 1', 'the cart gate is open', 'out of the cart gate']) check(ob.includes(`tour:${what}`), `team, the joiner: ${what}`);
   const hops = (o) => [...o.matchAll(/stepping on ([\d.]+) m/g)].map((m) => Number(m[1]));
   const long = [...hops(oa), ...hops(ob)].filter((h) => h > 1.6);

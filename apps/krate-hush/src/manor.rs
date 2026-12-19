@@ -14,7 +14,7 @@ use core::f32::consts::{FRAC_PI_2, PI};
 use krate::prelude::*;
 
 /// Geometry drawn straight in world space, all of it in the current room.
-fn here(b: &mut Build, f: impl FnOnce(&mut Mesh)) {
+pub(crate) fn here(b: &mut Build, f: impl FnOnce(&mut Mesh)) {
     let start = b.mesh.verts();
     f(&mut b.mesh);
     b.mesh.set_room(start, b.room);
@@ -299,6 +299,13 @@ fn candle(m: &mut Mesh, at: V3, h: f32, lit: bool) {
 
 /// A dust sheet thrown over something box-shaped, hanging to the floor in
 /// folds.
+/// An armchair under a dust sheet, its shape showing through.
+pub(crate) fn sheeted_chair(m: &mut Mesh) {
+    m.cuboid(v3(-0.36, 0.0, -0.36), v3(0.36, 0.42, 0.36), WOOD_M);
+    m.cuboid(v3(-0.36, 0.42, 0.18), v3(0.36, 0.95, 0.36), WOOD_M);
+    dust_sheet(m, 0.42, 0.42, 0.98, 77);
+}
+
 fn dust_sheet(m: &mut Mesh, hw: f32, hd: f32, h: f32, seed: u32) {
     let cloth = mtl(tex::FABRIC, [0.7, 0.68, 0.62]).density(2.5);
     let mut rng = Rng::new(seed);
@@ -2554,6 +2561,125 @@ pub(crate) fn rooms(
         );
     });
     b.solid(v3(2.25, 0.0, -5.4), v3(2.95, 1.0, -4.6));
+    // The middle bed: a brick kerb, black soil, the stalks of whatever she
+    // grew, and a fig that died standing; baskets hang over it on chains.
+    here(b, |m| {
+        let kerb = mtl(tex::BRICK, [0.45, 0.33, 0.28]).density(1.6);
+        let (x0, x1, z0, z1) = (5.2f32, 8.8f32, -7.4f32, -6.4f32);
+        m.cuboid(v3(x0, 0.0, z0), v3(x1, 0.32, z0 + 0.12), kerb);
+        m.cuboid(v3(x0, 0.0, z1 - 0.12), v3(x1, 0.32, z1), kerb);
+        m.cuboid(v3(x0, 0.0, z0), v3(x0 + 0.12, 0.32, z1), kerb);
+        m.cuboid(v3(x1 - 0.12, 0.0, z0), v3(x1, 0.32, z1), kerb);
+        m.cuboid(
+            v3(x0 + 0.12, 0.0, z0 + 0.12),
+            v3(x1 - 0.12, 0.27, z1 - 0.12),
+            mtl(tex::DIRT, [0.16, 0.13, 0.1]).density(1.5),
+        );
+        let mut rng = Rng::new(6161);
+        for _ in 0..40 {
+            let p = v3(
+                x0 + 0.25 + rng.f() * (x1 - x0 - 0.5),
+                0.27,
+                z0 + 0.2 + rng.f() * 0.6,
+            );
+            let h = 0.25 + rng.f() * 0.6;
+            let top = p.add(v3(rng.s() * 0.2, h, rng.s() * 0.2));
+            m.tube(p, top, 0.012, 0.004, 3, v3(1.0, 0.0, 0.0), DEAD_LEAF);
+            if rng.f() < 0.35 {
+                // A seed head bowed over.
+                m.tube(
+                    top,
+                    top.add(v3(rng.s() * 0.12, -0.08, rng.s() * 0.12)),
+                    0.02,
+                    0.005,
+                    4,
+                    v3(1.0, 0.0, 0.0),
+                    DEAD_LEAF,
+                );
+            }
+        }
+        // The fig: a trunk splitting into bare limbs up under the glass.
+        let branch = |m: &mut Mesh,
+                      from: V3,
+                      dir: V3,
+                      len: f32,
+                      r: f32,
+                      depth: u32,
+                      rng: &mut Rng| {
+            fn grow(m: &mut Mesh, from: V3, dir: V3, len: f32, r: f32, depth: u32, rng: &mut Rng) {
+                let to = from.add(dir.scale(len));
+                m.tube(from, to, r, r * 0.7, 6, v3(1.0, 0.0, 0.0), BARK);
+                if depth == 0 {
+                    return;
+                }
+                for _ in 0..2 {
+                    let d = dir
+                        .add(v3(rng.s() * 0.7, 0.15 + rng.f() * 0.3, rng.s() * 0.7))
+                        .norm();
+                    grow(m, to, d, len * 0.68, r * 0.62, depth - 1, rng);
+                }
+            }
+            grow(m, from, dir, len, r, depth, rng);
+        };
+        branch(
+            m,
+            v3(7.0, 0.27, -6.9),
+            v3(0.05, 1.0, 0.02).norm(),
+            1.0,
+            0.07,
+            4,
+            &mut rng,
+        );
+        // Hanging baskets, rusted chains, dead trailing stems.
+        for (x, z) in [(4.4f32, -6.2f32), (7.0, -5.2), (9.6, -6.2)] {
+            let c = v3(x, 2.15, z);
+            for k in 0..3 {
+                let a = k as f32 / 3.0 * core::f32::consts::TAU;
+                m.tube(
+                    c.add(v3(a.cos() * 0.17, 0.12, a.sin() * 0.17)),
+                    v3(x, 3.3, z),
+                    0.004,
+                    0.004,
+                    3,
+                    v3(0.0, 1.0, 0.0),
+                    IRON,
+                );
+            }
+            m.lathe(
+                c,
+                v3(1.0, 0.0, 0.0),
+                v3(0.0, 1.0, 0.0),
+                v3(0.0, 0.0, 1.0),
+                &[
+                    (-0.1, 0.0, 0.0, 0.0),
+                    (-0.08, 0.1, 0.1, 0.0),
+                    (0.04, 0.17, 0.17, 0.0),
+                    (0.12, 0.18, 0.18, 0.0),
+                ],
+                10,
+                &|_, _| 0.0,
+                RUST_M,
+            );
+            for k in 0..6 {
+                let a = k as f32 * 1.1;
+                let p = c.add(v3(a.cos() * 0.16, 0.1, a.sin() * 0.16));
+                m.tube(
+                    p,
+                    p.add(v3(
+                        a.cos() * 0.08,
+                        -0.5 - (k % 3) as f32 * 0.2,
+                        a.sin() * 0.08,
+                    )),
+                    0.006,
+                    0.003,
+                    3,
+                    v3(1.0, 0.0, 0.0),
+                    DEAD_LEAF,
+                );
+            }
+        }
+    });
+    b.solid(v3(5.2, 0.0, -7.4), v3(8.8, 0.32, -6.4));
     spot(spots, 6.0, 0.86, -9.4, GREENHOUSE);
     spot(spots, 11.0, 0.86, -2.6, GREENHOUSE);
     notes.push(Spot {

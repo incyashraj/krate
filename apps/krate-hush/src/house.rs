@@ -1873,13 +1873,181 @@ pub(crate) fn dress_form(m: &mut Mesh) {
 }
 
 pub(crate) fn boiler(m: &mut Mesh) {
-    m.prism(v3(0.0, 0.0, 0.0), v3(0.0, 2.0, 0.0), 0.55, 0.55, 12, RUST_M);
-    m.prism(v3(0.0, 2.0, 0.0), v3(0.0, 2.9, 0.0), 0.08, 0.08, 6, RUST_M);
-    m.prism(v3(-0.8, 1.6, 0.0), v3(0.0, 1.6, 0.0), 0.06, 0.06, 6, RUST_M);
+    // An old coal boiler, front toward -z: a riveted drum on a brick
+    // plinth, a domed top, the firebox door with the fire showing through
+    // its slots, a pressure gauge, valves, and pipes up into the dark.
+    let iron = mtl(tex::RUST, [0.5, 0.42, 0.36]).density(1.6);
+    let black = mtl(tex::METAL, [0.14, 0.13, 0.12]).density(2.0);
+    let brass = mtl(tex::METAL, [0.62, 0.48, 0.25]).density(3.0);
+    let fire = mtl(tex::FLAT, [1.0, 0.32, 0.06]).glow(1.0);
+    const COAL: Mtl = mtl(tex::FLAT, [0.03, 0.03, 0.03]);
     m.cuboid(
-        v3(-0.15, 0.25, -0.57),
-        v3(0.15, 0.45, -0.5),
-        mtl(tex::FLAT, [1.0, 0.25, 0.05]).glow(1.0),
+        v3(-0.6, 0.0, -0.6),
+        v3(0.6, 0.3, 0.6),
+        mtl(tex::BRICK, [0.42, 0.3, 0.26]).density(1.5),
+    );
+    m.lathe(
+        v3(0.0, 0.3, 0.0),
+        v3(1.0, 0.0, 0.0),
+        v3(0.0, 1.0, 0.0),
+        v3(0.0, 0.0, 1.0),
+        &[
+            (0.0, 0.52, 0.52, 0.0),
+            (0.08, 0.54, 0.54, 0.0),
+            (0.1, 0.52, 0.52, 0.0),
+            (0.75, 0.52, 0.52, 0.0),
+            (0.77, 0.54, 0.54, 0.0),
+            (0.79, 0.52, 0.52, 0.0),
+            (1.5, 0.52, 0.52, 0.0),
+            (1.52, 0.54, 0.54, 0.0),
+            (1.54, 0.5, 0.5, 0.0),
+            (1.72, 0.42, 0.42, 0.0),
+            (1.84, 0.24, 0.24, 0.0),
+            (1.88, 0.0, 0.0, 0.0),
+        ],
+        20,
+        &|_, _| 0.0,
+        iron,
+    );
+    // Rivets round each seam.
+    for y in [0.39f32, 1.08, 1.82] {
+        for k in 0..18 {
+            let a = k as f32 / 18.0 * core::f32::consts::TAU;
+            let p = v3(a.cos() * 0.545, y, a.sin() * 0.545);
+            m.prism(
+                p,
+                p.add(v3(a.cos() * 0.015, 0.0, a.sin() * 0.015)),
+                0.012,
+                0.008,
+                5,
+                black,
+            );
+        }
+    }
+    // The firebox door: a black plate, the slots glowing, a handle.
+    m.cuboid(v3(-0.25, 0.42, -0.56), v3(0.25, 0.82, -0.52), black);
+    for k in 0..5 {
+        let x = -0.17 + k as f32 * 0.085;
+        m.cuboid(
+            v3(x - 0.018, 0.5, -0.565),
+            v3(x + 0.018, 0.62, -0.555),
+            fire,
+        );
+    }
+    m.cuboid(v3(0.12, 0.68, -0.6), v3(0.22, 0.7, -0.56), brass);
+    // An ash pan under it, spilling.
+    m.cuboid(v3(-0.3, 0.3, -0.62), v3(0.3, 0.38, -0.5), black);
+    m.cuboid(
+        v3(-0.4, 0.0, -0.9),
+        v3(0.35, 0.03, -0.6),
+        mtl(tex::DIRT, [0.18, 0.17, 0.16]),
+    );
+    // The gauge, its needle well past the red.
+    let g = v3(0.28, 1.45, -0.5);
+    m.tube(
+        v3(0.25, 1.3, -0.48),
+        g.add(v3(0.0, -0.08, 0.0)),
+        0.012,
+        0.012,
+        5,
+        v3(1.0, 0.0, 0.0),
+        brass,
+    );
+    m.prism(g, g.add(v3(0.0, 0.0, -0.04)), 0.09, 0.09, 16, brass);
+    m.prism(
+        g.add(v3(0.0, 0.0, -0.04)),
+        g.add(v3(0.0, 0.0, -0.045)),
+        0.075,
+        0.075,
+        16,
+        mtl(tex::PAPER, [0.7, 0.66, 0.55]),
+    );
+    m.cuboid(
+        v3(0.33, 1.4, -0.547),
+        v3(0.36, 1.43, -0.546),
+        mtl(tex::FLAT, [0.6, 0.05, 0.04]),
+    );
+    m.tube(
+        g.add(v3(0.0, 0.0, -0.048)),
+        g.add(v3(0.06, 0.035, -0.048)),
+        0.005,
+        0.004,
+        3,
+        v3(0.0, 0.0, 1.0),
+        COAL,
+    );
+    // The flue and two pipes, with elbows and a valve wheel each.
+    m.prism(v3(0.0, 2.15, 0.0), v3(0.0, 2.9, 0.0), 0.11, 0.11, 10, black);
+    m.prism(v3(0.0, 2.15, 0.0), v3(0.0, 2.2, 0.0), 0.15, 0.15, 10, black);
+    for (s, h) in [(-1.0f32, 1.25f32), (1.0, 0.95)] {
+        let a = v3(s * 0.52, h, 0.1);
+        let b = v3(s * 0.95, h, 0.1);
+        m.prism(a, b, 0.05, 0.05, 8, iron);
+        m.prism(b, v3(s * 0.95, 2.9, 0.1), 0.05, 0.05, 8, iron);
+        m.prism(
+            b.add(v3(-s * 0.05, 0.0, 0.0)),
+            b.add(v3(s * 0.05, 0.0, 0.0)),
+            0.07,
+            0.07,
+            8,
+            black,
+        );
+        let w = v3(s * 0.75, h, 0.1 - 0.12);
+        m.tube(
+            v3(s * 0.75, h, 0.1),
+            w,
+            0.02,
+            0.02,
+            5,
+            v3(1.0, 0.0, 0.0),
+            brass,
+        );
+        for k in 0..6 {
+            let a0 = k as f32 / 6.0 * core::f32::consts::TAU;
+            let a1 = (k + 1) as f32 / 6.0 * core::f32::consts::TAU;
+            let r = 0.09;
+            m.tube(
+                w.add(v3(a0.cos() * r, a0.sin() * r, 0.0)),
+                w.add(v3(a1.cos() * r, a1.sin() * r, 0.0)),
+                0.012,
+                0.012,
+                4,
+                v3(0.0, 0.0, 1.0),
+                mtl(tex::FLAT, [0.42, 0.05, 0.04]),
+            );
+        }
+    }
+    // Coal heaped by it, and the shovel left in it.
+    for k in 0..14 {
+        let a = k as f32 * 2.4;
+        let r = 0.12 + (k % 4) as f32 * 0.06;
+        let p = v3(
+            -0.85 + a.cos() * r,
+            0.04 + (3 - k % 4) as f32 * 0.035,
+            -0.6 + a.sin() * r,
+        );
+        m.bevel(
+            p.sub(v3(0.06, 0.04, 0.05)),
+            p.add(v3(0.06, 0.04, 0.05)),
+            0.02,
+            &COAL,
+        );
+    }
+    m.tube(
+        v3(-0.75, 0.12, -0.55),
+        v3(-0.6, 0.9, -0.35),
+        0.016,
+        0.016,
+        5,
+        v3(1.0, 0.0, 0.0),
+        mtl(tex::WOOD, [0.4, 0.3, 0.2]),
+    );
+    m.obox(
+        v3(-0.78, 0.08, -0.6),
+        v3(0.1, 0.0, 0.0),
+        v3(0.0, 0.02, 0.05),
+        v3(0.0, 0.0, 0.08),
+        black,
     );
 }
 
@@ -3351,6 +3519,99 @@ pub fn build() -> House {
         let mut p = Mesh::new();
         crate::manor::scratched_portrait(&mut p, 0.9, 0.7, 94);
         m.place(&p, v3(0.0, 1.5, 0.0), 0.0);
+    });
+    // Their bed was a four-poster: its posts, its rails, and what is left
+    // of the canopy hanging in strips.
+    crate::manor::here(&mut b, |m| {
+        let post = mtl(tex::WOOD, [0.32, 0.18, 0.11]).density(2.5);
+        let cloth = mtl(tex::CLOTH, [0.3, 0.07, 0.08]).density(2.0);
+        let y0 = 3.0;
+        let (x0, x1, z0, z1) = (13.92f32, 15.98f32, 8.22f32, 9.78f32);
+        for (x, z) in [(x0, z0), (x0, z1), (x1, z0), (x1, z1)] {
+            m.prism(v3(x, y0, z), v3(x, y0 + 2.35, z), 0.04, 0.035, 8, post);
+            m.prism(
+                v3(x, y0 + 0.5, z),
+                v3(x, y0 + 0.58, z),
+                0.055,
+                0.055,
+                8,
+                post,
+            );
+            m.prism(v3(x, y0 + 2.35, z), v3(x, y0 + 2.45, z), 0.03, 0.0, 8, post);
+        }
+        for (a, b2) in [
+            ((x0, z0), (x1, z0)),
+            ((x0, z1), (x1, z1)),
+            ((x0, z0), (x0, z1)),
+            ((x1, z0), (x1, z1)),
+        ] {
+            m.prism(
+                v3(a.0, y0 + 2.3, a.1),
+                v3(b2.0, y0 + 2.3, b2.1),
+                0.03,
+                0.03,
+                6,
+                post,
+            );
+        }
+        let mut rng = Rng::new(4242);
+        for k in 0..16 {
+            let side = k % 4;
+            let t = rng.f();
+            let (x, z) = match side {
+                0 => (x0 + t * (x1 - x0), z0),
+                1 => (x0 + t * (x1 - x0), z1),
+                2 => (x0, z0 + t * (z1 - z0)),
+                _ => (x1, z0 + t * (z1 - z0)),
+            };
+            let len = 0.4 + rng.f() * 1.3;
+            let along = if side < 2 {
+                v3(0.06, 0.0, 0.0)
+            } else {
+                v3(0.0, 0.0, 0.06)
+            };
+            let swing = v3(rng.s() * 0.08, 0.0, rng.s() * 0.08);
+            m.obox(
+                v3(x, y0 + 2.28 - len * 0.5, z).add(swing),
+                along,
+                v3(0.0, len * 0.5, 0.0),
+                if side < 2 {
+                    v3(0.0, 0.0, 0.004)
+                } else {
+                    v3(0.004, 0.0, 0.0)
+                },
+                cloth,
+            );
+        }
+        // A rug, worn through, with a stain no one cleaned.
+        m.cuboid(
+            v3(11.6, y0 + 0.005, 7.8),
+            v3(13.7, y0 + 0.012, 10.2),
+            mtl(tex::CARPET, [0.75, 0.7, 0.65]).density(0.5),
+        );
+        m.cuboid(
+            v3(12.4, y0 + 0.012, 8.6),
+            v3(13.2, y0 + 0.016, 9.3),
+            mtl(tex::FLAT, [0.1, 0.02, 0.02]),
+        );
+        // Her hairbrush and a cracked hand mirror on the floor by the
+        // dressing table.
+        m.cuboid(
+            v3(12.2, y0, 7.0),
+            v3(12.42, y0 + 0.03, 7.06),
+            mtl(tex::WOOD, [0.5, 0.35, 0.2]),
+        );
+        m.prism(
+            v3(12.7, y0, 7.2),
+            v3(12.7, y0 + 0.012, 7.2),
+            0.07,
+            0.07,
+            12,
+            mtl(tex::GLASS, [0.5, 0.52, 0.55]),
+        );
+    });
+    b.put(10.75, 7.3, 1, Some((0.42, 0.42, 1.0)), |m| {
+        crate::manor::sheeted_chair(m)
     });
     spot(&mut spots, 15.7, 3.56, 7.7, MASTER);
     spot(&mut spots, 15.7, 3.56, 10.3, MASTER);

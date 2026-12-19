@@ -3188,6 +3188,14 @@ fn quick(out: &OutputStream) -> i32 {
         ("flare_gun", f.flare_box),
         ("gate_dial", f.gate_dial),
         ("attic_glass", f.attic_scratch),
+        ("piano", f.piano),
+        ("cot", f.cot),
+        ("dumb_low", f.dumb.add(v3(0.0, 0.3, 0.0))),
+        ("dumb_high", f.dumb.add(v3(0.0, 3.3, 0.0))),
+        ("slab", f.slab.add(v3(0.0, 0.5, 0.0))),
+        ("lever_a", f.levers[0]),
+        ("lever_b", f.levers[1]),
+        ("doll_tomb", f.doll_tomb.add(v3(0.0, 0.3, 0.0))),
     ] {
         line(
             out,
@@ -6477,6 +6485,36 @@ impl Guest for Component {
 
                 // The scripted tour (for proofs): walk a list of jobs.
             }
+            // The host got out first: the others are still inside, so the
+            // house goes on for them (him, the doors, their escape), told
+            // to them as it was while the host played.
+            if app.screen == Screen::Won
+                && app.started
+                && app.is_host()
+                && app.net.online()
+                && app.game.players.iter().any(|p| p.present && !p.escaped)
+            {
+                app.game.step(&app.house, dt);
+                let fresh: Vec<Ev> = app
+                    .game
+                    .events
+                    .iter()
+                    .filter(|e| e.id > app.last_ev)
+                    .copied()
+                    .collect();
+                for e in fresh {
+                    app.last_ev = app.last_ev.max(e.id);
+                    app.on_event(e, &out);
+                }
+                app.send_s -= dt;
+                if app.send_s <= 0.0 {
+                    app.seq += 1;
+                    app.game.sent_at = app.wall;
+                    let s = app.game.snapshot(app.seq);
+                    app.net.send(&s);
+                    app.send_s = 0.05;
+                }
+            }
             // Watching the story in a house: the host's clock runs it and
             // tells the others; everyone still says where they are.
             if app.screen == Screen::Film && app.started && !app.film_replay {
@@ -8798,10 +8836,19 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
         }
         Job::Lever(i) => {
             let l = app.house.fix.levers[i as usize];
-            let stand = |l: V3| v3(l.x - 0.7, 0.0, l.z);
-            let other = stand(app.house.fix.levers[1 - i as usize]);
+            // Lever A on the wall's inside face, lever B on its post just
+            // east of the well: stand west of the one, south of the other.
+            let stand = |k: usize| {
+                let l = app.house.fix.levers[k];
+                if k == 0 {
+                    v3(l.x - 0.7, 0.0, l.z)
+                } else {
+                    v3(l.x + 0.05, 0.0, l.z + 1.1)
+                }
+            };
+            let other = stand(1 - i as usize);
             if t.phase == 0 {
-                t.walk = Some(app.walk_to(stand(l), 0.4));
+                t.walk = Some(app.walk_to(stand(i as usize), 0.4));
                 t.phase = 1;
             } else if t.phase == 1 {
                 if app.game.has(F_LEVERS) {
