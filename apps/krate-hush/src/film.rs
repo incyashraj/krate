@@ -596,6 +596,8 @@ fn figure(m: &mut Mesh, at: V3, yaw: f32, look: &str, t: f32, room: u8, child: b
         crouch: false,
         light: false,
         t,
+        speed: 0.0,
+        down: 0.0,
     };
     let s = m.verts();
     person::person(m, &pose, &l, room, true);

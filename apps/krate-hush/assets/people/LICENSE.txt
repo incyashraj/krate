@@ -1,0 +1,13 @@
+people.bin is made by tools/people.py from two packs by Quaternius
+(https://quaternius.com), both released under CC0 1.0 Universal, a public
+domain dedication (https://creativecommons.org/publicdomain/zero/1.0/):
+
+  Universal Base Characters (Standard): the two bodies, their hair, eyes
+  and brows, and their textures (downscaled and reduced to 256 colours).
+
+  Universal Animation Library (Standard): the idle, torch, walk, jog,
+  sprint, crouch, crouched walk, hit and fall clips (sampled at 30 frames
+  a second; the torch clip mirrored into the right hand).
+
+The clothes, the hats, the glasses, the hood, the coat's skirt and the
+torch are Hush's own, painted and built over these.

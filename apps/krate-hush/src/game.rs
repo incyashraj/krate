@@ -363,8 +363,9 @@ impl PlayerPub {
             self.speed += (raw - self.speed) * (dt * 8.0).min(1.0);
             let walking = if self.speed > 0.15 { 1.0 } else { 0.0 };
             self.stride += (walking - self.stride) * (dt * 6.0).min(1.0);
-            // About one full step cycle each 1.2 m.
-            self.phase += dt * self.speed * 5.2 * self.stride;
+            // One step cycle for each stride the figure takes at this speed.
+            self.phase +=
+                dt * self.speed * crate::people::step_rate(self.speed, self.crouch) * self.stride;
             if self.phase > 1000.0 {
                 self.phase -= 1000.0;
             }
