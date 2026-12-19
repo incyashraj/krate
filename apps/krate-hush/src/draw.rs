@@ -342,6 +342,11 @@ pub struct Looks {
     /// Each lamp's brightness now, 0..1.
     pub lamps: alloc::vec::Vec<f32>,
     pub time: f32,
+    /// Doors drawn standing open this much whatever the game says (the
+    /// story's stills).
+    pub doors: alloc::vec::Vec<(usize, f32)>,
+    /// The things lying about and the notes (not in the story's past).
+    pub things: bool,
 }
 
 pub fn world(m: &mut Mesh, house: &House, g: &Game, looks: &Looks) {
@@ -362,7 +367,12 @@ pub fn world(m: &mut Mesh, house: &House, g: &Game, looks: &Looks) {
             }
             continue;
         }
-        let open = g.door_open.get(i).copied().unwrap_or(0.0);
+        let open = looks
+            .doors
+            .iter()
+            .find(|o| o.0 == i)
+            .map(|o| o.1)
+            .unwrap_or_else(|| g.door_open.get(i).copied().unwrap_or(0.0));
         let (c, ax, ay, az) = door_box(d, open);
         let front = i == D_FRONT as usize;
         let mt = if front {
@@ -659,7 +669,7 @@ pub fn world(m: &mut Mesh, house: &House, g: &Game, looks: &Looks) {
     }
     // Things lying about.
     for it in &g.items {
-        if it.holder != 0 || it.gone {
+        if it.holder != 0 || it.gone || !looks.things {
             continue;
         }
         let mut f = Mesh::new();
@@ -672,6 +682,9 @@ pub fn world(m: &mut Mesh, house: &House, g: &Game, looks: &Looks) {
     }
     // Notes, on the surfaces they were left on.
     for (i, s) in house.notes.iter().enumerate() {
+        if !looks.things {
+            break;
+        }
         let id = g.notes.get(i).copied().unwrap_or(0);
         let layer = if id == 2 { tex::DRAWING } else { tex::PAPER };
         let yaw = (i as f32 * 1.7).sin() * 0.6;

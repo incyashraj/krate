@@ -605,6 +605,10 @@ pub struct Game {
     /// The host's clock for the snapshot being written; a joiner's copy of
     /// what the last snapshot said.
     pub sent_at: f64,
+    /// The story at the start of a house, seconds in, or -1 when it is not
+    /// playing. The host's clock: every machine shows the same still, and
+    /// the house waits until it ends or someone skips it.
+    pub film: f32,
 }
 
 /// The rules each difficulty plays by.
@@ -764,6 +768,8 @@ pub enum Act {
     Noise(V3, f32),
     /// Use what is in hand on him: fire, spray, wind (from the eye, along `dir`).
     Fire(V3, V3),
+    /// End the story for everyone.
+    Skip,
 }
 
 // ---- the story -----------------------------------------------------------------------
@@ -1011,6 +1017,7 @@ impl Game {
             pale_goal: v3(14.6, -3.0, 11.2),
             flare_burn: None,
             sent_at: 0.0,
+            film: -1.0,
         };
         // Some doors start open, some shut, the same in every game of a seed.
         for i in 0..doors {
@@ -1697,6 +1704,7 @@ impl Game {
         let pi = (p - 1) as usize;
         let at = self.players[pi].pos;
         match a {
+            Act::Skip => self.film = -1.0,
             Act::Noise(pos, loud) => self.noise(pos, loud),
             Act::Battery => {
                 if let Some(i) = self.holding(p, BATTERY) {
@@ -2096,6 +2104,14 @@ impl Game {
 
     /// Advance everything the host owns.
     pub fn step(&mut self, house: &House, dt: f32) {
+        // The story first: the house holds its breath until it ends.
+        if self.film >= 0.0 {
+            self.film += dt;
+            if self.film >= crate::film::length() {
+                self.film = -1.0;
+            }
+            return;
+        }
         self.time += dt;
         if self.phase != Phase::Playing {
             return;
@@ -3341,6 +3357,7 @@ impl Game {
         // The host's own clock when it said this (seconds, to the ms), so a
         // joiner can place it in time whatever the network did on the way.
         w.s(&alloc::format!("{:.3}", self.sent_at));
+        w.f(self.film);
         w.0
     }
 
@@ -3485,6 +3502,8 @@ impl Game {
         }
         // Older hosts send no clock: then 0, and the joiner uses arrival.
         self.sent_at = r.word().and_then(|w| w.parse::<f64>().ok()).unwrap_or(0.0);
+        // Older hosts say nothing of the story: it is not playing.
+        self.film = r.f().unwrap_or(-1.0);
         Some((last, fresh))
     }
 

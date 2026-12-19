@@ -144,6 +144,12 @@ const SCENES = [
   ['lost', ['screen=lost', 'at=2.6,3,8.4,-90'], 2500],
 ];
 
+// EXTRA='name:arg|arg;name2:arg' adds scenes for one run (camera setups being tried).
+for (const e of (process.env.EXTRA || '').split(';').filter(Boolean)) {
+  const [name, args] = e.split(':');
+  SCENES.push([name, args.split('|'), 2500]);
+}
+
 if (want('shots')) {
   for (const [name, args, wait] of SCENES) {
     if (process.env.SCENE && !process.env.SCENE.split(',').includes(name)) continue;
@@ -157,6 +163,119 @@ if (want('shots')) {
     if (name.startsWith('peek-')) check(said.some((x) => /^peek:(hand|face) at/.test(x)), `${name}: he shows himself at a doorway in view`, said);
     check(errors.length === 0 && !(await page.evaluate(() => window.__krate.trap)), `scene ${name}: ${l.room || ''} ${l.kstate || ''} ${l.fps || ''} fps`, errors.slice(0, 3));
     await context.close();
+  }
+}
+
+// Press a button by its id where the game says it is on a screen.
+const pressOn = async (page, screen, id) => {
+  const o = await outText(page);
+  const l = o.split('\n').filter((x) => x.startsWith(`buttons:${screen}`)).at(-1) || '';
+  const m = l.match(new RegExp(` ${id}=(\\d+),(\\d+)`));
+  if (!m) return false;
+  const box = await page.evaluate(() => { const r = document.getElementById('screen').getBoundingClientRect(); return { x: r.x, y: r.y }; });
+  await page.mouse.click(box.x + Number(m[1]), box.y + Number(m[2]));
+  return true;
+};
+
+if (want('film')) {
+  // The story before the first night (IC-1013): every still with its
+  // words at a computer's size and a phone's both ways up; the whole of it
+  // played through; started the way a person starts a house and skipped;
+  // not shown again once seen; and online, watched together and ended for
+  // everyone by one SKIP.
+  results.film = {};
+  const sizes = [
+    ['desktop', { width: 1280, height: 720 }, { deviceScaleFactor: 2 }],
+    ['portrait', { width: 390, height: 844 }, { deviceScaleFactor: 3, isMobile: true, hasTouch: true }],
+    ['landscape', { width: 844, height: 390 }, { deviceScaleFactor: 3, isMobile: true, hasTouch: true }],
+  ];
+  const stills = (process.env.STILLS || '1,2,3,4,5,6,7,8,9').split(',').map(Number);
+  for (const [label, viewport, extra] of sizes) {
+    if (process.env.FILM_SIZES && !process.env.FILM_SIZES.split(',').includes(label)) continue;
+    for (const i of stills) {
+      const { context, page, errors } = await open([`film=${i}@-1.0`, 'stay', 'seconds=30', 'seed=4242'], viewport, extra);
+      await waitFps(page);
+      await page.waitForTimeout(1500);
+      await shot(page, `film-${label}-${i}`);
+      const l = await last(page);
+      check(l.screen === 'Film' && errors.length === 0, `still ${i} at ${label} ${viewport.width}x${viewport.height}: ${l.fps} fps`, { l, errors: errors.slice(0, 3) });
+      await context.close();
+    }
+  }
+  if (!process.env.STILLS) {
+    // Played through, from the title's THE STORY: every shot in turn, then
+    // back to the title.
+    {
+      const { context, page, errors } = await open(['film', 'stay', 'seconds=90', 'name=YOU']);
+      await page.waitForFunction(() => /film:ended/.test(window.__krate.out), null, { timeout: 80000 }).catch(() => {});
+      await page.waitForTimeout(1500);
+      const o = (await outText(page)).split('\n');
+      const shots = o.filter((x) => x.startsWith('film:shot'));
+      const fps = (await lines(page)).filter((x) => x.screen === 'Film').map((x) => Number(x.fps));
+      const lo = Math.min(...fps);
+      results.film.through = { shots, ended: o.find((x) => x.startsWith('film:ended')), lowestFps: lo };
+      check(shots.length === 9 && o.some((x) => x.startsWith('film:ended')) && (await last(page)).screen === 'Title', `played through: ${shots.length} stills in turn, ${(o.find((x) => x.startsWith('film:ended')) || '').slice(5)} s, back on the title`, shots);
+      check(lo >= 50 && errors.length === 0, `the story draws at ${lo} fps or better throughout`, { fps, errors: errors.slice(0, 3) });
+      await context.close();
+    }
+    // A person starting a house: PLAY ALONE, NORMAL. The story plays; Escape
+    // ends it; the house begins. Back to the title and in again: no story.
+    {
+      const { context, page, errors } = await open(['seconds=120', 'name=YOU']);
+      await waitFps(page);
+      await page.waitForTimeout(1200);
+      await pressOn(page, 'Title', 10);
+      await page.waitForTimeout(900);
+      await pressOn(page, 'Difficulty', 40);
+      await page.waitForFunction(() => /film:start/.test(window.__krate.out), null, { timeout: 10000 }).catch(() => {});
+      await page.waitForTimeout(3500);
+      await shot(page, 'film-first-house');
+      const during = await last(page);
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(1500);
+      const after = await last(page);
+      const o = await outText(page);
+      check(/film:start/.test(o) && during.screen === 'Film' && /film:skipped/.test(o) && after.screen === 'Play', `the first house opens on the story (${during.screen} at ${during.film} s) and Escape skips it into the house (${after.screen})`, { during, after });
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(800);
+      await pressOn(page, 'Play', 19);
+      await page.waitForTimeout(1200);
+      await pressOn(page, 'Title', 10);
+      await page.waitForTimeout(900);
+      await pressOn(page, 'Difficulty', 40);
+      await page.waitForTimeout(2500);
+      const again = await last(page);
+      const starts = (await outText(page)).split('\n').filter((x) => x === 'film:start').length;
+      check(again.screen === 'Play' && starts === 1, `seen once, the next house starts straight away (${again.screen}, the story started ${starts} time)`, again);
+      check(errors.length === 0, 'no console errors around the story', errors.slice(0, 3));
+      await context.close();
+    }
+    // Online: the host starts by hand, the friend watches the same still in
+    // step, and the friend's SKIP ends it for the host too.
+    {
+      const code = `f${Date.now().toString(36).slice(-5)}`;
+      const host = await open([`host=${code}`, `hub=${WS}`, 'name=HOST', 'wait', 'stay', 'seconds=90']);
+      await host.page.waitForFunction(() => /room:/.test(window.__krate.out), null, { timeout: 40000 }).catch(() => {});
+      const friend = await open([`join=${code}`, `hub=${WS}`, 'name=JOE', 'stay', 'seconds=90'], { width: 844, height: 390 }, { deviceScaleFactor: 3, isMobile: true, hasTouch: true });
+      await friend.page.waitForFunction(() => /room:/.test(window.__krate.out), null, { timeout: 40000 }).catch(() => {});
+      await host.page.waitForTimeout(2500);
+      await pressOn(host.page, 'Lobby', 16);
+      await friend.page.waitForFunction(() => /film:joined/.test(window.__krate.out), null, { timeout: 15000 }).catch(() => {});
+      await host.page.waitForTimeout(6000);
+      const [h, f] = [await last(host.page), await last(friend.page)];
+      await shot(host.page, 'film-online-host');
+      await shot(friend.page, 'film-online-friend');
+      const apart = Math.abs(Number(h.film) - Number(f.film));
+      check(h.screen === 'Film' && f.screen === 'Film' && apart < 1.2, `online, both watch the story together (host at ${h.film} s, friend at ${f.film} s, reported a second apart at most)`, { h, f });
+      await friend.page.locator('#screen').tap({ position: { x: 400, y: 200 } }).catch(async () => { await friend.page.mouse.click(400, 200); });
+      await host.page.waitForTimeout(1500);
+      const [h2, f2] = [await last(host.page), await last(friend.page)];
+      const ho = await outText(host.page);
+      check(/film:skipped/.test(await outText(friend.page)) && /film:ended/.test(ho) && h2.screen === 'Play' && f2.screen === 'Play', `the friend's tap skips it for the house: the host is in (${h2.screen}), so is the friend (${f2.screen})`, { h2, f2 });
+      check(host.errors.length === 0 && friend.errors.length === 0, 'no console errors online', [...host.errors, ...friend.errors].slice(0, 3));
+      await host.context.close();
+      await friend.context.close();
+    }
   }
 }
 
@@ -714,8 +833,14 @@ if (want('play')) {
     await page.keyboard.press('Enter');
   }
   await page.waitForTimeout(2500);
+  // The first house opens on the story: Escape skips it.
+  const story = await last(page);
+  if (story.screen === 'Film') {
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(1200);
+  }
   let s = await last(page);
-  check(s.screen === 'Play', `Enter on PLAY ALONE, then NORMAL, starts the house (${pick.screen} -> ${s.screen})`, s);
+  check(s.screen === 'Play', `Enter on PLAY ALONE, then NORMAL, starts the house (${pick.screen} -> ${story.screen} -> ${s.screen})`, s);
   await page.waitForTimeout(4000);
   const before = await last(page);
   await page.keyboard.down('ArrowLeft');

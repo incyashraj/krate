@@ -233,6 +233,74 @@ fn music_box() -> Vec<f32> {
     out
 }
 
+/// One piano key: a hammer on two strings a hair apart, the high partials
+/// dying first, the string a little stiff so they sit slightly sharp.
+fn piano_note(midi: f32, seed: u32) -> Vec<f32> {
+    let f = 440.0 * (2.0f32).powf((midi - 69.0) / 12.0);
+    let len = 4.5;
+    let mut out = vec![0.0; n(len)];
+    let mut r = Noise(seed);
+    for (i, s) in out.iter_mut().enumerate() {
+        let t = i as f32 / RATE;
+        let mut v = 0.0;
+        for k in 1..10 {
+            let kf = k as f32;
+            let fk = f * kf * (1.0 + 0.0004 * kf * kf).sqrt();
+            if fk > 6000.0 {
+                break;
+            }
+            let decay = 0.7 + kf * 0.55;
+            let a = env(t, 0.003, decay) / kf.powf(1.1);
+            v += a * ((TAU * fk * t).sin() + (TAU * fk * 1.0012 * t + 0.3).sin()) * 0.5;
+        }
+        *s = v * 0.32 + r.next() * env(t, 0.001, 70.0) * 0.08;
+    }
+    lowpass(&mut out, 3200.0);
+    out
+}
+
+/// A small child crying in another room: sobs that fall in pitch, a
+/// catch of breath between, all of it through a wall.
+fn cry(seed: u32) -> Vec<f32> {
+    let mut r = Noise(seed);
+    let len = 2.6;
+    let mut out = vec![0.0; n(len)];
+    let sobs = [
+        (0.0f32, 0.42f32, 560.0f32),
+        (0.55, 0.36, 520.0),
+        (1.05, 0.5, 600.0),
+        (1.8, 0.6, 500.0),
+    ];
+    let mut ph = 0.0f32;
+    for (i, s) in out.iter_mut().enumerate() {
+        let t = i as f32 / RATE;
+        let mut v = 0.0;
+        for (at, dur, p) in sobs {
+            let u = t - at;
+            if u < 0.0 || u > dur {
+                continue;
+            }
+            let k = u / dur;
+            let f = p * (1.0 - 0.3 * k) * (1.0 + 0.025 * (TAU * 6.0 * u).sin());
+            ph += TAU * f / RATE;
+            let e = (k / 0.12).min(1.0) * (1.0 - k).powf(0.7);
+            let voice = ph.sin() + 0.5 * (ph * 2.0).sin() + 0.25 * (ph * 3.0).sin();
+            v += (voice * 0.7 + r.next() * 0.3) * e;
+        }
+        // The catch of breath before each sob.
+        for (at, _, _) in sobs {
+            let u = at - t;
+            if (0.0..0.09).contains(&u) {
+                v += r.next() * 0.35 * (1.0 - u / 0.09);
+            }
+        }
+        *s = v * 0.5;
+    }
+    lowpass(&mut out, 750.0);
+    lowpass(&mut out, 900.0);
+    out
+}
+
 fn whisper(seed: u32) -> Vec<f32> {
     let mut r = Noise(seed);
     let len = 1.6;
@@ -453,6 +521,10 @@ pub const S_SNAP: usize = 43;
 pub const S_YELL: usize = 44;
 pub const S_FLARE: usize = 45;
 pub const S_SPRAY: usize = 46;
+/// Seven piano notes for the story, 47..53 (low first; 5 is 6 played flat).
+pub const S_PIANO: usize = 47;
+/// A child crying behind a wall.
+pub const S_CRY: usize = 54;
 
 struct Voice {
     sound: usize,
@@ -677,6 +749,13 @@ impl Sound {
             }
             c
         });
+        for (k, midi) in [45.0f32, 48.0, 50.0, 52.0, 40.0, 56.7, 57.0]
+            .iter()
+            .enumerate()
+        {
+            clips.push(piano_note(*midi, 80 + k as u32));
+        }
+        clips.push(cry(90));
         Some(Sound {
             talks: Default::default(),
             heard: [0.0; 5],

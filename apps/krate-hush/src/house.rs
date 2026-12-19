@@ -1211,7 +1211,36 @@ fn crib(m: &mut Mesh) {
             m.cuboid(v3(0.39, 0.0, z - 0.012), v3(0.42, 0.95, z + 0.012), w);
         }
     }
-    m.cuboid(v3(-0.42, 0.9, -0.66), v3(0.42, 0.95, 0.66), w);
+    // The top rails round the edge, open over the mattress.
+    for sx in [-1.0f32, 1.0] {
+        m.cuboid(
+            v3(sx * 0.42 - 0.03, 0.9, -0.66),
+            v3(sx * 0.42 + 0.03, 0.95, 0.66),
+            w,
+        );
+    }
+    // Head and foot: corner posts, two rails and slats between.
+    for sz in [-1.0f32, 1.0] {
+        let z = sz * 0.65;
+        for sx in [-1.0f32, 1.0] {
+            m.cuboid(
+                v3(sx * 0.42 - 0.03, 0.0, z - 0.03),
+                v3(sx * 0.42 + 0.03, 1.02, z + 0.03),
+                w,
+            );
+        }
+        for y in [0.28f32, 0.9] {
+            m.cuboid(v3(-0.42, y, z - 0.02), v3(0.42, y + 0.06, z + 0.02), w);
+        }
+        for i in 0..7 {
+            let x = -0.3 + i as f32 * 0.1;
+            m.cuboid(
+                v3(x - 0.012, 0.3, z - 0.012),
+                v3(x + 0.012, 0.92, z + 0.012),
+                w,
+            );
+        }
+    }
 }
 
 fn workbench(m: &mut Mesh) {

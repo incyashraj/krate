@@ -24,6 +24,7 @@
 extern crate alloc;
 
 mod draw;
+mod film;
 mod font;
 mod game;
 mod house;
@@ -240,6 +241,16 @@ struct Options {
     /// The network as it was before 2026-12-19 (10 Hz, no smoothing), to
     /// measure the difference.
     oldnet: bool,
+    /// Open on the story: from the start, or held still at one shot and
+    /// so many seconds into it (`film=3@4.5`), for pictures.
+    film: Option<(f32, bool)>,
+    /// For checking a still up close: the camera there instead
+    /// (`filmcam=x,y,z,yaw,pitch`).
+    film_cam: Option<[f32; 5]>,
+    /// Play the story when a house starts, as if this machine had never
+    /// seen it (the proofs open a fresh tab each time, so they do anyway;
+    /// `seenfilm` says it has been seen).
+    seen_film: bool,
 }
 
 fn options() -> Options {
@@ -283,6 +294,9 @@ fn options() -> Options {
         wait: false,
         synclog: false,
         oldnet: false,
+        film: None,
+        film_cam: None,
+        seen_film: false,
     };
     let nums =
         |s: &str| -> Vec<f32> { s.split(',').filter_map(|x| x.trim().parse().ok()).collect() };
@@ -296,6 +310,8 @@ fn options() -> Options {
             "wait" => o.wait = true,
             "synclog" => o.synclog = true,
             "oldnet" => o.oldnet = true,
+            "film" => o.film = Some((0.0, false)),
+            "seenfilm" => o.seen_film = true,
             "tour" => o.tour = Some(String::from("door")),
             "freeze" => o.freeze = true,
             "kneel" => o.kneel = true,
@@ -332,6 +348,22 @@ fn options() -> Options {
             if n.len() >= 3 {
                 o.keeper = Some((v3(n[0], n[1], n[2]), v.ends_with("chase")));
             }
+        }
+        if let Some(v) = w.strip_prefix("filmcam=") {
+            let n = nums(v);
+            if n.len() == 5 {
+                o.film_cam = Some([n[0], n[1], n[2], n[3], n[4]]);
+            }
+        }
+        if let Some(v) = w.strip_prefix("film=") {
+            let mut it = v.split('@');
+            let shot = it.next().and_then(|x| x.parse::<usize>().ok()).unwrap_or(1);
+            let into = it.next().and_then(|x| x.parse::<f32>().ok()).unwrap_or(4.0);
+            let i = shot.clamp(1, film::SHOTS.len()) - 1;
+            // Negative: that long before the shot's end.
+            let hold = film::SHOTS[i].hold;
+            let into = if into < 0.0 { hold + into } else { into };
+            o.film = Some((film::start_of(i) + into.clamp(0.0, hold - 0.01), true));
         }
         if let Some(v) = w.strip_prefix("open=") {
             o.open_doors = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
@@ -874,6 +906,9 @@ enum Screen {
     Settings,
     /// How you look: a turntable and a row per choice.
     Character,
+    /// The story: stills from the house's past, before the first night (or
+    /// again from the title).
+    Film,
     Play,
     Won,
     Lost,
@@ -919,6 +954,7 @@ const B_CHARACTER: u32 = 56;
 const B_LOOK_ROW: u32 = 60;
 const B_CHAR_POSE: u32 = 76;
 const B_CHAR_RANDOM: u32 = 77;
+const B_STORY: u32 = 78;
 
 const LEVEL_WORDS: [&str; 3] = [
     "FIVE DAYS. HE LEARNS AS YOU GO. FOR A FIRST TIME.",
@@ -1142,6 +1178,18 @@ struct App {
     stats_line: String,
     first_snapshot: bool,
     solo: bool,
+    /// The story: seconds in as shown here, whether it was asked for from
+    /// the title (nothing waits on it), held still (for pictures), over for
+    /// this house, and the last time its sounds were cued.
+    film_t: f32,
+    film_replay: bool,
+    film_hold: bool,
+    film_done: bool,
+    film_cued: f32,
+    film_told: usize,
+    /// This machine has seen the story; the others' word on it.
+    film_seen: bool,
+    peer_new: [bool; 5],
 }
 
 impl App {
@@ -1236,7 +1284,54 @@ impl App {
             stats_line: String::new(),
             first_snapshot: true,
             solo: true,
+            film_t: 0.0,
+            film_replay: false,
+            film_hold: false,
+            film_done: false,
+            film_cued: -1.0,
+            film_told: usize::MAX,
+            film_seen: matches!(kv::get("intro"), Ok(Some(_))),
+            peer_new: [false; 5],
         }
+    }
+
+    /// A house has just started here as its host: the story first, if this
+    /// machine or anyone in the house has not seen it.
+    fn maybe_film(&mut self) {
+        let someone_new = (1..=4u8).any(|q| {
+            q != self.me_n()
+                && self.net.online()
+                && self.net.present[q as usize]
+                && self.peer_new[q as usize]
+        });
+        if !self.film_seen || someone_new {
+            self.game.film = 0.0;
+            self.film_t = 0.0;
+            self.film_replay = false;
+            self.film_done = false;
+            self.film_cued = -1.0;
+            self.screen = Screen::Film;
+        }
+    }
+
+    /// The story is over here (played out, or skipped by anyone).
+    fn film_over(&mut self) {
+        self.film_done = true;
+        self.film_told = usize::MAX;
+        if !self.film_seen {
+            self.film_seen = true;
+            let _ = kv::set("intro", b"1");
+        }
+        if !self.film_replay {
+            self.game.film = -1.0;
+        }
+        self.screen = if self.film_replay || !self.started {
+            Screen::Title
+        } else {
+            Screen::Play
+        };
+        self.film_replay = false;
+        self.film_hold = false;
     }
 
     fn me_n(&self) -> u8 {
@@ -1359,6 +1454,7 @@ impl App {
                 w.u(c as u32);
             }
             Act::Battery => w.s("B"),
+            Act::Skip => w.s("K"),
             Act::Fire(p, d) => {
                 w.s("W");
                 for x in [p.x, p.y, p.z, d.x, d.y, d.z] {
@@ -1413,7 +1509,9 @@ impl App {
                     .nth(1)
                     .and_then(|s| s.parse::<u32>().ok())
                     .unwrap_or(0);
-                if !self.started || seed != self.game.seed {
+                let fresh_house = !self.started || seed != self.game.seed;
+                if fresh_house {
+                    self.film_done = false;
                     self.game = Game::new(&self.house, seed);
                     self.me = Me::new(self.me_n());
                     self.started = true;
@@ -1428,7 +1526,19 @@ impl App {
                         );
                     }
                 }
+                let was_in = matches!(
+                    self.screen,
+                    Screen::Lobby | Screen::Join | Screen::Title | Screen::Play
+                );
                 if let Some((last, fresh)) = self.game.apply_snapshot(text, self.last_ev) {
+                    // The house is still telling its story: watch it with them.
+                    if fresh_house && was_in && self.game.film >= 0.0 && !self.film_done {
+                        self.screen = Screen::Film;
+                        self.film_replay = false;
+                        self.film_t = self.game.film;
+                        self.film_cued = self.film_t;
+                        line(out, &format!("film:joined at {:.1}", self.film_t));
+                    }
                     let (w, ht) = (self.wall, self.game.time);
                     let sent = if self.game.sent_at > 0.0 {
                         self.game.sent_at
@@ -1475,6 +1585,7 @@ impl App {
                     .word()
                     .and_then(person::Look::parse)
                     .unwrap_or(person::Look::for_seat((p - 1) as usize));
+                self.peer_new[p as usize] = r.word() == Some("n");
                 self.tracks[(p - 1) as usize].push(self.wall, sent, v3(x, y, z), yaw, 0.0);
                 let pl = &mut self.game.players[(p - 1) as usize];
                 if !pl.present {
@@ -1530,6 +1641,7 @@ impl App {
                     Some("C") => r.u().map(|c| Act::Code(c as u16)),
                     Some("F") => r.u().map(|c| Act::SafeCode(c as u16)),
                     Some("B") => Some(Act::Battery),
+                    Some("K") => Some(Act::Skip),
                     Some("W") => {
                         let v: Vec<f32> = (0..6).filter_map(|_| r.f()).collect();
                         if v.len() == 6 {
@@ -1884,6 +1996,9 @@ impl App {
         w.s(if name.is_empty() { &fallback } else { &name });
         w.s(&format!("{:.3}", self.wall));
         w.s(&self.settings.figure.token());
+        // Whether this machine has seen the story (the host plays it for
+        // anyone who has not).
+        w.s(if self.film_seen { "s" } else { "n" });
         self.net.send(&w.0);
     }
 }
@@ -2032,11 +2147,23 @@ impl App {
                 });
             }
         }
+        // The story puts its own people in the house, and the doors and the
+        // things lying about as they were then.
+        let film_shot = if self.screen == Screen::Film {
+            film::find(self.film_t).map(|f| f.0)
+        } else {
+            None
+        };
         let looks = draw::Looks {
             lamps: levels,
             time: t,
+            doors: film_shot.map(film::doors).unwrap_or_default(),
+            things: film_shot.is_none(),
         };
         draw::world(dynamic, house, g, &looks);
+        if film_shot.is_some() {
+            return dynamic.verts();
+        }
         let k = &g.keeper;
         let kroom = house.room_at(k.pos.add(v3(0.0, 0.3, 0.0)));
         // Taking someone else, he is still there for everyone else to see.
@@ -2756,6 +2883,49 @@ fn quick(out: &OutputStream) -> i32 {
         let tune = g.items.iter().any(|it| !it.gone && it.kind == MUSIC_BOX);
         ok(none && tune, "nightmare_only_the_music_box", &mut fails);
     }
+    // The story: nine stills of four to six seconds; the house holds still
+    // while it plays, a snapshot carries its clock, and one SKIP ends it.
+    {
+        let holds_ok = film::SHOTS.len() == 9
+            && film::SHOTS
+                .iter()
+                .all(|s| (4.0..=6.0).contains(&s.hold) && (1..=3).contains(&s.lines.len()));
+        let mut g = Game::new(&house, 77);
+        g.film = 0.0;
+        let k0 = g.keeper.pos;
+        let t0 = g.time;
+        for _ in 0..120 {
+            g.step(&house, 1.0 / 60.0);
+        }
+        let held = g.time == t0 && g.keeper.pos.sub(k0).len() < 1e-4 && (g.film - 2.0).abs() < 0.01;
+        let mut j = Game::new(&house, 77);
+        let _ = j.apply_snapshot(&g.snapshot(1), 0);
+        let carried = (j.film - g.film).abs() < 0.02;
+        g.act(&house, 2, Act::Skip);
+        let skipped = g.film < 0.0;
+        let mut whole = Game::new(&house, 78);
+        whole.film = 0.0;
+        for _ in 0..(film::length() * 60.0) as usize + 30 {
+            whole.step(&house, 1.0 / 60.0);
+        }
+        line(
+            out,
+            &format!(
+                "film: {} stills, {:.1} s; held {} carried {} skipped {} ends {}",
+                film::SHOTS.len(),
+                film::length(),
+                held,
+                carried,
+                skipped,
+                whole.film < 0.0
+            ),
+        );
+        ok(
+            holds_ok && held && carried && skipped && whole.film < 0.0,
+            "film",
+            &mut fails,
+        );
+    }
     // The house survives the wire: a snapshot read back is the same house.
     let mut a = Game::new(&house, 55);
     a.flags = F_POWER | F_CHAIN;
@@ -2998,6 +3168,7 @@ impl Guest for Component {
         // Not for check runs and scenes, which bring their own.
         let ask_name = app.settings.name.is_empty()
             && opt.screen.is_none()
+            && opt.film.is_none()
             && !opt.quick
             && opt.tour.is_none();
         // Straight in, when asked (once there is a name).
@@ -3144,6 +3315,21 @@ impl Guest for Component {
             }
         }
         let still_shot = !shown.is_empty() && shown != "play";
+        if opt.seen_film {
+            app.film_seen = true;
+        }
+        // The story on its own, from the start or held at one still.
+        if let Some((at, hold)) = opt.film {
+            app.screen = Screen::Film;
+            app.film_replay = true;
+            app.film_hold = hold;
+            app.film_t = at;
+            app.film_cued = at;
+            line(
+                &out,
+                &format!("film:open at {:.1}{}", at, if hold { " held" } else { "" }),
+            );
+        }
 
         let mut touch = Touch {
             seen: false,
@@ -3395,6 +3581,8 @@ impl Guest for Component {
             ui.hover = hover;
             ui.focus = focus;
             let mut menu_ids: Vec<u32> = Vec::new();
+            // The key or tap that ends the story is not also the house's.
+            let mut left_film = false;
             // Menus keep clear of the notch and the home bar too.
             ui.inset(touch.safe);
             let menu_screen = ui.screen;
@@ -3485,10 +3673,17 @@ impl Guest for Component {
                             &out,
                             &format!("character:open {}", app.settings.figure.token()),
                         );
+                    } else if clicked(B_STORY) {
+                        app.screen = Screen::Film;
+                        app.film_replay = true;
+                        app.film_hold = false;
+                        app.film_t = 0.0;
+                        app.film_cued = -1.0;
+                        line(&out, "film:replay");
                     }
                     // Two-column when short and wide: the name of the game
                     // on the left, the menu on the right.
-                    let c = ui.columns(41.0, 6.0 * 16.0 - 3.0 + 13.0, 10.0);
+                    let c = ui.columns(41.0, 7.0 * 16.0 - 3.0 + 13.0, 10.0);
                     let px = c.px;
                     ui.left(&c);
                     ui.centre("HUSH", c.ly, px * 4.0, RED);
@@ -3504,6 +3699,7 @@ impl Guest for Component {
                         (B_CREATE, "OPEN A HOUSE ONLINE"),
                         (B_JOIN, "JOIN A HOUSE BY CODE"),
                         (B_CHARACTER, "YOUR CHARACTER"),
+                        (B_STORY, "THE STORY"),
                         (B_HOWTO, "HOW TO PLAY"),
                         (B_SETTINGS, "SETTINGS"),
                     ];
@@ -3731,6 +3927,10 @@ impl Guest for Component {
                         app.screen = Screen::Play;
                         want_capture = true;
                         line(&out, &format!("started:alone on {}", rules(l).name));
+                        app.maybe_film();
+                        if app.screen == Screen::Film {
+                            line(&out, "film:start");
+                        }
                     } else if clicked(B_BACK) || pressed("escape") {
                         app.screen = Screen::Title;
                     }
@@ -3779,11 +3979,19 @@ impl Guest for Component {
                         app.level = (app.level + 1) % 3;
                     }
                     if (clicked(B_START) || auto_start) && host && app.net.link == Link::Live {
+                        let by_hand = !auto_start;
                         auto_start = false;
                         app.new_house((clock::monotonic_nanos() as u32) ^ 0xbeef);
                         app.screen = Screen::Play;
                         want_capture = true;
                         line(&out, &format!("started:house {} as host", app.net.code));
+                        // Opened straight into play by a test: no story.
+                        if by_hand || opt.film.is_some() {
+                            app.maybe_film();
+                            if app.screen == Screen::Film {
+                                line(&out, "film:start");
+                            }
+                        }
                     } else if clicked(B_BACK) || pressed("escape") {
                         app.net.close();
                         app.screen = Screen::Title;
@@ -4230,6 +4438,92 @@ impl Guest for Component {
                     ui.menu(&items, c.ry);
                     menu_ids = items.iter().map(|i| i.0).collect();
                 }
+                Screen::Film => {
+                    // The clock: the host's (the house waits on it), a
+                    // joiner's own kept close to the host's, or this
+                    // machine's alone when it was asked for from the title.
+                    let len = film::length();
+                    let shared = !app.film_replay && app.started;
+                    let mut ended = false;
+                    if app.film_hold {
+                    } else if !shared {
+                        app.film_t += dt;
+                    } else if app.is_host() {
+                        if app.game.film < 0.0 {
+                            ended = true;
+                        } else {
+                            app.film_t = app.game.film;
+                        }
+                    } else if app.game.film < 0.0 {
+                        ended = true;
+                        if app.film_t < len - 0.6 {
+                            app.say("THE STORY WAS SKIPPED");
+                        }
+                    } else {
+                        app.film_t += dt;
+                        if (app.game.film - app.film_t).abs() > 0.4 {
+                            app.film_t = app.game.film;
+                        }
+                    }
+                    if app.film_t >= len {
+                        ended = true;
+                    }
+                    // Its sounds, as the clock passes them.
+                    if !app.film_hold {
+                        let (a, b) = (app.film_cued, app.film_t);
+                        if b > a {
+                            for i in 0..film::SHOTS.len() {
+                                let s0 = film::start_of(i);
+                                let s1 = s0 + film::SHOTS[i].hold;
+                                if b < s0 || a >= s1 {
+                                    continue;
+                                }
+                                for (snd, gain) in film::cues(i, a - s0, b - s0) {
+                                    if let Some(s) = app.sound.as_mut() {
+                                        s.play(snd, gain);
+                                    }
+                                }
+                            }
+                        }
+                        app.film_cued = b;
+                    }
+                    // Anyone can end it: a tap, a click, Escape, Space or
+                    // Enter (not in the first moment, so the click that
+                    // started the house does not end its story too).
+                    let skip = app.film_t > 0.4
+                        && !app.film_hold
+                        && (!clicks.is_empty()
+                            || pressed("escape")
+                            || pressed("space")
+                            || pressed("enter"));
+                    if skip {
+                        if shared {
+                            app.act(Act::Skip);
+                        }
+                        line(&out, &format!("film:skipped at {:.1}", app.film_t));
+                        app.film_over();
+                    } else if ended {
+                        line(&out, &format!("film:ended at {:.1}", app.film_t));
+                        app.film_over();
+                    } else if let Some((i, local)) = film::find(app.film_t) {
+                        if i != app.film_told {
+                            app.film_told = i;
+                            line(&out, &format!("film:shot {} at {:.1}", i + 1, app.film_t));
+                        }
+                        draw_film(
+                            &mut ui,
+                            i,
+                            local,
+                            shared && app.net.online(),
+                            touch_screen || touch.seen,
+                            touch.safe,
+                        );
+                    }
+                    if app.screen != Screen::Film {
+                        left_film = true;
+                        want_capture = app.started;
+                    }
+                }
                 Screen::Play => {}
             }
             ui.px = full_px;
@@ -4258,7 +4552,7 @@ impl Guest for Component {
             let mut scare_k: Option<f32> = None;
             let mut fx = [0.0f32, 0.0, 0.0, 0.03];
             let mut prompt: Option<String> = None;
-            if app.screen == Screen::Play && app.started {
+            if app.screen == Screen::Play && app.started && !left_film {
                 let me = app.me_n();
                 let captured = pointer::captured(win);
                 if want_capture && !touch.seen && !opt.stay {
@@ -5301,6 +5595,26 @@ impl Guest for Component {
 
                 // The scripted tour (for proofs): walk a list of jobs.
             }
+            // Watching the story in a house: the host's clock runs it and
+            // tells the others; everyone still says where they are.
+            if app.screen == Screen::Film && app.started && !app.film_replay {
+                if app.is_host() {
+                    app.game.step(&app.house, dt);
+                    app.send_s -= dt;
+                    if app.net.online() && app.send_s <= 0.0 {
+                        app.seq += 1;
+                        app.game.sent_at = app.wall;
+                        let s = app.game.snapshot(app.seq);
+                        app.net.send(&s);
+                        app.send_s = 0.05;
+                    }
+                }
+                app.send_p -= dt;
+                if app.net.online() && app.send_p <= 0.0 {
+                    app.send_me();
+                    app.send_p = 1.0 / 20.0;
+                }
+            }
 
             // Draw.
             if let Err(why) = r.prepare() {
@@ -5314,7 +5628,18 @@ impl Guest for Component {
             // The character screen: you, on a turntable in the hall.
             let fig_d = if wide { 2.0 } else { 3.7 };
             let fig_at = v3(8.0, 0.0, 11.4 - fig_d);
-            let (eye, yaw, pitch) = if app.screen == Screen::Character {
+            let film_now = if app.screen == Screen::Film {
+                film::find(app.film_t)
+            } else {
+                None
+            };
+            let (eye, yaw, pitch) = if let Some((i, local)) = film_now {
+                let (e, y, p, _) = film::camera(i, local);
+                match opt.film_cam {
+                    Some(c) => (v3(c[0], c[1], c[2]), c[3].to_radians(), c[4].to_radians()),
+                    None => (e, y, p),
+                }
+            } else if app.screen == Screen::Character {
                 let (nx, ny) = if wide { (-0.42, 0.0) } else { (0.0, 0.46) };
                 let k = (FOV * 0.5).tan();
                 let eye_y: f32 = 1.15;
@@ -5335,7 +5660,7 @@ impl Guest for Component {
             let mut dynm = Mesh::new();
             let mut lights = Vec::new();
             let mut spots = Vec::new();
-            if !app.started || menu_scene {
+            if (!app.started || menu_scene) && film_now.is_none() {
                 // The title: the Keeper, far down the hall, still.
                 app.game.keeper.pos = v3(8.0, 0.0, 6.4);
                 app.game.keeper.yaw = 0.0;
@@ -5351,6 +5676,12 @@ impl Guest for Component {
             }
             let title_torch = !spots.is_empty();
             let casters = app.scene(eye, yaw, pitch, &mut dynm, &mut lights, &mut spots, scare_k);
+            let casters = if let Some((i, local)) = film_now {
+                film::stage(i, local, app.time, eye, &mut dynm, &mut lights, &mut spots);
+                dynm.verts()
+            } else {
+                casters
+            };
             let speed_of = |pose: u8| [0.0, 1.3, 3.6, 0.0][pose.min(3) as usize];
             app.char_phase += dt * speed_of(app.char_pose) * 5.2;
             let stand_in = |at: V3, yaw: f32, pose: u8, phase: f32| {
@@ -5420,8 +5751,14 @@ impl Guest for Component {
                 fx[2] = 0.6;
                 fx[0] = 0.8;
             }
-            if !matches!(app.screen, Screen::Play | Screen::Won | Screen::Lost) {
+            if !matches!(
+                app.screen,
+                Screen::Play | Screen::Won | Screen::Lost | Screen::Film
+            ) {
                 fx[2] = 0.35;
+            }
+            if let Some((i, local)) = film_now {
+                fx[2] = film::fade(i, local);
             }
             // The play HUD.
             if app.screen == Screen::Play && !opt.nohud {
@@ -5445,12 +5782,30 @@ impl Guest for Component {
                         .unwrap_or(core::cmp::Ordering::Equal)
                 });
             }
+            // The story's own lens and air; on a tall screen the lens opens
+            // up so the band across the middle frames what a wide one would.
+            let (view_proj, ambient, fog) = if let Some((i, local)) = film_now {
+                let (_, _, _, fov) = film::camera(i, local);
+                let (_, bh) = film_band(sw as f32, sh as f32);
+                let k = (sh as f32 / bh.max(1.0)).max(1.0);
+                let fov_full = (2.0 * ((fov * 0.5).tan() * k).atan()).min(2.7);
+                let f = look_dir(yaw, pitch);
+                let view = look_at(eye, eye.add(f), v3(0.0, 1.0, 0.0));
+                let shot = &film::SHOTS[i];
+                (
+                    mul(&perspective(fov_full, aspect, 0.04), &view),
+                    shot.ambient,
+                    shot.fog,
+                )
+            } else {
+                (camera(eye, yaw, pitch, aspect), 0.022, 0.11)
+            };
             let v = View {
-                view_proj: camera(eye, yaw, pitch, aspect),
+                view_proj,
                 eye,
                 time: app.time,
-                ambient: 0.022,
-                fog: 0.11,
+                ambient,
+                fog,
                 brightness: app.settings.bright,
                 fx,
                 lights: &lights[..lights.len().min(LEVELS[quality.level].3)],
@@ -5566,7 +5921,7 @@ impl Guest for Component {
                 line(
                     &out,
                     &format!(
-                        "fps={:.1} frame-ms={:.2} size={}x{} render={}x{} quality={} screen={:?} day={} me={} host={} players={} pos={:.1},{:.1},{:.1} yaw={:.0} pitch={:.0} captured={} room={} keeper={:.1},{:.1},{:.1} kstate={} flags={} held={} light={} hidden={} net={:?} sent={} recv={} paused={} still={}",
+                        "fps={:.1} frame-ms={:.2} size={}x{} render={}x{} quality={} screen={:?} film={:.1} day={} me={} host={} players={} pos={:.1},{:.1},{:.1} yaw={:.0} pitch={:.0} captured={} room={} keeper={:.1},{:.1},{:.1} kstate={} flags={} held={} light={} hidden={} net={:?} sent={} recv={} paused={} still={}",
                         fps,
                         busy as f32 / 1e6 / frames.max(1) as f32,
                         sw,
@@ -5575,6 +5930,7 @@ impl Guest for Component {
                         rh,
                         LEVEL_NAMES[quality.level],
                         app.screen,
+                        if app.screen == Screen::Film { app.film_t } else { -1.0 },
                         app.game.day,
                         me,
                         app.net.host(),
@@ -5619,6 +5975,147 @@ impl Guest for Component {
         let _ = window::close(win);
         0
     }
+}
+
+/// The story's picture: a band as wide as the screen and no taller than a
+/// cinema frame allows, centred (in pixels: top, height). On a tall phone
+/// it is a strip across the middle, the words under it.
+fn film_band(w: f32, h: f32) -> (f32, f32) {
+    // A cinema frame on a wide screen; on a phone held upright a squarer
+    // one, so the picture fills more of it.
+    let frame = if w < h { 1.2 } else { 1.85 };
+    let bh = (w / frame).min(h);
+    ((h - bh) * 0.5, bh)
+}
+
+/// The story's black bars, words and the way out of it.
+fn draw_film(ui: &mut Ui, i: usize, local: f32, online: bool, touch: bool, safe: [f32; 4]) {
+    // The whole window: the bars run under the notch; the words keep clear
+    // of it by `safe` themselves.
+    ui.whole();
+    let (w, h) = ui.full;
+    let (top, bh) = film_band(w, h);
+    let black = [0.0, 0.0, 0.0, 1.0];
+    if top > 0.5 {
+        ui.rect(0.0, 0.0, w, top, black);
+        ui.rect(0.0, top + bh, w, h - top - bh, black);
+    }
+    let shot = &film::SHOTS[i];
+    let fade = film::fade(i, local);
+    let alpha = (1.0 - fade).clamp(0.0, 1.0);
+    let with = |c: Rgba, a: f32| [c[0], c[1], c[2], c[3] * a];
+    // Words big enough to read on a phone held at arm's length.
+    let px = if w < h {
+        (ui.density * 2.0).round().max(2.0)
+    } else {
+        (h.min(w * 0.75) / 220.0)
+            .max(ui.density * 1.8)
+            .round()
+            .max(2.0)
+    };
+    let line_h = px * 10.5;
+    let room = w * if w > h { 0.86 } else { 0.9 };
+    // A line too long for the width breaks into lines of even length, not
+    // a long one and a word left over.
+    let lines: Vec<String> = shot
+        .lines
+        .iter()
+        .flat_map(|l| {
+            let n = ui.wrap(l, px, room).len();
+            let mut fit = room;
+            if n > 1 {
+                let (mut lo, mut hi) = (room * 0.3, room);
+                for _ in 0..14 {
+                    let mid = (lo + hi) * 0.5;
+                    if ui.wrap(l, px, mid).len() > n {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                fit = hi;
+            }
+            ui.wrap(l, px, fit)
+        })
+        .collect();
+    let block = lines.len() as f32 * line_h;
+    let below = h - top - bh;
+    let typed = film::typed(local);
+    if i == film::TITLE {
+        // The name of the game, then what it asks of you.
+        let k = ((local - 0.9) / 1.2).clamp(0.0, 1.0) * alpha;
+        let big = (px * 4.0).min(w * 0.8 / font::width("HUSH", 1.0));
+        let cy = top + bh * 0.5 - big * 4.5;
+        let tw = font::width("HUSH", big);
+        ui.text("HUSH", w * 0.5 - tw * 0.5, cy, big, with(RED, k));
+        let words = "STAY QUIET.";
+        let n = ((local - 2.2) * 12.0).max(0.0) as usize;
+        let shown: String = words.chars().take(n).collect();
+        let sw = font::width(words, px * 1.3);
+        ui.text(
+            &shown,
+            w * 0.5 - sw * 0.5,
+            cy + big * 9.0,
+            px * 1.3,
+            with(PALE, alpha),
+        );
+    } else {
+        // Under the picture when there is room, else over its foot on a
+        // dark wash so the words read on any still.
+        let y0 = if below > block + px * 8.0 {
+            top + bh + px * 4.0
+        } else {
+            let foot = top + bh - safe[2].max(px * 3.0);
+            let y = foot - block - px * 2.0;
+            let steps = 8;
+            let wash_top = y - px * 6.0;
+            let span = (top + bh - wash_top).max(1.0);
+            for k in 0..steps {
+                let a = (k as f32 + 1.0) / steps as f32;
+                let y1 = wash_top + span * k as f32 / steps as f32;
+                ui.rect(
+                    0.0,
+                    y1,
+                    w,
+                    span / steps as f32 + 1.0,
+                    [0.0, 0.0, 0.0, 0.55 * a * a * alpha.max(0.3)],
+                );
+            }
+            y
+        };
+        let mut left = typed;
+        for (k, l) in lines.iter().enumerate() {
+            if left == 0 {
+                break;
+            }
+            let n = l.chars().count();
+            let shown: String = l.chars().take(left).collect();
+            left = left.saturating_sub(n);
+            let lw = font::width(l, px);
+            ui.text(
+                &shown,
+                w * 0.5 - lw * 0.5,
+                y0 + k as f32 * line_h,
+                px,
+                with(INK, alpha),
+            );
+        }
+    }
+    // How to leave it, quietly in the corner.
+    let hint = match (touch, online) {
+        (true, true) => "TAP TO SKIP FOR EVERYONE",
+        (true, false) => "TAP TO SKIP",
+        (false, true) => "ESC TO SKIP FOR EVERYONE",
+        (false, false) => "ESC TO SKIP",
+    };
+    let hp = (px * 0.7).round().max(ui.least());
+    let hw = font::width(hint, hp);
+    let hy = if top > hp * 12.0 {
+        top - hp * 10.0
+    } else {
+        safe[0] + hp * 4.0
+    };
+    ui.text(hint, w - safe[1] - hw - hp * 5.0, hy, hp, DIM);
 }
 
 /// The words over the game.

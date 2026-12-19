@@ -14,7 +14,7 @@ pub const UP: u8 = b'^';
 pub const DOWN: u8 = b'\\';
 pub const BLOCK: u8 = b'#';
 
-fn rows(c: u8) -> [u8; 7] {
+pub(crate) fn rows(c: u8) -> [u8; 7] {
     match c {
         b'0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
         b'1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
