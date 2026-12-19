@@ -144,6 +144,8 @@ img { display: block; }
 .veil { position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center; gap: 12px; background: var(--s1); }
 .veil[hidden] { display: none; }
 .veil .say { margin: 0; color: var(--ink-2); }
+.typekey { position: absolute; z-index: 4; left: 50%; top: max(10px, env(safe-area-inset-top)); transform: translateX(-50%); padding: 10px 20px; min-height: 44px; border-radius: 999px; border: 1px solid rgba(255,255,255,.35); background: rgba(20,20,24,.86); color: #fff; font: 600 15px/1 system-ui, sans-serif; box-shadow: 0 4px 18px rgba(0,0,0,.45); }
+.typekey[hidden] { display: none; }
 .ime { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; resize: none; border: 0; }
 .term { width: min(760px, 100%); max-height: 100%; overflow: auto; padding: 16px 18px; border-radius: 14px; background: var(--s1); box-shadow: var(--sh-2); font: 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .term .err { color: var(--warn); }

@@ -1251,6 +1251,27 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   const worker = earlyWorker || new Worker('/player/app-worker.js', { type: 'module' });
   earlyWorker = null;
   const canvas = $('screen');
+  // An app asking for text (a name, a code, a chat line). A computer types
+  // into the hidden field at once. A phone's browser opens its keyboard only
+  // for a focus inside a tap, and the app's ask arrives from the worker after
+  // the tap is over, so iPhone Safari kept the keyboard shut (K-1424). While
+  // the app wants text on a touch screen: the next tap on the app focuses the
+  // field inside that tap, and a "Tap to type" button stays up until the
+  // keyboard is.
+  let wantsText = false;
+  const coarse = () => matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+  const keyboardUp = () => {
+    const vv = window.visualViewport;
+    return document.activeElement === $('ime') && !!vv && vv.height < window.innerHeight * 0.85;
+  };
+  const typeKey = () => { const b = $('typeKey'); if (b) b.hidden = !(wantsText && coarse() && !keyboardUp()); };
+  function typing(on) {
+    wantsText = !!on;
+    if (on) $('ime').focus({ preventScroll: true }); else { $('ime').blur(); canvas.focus(); }
+    typeKey();
+    setTimeout(typeKey, 400);
+  }
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', typeKey);
   const scenes = wantsScene
     ? pageScenes({ facts: sceneFacts, memory: sceneMem, host: $('frame'), under: canvas, report, info: JSON.parse(scene3d_gpu()) })
     : null;
@@ -1828,7 +1849,7 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
         report.sceneRefused = data.why;
         notice(`${name} draws in 3D. ${data.why}`);
         break;
-      case 'text-entry': if (data.on) $('ime').focus({ preventScroll: true }); else canvas.focus(); break;
+      case 'text-entry': typing(data.on); break;
       case 'pointer-lock': onLockWanted(data.on); break;
       case 'marks': report.workerMarks = data.marks; break;
       case 'closed': windows.delete(data.id); break;
@@ -1920,6 +1941,7 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   canvas.addEventListener('pointercancel', () => { onRelease = null; released(); });
   canvas.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'touch') {
+      if (wantsText) $('ime').focus({ preventScroll: true });
       canvas.setPointerCapture(e.pointerId);
       touch(e);
       return;
@@ -2015,6 +2037,14 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     try { ime.setSelectionRange(1, 1); } catch {}
   }
   resetIme();
+  // The tap on "Tap to type" is the gesture a phone needs to open its keyboard.
+  $('typeKey').addEventListener('click', (e) => {
+    e.preventDefault();
+    ime.focus({ preventScroll: true });
+    setTimeout(typeKey, 400);
+  });
+  ime.addEventListener('focus', () => setTimeout(typeKey, 400));
+  ime.addEventListener('blur', () => setTimeout(typeKey, 100));
   let composing = false;
   const typed = (text, e) => { if (text) ring.push({ type: 'text', window: win(), text, at: at(e) }); };
   const press = (name, e) => {
