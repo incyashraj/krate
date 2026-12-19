@@ -251,7 +251,7 @@ body.immersive:not(.peek) .notice { display: none; }
 /* The Keep card, once: high on the screen, clear of thumbs and controls. */
 body.immersive .keep { top: calc(44px + env(safe-area-inset-top, 0px)); bottom: auto; }
 body.immersive.peek .keep { top: calc(104px + env(safe-area-inset-top, 0px)); }
-.imenu { position: fixed; z-index: 21; top: calc(6px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.35); box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); opacity: .75; }
+.imenu { position: fixed; z-index: 21; top: max(6px, calc(env(safe-area-inset-top, 0px) - 36px)); left: 50%; transform: translateX(-50%); width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.35); box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); opacity: .75; }
 .imenu[hidden] { display: none; }
 .imenu img { width: 18px; height: 18px; }
 body.peek .imenu { top: calc(60px + env(safe-area-inset-top, 0px)); opacity: 1; }

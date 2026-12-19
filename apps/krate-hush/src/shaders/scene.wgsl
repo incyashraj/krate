@@ -81,7 +81,7 @@ fn mask_of(i: u32) -> u32 {
 // How shiny each texture is, and how deep its relief: plaster and fabric
 // soak light up, tiles and metal and glass give a highlight back.
 fn surface(layer: i32) -> vec2<f32> {
-    var t = array<vec2<f32>, 26>(
+    var t = array<vec2<f32>, 29>(
         vec2<f32>(0.04, 1.0),  // plaster
         vec2<f32>(0.05, 0.6),  // stripe
         vec2<f32>(0.06, 0.6),  // damask
@@ -107,9 +107,12 @@ fn surface(layer: i32) -> vec2<f32> {
         vec2<f32>(0.05, 0.3),  // drawing
         vec2<f32>(0.35, 0.8),  // panel
         vec2<f32>(0.3, 1.6),   // rust
-        vec2<f32>(0.04, 1.8)   // dirt
+        vec2<f32>(0.04, 1.8),  // dirt
+        vec2<f32>(0.22, 0.1),  // skin (a soft sheen)
+        vec2<f32>(0.03, 0.5),  // cloth
+        vec2<f32>(0.35, 0.4)   // hair
     );
-    return t[clamp(layer, 0, 25)];
+    return t[clamp(layer, 0, 28)];
 }
 
 fn ign(p: vec2<f32>, f: f32) -> f32 {

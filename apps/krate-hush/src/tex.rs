@@ -37,7 +37,12 @@ pub const DRAWING: u8 = 22;
 pub const PANEL: u8 = 23;
 pub const RUST: u8 = 24;
 pub const DIRT: u8 = 25;
-pub const LAYERS: u32 = 26;
+/// People: skin with a soft mottle, cloth with a weave and creases, hair
+/// in fine streaks. All near white, so the tint is the colour.
+pub const SKIN: u8 = 26;
+pub const CLOTH: u8 = 27;
+pub const HAIR: u8 = 28;
+pub const LAYERS: u32 = 29;
 
 fn noise(x: f32, y: f32, period: i32, seed: u32) -> f32 {
     let (xi, yi) = (x.floor() as i32, y.floor() as i32);
@@ -358,6 +363,37 @@ fn face(x: f32, y: f32) -> Px {
     shade(skin, (0.55 + 0.45 * rim) * (0.35 + 0.65 * edge))
 }
 
+fn skin(x: f32, y: f32) -> Px {
+    // Nearly even: a faint warm blush in places, nothing that reads as dirt.
+    let mottle = fbm(x, y, 2, 160);
+    let k = 0.95 + 0.04 * mottle;
+    mixc(
+        [0.96, 0.95, 0.94],
+        [0.97, 0.9, 0.88],
+        sstep(0.5, 0.8, mottle) * 0.5,
+    )
+    .map(|c| c * k)
+}
+
+fn cloth(x: f32, y: f32) -> Px {
+    let tau = core::f32::consts::TAU;
+    let weave = 0.97 + 0.03 * ((x * tau * 0.25).sin() * (y * tau * 0.25).sin()).abs();
+    // A few soft creases, broken by noise: shading, not a pattern.
+    let crease = ((y * 0.15 + fbm(x, y, 2, 170) * 3.0).sin() * 0.5 + 0.5).powf(4.0);
+    let worn = fbm(x, y, 4, 171);
+    shade(
+        [0.92, 0.92, 0.92],
+        weave * (0.93 + 0.05 * worn) * (1.0 - crease * 0.08),
+    )
+}
+
+fn hair(x: f32, y: f32) -> Px {
+    // Strands run along v: each column of the square its own shade.
+    let strand = noise(x * 0.5, 0.0, 32, 180) * 0.6 + noise(x * 0.25, 3.0, 16, 181) * 0.4;
+    let wave = (y * 0.2 + fbm(x, y, 4, 182) * 4.0).sin() * 0.5 + 0.5;
+    shade([0.95, 0.95, 0.95], 0.72 + 0.2 * strand + 0.08 * wave)
+}
+
 fn coat(x: f32, y: f32) -> Px {
     let fold = ((x * 0.4 + fbm(x, y, 4, 140) * 4.0).sin() * 0.5 + 0.5) * 0.35;
     grime(shade([0.13, 0.12, 0.11], 0.75 + fold), x, y, 141, 0.4)
@@ -493,6 +529,9 @@ pub fn all_layers(size: u32) -> Vec<Vec<u8>> {
         panel,
         rust,
         dirt,
+        skin,
+        cloth,
+        hair,
     ];
     let mips = 32 - size.leading_zeros();
     let mut levels: Vec<Vec<u8>> = (0..mips.min(MIPS)).map(|_| Vec::new()).collect();

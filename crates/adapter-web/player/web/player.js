@@ -322,6 +322,18 @@ function localOnlyNote(storeKey) {
 }
 /// What the notch, the corners and the home bar cover, in CSS pixels.
 function safeInsets() {
+  const raw = deviceInsets();
+  // On a phone the one Krate button sits at the top in the middle: inside
+  // the notch's band when there is one, else just below the edge. Where it
+  // would cover the app, the top inset grows past it, so an app that keeps
+  // to its insets never draws under it.
+  if (phoneScreen()) {
+    const below = Math.max(6, raw.top - 36) + 30 + 4;
+    raw.top = Math.max(raw.top, below);
+  }
+  return raw;
+}
+function deviceInsets() {
   // A probe may stand in a phone's notch and home bar (a headless browser
   // has none): ?probe=1&safe=top,right,bottom,left in CSS pixels.
   if (params.get('probe') === '1' && params.get('safe')) {

@@ -190,6 +190,8 @@ pub struct PlayerPub {
     pub speed: f32,
     pub phase: f32,
     pub stride: f32,
+    /// How they chose to look.
+    pub look: crate::person::Look,
 }
 
 /// What a far machine said, placed on that machine's own clock, so the
@@ -340,6 +342,7 @@ impl PlayerPub {
             speed: 0.0,
             phase: 0.0,
             stride: 0.0,
+            look: crate::person::Look::DEFAULT,
         }
     }
     pub fn eye(&self) -> V3 {

@@ -89,6 +89,11 @@ const SCENES = [
   ['lobby', ['screen=lobby'], 2500],
   ['howto', ['screen=howto'], 2500],
   ['settings', ['screen=settings'], 2500],
+  ['character', ['screen=character', 'look=L10201000'], 4500],
+  ['character-long-hat', ['screen=character', 'look=L42316111', 'pose=1'], 3500],
+  ['character-curls-cap', ['screen=character', 'look=L54004222', 'pose=3'], 3500],
+  ['people-hall', ['screen=play', 'at=8,0,11.7,0', 'light', 'pitch=-6', 'keeper=13,3,9', 'freeze', 'figure=7.3,0,10.2,20,0,L10201000', 'figure=8.5,0,9.4,-30,1,L42316111', 'figure=9.4,0,10.6,-70,3,L54004222'], 2500],
+  ['people-close', ['screen=play', 'at=8,0,11.6,0', 'light', 'pitch=-2', 'keeper=13,3,9', 'freeze', 'figure=8,0,10.4,180,0,L31122100'], 2500],
   ['wake-bedroom', ['screen=play', 'at=2.6,3,8.4,-90', 'pitch=-8'], 6500],
   ['bedroom-torch', ['screen=play', 'at=4.6,3,10.6,60', 'light', 'pitch=-10'], 2500],
   ['hall-front-door', ['screen=play', 'at=8,0,8.2,180', 'light', 'pitch=-4'], 2500],
@@ -519,6 +524,149 @@ if (want('weak')) {
     }
   }
   await weak.close();
+}
+
+if (want('layout')) {
+  // Every menu screen at phone sizes both ways round (and a Safari
+  // landscape with its toolbar, and the smallest phone), measured: each
+  // button and line of words the game drew, in points. Nothing may cross
+  // another, nothing may pass the screen's edge or sit under a notch or
+  // the home bar.
+  const devices = [
+    ['iphonese-port', { width: 375, height: 667 }, 2, '20,0,0,0'],
+    ['iphonese-land', { width: 667, height: 375 }, 2, '0,0,0,0'],
+    ['iphone15-port', { width: 393, height: 852 }, 3, '59,0,34,0'],
+    ['iphone15-land', { width: 852, height: 393 }, 3, '0,59,21,59'],
+    ['iphone15-safari-land', { width: 852, height: 320 }, 3, '0,59,0,59'],
+    ['pixel7-port', { width: 412, height: 915 }, 2.625, '24,0,0,0'],
+    ['pixel7-land', { width: 915, height: 412 }, 2.625, '0,24,0,24'],
+    ['small-land', { width: 568, height: 320 }, 2, '0,0,0,0'],
+    ['desktop', { width: 1280, height: 720 }, 1, '0,0,0,0'],
+  ];
+  const screens = [
+    ['Title', ['name=ANA']],
+    ['Name', []],
+    ['Difficulty', ['screen=difficulty']],
+    ['Join', ['screen=join']],
+    ['Lobby', ['screen=lobby']],
+    ['Lobby-host', ['host=lay' + String(Date.now() % 100000).padStart(5, '0').slice(-2), 'wait', 'name=ANA', `hub=${WS}`]],
+    ['HowTo', ['screen=howto']],
+    ['Settings', ['screen=settings']],
+    ['Character', ['screen=character']],
+    ['Won', ['screen=win', 'at=8,0,13.4,180']],
+    ['Lost', ['screen=lost', 'at=2.6,3,8.4,-90']],
+    ['Pause', ['screen=play', 'at=8,0,11,0', 'pause']],
+  ];
+  const only_screen = process.env.SCREEN ? process.env.SCREEN.split(',') : null;
+  results.layout = [];
+  const inter = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  const inside = (a, b, e = 0.6) => a.x >= b.x - e && a.y >= b.y - e && a.x + a.w <= b.x + b.w + e && a.y + a.h <= b.y + b.h + e;
+  for (const [label, viewport, dpr, safe] of devices) {
+    if (process.env.DEVICE && !process.env.DEVICE.split(',').includes(label)) continue;
+    const phone = label !== 'desktop';
+    for (const [name, args] of screens) {
+      if (only_screen && !only_screen.includes(name)) continue;
+      const context = await browser.newContext({ viewport, deviceScaleFactor: dpr, isMobile: phone, hasTouch: phone });
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      const q = [...args, 'layout', 'stay', 'seconds=40', 'seed=4242'].map((a) => `arg=${encodeURIComponent(a)}`).join('&');
+      await page.goto(`${HUB}/run/${hash}?probe=1&safe=${safe}&${q}`);
+      await page.waitForFunction(() => window.__krate && ['consent', 'app', 'refused'].includes(window.__krate.state), null, { timeout: 60000 }).catch(() => {});
+      if (await page.evaluate(() => window.__krate.state) === 'consent') await page.click('#consentAllow');
+      await waitFps(page);
+      await page.waitForTimeout(name === 'Lobby-host' ? 2500 : 1200);
+      const o = await outText(page);
+      const want_screen = name.split('-')[0] === 'Pause' ? 'Play' : name.split('-')[0];
+      const l = o.split('\n').filter((x) => x.startsWith(`layout:${want_screen} `)).at(-1) || '';
+      const parts = l.split(' |');
+      const head = parts[0].split(' ');
+      const [W, H] = (head[1] || '0x0').split('x').map(Number);
+      const [st, sr, sb, sl] = (head[2] || 'safe=0,0,0,0').replace('safe=', '').split(',').map(Number);
+      const area = { x: sl, y: st, w: W - sl - sr, h: H - st - sb };
+      const boxes = parts.slice(1).map((p) => {
+        const [tag, r] = p.split(' ');
+        const [x, y, w, h] = r.split(',').map(Number);
+        return { kind: tag[0], what: tag.slice(1).replace(/_/g, ' '), x, y, w, h };
+      });
+      const buttons = boxes.filter((b) => b.kind === 'B');
+      // Words inside a button are its label.
+      const words = boxes.filter((b) => b.kind === 'T' && !buttons.some((k) => inside(b, k)));
+      const all = [...buttons, ...words];
+      const out_of = all.filter((b) => !inside(b, area)).map((b) => `${b.what} ${b.x},${b.y},${b.w},${b.h}`);
+      const cross = [];
+      for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+        if (inter(all[i], all[j]) > 0.5) cross.push(`${all[i].what} x ${all[j].what}`);
+      }
+      const minH = buttons.length ? Math.min(...buttons.map((b) => b.h)) : 0;
+      const minText = words.length ? Math.min(...words.map((b) => b.h)) : 0;
+      const r = { device: label, screen: name, size: `${W}x${H}`, buttons: buttons.length, words: words.length, out_of, cross, minButtonPt: Number(minH.toFixed(1)), minTextPt: Number(minText.toFixed(1)) };
+      results.layout.push(r);
+      check(!!l && buttons.length > 0 && out_of.length === 0 && cross.length === 0 && errors.length === 0 && minText >= 6.9, `layout ${label} ${name} ${W}x${H}: ${buttons.length} buttons, ${words.length} lines, smallest button ${r.minButtonPt} pt, smallest words ${r.minTextPt} pt`, { out_of, cross, errors: errors.slice(0, 2), l: l.slice(0, 200) });
+      if (process.env.LAYOUT_SHOTS) await shot(page, `layout-${label}-${name}`);
+      await context.close();
+    }
+  }
+}
+
+if (want('looks')) {
+  // How each person chose to look reaches everyone else in the house; a
+  // look chosen on the character screen is kept for the next open.
+  const code = `l${Date.now().toString(36).slice(-4)}`;
+  const base = [`hub=${WS}`, 'seed=99', 'seconds=70', 'stay', 'tame'];
+  const A = 'L10201000', B = 'L42316111', C = 'L54004222';
+  const host = await open([`host=${code}`, ...base, 'name=ANNA', `look=${A}`, 'light', 'at=8,0,11.7,0', 'pitch=-6'], { width: 1280, height: 720 });
+  await host.page.waitForFunction(() => /room:/.test(window.__krate.out), null, { timeout: 40000 }).catch(() => {});
+  await host.page.waitForTimeout(1500);
+  const j1 = await open([`join=${code}`, ...base, 'name=BEA', `look=${B}`, 'at=8.4,0,9.9,200'], { width: 640, height: 360 });
+  const j2 = await open([`join=${code}`, ...base, 'name=CAL', `look=${C}`, 'at=7.4,0,10.4,150'], { width: 640, height: 360 });
+  await host.page.waitForTimeout(6000);
+  const oh = await outText(host.page), o1 = await outText(j1.page), o2 = await outText(j2.page);
+  check(oh.includes(`look:player 2 ${B}`) && oh.includes(`look:player 3 ${C}`), `the host sees each joiner as they chose (${B}, ${C})`, oh.split('\n').filter((l) => l.startsWith('look:')));
+  check(o1.includes(`look:player 1 ${A}`) && o1.includes(`look:player 3 ${C}`) && o2.includes(`look:player 1 ${A}`) && o2.includes(`look:player 2 ${B}`), 'each joiner sees the host and the other joiner as they chose', { o1: o1.split('\n').filter((l) => l.startsWith('look:')), o2: o2.split('\n').filter((l) => l.startsWith('look:')) });
+  await shot(host.page, 'looks-host-view');
+  await shot(j1.page, 'looks-joiner-view');
+  const fps = (await last(host.page)).fps;
+  check(Number(fps) >= 55, `the host keeps ${fps} fps with two modelled players in view`, fps);
+  for (const t of [host, j1, j2]) { check(t.errors.length === 0, 'no console errors in a looks tab', t.errors.slice(0, 3)); await t.context.close(); }
+
+  // The character screen: change two rows, and the next open has them.
+  const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  const go = async () => {
+    await page.goto(`${HUB}/run/${hash}?probe=1&arg=name%3DDORA&arg=stay&arg=seconds%3D40`);
+    await page.waitForFunction(() => window.__krate && ['consent', 'app', 'refused'].includes(window.__krate.state), null, { timeout: 60000 }).catch(() => {});
+    if (await page.evaluate(() => window.__krate.state) === 'consent') await page.click('#consentAllow');
+    await waitFps(page);
+  };
+  const tap = async (screenName, id) => {
+    await page.waitForFunction(([s, i]) => new RegExp(`buttons:${s} .* ${i}=`).test(window.__krate.out) || new RegExp(`buttons:${s} ${i}=`).test(window.__krate.out), [screenName, id], { timeout: 20000 }).catch(() => {});
+    const o = await outText(page);
+    const l = o.split('\n').filter((x) => x.startsWith(`buttons:${screenName}`)).at(-1) || '';
+    const m = l.match(new RegExp(` ${id}=(\\d+),(\\d+)`));
+    const box = await page.evaluate(() => { const r = document.getElementById('screen').getBoundingClientRect(); return { x: r.x, y: r.y }; });
+    if (!m) return false;
+    await page.mouse.click(box.x + Number(m[1]), box.y + Number(m[2]));
+    await page.waitForTimeout(250);
+    return true;
+  };
+  await go();
+  await tap('Title', 56);
+  const first = ((await outText(page)).match(/character:open (L\d{8})/) || [])[1];
+  await tap('Character', 63); // hair: one on
+  await tap('Character', 75); // glasses: one on
+  await tap('Character', 76); // walking
+  await page.waitForTimeout(1500);
+  await shot(page, 'character-screen-walking');
+  const chosen = ((await outText(page)).match(/character:look (L\d{8}) kept true/g) || []).at(-1)?.split(' ')[1];
+  const verts = ((await outText(page)).match(/character:verts (\d+)/) || [])[1];
+  await go();
+  await tap('Title', 56);
+  const again = ((await outText(page)).match(/character:open (L\d{8})/) || [])[1];
+  check(first && chosen && chosen !== first && again === chosen, `a look chosen on the character screen is kept: ${first} became ${chosen}, the next open shows ${again}`, { first, chosen, again });
+  console.log(`a near person is ${verts} vertices`);
+  results.looks = { first, chosen, again, verts: Number(verts) };
+  await context.close();
 }
 
 if (want('play')) {

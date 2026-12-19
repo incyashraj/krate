@@ -31,6 +31,7 @@ mod hud;
 mod math;
 mod mesh;
 mod net;
+mod person;
 mod render;
 mod sound;
 mod talk;
@@ -84,6 +85,8 @@ struct Options {
     host: Option<String>,
     join: Option<String>,
     name: Option<String>,
+    /// How you look, as the eight digits the others are sent.
+    look: Option<person::Look>,
     hub: String,
     day: u8,
     light: bool,
@@ -105,6 +108,15 @@ struct Options {
     say: Option<String>,
     /// For pictures: things placed by hand (kind, where).
     place: Vec<(String, V3)>,
+    /// Stand-in people for pictures: where, facing, how they move
+    /// (0 still, 1 walk, 2 run, 3 crouch), how they look.
+    figures: Vec<(V3, f32, u8, person::Look)>,
+    /// The character screen's pose to start in.
+    pose: u8,
+    /// Say where every button and line of words is (for the layout probe).
+    layout: bool,
+    /// Open paused (for the layout probe).
+    pause: bool,
     /// The address this copy was opened from (the tab tells it), for a
     /// link that opens straight into a house.
     link: Option<String>,
@@ -127,6 +139,7 @@ fn options() -> Options {
         host: None,
         join: None,
         name: None,
+        look: None,
         hub: String::from(net::SERVER),
         day: 1,
         light: false,
@@ -146,6 +159,10 @@ fn options() -> Options {
         open_mic: false,
         say: None,
         place: Vec::new(),
+        figures: Vec::new(),
+        pose: 0,
+        layout: false,
+        pause: false,
         link: None,
         wait: false,
         synclog: false,
@@ -212,6 +229,9 @@ fn options() -> Options {
         if let Some(v) = w.strip_prefix("name=") {
             o.name = Some(String::from(v).to_ascii_uppercase());
         }
+        if let Some(v) = w.strip_prefix("look=") {
+            o.look = person::Look::parse(&v.to_ascii_uppercase());
+        }
         if let Some(v) = w.strip_prefix("hub=") {
             o.hub = String::from(v);
         }
@@ -234,6 +254,31 @@ fn options() -> Options {
                     o.place.push((String::from(kind), v3(n[0], n[1], n[2])));
                 }
             }
+        }
+        if let Some(v) = w.strip_prefix("figure=") {
+            let p: Vec<&str> = v.split(',').collect();
+            let n: Vec<f32> = p.iter().take(5).filter_map(|x| x.parse().ok()).collect();
+            if n.len() == 5 {
+                let look = p
+                    .get(5)
+                    .and_then(|t| person::Look::parse(&t.to_ascii_uppercase()))
+                    .unwrap_or(person::Look::DEFAULT);
+                o.figures.push((
+                    v3(n[0], n[1], n[2]),
+                    n[3].to_radians(),
+                    (n[4] as u8).min(3),
+                    look,
+                ));
+            }
+        }
+        if w == "layout" {
+            o.layout = true;
+        }
+        if w == "pause" {
+            o.pause = true;
+        }
+        if let Some(v) = w.strip_prefix("pose=").and_then(|s| s.parse::<u8>().ok()) {
+            o.pose = v.min(3);
         }
         if let Some(v) = w.strip_prefix("say=") {
             o.say = Some(v.replace('_', " "));
@@ -389,6 +434,8 @@ struct Settings {
     name: String,
     /// Voices: false is hold V (or the TALK button) to talk.
     open_mic: bool,
+    /// How you look to the others; kept apart from the rest.
+    figure: person::Look,
 }
 
 impl Settings {
@@ -402,7 +449,21 @@ impl Settings {
             bright: 1.0,
             name: String::new(),
             open_mic: false,
+            figure: person::Look::DEFAULT,
         };
+        // The first open picks a look at random (and keeps it), so two
+        // friends new to the house do not arrive as twins.
+        match kv::get("look") {
+            Ok(Some(b)) => {
+                if let Some(l) = core::str::from_utf8(&b).ok().and_then(person::Look::parse) {
+                    s.figure = l;
+                }
+            }
+            _ => {
+                s.figure = person::Look::random(clock::monotonic_nanos());
+                let _ = kv::set("look", s.figure.token().as_bytes());
+            }
+        }
         if let Ok(Some(b)) = kv::get("settings") {
             if let Ok(t) = core::str::from_utf8(&b) {
                 let p: Vec<&str> = t.split('|').collect();
@@ -442,6 +503,9 @@ impl Settings {
             self.voices
         );
         kv::set("settings", t.as_bytes()).is_ok()
+    }
+    fn save_look(&self) -> bool {
+        kv::set("look", self.figure.token().as_bytes()).is_ok()
     }
     fn quality_name(&self) -> &'static str {
         ["AUTO", "LOW", "MEDIUM", "HIGH"][self.quality.min(3) as usize]
@@ -684,6 +748,8 @@ enum Screen {
     Lobby,
     HowTo,
     Settings,
+    /// How you look: a turntable and a row per choice.
+    Character,
     Play,
     Won,
     Lost,
@@ -723,6 +789,12 @@ const B_COPY_CODE: u32 = 51;
 const B_VOICE_DOWN: u32 = 53;
 const B_VOICE_UP: u32 = 54;
 const B_COPY_LINK: u32 = 52;
+const B_CHARACTER: u32 = 56;
+/// Each row of the character screen: 60 + 2 * row steps back, one more
+/// steps on.
+const B_LOOK_ROW: u32 = 60;
+const B_CHAR_POSE: u32 = 76;
+const B_CHAR_RANDOM: u32 = 77;
 
 const LEVEL_WORDS: [&str; 3] = [
     "FIVE DAYS. HE LEARNS AS YOU GO. FOR A FIRST TIME.",
@@ -922,6 +994,11 @@ struct App {
     name_edit: bool,
     /// The name before Settings started changing it, kept if it is cleared.
     name_before: String,
+    /// The character screen: which way the figure faces, how it moves.
+    char_spin: f32,
+    char_pose: u8,
+    char_phase: f32,
+    char_told: bool,
     /// What is being typed on the first-run name screen.
     name_typing: String,
     /// Where to go once the first-run name is given: host or join a code.
@@ -1010,6 +1087,10 @@ impl App {
             join_code: String::new(),
             name_edit: false,
             name_before: String::new(),
+            char_spin: 0.4,
+            char_pose: 0,
+            char_phase: 0.0,
+            char_told: false,
             name_typing: String::new(),
             after_name: None,
             host_was: 1,
@@ -1248,6 +1329,11 @@ impl App {
                     .word()
                     .and_then(|w| w.parse::<f64>().ok())
                     .unwrap_or(self.wall);
+                // How they look (older copies send none: told by seat).
+                let look = r
+                    .word()
+                    .and_then(person::Look::parse)
+                    .unwrap_or(person::Look::for_seat((p - 1) as usize));
                 self.tracks[(p - 1) as usize].push(self.wall, sent, v3(x, y, z), yaw, 0.0);
                 let pl = &mut self.game.players[(p - 1) as usize];
                 if !pl.present {
@@ -1262,6 +1348,10 @@ impl App {
                 pl.run = bits & 4 != 0;
                 pl.hidden = if hid >= 0 { Some(hid as u8) } else { None };
                 pl.name = name.replace('_', " ");
+                if pl.look != look {
+                    pl.look = look;
+                    line(out, &format!("look:player {} {}", p, look.token()));
+                }
             }
             Some("A") => {
                 if !self.is_host() {
@@ -1572,6 +1662,7 @@ impl App {
         let fallback = format!("PLAYER_{}", me);
         w.s(if name.is_empty() { &fallback } else { &name });
         w.s(&format!("{:.3}", self.wall));
+        w.s(&self.settings.figure.token());
         self.net.send(&w.0);
     }
 }
@@ -1731,7 +1822,14 @@ impl App {
                 continue;
             }
             let room = house.room_at(p.pos.add(v3(0.0, 0.3, 0.0)));
-            draw::person(dynamic, p, PLAYER_COLOURS[q], t + q as f32, room);
+            let near = p.shown.sub(eye).len() < 5.0;
+            person::person(
+                dynamic,
+                &person::Pose::of(p, t + q as f32),
+                &p.look,
+                room,
+                near,
+            );
         }
         // The pale thing, in the basement once the cellar is open.
         if g.has(F_CELLAR) {
@@ -2251,6 +2349,7 @@ fn quick(out: &OutputStream) -> i32 {
             bright: 1.0,
             name: String::from("CHECK"),
             open_mic: false,
+            figure: person::Look::DEFAULT,
         },
         net::SERVER,
     );
@@ -2393,6 +2492,9 @@ impl Guest for Component {
         if let Some(n) = opt.name.as_ref() {
             settings.name = n.clone();
         }
+        if let Some(l) = opt.look {
+            settings.figure = l;
+        }
         let seed = opt.seed.unwrap_or((t0 as u32) ^ 0x5eed_0001);
         let mut app = App::new(seed, settings, &opt.hub);
         app.level = opt.level;
@@ -2530,6 +2632,10 @@ impl Guest for Component {
             "howto" => app.screen = Screen::HowTo,
             "difficulty" => app.screen = Screen::Difficulty,
             "settings" => app.screen = Screen::Settings,
+            "character" => {
+                app.screen = Screen::Character;
+                app.char_pose = opt.pose;
+            }
             "join" => app.screen = Screen::Join,
             "win" => {
                 set_scene(&mut app, &opt);
@@ -2580,6 +2686,8 @@ impl Guest for Component {
         let mut focus: Option<u32> = None;
         let mut prev_buttons: Vec<(u32, Rect)> = Vec::new();
         let mut told_buttons: Vec<u32> = Vec::new();
+        let mut told_layout = String::new();
+        let mut pause_done = false;
         let mut density_now = 1.0f32;
         let mut hover: Option<(f32, f32)> = None;
         let mut want_capture = false;
@@ -2802,6 +2910,15 @@ impl Guest for Component {
             ui.hover = hover;
             ui.focus = focus;
             let mut menu_ids: Vec<u32> = Vec::new();
+            // Menus keep clear of the notch and the home bar too.
+            ui.inset(touch.safe);
+            let menu_screen = ui.screen;
+            let full_px = ui.px;
+            // On a touch screen menus start finger-sized (a button about 44
+            // points tall) and shrink only where the screen is too short.
+            if touch_screen || touch.seen {
+                ui.px = ui.px.max((density * 3.4).round());
+            }
             match app.screen {
                 Screen::Name => {
                     take_typing(&mut app.name_typing, &fr.typed, 12, false);
@@ -2829,27 +2946,32 @@ impl Guest for Component {
                             None => app.screen = Screen::Title,
                         }
                     }
-                    let px = ui.px;
-                    ui.centre("HUSH", screen.1 * 0.14, px * 3.0, RED);
+                    let c = ui.columns(49.0, 43.0, 7.0);
+                    let px = c.px;
+                    ui.left(&c);
+                    ui.centre("HUSH", c.ly, px * 3.0, RED);
                     ui.centre(
                         "WHAT SHOULD THE OTHERS CALL YOU?",
-                        screen.1 * 0.14 + px * 30.0,
+                        c.ly + px * 30.0,
                         px,
                         INK,
                     );
                     ui.centre(
                         "YOU CAN CHANGE IT LATER IN SETTINGS",
-                        screen.1 * 0.14 + px * 42.0,
+                        c.ly + px * 42.0,
                         (px * 0.75).round().max(2.0),
                         DIM,
                     );
+                    ui.right(&c);
                     let mut shown = app.name_typing.clone();
                     if (app.time * 2.0) as i32 % 2 == 0 && shown.chars().count() < 12 {
                         shown.push('_');
                     }
-                    let top = screen.1 * 0.14 + px * 56.0;
-                    ui.panel(screen.0 * 0.5 - px * 50.0, top, px * 100.0, px * 22.0);
-                    let np = font::fit(&shown, px * 2.0, px * 94.0);
+                    let top = c.ry;
+                    let pw = (px * 100.0).min(c.w);
+                    let pcx = if c.two { c.rx } else { menu_screen.0 * 0.5 };
+                    ui.panel(pcx - pw * 0.5, top, pw, px * 22.0);
+                    let np = font::fit(&shown, px * 2.0, pw - px * 6.0);
                     ui.centre(&shown, top + px * 5.0, np, PALE);
                     let items = [(B_NAME_OK, if ready { "THAT IS ME" } else { "TYPE A NAME" })];
                     ui.menu(&items, top + px * 30.0);
@@ -2872,31 +2994,136 @@ impl Guest for Component {
                         app.screen = Screen::HowTo;
                     } else if clicked(B_SETTINGS) {
                         app.screen = Screen::Settings;
+                    } else if clicked(B_CHARACTER) {
+                        app.screen = Screen::Character;
+                        line(
+                            &out,
+                            &format!("character:open {}", app.settings.figure.token()),
+                        );
                     }
-                    let px = ui.px;
-                    ui.centre("HUSH", screen.1 * 0.13, px * 4.0, RED);
+                    // Two-column when short and wide: the name of the game
+                    // on the left, the menu on the right.
+                    let c = ui.columns(41.0, 6.0 * 16.0 - 3.0 + 13.0, 10.0);
+                    let px = c.px;
+                    ui.left(&c);
+                    ui.centre("HUSH", c.ly, px * 4.0, RED);
                     ui.centre(
                         "FIVE DAYS. ONE HOUSE. SOMETHING THAT KEEPS IT.",
-                        screen.1 * 0.13 + px * 34.0,
+                        c.ly + px * 34.0,
                         px,
                         DIM,
                     );
+                    ui.right(&c);
                     let items = [
                         (B_SOLO, "PLAY ALONE"),
                         (B_CREATE, "OPEN A HOUSE ONLINE"),
                         (B_JOIN, "JOIN A HOUSE BY CODE"),
+                        (B_CHARACTER, "YOUR CHARACTER"),
                         (B_HOWTO, "HOW TO PLAY"),
                         (B_SETTINGS, "SETTINGS"),
                     ];
-                    ui.menu(&items, screen.1 * 0.36);
+                    let end = ui.menu(&items, c.ry);
                     menu_ids = items.iter().map(|i| i.0).collect();
-                    ui.text(
+                    ui.centre(
                         &format!("YOU ARE {}", app.settings.name),
-                        px * 4.0,
-                        screen.1 - px * 12.0,
+                        end + px * 3.0,
                         px,
                         DIM,
                     );
+                }
+                Screen::Character => {
+                    let mut changed = false;
+                    for row in 0..person::ROWS.len() {
+                        let id = B_LOOK_ROW + 2 * row as u32;
+                        if clicked(id) || clicked(id + 1) {
+                            app.settings.figure.step(row, clicked(id));
+                            changed = true;
+                        }
+                    }
+                    if clicked(B_CHAR_RANDOM) {
+                        app.settings.figure = person::Look::random(clock::monotonic_nanos());
+                        changed = true;
+                    }
+                    if clicked(B_CHAR_POSE) {
+                        app.char_pose = (app.char_pose + 1) % 4;
+                    }
+                    if changed {
+                        let kept = app.settings.save_look();
+                        line(
+                            &out,
+                            &format!(
+                                "character:look {} kept {}",
+                                app.settings.figure.token(),
+                                kept
+                            ),
+                        );
+                    }
+                    if clicked(B_BACK) || pressed("escape") {
+                        app.screen = Screen::Title;
+                    }
+                    // The figure has the left of a wide screen, the top of
+                    // a tall one; the choices the rest, in one column or,
+                    // when that would make them too small, two.
+                    let (sw_, sh_) = menu_screen;
+                    let wide = sw_ > sh_ * 1.1;
+                    let full_px = ui.px;
+                    let margin = (full_px * 3.0).min(sh_ * 0.04);
+                    let (rx0, rw, top) = if wide {
+                        (sw_ * 0.42, sw_ * 0.56, margin)
+                    } else {
+                        (sw_ * 0.04, sw_ * 0.92, sh_ * 0.46)
+                    };
+                    let room_h = sh_ - top - margin;
+                    let n = person::ROWS.len() as f32;
+                    let one = 15.0 + (n + 2.0) * 14.5;
+                    let two = 15.0 + ((n / 2.0).ceil() + 2.0) * 14.5;
+                    let px_one = (room_h / one).floor().min(full_px).max(2.0);
+                    let px_two = (room_h / two).floor().min(full_px).max(2.0);
+                    let split = wide && px_one < full_px * 0.85 && px_two > px_one;
+                    let px = if split { px_two } else { px_one };
+                    ui.px = px;
+                    let used = (if split { two } else { one }) * px;
+                    let mut y = top + ((room_h - used) * 0.4).max(0.0);
+                    let cx = rx0 + rw * 0.5;
+                    let w = (px * if split { 190.0 } else { 96.0 }).min(rw);
+                    ui.col = Some((cx, w));
+                    ui.centre_at("YOUR CHARACTER", cx, y, px * 1.5, INK);
+                    ui.col = None;
+                    y += px * 15.0;
+                    let small = px * 13.0;
+                    let per = if split {
+                        (person::ROWS.len() + 1) / 2
+                    } else {
+                        person::ROWS.len()
+                    };
+                    let colw = if split { (w - px * 3.0) * 0.5 } else { w };
+                    for (row, (name, _)) in person::ROWS.iter().enumerate() {
+                        let id = B_LOOK_ROW + 2 * row as u32;
+                        let (c, line_no) = (row / per, row % per);
+                        let left = cx - w * 0.5 + c as f32 * (colw + px * 3.0);
+                        let ry = y + line_no as f32 * px * 14.5;
+                        ui.button(id, "<", left + small * 0.5, ry, small);
+                        let label = format!("{}  {}", name, app.settings.figure.value_name(row));
+                        let bw = colw - small - px * 2.0;
+                        ui.button(id + 1, &label, left + small + px * 2.0 + bw * 0.5, ry, bw);
+                        menu_ids.push(id + 1);
+                    }
+                    y += per as f32 * px * 14.5;
+                    let pose =
+                        ["STANDING", "WALKING", "RUNNING", "CROUCHING"][app.char_pose as usize];
+                    let half = (w - px * 3.0) * 0.5;
+                    ui.button(B_CHAR_POSE, pose, cx - w * 0.5 + half * 0.5, y, half);
+                    ui.button(
+                        B_CHAR_RANDOM,
+                        "SURPRISE ME",
+                        cx + w * 0.5 - half * 0.5,
+                        y,
+                        half,
+                    );
+                    y += px * 14.5;
+                    ui.button(B_BACK, "DONE", cx, y, w);
+                    menu_ids.extend_from_slice(&[B_CHAR_POSE, B_CHAR_RANDOM, B_BACK]);
+                    ui.px = full_px;
                 }
                 Screen::Join => {
                     take_typing(&mut app.join_code, &fr.typed.to_ascii_lowercase(), 5, false);
@@ -2916,42 +3143,31 @@ impl Guest for Component {
                         app.screen = Screen::Title;
                         text_entry::stop(win);
                     }
-                    let px = ui.px;
-                    ui.centre("JOIN A HOUSE", screen.1 * 0.18, px * 2.0, INK);
+                    let c = ui.columns(38.0, 59.0, 8.0);
+                    let px = c.px;
+                    ui.left(&c);
+                    ui.centre("JOIN A HOUSE", c.ly, px * 2.0, INK);
                     if app.join_refused {
-                        ui.centre(
-                            "NO HOUSE WITH THAT CODE",
-                            screen.1 * 0.18 + px * 20.0,
-                            px,
-                            RED,
-                        );
+                        ui.centre("NO HOUSE WITH THAT CODE", c.ly + px * 20.0, px, RED);
                         ui.centre(
                             "CHECK IT WITH YOUR FRIEND AND TYPE IT AGAIN",
-                            screen.1 * 0.18 + px * 31.0,
+                            c.ly + px * 31.0,
                             (px * 0.75).round().max(2.0),
                             DIM,
                         );
                     } else {
-                        ui.centre(
-                            "TYPE THE CODE YOUR FRIEND SEES",
-                            screen.1 * 0.18 + px * 20.0,
-                            px,
-                            DIM,
-                        );
+                        ui.centre("TYPE THE CODE YOUR FRIEND SEES", c.ly + px * 20.0, px, DIM);
                     }
+                    ui.right(&c);
                     let mut shown_code = app.join_code.clone();
                     if (app.time * 2.0) as i32 % 2 == 0 && shown_code.chars().count() < 5 {
                         shown_code.push('-');
                     }
-                    ui.panel(
-                        screen.0 * 0.5 - px * 30.0,
-                        screen.1 * 0.4,
-                        px * 60.0,
-                        px * 22.0,
-                    );
-                    ui.centre(&shown_code, screen.1 * 0.4 + px * 5.0, px * 2.0, PALE);
+                    let pcx = if c.two { c.rx } else { menu_screen.0 * 0.5 };
+                    ui.panel(pcx - px * 30.0, c.ry, px * 60.0, px * 22.0);
+                    ui.centre(&shown_code, c.ry + px * 5.0, px * 2.0, PALE);
                     let items = [(B_JOIN_GO, "JOIN"), (B_BACK, "BACK")];
-                    ui.menu(&items, screen.1 * 0.62);
+                    ui.menu(&items, c.ry + px * 30.0);
                     menu_ids = items.iter().map(|i| i.0).collect();
                 }
                 Screen::Difficulty => {
@@ -2971,27 +3187,31 @@ impl Guest for Component {
                     } else if clicked(B_BACK) || pressed("escape") {
                         app.screen = Screen::Title;
                     }
-                    let px = ui.px;
-                    ui.centre("HOW LONG CAN YOU LAST", screen.1 * 0.12, px * 2.0, INK);
+                    let c = ui.columns(14.0, 3.0 * 26.0 + 13.0, 8.0);
+                    let px = c.px;
+                    ui.left(&c);
+                    ui.centre("HOW LONG CAN YOU LAST", c.ly, px * 2.0, INK);
+                    ui.right(&c);
                     let items = [
                         (B_NORMAL, "NORMAL"),
                         (B_HARD, "HARD"),
                         (B_NIGHTMARE, "NIGHTMARE"),
                         (B_BACK, "BACK"),
                     ];
-                    let mut y = screen.1 * 0.3;
+                    let mut y = c.ry;
+                    let bx = if c.two { c.rx } else { menu_screen.0 * 0.5 };
                     for (i, (id, label)) in items.iter().enumerate() {
-                        let w = (px * 80.0).min(screen.0 * 0.86);
-                        ui.button(*id, label, screen.0 * 0.5, y, w);
+                        let w = (px * 80.0).min(ui.fit_w() * 0.92);
+                        ui.button(*id, label, bx, y, w);
                         y += px * 15.0;
                         if let Some(words) = LEVEL_WORDS.get(i) {
-                            ui.centre(
+                            let drawn = ui.centre(
                                 words,
                                 y,
                                 (px * 0.75).round().max(2.0),
                                 if i == 2 { RED } else { DIM },
                             );
-                            y += px * 11.0;
+                            y += (px * 11.0).max(drawn + px * 4.0);
                         }
                     }
                     menu_ids = items.iter().map(|i| i.0).collect();
@@ -3021,8 +3241,25 @@ impl Guest for Component {
                         app.net.close();
                         app.screen = Screen::Title;
                     }
-                    let px = ui.px;
-                    ui.centre("THE HOUSE", screen.1 * 0.1, px * 2.0, INK);
+                    let here = (1..=4u8)
+                        .filter(|q| {
+                            if app.net.online() {
+                                *q == app.net.me || app.net.present[*q as usize]
+                            } else {
+                                *q == app.me_n()
+                            }
+                        })
+                        .count() as f32;
+                    let buttons = if host { 3.0 } else { 1.0 };
+                    let c = ui.columns(
+                        84.0,
+                        0.8 * (14.0 + 13.0 * here) + 2.0 + 16.0 + buttons * 16.0 - 3.0,
+                        8.0,
+                    );
+                    let px = c.px;
+                    ui.left(&c);
+                    let pcx = if c.two { c.lx } else { menu_screen.0 * 0.5 };
+                    ui.centre("THE HOUSE", c.ly, px * 2.0, INK);
                     let status = match &app.net.link {
                         Link::Connecting => String::from("KNOCKING..."),
                         Link::Live => String::from("THE DOOR IS OPEN"),
@@ -3035,7 +3272,7 @@ impl Guest for Component {
                     };
                     ui.centre(
                         &status,
-                        screen.1 * 0.1 + px * 20.0,
+                        c.ly + px * 20.0,
                         px,
                         if app.net.link == Link::Live { DIM } else { RED },
                     );
@@ -3072,43 +3309,43 @@ impl Guest for Component {
                             _ => label,
                         }
                     };
-                    ui.panel(
-                        screen.0 * 0.5 - px * 50.0,
-                        screen.1 * 0.24,
-                        px * 100.0,
-                        px * 50.0,
-                    );
-                    ui.centre("HOUSE CODE", screen.1 * 0.24 + px * 4.0, px, DIM);
+                    let ptop = c.ly + px * 34.0;
+                    let pw = (px * 100.0).min(c.w);
+                    ui.panel(pcx - pw * 0.5, ptop, pw, px * 50.0);
+                    ui.centre("HOUSE CODE", ptop + px * 4.0, px, DIM);
                     // Inside the panel, whatever the code's length.
-                    let cp = font::fit(&code_up, px * 2.4, px * 92.0);
-                    ui.centre(&code_up, screen.1 * 0.24 + px * 13.5, cp, PALE);
-                    let by = screen.1 * 0.24 + px * 34.0;
+                    let cp = font::fit(&code_up, px * 2.4, pw - px * 8.0);
+                    ui.centre(&code_up, ptop + px * 13.5, cp, PALE);
+                    let by = ptop + px * 34.0;
+                    let half = (pw - px * 12.0) * 0.5;
                     if link.is_some() {
                         ui.button(
                             B_COPY_CODE,
                             said(B_COPY_CODE, "COPY CODE"),
-                            screen.0 * 0.5 - px * 24.0,
+                            pcx - px * 2.0 - half * 0.5,
                             by,
-                            px * 44.0,
+                            half,
                         );
                         ui.button(
                             B_COPY_LINK,
                             said(B_COPY_LINK, "COPY LINK"),
-                            screen.0 * 0.5 + px * 24.0,
+                            pcx + px * 2.0 + half * 0.5,
                             by,
-                            px * 44.0,
+                            half,
                         );
                     } else {
                         ui.button(
                             B_COPY_CODE,
                             said(B_COPY_CODE, "COPY CODE"),
-                            screen.0 * 0.5,
+                            pcx,
                             by,
-                            px * 60.0,
+                            pw * 0.6,
                         );
                     }
-                    let mut y = screen.1 * 0.24 + px * 58.0;
-                    y = draw_roster(&mut ui, &app, screen.0 * 0.5, y, px, false);
+                    ui.right(&c);
+                    let rcx = if c.two { c.rx } else { menu_screen.0 * 0.5 };
+                    let mut y = if c.two { c.ry } else { c.ly + px * 92.0 };
+                    y = draw_roster(&mut ui, &app, rcx, y, px, false);
                     y += px * 4.0;
                     let level_label = format!("DIFFICULTY: {}", rules(app.level).name);
                     let items: Vec<(u32, &str)> = if host {
@@ -3138,37 +3375,87 @@ impl Guest for Component {
                             Screen::Title
                         };
                     }
-                    let px = ui.px;
-                    ui.centre("HOW TO PLAY", screen.1 * 0.06, px * 2.0, INK);
-                    let mut y = ui.block(
-                        HOWTO,
-                        screen.1 * 0.06 + px * 22.0,
-                        (px * 0.8).round().max(2.0),
-                        INK,
-                    );
-                    y += px * 4.0;
+                    // The words wrap to their column at a readable size; the
+                    // size is the largest at which everything fits.
+                    let wide = menu_screen.0 > menu_screen.1 * 1.35;
+                    let colw = menu_screen.0 * if wide { 0.45 } else { 0.94 };
+                    let least = ui.least();
+                    let start_px = ui.px;
+                    let mut pick = (start_px, Vec::new());
+                    let mut cand = start_px;
+                    while cand >= 2.0 {
+                        let bp = (cand * 0.8).round().max(least);
+                        let lines = ui.wrap(HOWTO, bp, colw);
+                        let left = 22.0 + lines.len() as f32 * bp * 10.0 / cand;
+                        let right = 9.0 * (bp * 10.0 / cand) + 4.0 + 13.0;
+                        let room = menu_screen.1 * 0.92;
+                        let fits = if wide {
+                            left.max(right) * cand <= room
+                        } else {
+                            (left + 4.0 + right) * cand <= room
+                        };
+                        pick = (cand, lines);
+                        if fits {
+                            break;
+                        }
+                        cand -= 1.0;
+                    }
+                    let (want_px, lines) = pick;
+                    let bp = (want_px * 0.8).round().max(least);
+                    let left = 22.0 + lines.len() as f32 * bp * 10.0 / want_px;
+                    let right = 9.0 * (bp * 10.0 / want_px) + 4.0 + 13.0;
+                    ui.px = want_px;
+                    let c = ui.columns(left, right, 4.0);
+                    let px = c.px;
+                    ui.left(&c);
+                    ui.centre("HOW TO PLAY", c.ly, px * 2.0, INK);
+                    let mut y = c.ly + px * 22.0;
+                    for l in &lines {
+                        if !l.is_empty() {
+                            let cx = if c.two { c.lx } else { menu_screen.0 * 0.5 };
+                            let w = ui.width(l, bp);
+                            ui.text(l, cx - w * 0.5, y, bp, INK);
+                        }
+                        y += bp * 10.0;
+                    }
+                    ui.right(&c);
+                    let mut y = if c.two { c.ry } else { y + px * 4.0 };
+                    let kx = if c.two { c.rx } else { menu_screen.0 * 0.5 };
                     let rows: [(&str, &str); 9] = [
-                        ("MOUSE / ARROWS", "LOOK"),
+                        ("MOUSE", "LOOK"),
                         ("W A S D", "WALK"),
                         ("SHIFT", "RUN (HE HEARS IT)"),
                         ("C", "CROUCH (SILENT)"),
-                        ("E / CLICK", "TAKE, OPEN, USE, HIDE, READ"),
+                        ("E, CLICK", "TAKE, OPEN, HIDE, READ"),
                         ("F", "TORCH"),
-                        ("G / Q", "DROP / THROW"),
+                        ("G, Q", "DROP, THROW"),
                         ("R", "FIT A BATTERY"),
                         ("ESC", "PAUSE"),
                     ];
-                    let kp = (px * 0.8).round().max(2.0);
+                    // Keys and what they do, both halves fitted to the column.
+                    let widest = rows
+                        .iter()
+                        .map(|(k, v)| ui.width(k, 1.0).max(ui.width(v, 1.0)))
+                        .fold(0.0f32, f32::max);
+                    let _ = widest;
+                    // The keys right-aligned to a gap, what they do after it:
+                    // the pair centred on the column, fitted across it.
+                    let wk = rows
+                        .iter()
+                        .map(|(k, _)| ui.width(k, 1.0))
+                        .fold(0.0f32, f32::max);
+                    let wv = rows
+                        .iter()
+                        .map(|(_, v)| ui.width(v, 1.0))
+                        .fold(0.0f32, f32::max);
+                    let kp = ((px * 0.8).round())
+                        .min((ui.fit_w() * 0.98 / (wk + wv + 6.0)).floor())
+                        .max(ui.least());
+                    let x0 = kx - (wk + wv + 6.0) * kp * 0.5;
                     for (k, v) in rows {
                         let kw = ui.width(k, kp);
-                        ui.text(
-                            k,
-                            screen.0 * 0.5 - kp * 4.0 - kw,
-                            y,
-                            kp,
-                            [0.9, 0.6, 0.4, 1.0],
-                        );
-                        ui.text(v, screen.0 * 0.5 + kp * 4.0, y, kp, INK);
+                        ui.text(k, x0 + wk * kp - kw, y, kp, [0.9, 0.6, 0.4, 1.0]);
+                        ui.text(v, x0 + (wk + 6.0) * kp, y, kp, INK);
                         y += kp * 10.0;
                     }
                     ui.menu(&[(B_BACK, "BACK")], y + px * 4.0);
@@ -3262,8 +3549,11 @@ impl Guest for Component {
                             Screen::Title
                         };
                     }
-                    let px = ui.px;
-                    ui.centre("SETTINGS", screen.1 * 0.08, px * 2.0, INK);
+                    let c = ui.columns(26.0 + 4.0 * 16.0 - 3.0, 5.0 * 16.0 - 3.0 + 12.0, 3.0);
+                    let px = c.px;
+                    ui.left(&c);
+                    let sx = if c.two { c.lx } else { menu_screen.0 * 0.5 };
+                    ui.centre("SETTINGS", c.ly, px * 2.0, INK);
                     let s = &app.settings;
                     let rows = [
                         (format!("LOOK SPEED {:.2}", s.look), B_LOOK_DOWN, B_LOOK_UP),
@@ -3283,15 +3573,23 @@ impl Guest for Component {
                             B_BRIGHT_UP,
                         ),
                     ];
-                    let mut y = screen.1 * 0.08 + px * 26.0;
+                    let mut y = c.ly + px * 26.0;
                     let bw = px * 14.0;
+                    // The label between its - and +, all inside the column.
+                    let widest = rows
+                        .iter()
+                        .map(|(l, _, _)| ui.width(l, 1.0))
+                        .fold(0.0f32, f32::max);
+                    let lp = px.min(((ui.fit_w() - bw * 4.0) / widest).floor()).max(1.0);
+                    let lw = widest * lp;
                     for (label, down, up) in rows.iter() {
-                        ui.centre(label, y + px * 3.0, px, INK);
-                        let lw = ui.width(label, px);
-                        ui.button(*down, "-", screen.0 * 0.5 - lw * 0.5 - bw, y, bw);
-                        ui.button(*up, "+", screen.0 * 0.5 + lw * 0.5 + bw, y, bw);
+                        ui.centre_at(label, sx, y + (px * 13.0 - lp * 7.0) * 0.5, lp, INK);
+                        ui.button(*down, "-", sx - lw * 0.5 - bw, y, bw);
+                        ui.button(*up, "+", sx + lw * 0.5 + bw, y, bw);
                         y += px * 16.0;
                     }
+                    ui.right(&c);
+                    let y = if c.two { c.ry } else { y - px * 2.0 + px * 3.0 };
                     let name_label = if app.name_edit {
                         format!("NAME: {}_  (ENTER)", app.settings.name)
                     } else {
@@ -3322,7 +3620,7 @@ impl Guest for Component {
                     ];
                     let refs: Vec<(u32, &str)> =
                         items.iter().map(|(i, s)| (*i, s.as_str())).collect();
-                    ui.menu(&refs, y + px * 2.0);
+                    let end = ui.menu(&refs, y);
                     menu_ids = vec![
                         B_LOOK_DOWN,
                         B_LOOK_UP,
@@ -3336,12 +3634,7 @@ impl Guest for Component {
                         B_BACK,
                     ];
                     if !saved_ok {
-                        ui.centre(
-                            "SETTINGS WILL NOT BE KEPT: NO STORAGE",
-                            screen.1 - px * 14.0,
-                            px,
-                            DIM,
-                        );
+                        ui.centre("SETTINGS WILL NOT BE KEPT: NO STORAGE", end, px, DIM);
                     }
                 }
                 Screen::Won | Screen::Lost => {
@@ -3358,21 +3651,24 @@ impl Guest for Component {
                         app.started = false;
                         app.screen = Screen::Title;
                     }
-                    let px = ui.px;
+                    let c = ui.columns(53.0, 29.0, 12.0);
+                    let px = c.px;
+                    ui.left(&c);
                     let won = app.screen == Screen::Won;
                     if won {
-                        ui.centre("YOU GOT OUT", screen.1 * 0.2, px * 3.0, PALE);
-                        ui.centre(&app.win_how.clone(), screen.1 * 0.2 + px * 30.0, px, INK);
+                        ui.centre("YOU GOT OUT", c.ly, px * 3.0, PALE);
+                        ui.centre(&app.win_how.clone(), c.ly + px * 30.0, px, INK);
                     } else {
-                        ui.centre("THE HOUSE KEEPS YOU", screen.1 * 0.2, px * 3.0, RED);
+                        ui.centre("THE HOUSE KEEPS YOU", c.ly, px * 3.0, RED);
                         ui.centre(
                             "THE SIXTH MORNING CAME. YOU ARE NOT A GUEST ANY MORE.",
-                            screen.1 * 0.2 + px * 30.0,
+                            c.ly + px * 30.0,
                             px,
                             INK,
                         );
                     }
-                    ui.centre(&app.stats_line.clone(), screen.1 * 0.2 + px * 46.0, px, DIM);
+                    ui.centre(&app.stats_line.clone(), c.ly + px * 46.0, px, DIM);
+                    ui.right(&c);
                     let items = [
                         (
                             B_AGAIN,
@@ -3384,11 +3680,14 @@ impl Guest for Component {
                         ),
                         (B_QUIT, "TITLE"),
                     ];
-                    ui.menu(&items, screen.1 * 0.55);
+                    ui.menu(&items, c.ry);
                     menu_ids = items.iter().map(|i| i.0).collect();
                 }
                 Screen::Play => {}
             }
+            ui.px = full_px;
+            ui.col = None;
+            ui.whole();
             if app.screen != Screen::Play && !matches!(app.screen, Screen::Won | Screen::Lost) {
                 // Menus with the keys.
                 if pressed("arrowdown") || pressed("tab") {
@@ -4380,7 +4679,19 @@ impl Guest for Component {
             }
             let (sw, sh) = r.surface_size;
             let aspect = sw.max(1) as f32 / sh.max(1) as f32;
-            let (eye, yaw, pitch) = if app.started && app.screen != Screen::Title {
+            let menu_scene = matches!(app.screen, Screen::Title | Screen::Character);
+            let wide = sw as f32 > sh as f32 * 1.1;
+            // The character screen: you, on a turntable in the hall.
+            let fig_d = if wide { 2.0 } else { 3.7 };
+            let fig_at = v3(8.0, 0.0, 11.4 - fig_d);
+            let (eye, yaw, pitch) = if app.screen == Screen::Character {
+                let (nx, ny) = if wide { (-0.42, 0.0) } else { (0.0, 0.46) };
+                let k = (FOV * 0.5).tan();
+                let eye_y: f32 = 1.15;
+                let yaw = (nx * k * aspect).atan();
+                let pitch = (0.86 - eye_y).atan2(fig_d) - (ny * k).atan();
+                (fig_at.add(v3(0.0, eye_y, fig_d)), yaw, pitch)
+            } else if app.started && !menu_scene {
                 app.me.eye(&app.house)
             } else {
                 // Behind the title: drifting slowly down the hall at night.
@@ -4394,7 +4705,7 @@ impl Guest for Component {
             let mut dynm = Mesh::new();
             let mut lights = Vec::new();
             let mut spots = Vec::new();
-            if !app.started || app.screen == Screen::Title {
+            if !app.started || menu_scene {
                 // The title: the Keeper, far down the hall, still.
                 app.game.keeper.pos = v3(8.0, 0.0, 6.4);
                 app.game.keeper.yaw = 0.0;
@@ -4410,6 +4721,63 @@ impl Guest for Component {
             }
             let title_torch = !spots.is_empty();
             let casters = app.scene(eye, yaw, pitch, &mut dynm, &mut lights, &mut spots, scare_k);
+            let speed_of = |pose: u8| [0.0, 1.3, 3.6, 0.0][pose.min(3) as usize];
+            app.char_phase += dt * speed_of(app.char_pose) * 5.2;
+            let stand_in = |at: V3, yaw: f32, pose: u8, phase: f32| {
+                let mut p = PlayerPub::empty();
+                p.run = pose == 2;
+                p.crouch = pose == 3;
+                p.stride = if speed_of(pose) > 0.0 { 1.0 } else { 0.0 };
+                p.phase = phase;
+                p.shown = at;
+                p.shown_yaw = yaw;
+                p
+            };
+            if app.screen == Screen::Play {
+                for (i, (at, yaw, pose, look)) in opt.figures.iter().enumerate() {
+                    let ph = app.time * speed_of(*pose) * 5.2 + i as f32 * 1.3;
+                    let p = stand_in(*at, *yaw, *pose, ph);
+                    let room = app.house.room_at(at.add(v3(0.0, 0.3, 0.0)));
+                    let near = at.sub(eye).len() < 7.0;
+                    person::person(&mut dynm, &person::Pose::of(&p, app.time), look, room, near);
+                }
+            }
+            if app.screen == Screen::Character {
+                app.char_spin += dt * 0.45;
+                let p = stand_in(fig_at, app.char_spin, app.char_pose, app.char_phase);
+                let room = app.house.room_at(fig_at.add(v3(0.0, 0.3, 0.0)));
+                let began = dynm.verts();
+                person::person(
+                    &mut dynm,
+                    &person::Pose::of(&p, app.time),
+                    &app.settings.figure,
+                    room,
+                    true,
+                );
+                if !app.char_told {
+                    app.char_told = true;
+                    line(&out, &format!("character:verts {}", dynm.verts() - began));
+                }
+                // A warm lamp to the front and side, a cold edge behind.
+                lights.insert(
+                    0,
+                    Light {
+                        pos: fig_at.add(v3(0.9, 1.9, 1.2)),
+                        radius: 4.5,
+                        color: [1.5, 1.2, 0.9],
+                        mask: u32::MAX >> 1,
+                    },
+                );
+                lights.insert(
+                    1,
+                    Light {
+                        pos: fig_at.add(v3(-0.8, 1.6, -1.0)),
+                        radius: 3.0,
+                        color: [0.35, 0.45, 0.7],
+                        mask: u32::MAX >> 1,
+                    },
+                );
+            }
             let my_torch = title_torch
                 || (app.screen == Screen::Play
                     && app.me.light
@@ -4500,6 +4868,55 @@ impl Guest for Component {
                     }
                     line(&out, &l);
                     told_buttons = ids;
+                }
+            }
+            if opt.pause && !pause_done && app.screen == Screen::Play && app.started {
+                app.paused = true;
+                pause_done = true;
+            }
+            if opt.layout && (app.screen != Screen::Play || app.paused) {
+                let d = density_now;
+                let key = format!(
+                    "{:?} {:.0}x{:.0} {:?} {}",
+                    app.screen,
+                    screen.0 / d,
+                    screen.1 / d,
+                    ui.buttons.iter().map(|b| b.0).collect::<Vec<u32>>(),
+                    ui.texts.len()
+                );
+                if key != told_layout {
+                    let mut l = format!(
+                        "layout:{:?} {:.0}x{:.0} safe={:.0},{:.0},{:.0},{:.0}",
+                        app.screen,
+                        screen.0 / d,
+                        screen.1 / d,
+                        touch.safe[0] / d,
+                        touch.safe[1] / d,
+                        touch.safe[2] / d,
+                        touch.safe[3] / d
+                    );
+                    for (id, r) in &ui.buttons {
+                        l.push_str(&format!(
+                            " |B{} {:.1},{:.1},{:.1},{:.1}",
+                            id,
+                            r.x / d,
+                            r.y / d,
+                            r.w / d,
+                            r.h / d
+                        ));
+                    }
+                    for (t, r) in &ui.texts {
+                        l.push_str(&format!(
+                            " |T{} {:.1},{:.1},{:.1},{:.1}",
+                            t.replace(' ', "_").replace('|', "/"),
+                            r.x / d,
+                            r.y / d,
+                            r.w / d,
+                            r.h / d
+                        ));
+                    }
+                    line(&out, &l);
+                    told_layout = key;
                 }
             }
             prev_buttons = core::mem::take(&mut ui.buttons);
@@ -4617,7 +5034,17 @@ fn draw_roster(ui: &mut Ui, app: &App, cx: f32, top: f32, px: f32, playing: bool
         };
         rows.push((q, name, state));
     }
-    let tp = (px * 0.8).round().max(2.0);
+    // Smaller in a narrow column, so a name never runs into its place.
+    let wide1 = rows
+        .iter()
+        .map(|(_, n, st)| ui.width(n, 1.0) + ui.width(st, 1.0))
+        .fold(0.0f32, f32::max)
+        + 20.0;
+    let tp = (px * 0.8)
+        .round()
+        .max(2.0)
+        .min((ui.fit_w() / wide1).floor())
+        .max(1.0);
     let row_h = tp * 13.0;
     // Wide enough for the longest name beside its place, never past the screen.
     let need = rows
@@ -4625,7 +5052,7 @@ fn draw_roster(ui: &mut Ui, app: &App, cx: f32, top: f32, px: f32, playing: bool
         .map(|(_, n, st)| ui.width(n, tp) + ui.width(st, tp))
         .fold(0.0f32, f32::max)
         + tp * 20.0;
-    let w = need.max(px * 120.0).min(ui.screen.0 * 0.96);
+    let w = need.max(px * 120.0).min(ui.fit_w());
     let h = tp * 14.0 + row_h * rows.len() as f32;
     ui.panel(cx - w * 0.5, top, w, h);
     ui.text(
@@ -5044,15 +5471,28 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
     }
     if app.paused {
         ui.rect(0.0, 0.0, w, h, [0.0, 0.0, 0.0, 0.55]);
-        ui.centre("PAUSED", h * 0.18, px * 2.0, INK);
-        if !app.solo {
-            ui.centre(
-                "THE HOUSE DOES NOT STOP FOR YOU",
-                h * 0.18 + px * 20.0,
-                px,
-                RED,
-            );
+        // The probe judges the menu, not the dimmed play screen under it.
+        ui.texts.clear();
+        let n_items = 4.0
+            + if app.net.online() {
+                1.0 + (1..=4u8)
+                    .filter(|q| *q != me && g.players[(*q - 1) as usize].present)
+                    .count() as f32
+            } else {
+                0.0
+            };
+        let full_px = ui.px;
+        if touch.seen {
+            ui.px = ui.px.max((ui.density * 3.4).round());
         }
+        let c = ui.columns(27.0, n_items * 16.0 - 3.0, 7.0);
+        let px = c.px;
+        ui.left(&c);
+        ui.centre("PAUSED", c.ly, px * 2.0, INK);
+        if !app.solo {
+            ui.centre("THE HOUSE DOES NOT STOP FOR YOU", c.ly + px * 20.0, px, RED);
+        }
+        ui.right(&c);
         let mic_label = String::from(if app.settings.open_mic {
             "MIC: ALWAYS OPEN"
         } else {
@@ -5081,7 +5521,9 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
         }
         items.push((B_QUIT, String::from("LEAVE")));
         let refs: Vec<(u32, &str)> = items.iter().map(|(i, l)| (*i, l.as_str())).collect();
-        ui.menu(&refs, h * 0.3);
+        ui.menu(&refs, c.ry);
+        ui.px = full_px;
+        ui.col = None;
     }
     // Touch controls.
     if touch.seen && !app.paused {
