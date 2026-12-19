@@ -306,6 +306,9 @@ pub struct Keeper {
     head_want: f32,
     /// Standing dead still, listening, for this long.
     pub halt: f32,
+    /// The beat after he first sees you: his head snaps round and he is
+    /// still, then he comes. Long on Normal, none on Nightmare.
+    pub startle: f32,
     /// He has heard someone: his breathing changes.
     pub alert: f32,
     stuck: f32,
@@ -718,6 +721,7 @@ impl Game {
                 head: 0.0,
                 head_want: 0.0,
                 halt: 0.0,
+                startle: 0.0,
                 alert: 0.0,
                 stuck: 0.0,
                 watch: (v3(0.0, 0.0, 0.0), 0.0),
@@ -1775,8 +1779,19 @@ impl Game {
         let from = house.nearest_node(self.keeper.pos, &extra);
         let to = house.nearest_node(goal, &[]);
         let path = house.path(from, to, &|e: &Edge| self.edge_open(e));
+        // Already part way along the first leg (half way down the stairs,
+        // say): carry on to the second node instead of turning back to the
+        // first, or a chase that replans every 0.4 s rocks him on the spot.
+        let mut start = 0;
+        if path.len() >= 2 {
+            let (a, b) = (house.nodes[path[0]], house.nodes[path[1]]);
+            let k = self.keeper.pos;
+            if k.sub(b).len() < a.sub(b).len() && k.sub(a).len() > 0.3 {
+                start = 1;
+            }
+        }
         self.keeper.path = path;
-        self.keeper.path_i = 0;
+        self.keeper.path_i = start;
         self.keeper.goal = goal;
     }
 
@@ -1885,6 +1900,10 @@ impl Game {
                     self.emit(EV_SPOTTED, pos, q as i32 + 1);
                     self.keeper.state = KState::Chase;
                     self.keeper.repath = 0.0;
+                    self.keeper.startle = [0.9f32, 0.45, 0.0][self.difficulty.min(2) as usize];
+                    let kp = self.keeper.pos;
+                    self.keeper.head_want =
+                        clamp(wrap_angle(yaw_to(kp, pos) - self.keeper.yaw), -1.5, 1.5);
                 }
                 self.keeper.target = q as u8 + 1;
                 self.keeper.last_seen = self.players[q].pos;
@@ -2159,7 +2178,9 @@ impl Game {
             }
             _ => 0.7 + 0.45 * (self.keeper.stride * 0.5).sin().abs(),
         };
-        let halted = self.keeper.halt > 0.0 && st != KState::Chase;
+        self.keeper.startle = (self.keeper.startle - dt).max(0.0);
+        let halted = (self.keeper.halt > 0.0 && st != KState::Chase)
+            || (st == KState::Chase && self.keeper.startle > 0.0);
         let speed =
             if matches!(st, KState::Stare | KState::Catch) || self.keeper.door_wait > 0.0 || halted
             {
@@ -2288,8 +2309,9 @@ impl Game {
             self.keeper.stuck = 0.0;
         }
         // And never lost in thought: twenty seconds in one spot outside a
-        // catch or a stare, he picks somewhere new to walk.
-        if self.keeper.pos.sub(self.keeper.watch.0).len() > 0.5 {
+        // catch or a stare, he picks somewhere new to walk. Rocking a step
+        // back and forth on a stair counts as one spot.
+        if self.keeper.pos.sub(self.keeper.watch.0).len() > 2.0 {
             self.keeper.watch = (self.keeper.pos, 0.0);
         } else {
             self.keeper.watch.1 += dt;

@@ -1851,6 +1851,29 @@ fn quick(out: &OutputStream) -> i32 {
         left_attic |= g.keeper.pos.y < 4.0 && flat_dist(g.keeper.pos, v3(7.7, 0.0, 7.0)) > 2.5;
     }
     ok(left_attic, "keeper_leaves_attic", &mut fails);
+    // A chase down the stairs reaches the bottom: replanning part way down
+    // never turns him back to the top.
+    let mut g = Game::new(&house, 4242);
+    g.day = 5;
+    g.flags = 5639;
+    g.set_difficulty(&house, 0);
+    g.players[0].present = true;
+    g.players[0].pos = v3(9.6, 0.0, 5.7);
+    g.players[0].crouch = true;
+    g.keeper.pos = v3(9.3, 2.9, 1.0);
+    g.keeper.state = KState::Chase;
+    g.keeper.target = 1;
+    g.day_time = 300.0;
+    let mut low = 9.0f32;
+    for _ in 0..(30 * 12) {
+        g.step(&house, 1.0 / 30.0);
+        low = low.min(g.keeper.pos.y);
+        if g.players[0].down > 0.0 {
+            low = 0.0;
+            break;
+        }
+    }
+    ok(low < 0.5, "keeper_chases_down_the_stairs", &mut fails);
     // A voice frame survives the wire: 100 ms at 16 kHz, well under the
     // room's 8 KB, and close to what was said.
     {
@@ -2279,6 +2302,7 @@ impl Guest for Component {
             flee: None,
             flee_t: 0.0,
             face_t: 0.0,
+            stair_wait: 0.0,
             catches_seen: 0,
             hiding: None,
         });
@@ -4442,6 +4466,8 @@ struct Tour {
     flee: Option<Walker>,
     flee_t: f32,
     face_t: f32,
+    /// How long it has waited at the stairs for him to go.
+    stair_wait: f32,
     catches_seen: u32,
     /// Hiding until he has gone: which place, how long in it, on the way to it.
     hiding: Option<(u8, f32, bool)>,
@@ -4775,18 +4801,33 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
     }
     // About to go to his floor by the stairs while he is near them: wait at
     // the top (or bottom) and listen, as a person would.
-    if !same_floor {
-        let ends = [(20usize, 21usize), (15, 41), (36, 37)];
-        for (a, b) in ends {
-            for (mine, his) in [(a, b), (b, a)] {
-                let (m, hpos) = (app.house.nodes[mine], app.house.nodes[his]);
-                let near_either = hpos.sub(k_pos).len() < 7.0 || m.sub(k_pos).len() < 5.0;
-                if m.sub(p).len() < 3.0 && near_either && t.face_t > -30.0 {
-                    t.face_t -= dt;
-                    let wait_yaw = app.me.yaw;
-                    app.me.crouch = true;
-                    return Some((0.0, wait_yaw));
+    let ends = [(20usize, 21usize), (15, 41), (36, 37)];
+    if ends.iter().all(|(a, b)| {
+        app.house.nodes[*a].sub(p).len() > 4.0 && app.house.nodes[*b].sub(p).len() > 4.0
+    }) {
+        t.stair_wait = 0.0;
+    }
+    // Near one end of a stair while he is near the other: wait at the end
+    // you are at, and if you are already on the steps, go back up (or down)
+    // to it rather than walk into him.
+    for (a, b) in ends {
+        for (mine, his) in [(a, b), (b, a)] {
+            let (m, hpos) = (app.house.nodes[mine], app.house.nodes[his]);
+            let his_end = hpos.sub(k_pos).len() < 6.5 && m.sub(k_pos).len() > 2.5;
+            if m.sub(p).len() < 3.6 && his_end && t.stair_wait < 20.0 {
+                t.stair_wait += dt;
+                if (p.y - m.y).abs() > 0.4 {
+                    return Some((1.0, yaw_to(p, m)));
                 }
+                // Not in the mouth of the stairs, where he would step
+                // straight onto you: a few paces back from it.
+                if flat_dist(p, m) < 2.6 {
+                    let away = p.add(p.sub(m));
+                    return Some((1.0, yaw_to(p, away)));
+                }
+                let wait_yaw = app.me.yaw;
+                app.me.crouch = true;
+                return Some((0.0, wait_yaw));
             }
         }
     }

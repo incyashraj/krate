@@ -214,27 +214,30 @@ if (want('tour')) {
   // The whole game, played by a walking bot with the player's own legs:
   // every item taken and used, every lock, a hiding place, a catch, the
   // keypad and the safe by their codes, then out of the front door.
-  const { context, page, errors } = await open(['tour', 'stay', 'seconds=3300', 'seed=4242', `difficulty=${process.env.LEVEL || 0}`]);
+  // TOUR_SEED picks another house (and names its files after it).
+  const seed = process.env.TOUR_SEED || '4242';
+  const tag = `${process.env.LEVEL || 0}${process.env.TOUR_SEED ? `-s${seed}` : ''}`;
+  const { context, page, errors } = await open(['tour', 'stay', 'seconds=3300', `seed=${seed}`, `difficulty=${process.env.LEVEL || 0}`]);
   await waitFps(page);
   const snaps = [['took HAMMER', 'tour-hammer'], ['used Plank', 'tour-plank'], ['used Boards', 'tour-boards'], ['used Hatch', 'tour-hatch'], ['took FUSE', 'tour-fuse'], ['used FuseBox', 'tour-power'], ['hiding in', 'tour-hiding'], ['keypad code entered', 'tour-keypad'], ['safe code entered', 'tour-safe'], ['used GarageButton', 'tour-garage'], ['front door', 'tour-front-door']];
   let seen = 0;
   const t0 = Date.now();
   while (Date.now() - t0 < Number(process.env.TOUR_MS || 3200000)) {
     const o = await outText(page);
-    writeFileSync(join(out || '.', `tour-live-${process.env.LEVEL || 0}.log`), o);
+    writeFileSync(join(out || '.', `tour-live-${tag}.log`), o);
     while (seen < snaps.length && o.includes(snaps[seen][0])) {
       await page.waitForTimeout(snaps[seen][1] === 'tour-caught' ? 700 : 900);
-      await shot(page, `${snaps[seen][1]}-l${process.env.LEVEL || 0}`);
+      await shot(page, `${snaps[seen][1]}-l${tag}`);
       seen += 1;
     }
     if (/escaped:player/.test(o) || /lost:day/.test(o) || /tour:done/.test(o) || await page.evaluate(() => window.__krate.trap)) break;
     await page.waitForTimeout(400);
   }
   await page.waitForTimeout(2500);
-  await shot(page, `tour-end-l${process.env.LEVEL || 0}`);
+  await shot(page, `tour-end-l${tag}`);
   const o = await outText(page);
   results.tour = o.split('\n').filter((l) => /^(tour:|caught:|escaped:|stare:|trap:|pale:|glimpse:|lost:|spotted:)/.test(l));
-  writeFileSync(join(out || '.', `tour-${process.env.LEVEL || 0}.log`), results.tour.join('\n'));
+  writeFileSync(join(out || '.', `tour-${tag}.log`), results.tour.join('\n'));
   for (const what of ['took HAMMER', 'took CROWBAR', 'took BOLT CUTTERS', 'took BRASS KEY', 'took HOOK POLE', 'took CELLAR KEY', 'took FUSE', 'took BATTERY', 'took GLASS BOTTLE', 'took PETROL CAN', 'took CAR KEY', 'used Plank', 'used Boards', 'used Chain', 'used Padlock', 'used Hatch', 'used CellarLock', 'used FuseBox', 'battery fitted', 'bottle thrown', 'hiding in', 'keypad code entered', 'safe code entered', 'used Car', 'used GarageButton']) {
     check(o.includes(what), `tour: ${what}`);
   }
