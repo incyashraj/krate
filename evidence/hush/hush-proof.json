@@ -1,5 +1,88 @@
 {
-  "hash": "586fa6a20a43a6badce4f24725befa082739c7da6386c2afdb943d301449c3e4",
-  "bytes": 259473,
-  "version": "153.0.8010.12"
+  "hash": "9e3820ec86fa044783f00c17ba9bcec6a6a79a2f86ffe3ad64c9c5b931abd58c",
+  "bytes": 278755,
+  "version": "153.0.8010.12",
+  "quick": [
+    "house:76736 triangles, 306 boxes, 20 rooms, 16 doors, 28 lamps, 8 hiding places, 57 nodes",
+    "paths:yes",
+    "stairs_up:yes",
+    "stairs_down:yes",
+    "walls:yes",
+    "used:11 locks and fittings",
+    "took_every_item:yes",
+    "used_every_item:yes",
+    "wrong_code_refused:yes",
+    "battery:yes",
+    "bottle_shatters:yes",
+    "keeper_hears:yes",
+    "keeper_sees_and_chases:yes",
+    "caught_next_day:yes",
+    "hiding_works:yes",
+    "day_five_lost:yes",
+    "front_door_escape:yes",
+    "bear_trap:yes",
+    "pale_moves_only_unseen:yes",
+    "closes_open_doors:yes",
+    "nightmare_one_night:yes",
+    "keeper_leaves_attic:yes",
+    "keeper_chases_down_the_stairs:yes",
+    "voice_frame_round_trip:yes",
+    "voice_quieter_far_and_through_walls:yes",
+    "chat_is_cleaned_and_capped:yes",
+    "snapshot:yes",
+    "snapshot_bytes:553",
+    "snapshot_fits:yes",
+    "dynamic:9004 triangles, 23 lights, 1 torches",
+    "frames:3",
+    "brightness:178",
+    "picture:yes",
+    "saved:yes runs:1",
+    "ms:308"
+  ],
+  "talk": {
+    "near": {
+      "lines": 9,
+      "level": 0.08711111111111111,
+      "gain": 1.321,
+      "wall": "false",
+      "dist": 1.8,
+      "packets": 91
+    },
+    "arch": {
+      "lines": 6,
+      "level": 0.06176666666666666,
+      "gain": 1.073,
+      "wall": "false",
+      "dist": 3.6,
+      "packets": 51
+    },
+    "wall": {
+      "lines": 4,
+      "level": 0.025375,
+      "gain": 0.365,
+      "wall": "true",
+      "dist": 3.5,
+      "packets": 41
+    },
+    "talker": [
+      "mic:live",
+      "voice:noise 0.66 level 0.131",
+      "voice:noise 0.56 level 0.112",
+      "voice:noise 0.65 level 0.130",
+      "voice:noise 0.56 level 0.111",
+      "keeper:listening toward 8.0,0.0,9.0",
+      "voice:noise 0.50 level 0.100",
+      "voice:noise 0.66 level 0.131",
+      "voice:noise 0.54 level 0.109",
+      "voice:noise 0.66 level 0.131",
+      "voice:noise 0.24 level 0.047",
+      "voice:noise 0.65 level 0.130"
+    ],
+    "fps": [
+      "60.0",
+      "60.0",
+      "51.0",
+      "60.0"
+    ]
+  }
 }
