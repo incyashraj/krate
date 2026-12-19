@@ -4797,12 +4797,27 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
                     + if nl != lvl { 3.0 } else { 0.0 }
                     + if out_of_sight { 5.0 } else { 0.0 };
                 if best.map(|b| score > b.0).unwrap_or(true) {
-                    best = Some((score, *n));
+                    // Never a way out that runs past him.
+                    let w = app.walk_to(*n, 0.6);
+                    let here = k_pos.sub(p).len();
+                    let past_him = w
+                        .points
+                        .iter()
+                        .any(|q| q.sub(k_pos).len() < (here - 0.5).min(2.5));
+                    if !past_him {
+                        best = Some((score, *n));
+                    }
                 }
             }
             if let Some((_, goal)) = best {
                 t.flee = Some(app.walk_to(goal, 0.6));
                 t.flee_t = 2.5;
+            } else if t.flee.is_none() {
+                // Cornered: every way out goes by him. Back away from him.
+                let away = p.add(p.sub(k_pos).norm().scale(2.0));
+                app.me.crouch = false;
+                app.bot_run = hunted;
+                return Some((1.0, yaw_to(p, away)));
             }
         }
         app.me.crouch = false;
