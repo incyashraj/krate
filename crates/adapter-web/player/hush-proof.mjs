@@ -211,7 +211,7 @@ if (want('shots')) {
     const said = (await outText(page)).split('\n').filter((x) => x.startsWith('peek:'));
     if (said.length) console.log(`     ${name}: ${said.join('; ')}`);
     if (name.startsWith('peek-')) check(said.some((x) => /^peek:(hand|face) at/.test(x)), `${name}: he shows himself at a doorway in view`, said);
-    check(errors.length === 0 && !(await page.evaluate(() => window.__krate.trap)), `scene ${name}: ${l.room || ''} ${l.kstate || ''} ${l.fps || ''} fps${l.drawn ? `, ${l.drawn} of the house's triangles drawn, seen ${l.seen}` : ''}`, errors.slice(0, 3));
+    check(errors.length === 0 && !(await page.evaluate(() => window.__krate.trap)), `scene ${name}: ${l.room || ''} ${l.kstate || ''} ${l.fps || ''} fps${l['frame-ms'] ? ` (${l['frame-ms']} ms, ${l.quality}, ${l.render})` : ''}${l.drawn ? `, ${l.drawn} of the house's triangles drawn, seen ${l.seen}` : ''}`, errors.slice(0, 3));
     await context.close();
   }
 }
@@ -847,8 +847,9 @@ if (want('looks')) {
   check(o1.includes(`look:player 1 ${A}`) && o1.includes(`look:player 3 ${C}`) && o2.includes(`look:player 1 ${A}`) && o2.includes(`look:player 2 ${B}`), 'each joiner sees the host and the other joiner as they chose', { o1: o1.split('\n').filter((l) => l.startsWith('look:')), o2: o2.split('\n').filter((l) => l.startsWith('look:')) });
   await shot(host.page, 'looks-host-view');
   await shot(j1.page, 'looks-joiner-view');
-  const fps = (await last(host.page)).fps;
-  check(Number(fps) >= 55, `the host keeps ${fps} fps with two modelled players in view`, fps);
+  const hl = await last(host.page);
+  const fps = hl.fps;
+  check(Number(fps) >= 55, `the host keeps ${fps} fps with two modelled players in view`, hl);
   const said = oh.split('\n').filter((l) => l.startsWith('chat:house'));
   check(said.some((l) => l.includes('BEA CAME INTO THE HOUSE')) && said.some((l) => l.includes('CAL CAME INTO THE HOUSE')) && !said.some((l) => /PLAYER \d/.test(l)), 'the host is told BEA and CAL came in, by name', said);
   for (const t of [host, j1, j2]) { check(t.errors.length === 0, 'no console errors in a looks tab', t.errors.slice(0, 3)); await t.context.close(); }
