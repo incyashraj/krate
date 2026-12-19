@@ -15,7 +15,26 @@
 // joiner is let in while the room holds fewer people than the seats it asked
 // for. Players are numbered 1 to 4, each newcomer taking the lowest number
 // nobody holds, so someone who drops and comes back gets their seat again.
+//
+// Join only: a joiner may add `?join=1` to say "only if someone opened this
+// room". Into an empty room the socket opens just long enough to say so --
+// `{"t":"refused","why":"no-house"}`, then close code 4404 -- because a
+// browser cannot read the status of a refused upgrade, and an app in a tab
+// must be able to tell a mistyped code from a dropped line. Without the
+// flag a connection opens the room as it always has, so a host coming back
+// after a drop, and every game written before the flag, works unchanged.
 export const ROOM_MAX_SEATS = 4;
+export const ROOM_NO_HOUSE_CODE = 4404;
+
+/// Whether this connection asked to join only an open room.
+export function joinOnly(url) {
+  try {
+    const v = new URL(url).searchParams.get("join");
+    return v === "1" || v === "true";
+  } catch (e) {
+    return false;
+  }
+}
 export const ROOM_MESSAGE_CAP = 8192;
 
 /// The seats a joiner asked for: 2 to 4, 2 when the ask is missing or junk.
@@ -45,6 +64,13 @@ export class Room {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     server.accept();
+    if (joinOnly(request.url) && this.sessions.length === 0) {
+      try {
+        server.send(JSON.stringify({ t: "refused", why: "no-house" }));
+        server.close(ROOM_NO_HOUSE_CODE, "no room with that code");
+      } catch (e) {}
+      return new Response(null, { status: 101, webSocket: client });
+    }
     let player = 1;
     while (this.sessions.some((s) => s.player === player)) player += 1;
     const session = { socket: server, player, gone: false };

@@ -23,6 +23,8 @@ pub enum Link {
     Live,
     /// The room already has four people (or two, on a hub not yet updated).
     Full,
+    /// Nobody has opened a house with that code.
+    NoHouse,
     Failed(String),
 }
 
@@ -40,6 +42,8 @@ pub struct Net {
     pub received: u32,
     /// The room said it is full before we had a number.
     saw_role: bool,
+    /// Joining a friend's house: only if someone opened it.
+    join_only: bool,
 }
 
 pub enum Incoming {
@@ -96,6 +100,7 @@ impl Net {
             sent: 0,
             received: 0,
             saw_role: false,
+            join_only: false,
         }
     }
 
@@ -106,19 +111,33 @@ impl Net {
     /// The room for a house code (the code people type; the room on the hub
     /// carries the game's name so other games never share it).
     pub fn join(&mut self, code: &str) {
+        self.start(code);
+        self.join_only = false;
+        self.open();
+    }
+
+    /// Into a house a friend opened, and only if they did: a code nobody
+    /// opened answers `Link::NoHouse` instead of an empty house.
+    pub fn join_existing(&mut self, code: &str) {
+        self.start(code);
+        self.join_only = true;
+        self.open();
+    }
+
+    fn start(&mut self, code: &str) {
         self.close();
         self.code = String::from(code);
         self.present = [false; 5];
         self.saw_role = false;
         self.tries = 0;
-        self.open();
     }
 
     fn open(&mut self) {
         let url = alloc::format!(
-            "{}/play/hush{}?seats=4",
+            "{}/play/hush{}?seats=4{}",
             self.server.trim_end_matches('/'),
-            self.code
+            self.code,
+            if self.join_only { "&join=1" } else { "" }
         );
         self.link = Link::Connecting;
         match ws::open(&url) {
@@ -207,7 +226,13 @@ impl Net {
                 WsEvent::Message(WsMessage::Text(t)) => {
                     self.received += 1;
                     if t.starts_with('{') {
-                        if t.contains("\"role\"") {
+                        if t.contains("\"refused\"") && t.contains("no-house") {
+                            self.link = Link::NoHouse;
+                            self.tries = 99;
+                            let _ = ws::close(h);
+                            self.handle = None;
+                            break;
+                        } else if t.contains("\"role\"") {
                             self.me = json_num(&t, "\"p\"").unwrap_or(1).clamp(1, 4) as u8;
                             self.present = [false; 5];
                             let list = json_list(&t, "\"present\"");
@@ -226,6 +251,9 @@ impl Net {
                                 }
                             }
                             self.saw_role = true;
+                            // In the house now: coming back after a drop may
+                            // reopen it, as anyone in it could.
+                            self.join_only = false;
                             out.push(Incoming::Role);
                         } else if t.contains("\"peer-joined\"") {
                             let p = json_num(&t, "\"p\"").unwrap_or(0) as u8;
@@ -250,7 +278,7 @@ impl Net {
                 }
                 WsEvent::Closed | WsEvent::UnknownHandle => {
                     self.handle = None;
-                    if self.link != Link::Off {
+                    if self.link != Link::Off && self.link != Link::NoHouse {
                         self.link = Link::Failed(String::from("the connection closed"));
                         self.retry = 1.5;
                     }
@@ -258,8 +286,11 @@ impl Net {
                 }
                 WsEvent::Failed(why) => {
                     self.handle = None;
+                    if self.link == Link::NoHouse || why.contains("4404") {
+                        self.link = Link::NoHouse;
+                        self.tries = 99;
                     // A full room answers 409 before the upgrade.
-                    if !self.saw_role
+                    } else if !self.saw_role
                         && (why.contains("409") || why.to_ascii_lowercase().contains("full"))
                     {
                         self.link = Link::Full;

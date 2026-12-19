@@ -4,7 +4,7 @@
 // Run with: node --test test/room.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Room, roomSeats, ROOM_MESSAGE_CAP } from "../src/room.js";
+import { Room, roomSeats, joinOnly, ROOM_MESSAGE_CAP, ROOM_NO_HOUSE_CODE } from "../src/room.js";
 
 // A Workers WebSocketPair, in memory: the server end the Room holds, and
 // what it sent, readable from the test.
@@ -16,6 +16,9 @@ class FakeSocket {
   }
   accept() {
     this.accepted = true;
+  }
+  close(code, reason) {
+    this.closed = { code, reason };
   }
   send(data) {
     if (this.closed) throw new Error("closed");
@@ -150,4 +153,52 @@ test("a joiner asking two seats is not let into a room already holding two", asy
   await join(room, 4);
   assert.equal((await join(room)).res.status, 409);
   assert.equal(role((await join(room, 4)).socket).p, 3);
+});
+
+const askJoin = (seats) => new Request(`https://hub.test/play/abcd?join=1${seats ? `&seats=${seats}` : ""}`, { headers: { Upgrade: "websocket" } });
+async function joinOnlyAsk(room, seats) {
+  lastServer = null;
+  const res = await room.fetch(askJoin(seats));
+  return { res, socket: lastServer };
+}
+
+test("join only: the flag is read, and nothing else turns it on", () => {
+  assert.equal(joinOnly("https://h/play/x?join=1"), true);
+  assert.equal(joinOnly("https://h/play/x?seats=4&join=true"), true);
+  assert.equal(joinOnly("https://h/play/x?seats=4"), false);
+  assert.equal(joinOnly("https://h/play/x?join=0"), false);
+});
+
+test("join only into a room nobody opened: told so in words a tab can read, and no seat taken", async () => {
+  const room = new Room({});
+  const typo = await joinOnlyAsk(room, 4);
+  assert.equal(typo.res.upgraded, true);
+  assert.deepEqual(typo.socket.json(), [{ t: "refused", why: "no-house" }]);
+  assert.equal(typo.socket.closed.code, ROOM_NO_HOUSE_CODE);
+  assert.equal(room.sessions.length, 0);
+  const host = await join(room, 4);
+  assert.equal(role(host.socket).p, 1);
+  const friend = await joinOnlyAsk(room, 4);
+  assert.equal(role(friend.socket).p, 2);
+  assert.equal(friend.socket.closed, undefined);
+});
+
+test("join only works while anyone is in the house, and a host back from a drop reopens it", async () => {
+  const room = new Room({});
+  const host = await join(room, 4);
+  const friend = await joinOnlyAsk(room, 4);
+  host.socket.emit("close");
+  const third = await joinOnlyAsk(room, 4);
+  assert.equal(role(third.socket).p, 1);
+  friend.socket.emit("close");
+  third.socket.emit("close");
+  assert.deepEqual((await joinOnlyAsk(room, 4)).socket.json()[0], { t: "refused", why: "no-house" });
+  assert.equal(role((await join(room, 4)).socket).p, 1);
+});
+
+test("a full room still answers 409 to a join-only ask", async () => {
+  const room = new Room({});
+  await join(room);
+  await join(room);
+  assert.equal((await joinOnlyAsk(room)).res.status, 409);
 });

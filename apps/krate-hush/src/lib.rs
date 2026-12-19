@@ -518,7 +518,8 @@ const T_THROW: u32 = 6;
 const T_PAUSE: u32 = 7;
 const T_TALK: u32 = 8;
 const T_CHAT: u32 = 9;
-const TOUCH_BUTTONS: [(u32, f32, f32, f32, &str); 9] = [
+const T_WHO: u32 = 10;
+const TOUCH_BUTTONS: [(u32, f32, f32, f32, &str); 10] = [
     (T_USE, 0.86, 0.7, 0.11, "USE"),
     (T_TORCH, 0.7, 0.84, 0.07, "TORCH"),
     (T_CROUCH, 0.95, 0.47, 0.06, "DUCK"),
@@ -528,11 +529,12 @@ const TOUCH_BUTTONS: [(u32, f32, f32, f32, &str); 9] = [
     (T_PAUSE, 0.06, 0.2, 0.05, "II"),
     (T_TALK, 0.95, 0.22, 0.06, "TALK"),
     (T_CHAT, 0.16, 0.1, 0.045, "CHAT"),
+    (T_WHO, 0.26, 0.1, 0.045, "WHO"),
 ];
 
 /// The touch buttons that mean something now (talk and chat only online).
 fn touch_shown(id: u32, online: bool) -> bool {
-    online || (id != T_TALK && id != T_CHAT)
+    online || (id != T_TALK && id != T_CHAT && id != T_WHO)
 }
 
 impl Touch {
@@ -804,6 +806,11 @@ struct App {
     chat_sent: Vec<f32>,
     chat_heard: [Vec<f32>; 5],
     kstate_was: u8,
+    /// The last code typed had no house behind it.
+    join_refused: bool,
+    /// The roster: held open with Tab, or toggled with WHO on a phone.
+    roster_open: bool,
+    roster_shown: bool,
     at_applied: u32,
     /// The tour's own legs want to run.
     bot_run: bool,
@@ -876,6 +883,9 @@ impl App {
             chat_sent: Vec::new(),
             chat_heard: Default::default(),
             kstate_was: 0,
+            join_refused: false,
+            roster_open: false,
+            roster_shown: false,
             at_applied: 0,
             bot_run: false,
             glimpse: None,
@@ -2289,7 +2299,7 @@ impl Guest for Component {
             app.screen = Screen::Lobby;
         } else if let Some(code) = opt.join.clone() {
             app.solo = false;
-            app.net.join(&code);
+            app.net.join_existing(&code);
             app.screen = Screen::Lobby;
         }
         let mut auto_start = opt.host.is_some();
@@ -2653,7 +2663,8 @@ impl Guest for Component {
                     if (pressed("enter") && ready) || clicked(B_JOIN_GO) {
                         if ready {
                             let code = app.join_code.to_ascii_lowercase();
-                            app.net.join(&code);
+                            app.net.join_existing(&code);
+                            app.join_refused = false;
                             app.screen = Screen::Lobby;
                             text_entry::stop(win);
                         }
@@ -2663,12 +2674,27 @@ impl Guest for Component {
                     }
                     let px = ui.px;
                     ui.centre("JOIN A HOUSE", screen.1 * 0.18, px * 2.0, INK);
-                    ui.centre(
-                        "TYPE THE CODE YOUR FRIEND SEES",
-                        screen.1 * 0.18 + px * 20.0,
-                        px,
-                        DIM,
-                    );
+                    if app.join_refused {
+                        ui.centre(
+                            "NO HOUSE WITH THAT CODE",
+                            screen.1 * 0.18 + px * 20.0,
+                            px,
+                            RED,
+                        );
+                        ui.centre(
+                            "CHECK IT WITH YOUR FRIEND AND TYPE IT AGAIN",
+                            screen.1 * 0.18 + px * 31.0,
+                            (px * 0.75).round().max(2.0),
+                            DIM,
+                        );
+                    } else {
+                        ui.centre(
+                            "TYPE THE CODE YOUR FRIEND SEES",
+                            screen.1 * 0.18 + px * 20.0,
+                            px,
+                            DIM,
+                        );
+                    }
                     let mut shown_code = app.join_code.clone();
                     if (app.time * 2.0) as i32 % 2 == 0 && shown_code.chars().count() < 5 {
                         shown_code.push('-');
@@ -2727,6 +2753,16 @@ impl Guest for Component {
                     menu_ids = items.iter().map(|i| i.0).collect();
                 }
                 Screen::Lobby => {
+                    // A code nobody opened: back to the code, to type again.
+                    if app.net.link == Link::NoHouse {
+                        line(&out, &format!("join:refused no house {}", app.net.code));
+                        app.join_code = app.net.code.to_ascii_uppercase();
+                        app.join_refused = true;
+                        app.net.close();
+                        app.solo = true;
+                        app.screen = Screen::Join;
+                        text_entry::start(win);
+                    }
                     let host = app.is_host();
                     if clicked(B_LEVEL) && host {
                         app.level = (app.level + 1) % 3;
@@ -2747,6 +2783,7 @@ impl Guest for Component {
                         Link::Connecting => String::from("KNOCKING..."),
                         Link::Live => String::from("THE DOOR IS OPEN"),
                         Link::Full => String::from("THAT HOUSE IS FULL"),
+                        Link::NoHouse => String::from("NO HOUSE WITH THAT CODE"),
                         Link::Failed(why) => {
                             format!("CANNOT REACH THE HOUSE: {}", why.to_ascii_uppercase())
                         }
@@ -2772,31 +2809,7 @@ impl Guest for Component {
                         PALE,
                     );
                     let mut y = screen.1 * 0.24 + px * 42.0;
-                    ui.centre("WHO IS HERE", y, px, DIM);
-                    y += px * 11.0;
-                    for q in 1..=4u8 {
-                        let here = q == app.net.me || app.net.present[q as usize];
-                        if !here {
-                            continue;
-                        }
-                        let pl = &app.game.players[(q - 1) as usize];
-                        let name = if q == app.net.me {
-                            app.settings.name.clone()
-                        } else if pl.name.is_empty() {
-                            format!("PLAYER {}", q)
-                        } else {
-                            pl.name.clone()
-                        };
-                        let tag = if q == app.net.host() { "  (HOST)" } else { "" };
-                        let c = PLAYER_COLOURS[(q - 1) as usize];
-                        ui.centre(
-                            &format!("{}{}", name, tag),
-                            y,
-                            px,
-                            [c[0] * 1.6, c[1] * 1.6, c[2] * 1.6, 1.0],
-                        );
-                        y += px * 10.0;
-                    }
+                    y = draw_roster(&mut ui, &app, screen.0 * 0.5, y, px, false);
                     y += px * 4.0;
                     let level_label = format!("DIFFICULTY: {}", rules(app.level).name);
                     let items: Vec<(u32, &str)> = if host {
@@ -3281,6 +3294,12 @@ impl Guest for Component {
                 }
                 // While typing, letters are words, not the torch or a door.
                 let typing = chat_was_open || app.chat_open;
+                if touch.pressed.contains(&T_WHO) {
+                    app.roster_open = !app.roster_open;
+                }
+                app.roster_shown = app.net.online()
+                    && (app.roster_open
+                        || (!typing && (events::key_held("tab") || events::key_held("Tab"))));
                 let pressed = |k: &str| !typing && fr.keys.iter().any(|x| x == k);
                 // Online, `at=` places you once the house has started (a join
                 // builds the house and wakes you in bed first).
@@ -4121,6 +4140,100 @@ impl Guest for Component {
 }
 
 /// The words over the game.
+/// Who is in the house: a row each, in the player's colour, the host
+/// marked, a light by whoever is talking, and what has become of them.
+fn draw_roster(ui: &mut Ui, app: &App, cx: f32, top: f32, px: f32, playing: bool) -> f32 {
+    let me = app.me_n();
+    let mut rows: Vec<(u8, String, String)> = Vec::new();
+    for q in 1..=4u8 {
+        let here = if app.net.online() {
+            q == app.net.me || app.net.present[q as usize]
+        } else {
+            q == me
+        };
+        if !here {
+            continue;
+        }
+        let pl = &app.game.players[(q - 1) as usize];
+        let mut name = app.player_name(q);
+        if q == me {
+            name = format!("{} (YOU)", name);
+        }
+        if app.net.online() && q == app.net.host() {
+            name = format!("{}  HOST", name);
+        }
+        let state = if !playing {
+            String::from("IN THE LOBBY")
+        } else if pl.escaped {
+            String::from("GOT OUT")
+        } else if pl.down > 0.0 {
+            String::from("TAKEN")
+        } else if pl.hidden.is_some() {
+            String::from("HIDING")
+        } else if pl.trapped > 0.0 {
+            String::from("IN A TRAP")
+        } else {
+            let r = app.house.room_at(pl.pos.add(v3(0.0, 0.3, 0.0))) as usize;
+            app.house
+                .rooms
+                .get(r)
+                .map(|r| format!("IN THE {}", r.name))
+                .unwrap_or_default()
+        };
+        rows.push((q, name, state));
+    }
+    let tp = (px * 0.8).round().max(2.0);
+    let row_h = tp * 13.0;
+    let w = px * 120.0;
+    let h = tp * 14.0 + row_h * rows.len() as f32;
+    ui.panel(cx - w * 0.5, top, w, h);
+    ui.text(
+        "WHO IS HERE",
+        cx - w * 0.5 + tp * 4.0,
+        top + tp * 4.0,
+        tp,
+        DIM,
+    );
+    let mut y = top + tp * 15.0;
+    for (q, name, state) in rows {
+        let c = PLAYER_COLOURS[(q - 1) as usize];
+        let col = [c[0] * 1.8, c[1] * 1.8, c[2] * 1.8, 1.0];
+        let x = cx - w * 0.5 + tp * 4.0;
+        let talking = app.time - app.speaking_t[q as usize] < 0.4
+            || (q == me && app.mic.talking && app.mic.level > 0.015);
+        let pulse = if talking {
+            0.6 + 0.4 * (app.time * 14.0).sin().abs()
+        } else {
+            1.0
+        };
+        ui.disc(
+            x + tp * 2.5,
+            y + tp * 3.0,
+            tp * 2.5,
+            [col[0], col[1], col[2], pulse],
+            !talking,
+        );
+        ui.text(&name, x + tp * 8.0, y, tp, col);
+        let muted = q != me && app.muted[q as usize];
+        let right = if muted {
+            format!("{}  MUTED", state)
+        } else {
+            state
+        };
+        let rw = ui.width(&right, tp);
+        let warn = right.starts_with("TAKEN") || right.starts_with("IN A TRAP");
+        ui.text(
+            &right,
+            cx + w * 0.5 - rw - tp * 4.0,
+            y,
+            tp,
+            if warn { RED } else { DIM },
+        );
+        y += row_h;
+    }
+    top + h
+}
+
 fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f32) {
     let (w, h) = ui.screen;
     let px = ui.px;
@@ -4202,6 +4315,7 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
             ),
             Link::Connecting => String::from("RECONNECTING..."),
             Link::Full => String::from("HOUSE FULL"),
+            Link::NoHouse => String::from("NO HOUSE WITH THAT CODE"),
             Link::Failed(_) => String::from("LOST THE HOUSE. TRYING AGAIN..."),
             Link::Off => String::new(),
         };
@@ -4318,6 +4432,9 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
             [col[0] * 1.8, col[1] * 1.8, col[2] * 1.8, 0.9],
         );
     }
+    if app.roster_shown {
+        draw_roster(ui, app, w * 0.5, px * 22.0, px, true);
+    }
     // Chat: the last few lines, fading, bottom left.
     if app.net.online() || !app.chat.is_empty() {
         let cp = (px * 0.75).round().max(2.0);
@@ -4399,9 +4516,9 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
             && !matches!(app.mic.state, talk::MicState::Refused(_))
         {
             let hint = if app.settings.open_mic {
-                "MIC OPEN.  T TO TYPE"
+                "MIC OPEN.  T TO TYPE.  TAB: WHO IS HERE"
             } else {
-                "HOLD V TO TALK.  T TO TYPE"
+                "HOLD V TO TALK.  T TO TYPE.  TAB: WHO IS HERE"
             };
             ui.text(
                 hint,

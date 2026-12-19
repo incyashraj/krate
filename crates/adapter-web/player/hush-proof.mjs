@@ -165,6 +165,21 @@ if (want('fps')) {
   await webkit.close();
 }
 
+if (want('refused')) {
+  // A code nobody opened: the join is refused in words, the code stays to
+  // be fixed, and no empty house starts.
+  const { context, page, errors } = await open([`join=zz${Date.now().toString(36).slice(-3)}`, `hub=${WS}`, 'name=TYPO', 'stay', 'seconds=40']);
+  await page.waitForFunction(() => /join:refused/.test(window.__krate.out) || window.__krate.trap, null, { timeout: 30000 }).catch(() => {});
+  await page.waitForTimeout(1200);
+  const o = await outText(page);
+  const st = await last(page);
+  check(/join:refused no house/.test(o) && !/started:house/.test(o), `a mistyped code is refused: "${(o.match(/join:refused.*/) || ['(none)'])[0]}", screen ${st.screen}`, o.split('\n').filter((l) => /^(room|join|started)/.test(l)));
+  check(st.screen === 'Join', 'and the code is there to fix, on the join screen', st);
+  await shot(page, 'join-refused');
+  check(errors.length === 0, 'no console errors on a refused join', errors.slice(0, 3));
+  await context.close();
+}
+
 if (want('weak')) {
   // Nearer a weak phone than this Mac's GPU: WebGPU on SwiftShader (the GPU
   // drawn on the CPU) with the CPU slowed WEAK_CPU times, at Pixel-sized
