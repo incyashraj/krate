@@ -88,6 +88,7 @@ const STATES = ['loading', 'file', 'consent', 'signin', 'refused', 'app'];
 function show(state) {
   report.state = state;
   for (const s of STATES) $(s).hidden = s !== state;
+  immersive();
 }
 function say(words) { $('loadingWords').textContent = words; }
 // An app's tab bytes, kept by the page itself (K-1406). A public app's
@@ -319,6 +320,52 @@ function localOnlyNote(storeKey) {
   }
   notice('This browser keeps this app\'s data here only. Open it in Krate on your computer or phone to have the same data on every device you sign in on.');
 }
+/// What the notch, the corners and the home bar cover, in CSS pixels.
+function safeInsets() {
+  // A probe may stand in a phone's notch and home bar (a headless browser
+  // has none): ?probe=1&safe=top,right,bottom,left in CSS pixels.
+  if (params.get('probe') === '1' && params.get('safe')) {
+    const [top, right, bottom, left] = params.get('safe').split(',').map((v) => Math.max(0, Number(v) || 0));
+    return { top, right, bottom, left };
+  }
+  let probe = document.getElementById('safeProbe');
+  if (!probe) {
+    probe = document.createElement('div');
+    probe.id = 'safeProbe';
+    probe.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)';
+    document.body.appendChild(probe);
+  }
+  const cs = getComputedStyle(probe);
+  const n = (v) => Math.round(parseFloat(v) || 0);
+  return { top: n(cs.paddingTop), right: n(cs.paddingRight), bottom: n(cs.paddingBottom), left: n(cs.paddingLeft) };
+}
+/// On a phone or a tablet (a touch screen), either way round, a running
+/// app takes the whole screen, edge to edge: Krate's bar and the Made with
+/// line give way to one small button.
+function phoneScreen() {
+  return matchMedia('(pointer: coarse)').matches;
+}
+function immersive() {
+  const on = report.state === 'app' && phoneScreen();
+  document.body.classList.toggle('immersive', on);
+  const b = $('immersiveMenu');
+  if (b) b.hidden = !on;
+}
+
+/// The one tap a browser wants before a copy (Safari): the words, and Copy.
+function copyAsk(text) {
+  const box = $('copyAsk');
+  $('copyAskWords').textContent = text.length > 60 ? `${text.slice(0, 57)}...` : text;
+  $('copyAskGo').textContent = 'Copy';
+  box.hidden = false;
+  $('copyAskGo').onclick = async () => {
+    try { await navigator.clipboard.writeText(text); } catch { /* the words stay to copy by hand */ return; }
+    $('copyAskGo').textContent = 'Copied';
+    setTimeout(() => { box.hidden = true; }, 1200);
+  };
+  $('copyAskClose').onclick = () => { box.hidden = true; };
+}
+
 function madeWith(teamApp) {
   if (teamApp || !HASH) return;
   if (FILE) {
@@ -1693,7 +1740,12 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     },
     'clipboard.write': async ({ text }) => {
       try { await navigator.clipboard.writeText(text); return { json: { ok: null } }; }
-      catch { return { json: { err: { tag: 'platform', val: 'the browser did not let this tab write to the clipboard' } } }; }
+      catch {
+        // Safari copies only inside the tap itself, and the app's answer to
+        // a tap comes a moment later: one Copy button finishes it.
+        copyAsk(text);
+        return { json: { ok: null } };
+      }
     },
     'org.put': teamCall((t, a) => t.put(a.collection, a.id, a.fields)),
     'org.delete': teamCall((t, a) => t.delete(a.collection, a.id)),
@@ -2066,9 +2118,27 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     const bottom = vv ? Math.min(s.bottom, vv.offsetTop + vv.height) : s.bottom;
     return { width: Math.max(1, Math.floor(s.width - padX)), height: Math.max(1, Math.floor(bottom - s.top - padY)) };
   };
-  const resized = () => { if (current !== null) ring.push({ type: 'resize', window: win(), ...room() }); };
+  const resized = () => { immersive(); if (current !== null) ring.push({ type: 'resize', window: win(), ...room(), safe: safeInsets(), fill: phoneScreen() }); };
+  window.addEventListener('orientationchange', () => setTimeout(resized, 250));
   new ResizeObserver(resized).observe($('stage'));
   if (window.visualViewport) window.visualViewport.addEventListener('resize', resized);
+  $('immersiveMenu').onclick = () => {
+    const open = document.body.classList.toggle('peek');
+    $('immersiveMenu').setAttribute('aria-expanded', String(open));
+    // iPad and Android can go truly full screen; an iPhone cannot (no
+    // Element.requestFullscreen there), so its Add to Home Screen steps
+    // are offered: from the home screen it opens with no Safari bars.
+    if (!open) return;
+    const el = document.documentElement;
+    if (el.requestFullscreen && !document.fullscreenElement) el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+    else if (!el.requestFullscreen && !standalone() && report.install && $('keep').hidden) {
+      // An iPhone: the Keep card, with its Add to Home Screen steps, unless
+      // it was answered before.
+      let answered = false;
+      try { answered = !!localStorage.getItem(keepKey()); } catch { /* offer it */ }
+      if (!answered) { report.keep = report.keep || {}; showKeep(); }
+    }
+  };
   $('closeApp').onclick = () => {
     if (current === null) { worker.terminate(); finish(`${name} closed.`); return; }
     ring.push({ type: 'close', window: win() });
@@ -2091,13 +2161,18 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     org: team.mode,
     senses: devices.facts,
     devices: picked.facts,
-    args: params.getAll('arg').join('\n'),
+    // A window app is also told the address it was opened from, as the
+    // last line, krate-link=<address>: what it puts in a link to send a
+    // friend (with ?arg=... after it, to open straight where they are).
+    args: params.getAll('arg').concat(gui && !FILE && !params.getAll('arg').some((l) => l.startsWith('krate-link=')) ? [`krate-link=${location.origin}${location.pathname}`] : []).join('\n'),
     scale: Math.min(4, Math.max(1, window.devicePixelRatio || 1)),
     dark: dark(),
     touch: matchMedia('(pointer: coarse)').matches,
     probe: params.get('probe') === '1',
     profile3d: params.get('profile3d') === '1',
     avail: room(),
+    safe: safeInsets(),
+    fill: phoneScreen(),
     ring: ringBuf,
     signal: signalBuf,
     bridge: bridgeMem,

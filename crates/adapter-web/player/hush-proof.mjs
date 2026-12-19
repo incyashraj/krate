@@ -165,6 +165,70 @@ if (want('fps')) {
   await webkit.close();
 }
 
+if (want('fullscreen')) {
+  // Phones in both engines, both ways round: a running app fills the
+  // screen edge to edge (Krate's bar and footer give way to one small
+  // button), no touch control sits where a notch or a home bar would
+  // (?safe= stands in an iPhone's insets: headless browsers have none),
+  // and a turn of the phone refits without a reload.
+  const webkit = await engines.webkit.launch({ headless: true });
+  const phones = [
+    ['iphone15-land', { width: 852, height: 393 }, 3, '0,59,21,59'],
+    ['iphone15-port', { width: 393, height: 852 }, 3, '59,0,34,0'],
+    ['iphonese-land', { width: 667, height: 375 }, 2, '0,0,0,0'],
+    ['iphonese-port', { width: 375, height: 667 }, 2, '20,0,0,0'],
+    ['pixel7-land', { width: 915, height: 412 }, 2.625, '0,24,0,24'],
+  ];
+  results.fullscreen = [];
+  for (const [engine, b] of [['webkit', webkit], ['chromium', browser]]) {
+    for (const [label, viewport, dpr, safe] of phones) {
+      const context = await b.newContext({ viewport, deviceScaleFactor: dpr, isMobile: engine === 'chromium', hasTouch: true });
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      await page.goto(`${HUB}/run/${hash}?probe=1&safe=${safe}&arg=screen%3Dplay&arg=at%3D8%2C0%2C11%2C0&arg=light&arg=stay&arg=seconds%3D60`);
+      await page.waitForFunction(() => window.__krate && ['consent', 'app', 'refused'].includes(window.__krate.state), null, { timeout: 60000 }).catch(() => {});
+      if (await page.evaluate(() => window.__krate.state) === 'consent') await page.click('#consentAllow');
+      await waitFps(page);
+      // A first touch makes the controls show.
+      await page.touchscreen.tap(viewport.width * 0.5, viewport.height * 0.5);
+      await page.waitForTimeout(1500);
+      const m = await page.evaluate(() => {
+        const c = document.getElementById('screen').getBoundingClientRect();
+        const vis = (id) => { const e = document.getElementById(id); return !!e && getComputedStyle(e).display !== 'none' && !e.hidden; };
+        return { cw: c.width, ch: c.height, cx: c.x, cy: c.y, vw: innerWidth, vh: innerHeight, immersive: document.body.classList.contains('immersive'), bar: vis('who') && getComputedStyle(document.querySelector('.bar')).display !== 'none', made: getComputedStyle(document.getElementById('made')).display !== 'none', menu: vis('immersiveMenu') };
+      });
+      const cover = (Math.min(m.cw, m.vw) * Math.min(m.ch, m.vh)) / (m.vw * m.vh);
+      const o = await outText(page);
+      const spots = (o.split('\n').filter((l) => l.startsWith('touch:spots')).at(-1) || '').replace('touch:spots ', '');
+      const [st, sr, sb, sl] = safe.split(',').map(Number);
+      const bad = spots.split(';').filter(Boolean).map((t) => t.split(',')).filter(([, x, y, r]) => {
+        const [X, Y, R] = [Number(x), Number(y), Number(r)];
+        return X - R < sl - 0.5 || X + R > m.vw - sr + 0.5 || Y - R < st - 0.5 || Y + R > m.vh - sb + 0.5;
+      });
+      const small = spots.split(';').filter(Boolean).map((t) => t.split(',')).filter(([, , , r]) => Number(r) * 2 < 44);
+      const r = { engine, label, cover: Number((cover * 100).toFixed(1)), immersive: m.immersive, bar: m.bar, made: m.made, menu: m.menu, spots, outside: bad.map((x) => x[0]), small: small.map((x) => x[0]) };
+      results.fullscreen.push(r);
+      check(cover >= 0.95 && m.immersive && !m.bar && !m.made && m.menu, `${engine} ${label}: the app covers ${r.cover}% of the screen, Krate's bar and footer away, its button there`, r);
+      check(spots && bad.length === 0, `${engine} ${label}: no control under the notch or the home bar (insets ${safe})`, r);
+      check(spots && small.length === 0, `${engine} ${label}: every control at least 44 points across`, r);
+      await shot(page, `full-${engine}-${label}`);
+      // Turn the phone: it refits without a reload.
+      if (label.endsWith('land')) {
+        await page.setViewportSize({ width: viewport.height, height: viewport.width });
+        await page.waitForTimeout(1800);
+        const n = await page.evaluate(() => { const c = document.getElementById('screen').getBoundingClientRect(); return { cw: c.width, ch: c.height, vw: innerWidth, vh: innerHeight, loads: performance.getEntriesByType('navigation').length }; });
+        const c2 = (Math.min(n.cw, n.vw) * Math.min(n.ch, n.vh)) / (n.vw * n.vh);
+        check(c2 >= 0.95, `${engine} ${label}: turned upright, it refits to ${(c2 * 100).toFixed(1)}% with no reload`, n);
+        await shot(page, `full-${engine}-${label}-turned`);
+      }
+      check(errors.length === 0, `${engine} ${label}: no page errors`, errors.slice(0, 3));
+      await context.close();
+    }
+  }
+  await webkit.close();
+}
+
 if (want('refused')) {
   // A code nobody opened: the join is refused in words, the code stays to
   // be fixed, and no empty house starts.

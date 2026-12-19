@@ -142,7 +142,8 @@ self.onmessage = async ({ data }) => {
       present,
       // The window the app asked for, unless the tab is smaller: then the
       // tab's size, as a phone does (the app hears it as its size).
-      fit: (width, height) => ({
+      // On a phone, the whole screen.
+      fit: (width, height) => (data.fill ? { width: Math.max(1, data.avail.width), height: Math.max(1, data.avail.height) } : {
         width: Math.max(1, Math.min(width, data.avail.width)),
         height: Math.max(1, Math.min(height, data.avail.height)),
       }),
@@ -159,7 +160,9 @@ self.onmessage = async ({ data }) => {
         data.avail = { width, height };
         const w = windows.get(id);
         const asked = (w && w.asked) || { width, height };
-        const fit = { width: Math.min(asked.width, width), height: Math.min(asked.height, height) };
+        // A phone gives a window the whole screen, whatever size it asked
+        // for on a computer: there is nothing else to show around it.
+        const fit = data.fill ? { width, height } : { width: Math.min(asked.width, width), height: Math.min(asked.height, height) };
         const [, , lw, lh] = ui.frame_size(id);
         if (fit.width === lw && fit.height === lh) return;
         ui.set_size(id, fit.width, fit.height, true);
@@ -178,8 +181,9 @@ self.onmessage = async ({ data }) => {
       },
       screen: (id) => {
         const size = ui.frame_size(id);
-        return { width: size[2] || data.avail.width, height: size[3] || data.avail.height, touch: data.touch };
+        return { width: size[2] || data.avail.width, height: size[3] || data.avail.height, touch: data.touch, safe: data.safe };
       },
+      setSafe: (safe, fill) => { data.safe = safe; if (fill !== undefined) data.fill = fill; },
       textEntry: (on) => post({ t: 'text-entry', on }),
       // The Player module's memory, for handing a scene's vertices over.
       memory: () => player.memory.buffer,

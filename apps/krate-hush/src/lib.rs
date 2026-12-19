@@ -506,6 +506,12 @@ struct Touch {
     held: Vec<u32>,
     taps: Vec<(f32, f32)>,
     online: bool,
+    /// Where each button is this frame: (id, x, y, radius, label), pixels.
+    spots: Vec<(u32, f32, f32, f32, &'static str)>,
+    /// What the notch and the home bar cover: top, right, bottom, left, pixels.
+    safe: [f32; 4],
+    /// The walking stick's reach, pixels: sized in points like the buttons.
+    stick_r: f32,
 }
 
 // Touch buttons, as fractions of the screen and of its height.
@@ -519,18 +525,35 @@ const T_PAUSE: u32 = 7;
 const T_TALK: u32 = 8;
 const T_CHAT: u32 = 9;
 const T_WHO: u32 = 10;
-const TOUCH_BUTTONS: [(u32, f32, f32, f32, &str); 10] = [
-    (T_USE, 0.86, 0.7, 0.11, "USE"),
-    (T_TORCH, 0.7, 0.84, 0.07, "TORCH"),
-    (T_CROUCH, 0.95, 0.47, 0.06, "DUCK"),
-    (T_RUN, 0.7, 0.62, 0.065, "RUN"),
-    (T_DROP, 0.8, 0.45, 0.055, "DROP"),
-    (T_THROW, 0.63, 0.43, 0.055, "THROW"),
-    (T_PAUSE, 0.06, 0.2, 0.05, "II"),
-    (T_TALK, 0.95, 0.22, 0.06, "TALK"),
-    (T_CHAT, 0.16, 0.1, 0.045, "CHAT"),
-    (T_WHO, 0.26, 0.1, 0.045, "WHO"),
-];
+/// The buttons for two thumbs, sized in points so a thumb finds them on
+/// any phone (48 to 72 points across, USE bigger), kept inside the part of
+/// the screen the notch and the home bar leave, and clear of the words in
+/// the corners. The left half is the walking stick.
+fn touch_layout(
+    w: f32,
+    h: f32,
+    density: f32,
+    safe: [f32; 4],
+) -> Vec<(u32, f32, f32, f32, &'static str)> {
+    let [top, right, bottom, left] = safe;
+    let hp = h / density;
+    let s = clamp(hp.min(w / density) * 0.085, 24.0, 36.0) * density;
+    let rx = w - right - s * 0.4;
+    let cy = clamp(h * 0.58, top + s * 5.5, h - bottom - s * 3.2);
+    let row = top + s * 3.6;
+    vec![
+        (T_USE, rx - s * 1.7, cy, s * 1.35, "USE"),
+        (T_RUN, rx - s * 4.5, cy + s * 1.15, s, "RUN"),
+        (T_TORCH, rx - s * 4.4, cy - s * 1.35, s, "TORCH"),
+        (T_CROUCH, rx - s * 1.3, cy - s * 2.75, s, "DUCK"),
+        (T_DROP, rx - s * 3.9, cy - s * 3.85, s * 0.85, "DROP"),
+        (T_THROW, rx - s * 6.6, cy - s * 2.3, s * 0.85, "THROW"),
+        (T_TALK, rx - s * 6.9, cy + s * 1.0, s, "TALK"),
+        (T_PAUSE, left + s * 1.2, row, s * 0.8, "II"),
+        (T_CHAT, left + s * 3.2, row, s * 0.8, "CHAT"),
+        (T_WHO, left + s * 5.2, row, s * 0.8, "WHO"),
+    ]
+}
 
 /// The touch buttons that mean something now (talk and chat only online).
 fn touch_shown(id: u32, online: bool) -> bool {
@@ -572,17 +595,19 @@ impl Touch {
             }
             let role = if !playing {
                 Finger::Tap
-            } else if let Some(b) = TOUCH_BUTTONS
+            } else if let Some(b) = self
+                .spots
                 .iter()
                 .filter(|b| touch_shown(b.0, self.online))
                 .find(|b| {
-                    let (bx, by, r) = (b.1 * w, b.2 * h, b.3 * h * 1.25);
+                    let (bx, by, r) = (b.1, b.2, b.3 * 1.2);
                     (x - bx) * (x - bx) + (y - by) * (y - by) <= r * r
                 })
             {
                 self.pressed.push(b.0);
                 Finger::Button(b.0)
             } else if x < w * 0.45
+                && y > self.safe[0] + h * 0.18
                 && !self
                     .fingers
                     .iter()
@@ -608,7 +633,7 @@ impl Touch {
         self.stick = (0.0, 0.0);
         for f in &self.fingers {
             if let Finger::Stick(cx, cy) = f.1 {
-                let r = h * 0.12;
+                let r = self.stick_r.max(h * 0.02);
                 self.stick = (
                     clamp((f.3 .0 - cx) / r, -1.0, 1.0),
                     clamp((f.3 .1 - cy) / r, -1.0, 1.0),
@@ -2412,8 +2437,13 @@ impl Guest for Component {
             held: Vec::new(),
             taps: Vec::new(),
             online: false,
+            spots: Vec::new(),
+            safe: [0.0; 4],
+            stick_r: 80.0,
         };
         let mut logical = (1280.0f32, 720.0f32);
+        let mut touch_tick = 0u32;
+        let mut spots_told = false;
         let start = clock::monotonic_nanos();
         let mut last = start;
         let mut frames = 0u32;
@@ -2501,6 +2531,37 @@ impl Guest for Component {
                 .map(|t| (t.id, t.x * density, t.y * density))
                 .collect();
             touch.online = app.net.online();
+            touch_tick = touch_tick.wrapping_add(1);
+            if touch_tick % 30 == 1 || touch.spots.is_empty() {
+                let f = screen::facts(win);
+                touch.safe = [
+                    f.safe.top * density,
+                    f.safe.right * density,
+                    f.safe.bottom * density,
+                    f.safe.left * density,
+                ];
+            }
+            let spots = touch_layout(screen.0, screen.1, density, touch.safe);
+            if touch.seen && (spots != touch.spots || !spots_told) {
+                spots_told = true;
+                // Where each control sits, in the window's points, so a
+                // probe can check none is under a notch or too small.
+                let mut l = String::from("touch:spots ");
+                for (id, x, y, r, label) in &spots {
+                    if touch_shown(*id, touch.online) {
+                        l.push_str(&format!(
+                            "{},{:.0},{:.0},{:.0};",
+                            label,
+                            x / density,
+                            y / density,
+                            r / density
+                        ));
+                    }
+                }
+                line(&out, &l);
+            }
+            touch.spots = spots;
+            touch.stick_r = clamp((screen.0.min(screen.1) / density) * 0.16, 44.0, 72.0) * density;
             touch.update(
                 &fingers,
                 screen.0,
@@ -4012,7 +4073,9 @@ impl Guest for Component {
             }
             // The play HUD.
             if app.screen == Screen::Play && !opt.nohud {
+                ui.inset(touch.safe);
                 hud_play(&mut ui, &app, prompt.as_deref(), &touch, fps);
+                ui.whole();
             }
             if let Some((_, t)) = app.toast.as_mut() {
                 *t -= dt;
@@ -4647,11 +4710,13 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
         let mut fingers_stick = None;
         for f in &touch.fingers {
             if let Finger::Stick(cx, cy) = f.1 {
-                fingers_stick = Some((cx, cy, f.3 .0, f.3 .1));
+                let (ox, oy) = ui.origin;
+                fingers_stick = Some((cx - ox, cy - oy, f.3 .0 - ox, f.3 .1 - oy));
             }
         }
-        let (cx, cy, x, y) = fingers_stick.unwrap_or((w * 0.16, h * 0.72, w * 0.16, h * 0.72));
-        let base = h * 0.12;
+        let base = touch.stick_r;
+        let rest = (base * 1.6, h - base * 1.6);
+        let (cx, cy, x, y) = fingers_stick.unwrap_or((rest.0, rest.1, rest.0, rest.1));
         ui.disc(cx, cy, base, [0.9, 0.9, 0.9, 0.12], false);
         ui.disc(cx, cy, base, [0.9, 0.9, 0.9, 0.35], true);
         let (dx, dy) = (x - cx, y - cy);
@@ -4668,12 +4733,13 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
             [0.9, 0.9, 0.9, 0.4],
             false,
         );
-        for (id, bx, by, r, label) in TOUCH_BUTTONS {
+        for &(id, bx, by, r, label) in &touch.spots {
             if !touch_shown(id, app.net.online()) {
                 continue;
             }
+            // The spots are window pixels; the HUD draws inside the safe part.
+            let (bx, by) = (bx - ui.origin.0, by - ui.origin.1);
             let held = touch.held.contains(&id);
-            let (bx, by, r) = (bx * w, by * h, r * h);
             ui.disc(
                 bx,
                 by,
@@ -4686,7 +4752,7 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
                 false,
             );
             ui.disc(bx, by, r, [0.9, 0.85, 0.8, 0.5], true);
-            let lp = ((r * 0.5) / 18.0).round().max(2.0).min(px);
+            let lp = ((r * 0.42) / 14.0).round().max(2.0).min(px * 1.2);
             ui.centre_at(label, bx, by - lp * 3.5, lp, PALE);
         }
     }
