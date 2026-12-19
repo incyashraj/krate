@@ -105,8 +105,13 @@ fn halve(src: &[u8], size: u32) -> Vec<u8> {
     for y in 0..h {
         for x in 0..h {
             for c in 0..4 {
-                let at = |xx: u32, yy: u32| src[((yy.min(size - 1) * size + xx.min(size - 1)) * 4 + c) as usize] as u32;
-                let sum = at(2 * x, 2 * y) + at(2 * x + 1, 2 * y) + at(2 * x, 2 * y + 1) + at(2 * x + 1, 2 * y + 1);
+                let at = |xx: u32, yy: u32| {
+                    src[((yy.min(size - 1) * size + xx.min(size - 1)) * 4 + c) as usize] as u32
+                };
+                let sum = at(2 * x, 2 * y)
+                    + at(2 * x + 1, 2 * y)
+                    + at(2 * x, 2 * y + 1)
+                    + at(2 * x + 1, 2 * y + 1);
                 out.push((sum / 4) as u8);
             }
         }

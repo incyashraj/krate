@@ -26,7 +26,8 @@ const FINAL: &str = include_str!("shaders/final.wgsl");
 pub const MAX_LIGHTS: usize = 24;
 pub const MAX_SPOTS: usize = 4;
 const HEAD_BYTES: u64 = 64 * 2 + 16 * 5;
-const FRAME_BYTES: u64 = HEAD_BYTES + (MAX_LIGHTS as u64) * 32 + (MAX_SPOTS as u64) * 32 + 7 * 16 + 16;
+const FRAME_BYTES: u64 =
+    HEAD_BYTES + (MAX_LIGHTS as u64) * 32 + (MAX_SPOTS as u64) * 32 + 7 * 16 + 16;
 const HDR: &str = "rgba16float";
 const DEPTH: &str = "depth32float";
 pub const SHADOW_SIZE: u32 = 1024;
@@ -40,12 +41,24 @@ fn e(what: &str) -> impl Fn(t::GpuError) -> String + '_ {
     move |err| format!("{what}: {err:?}")
 }
 
-fn texture(device: u64, w: u32, h: u32, layers: u32, mips: u32, format: &str, usage: t::TextureUsages) -> R<u64> {
+fn texture(
+    device: u64,
+    w: u32,
+    h: u32,
+    layers: u32,
+    mips: u32,
+    format: &str,
+    usage: t::TextureUsages,
+) -> R<u64> {
     g::create_texture(
         device,
         &t::TextureDescriptor {
             label: None,
-            size: t::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: layers },
+            size: t::Extent3d {
+                width: w.max(1),
+                height: h.max(1),
+                depth_or_array_layers: layers,
+            },
             mip_level_count: mips,
             sample_count: 1,
             dimension: t::TextureDimension::D2,
@@ -75,7 +88,14 @@ fn view(tex: u64, dim: Option<t::TextureViewDimension>) -> R<u64> {
     .map_err(e("view"))
 }
 
-fn sampler(device: u64, filter: t::FilterMode, mip: t::FilterMode, address: t::AddressMode, compare: Option<t::CompareFunction>, aniso: u16) -> R<u64> {
+fn sampler(
+    device: u64,
+    filter: t::FilterMode,
+    mip: t::FilterMode,
+    address: t::AddressMode,
+    compare: Option<t::CompareFunction>,
+    aniso: u16,
+) -> R<u64> {
     g::create_sampler(
         device,
         &t::SamplerDescriptor {
@@ -97,17 +117,48 @@ fn sampler(device: u64, filter: t::FilterMode, mip: t::FilterMode, address: t::A
 }
 
 fn buffer(device: u64, size: u64, usage: t::BufferUsages) -> R<u64> {
-    g::create_buffer(device, &t::BufferDescriptor { label: None, size: size.max(16), usage, mapped_at_creation: false }).map_err(e("buffer"))
+    g::create_buffer(
+        device,
+        &t::BufferDescriptor {
+            label: None,
+            size: size.max(16),
+            usage,
+            mapped_at_creation: false,
+        },
+    )
+    .map_err(e("buffer"))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn write_layers(device: u64, tex: u64, mip: u32, data: &[u8], w: u32, h: u32, layers: u32, bpp: u32) -> R<()> {
+fn write_layers(
+    device: u64,
+    tex: u64,
+    mip: u32,
+    data: &[u8],
+    w: u32,
+    h: u32,
+    layers: u32,
+    bpp: u32,
+) -> R<()> {
     g::write_texture(
         device,
-        t::TexelCopyTextureInfo { texture: tex, mip_level: mip, origin: t::Origin3d { x: 0, y: 0, z: 0 }, aspect: t::TextureAspect::All },
+        t::TexelCopyTextureInfo {
+            texture: tex,
+            mip_level: mip,
+            origin: t::Origin3d { x: 0, y: 0, z: 0 },
+            aspect: t::TextureAspect::All,
+        },
         data,
-        t::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * bpp), rows_per_image: Some(h) },
-        t::Extent3d { width: w, height: h, depth_or_array_layers: layers },
+        t::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(w * bpp),
+            rows_per_image: Some(h),
+        },
+        t::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: layers,
+        },
     )
     .map_err(e("write texture"))
 }
@@ -126,15 +177,30 @@ fn layout(device: u64, entries: &[(u32, B)]) -> R<u64> {
             binding: *binding,
             visibility: t::ShaderStages::VERTEX | t::ShaderStages::FRAGMENT,
             kind: match b {
-                B::Uniform => t::BindingType::Buffer(t::BufferBindingLayout { kind: t::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: 0 }),
+                B::Uniform => t::BindingType::Buffer(t::BufferBindingLayout {
+                    kind: t::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: 0,
+                }),
                 B::Sampler => t::BindingType::Sampler(t::SamplerBindingType::Filtering),
                 B::Compare => t::BindingType::Sampler(t::SamplerBindingType::Comparison),
-                B::Tex(s, d) => t::BindingType::Texture(t::TextureBindingLayout { sample_type: *s, view_dimension: *d, multisampled: false }),
+                B::Tex(s, d) => t::BindingType::Texture(t::TextureBindingLayout {
+                    sample_type: *s,
+                    view_dimension: *d,
+                    multisampled: false,
+                }),
             },
             count: None,
         })
         .collect();
-    g::create_bind_group_layout(device, &t::BindGroupLayoutDescriptor { label: None, entries: list }).map_err(e("bind group layout"))
+    g::create_bind_group_layout(
+        device,
+        &t::BindGroupLayoutDescriptor {
+            label: None,
+            entries: list,
+        },
+    )
+    .map_err(e("bind group layout"))
 }
 
 enum Res {
@@ -149,26 +215,58 @@ fn group(device: u64, layout: u64, entries: &[(u32, Res)]) -> R<u64> {
         .map(|(binding, r)| t::BindGroupEntry {
             binding: *binding,
             resource: match r {
-                Res::Buf(b) => t::BindingResource::Buffer(t::BufferBinding { buffer: *b, offset: 0, size: None }),
+                Res::Buf(b) => t::BindingResource::Buffer(t::BufferBinding {
+                    buffer: *b,
+                    offset: 0,
+                    size: None,
+                }),
                 Res::Samp(s) => t::BindingResource::Sampler(*s),
                 Res::View(v) => t::BindingResource::TextureView(*v),
             },
         })
         .collect();
-    g::create_bind_group(device, &t::BindGroupDescriptor { label: None, layout, entries: list }).map_err(e("bind group"))
+    g::create_bind_group(
+        device,
+        &t::BindGroupDescriptor {
+            label: None,
+            layout,
+            entries: list,
+        },
+    )
+    .map_err(e("bind group"))
 }
 
 fn module(device: u64, name: &str, code: &str) -> R<u64> {
-    g::create_shader_module(device, &t::ShaderModuleDescriptor { label: Some(String::from(name)), code: String::from(code) })
-        .map_err(|err| format!("shader {name} line {} column {}: {}", err.line, err.column, err.message))
+    g::create_shader_module(
+        device,
+        &t::ShaderModuleDescriptor {
+            label: Some(String::from(name)),
+            code: String::from(code),
+        },
+    )
+    .map_err(|err| {
+        format!(
+            "shader {name} line {} column {}: {}",
+            err.line, err.column, err.message
+        )
+    })
 }
 
 fn stage(module: u64, entry: &str) -> t::ProgrammableStage {
-    t::ProgrammableStage { module, entry_point: Some(String::from(entry)), constants: Vec::new() }
+    t::ProgrammableStage {
+        module,
+        entry_point: Some(String::from(entry)),
+        constants: Vec::new(),
+    }
 }
 
 fn keep() -> t::StencilFaceState {
-    t::StencilFaceState { compare: t::CompareFunction::Always, fail_op: t::StencilOperation::Keep, depth_fail_op: t::StencilOperation::Keep, pass_op: t::StencilOperation::Keep }
+    t::StencilFaceState {
+        compare: t::CompareFunction::Always,
+        fail_op: t::StencilOperation::Keep,
+        depth_fail_op: t::StencilOperation::Keep,
+        pass_op: t::StencilOperation::Keep,
+    }
 }
 
 fn depth_state(bias: i32, slope: f32) -> t::DepthStencilState {
@@ -187,7 +285,11 @@ fn depth_state(bias: i32, slope: f32) -> t::DepthStencilState {
 }
 
 fn attr(format: &str, offset: u64, loc: u32) -> t::VertexAttribute {
-    t::VertexAttribute { format: String::from(format), offset, shader_location: loc }
+    t::VertexAttribute {
+        format: String::from(format),
+        offset,
+        shader_location: loc,
+    }
 }
 
 struct Pipe<'a> {
@@ -202,9 +304,24 @@ struct Pipe<'a> {
 }
 
 fn pipeline(device: u64, p: Pipe) -> R<u64> {
-    let pl = g::create_pipeline_layout(device, &t::PipelineLayoutDescriptor { label: None, bind_group_layouts: p.layouts.iter().map(|l| Some(*l)).collect(), immediate_size: 0 }).map_err(e("pipeline layout"))?;
+    let pl = g::create_pipeline_layout(
+        device,
+        &t::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: p.layouts.iter().map(|l| Some(*l)).collect(),
+            immediate_size: 0,
+        },
+    )
+    .map_err(e("pipeline layout"))?;
     let fragment = match (p.fs, p.target) {
-        (Some(fs), Some(fmt)) => Some(t::FragmentState { stage: stage(p.module, fs), targets: vec![Some(t::ColorTargetState { format: String::from(fmt), blend: p.blend, write_mask: t::ColorWrites::all() })] }),
+        (Some(fs), Some(fmt)) => Some(t::FragmentState {
+            stage: stage(p.module, fs),
+            targets: vec![Some(t::ColorTargetState {
+                format: String::from(fmt),
+                blend: p.blend,
+                write_mask: t::ColorWrites::all(),
+            })],
+        }),
         _ => None,
     };
     let name = String::from(p.vs);
@@ -213,7 +330,10 @@ fn pipeline(device: u64, p: Pipe) -> R<u64> {
         &t::RenderPipelineDescriptor {
             label: Some(name.clone()),
             layout: Some(pl),
-            vertex: t::VertexState { stage: stage(p.module, p.vs), buffers: p.buffers },
+            vertex: t::VertexState {
+                stage: stage(p.module, p.vs),
+                buffers: p.buffers,
+            },
             primitive: t::PrimitiveState {
                 topology: t::PrimitiveTopology::TriangleList,
                 strip_index_format: None,
@@ -224,7 +344,11 @@ fn pipeline(device: u64, p: Pipe) -> R<u64> {
                 conservative: false,
             },
             depth_stencil: p.depth,
-            multisample: t::MultisampleState { count: 1, mask: u64::MAX, alpha_to_coverage_enabled: false },
+            multisample: t::MultisampleState {
+                count: 1,
+                mask: u64::MAX,
+                alpha_to_coverage_enabled: false,
+            },
             fragment,
             multiview_mask: None,
         },
@@ -234,13 +358,25 @@ fn pipeline(device: u64, p: Pipe) -> R<u64> {
 
 fn alpha_blend() -> t::BlendState {
     t::BlendState {
-        color: t::BlendComponent { src_factor: t::BlendFactor::SrcAlpha, dst_factor: t::BlendFactor::OneMinusSrcAlpha, operation: t::BlendOperation::Add },
-        alpha: t::BlendComponent { src_factor: t::BlendFactor::One, dst_factor: t::BlendFactor::OneMinusSrcAlpha, operation: t::BlendOperation::Add },
+        color: t::BlendComponent {
+            src_factor: t::BlendFactor::SrcAlpha,
+            dst_factor: t::BlendFactor::OneMinusSrcAlpha,
+            operation: t::BlendOperation::Add,
+        },
+        alpha: t::BlendComponent {
+            src_factor: t::BlendFactor::One,
+            dst_factor: t::BlendFactor::OneMinusSrcAlpha,
+            operation: t::BlendOperation::Add,
+        },
     }
 }
 
 fn additive() -> t::BlendState {
-    let c = t::BlendComponent { src_factor: t::BlendFactor::One, dst_factor: t::BlendFactor::One, operation: t::BlendOperation::Add };
+    let c = t::BlendComponent {
+        src_factor: t::BlendFactor::One,
+        dst_factor: t::BlendFactor::One,
+        operation: t::BlendOperation::Add,
+    };
     t::BlendState { color: c, alpha: c }
 }
 
@@ -257,7 +393,14 @@ fn pass(view: u64, clear: Option<t::Color>, depth: Option<u64>) -> t::RenderPass
             },
             store: t::StoreOp::Store,
         })],
-        depth_stencil_attachment: depth.map(|v| t::RenderPassDepthStencilAttachment { view: v, depth_ops: Some(t::DepthOps { load: t::DepthLoadOp::Clear(0.0), store: t::StoreOp::Discard }), stencil_ops: None }),
+        depth_stencil_attachment: depth.map(|v| t::RenderPassDepthStencilAttachment {
+            view: v,
+            depth_ops: Some(t::DepthOps {
+                load: t::DepthLoadOp::Clear(0.0),
+                store: t::StoreOp::Discard,
+            }),
+            stencil_ops: None,
+        }),
         timestamp_writes: None,
         occlusion_query_set: None,
         multiview_mask: None,
@@ -268,7 +411,14 @@ fn depth_only(view: u64) -> t::RenderPassDescriptor {
     t::RenderPassDescriptor {
         label: None,
         color_attachments: Vec::new(),
-        depth_stencil_attachment: Some(t::RenderPassDepthStencilAttachment { view, depth_ops: Some(t::DepthOps { load: t::DepthLoadOp::Clear(0.0), store: t::StoreOp::Store }), stencil_ops: None }),
+        depth_stencil_attachment: Some(t::RenderPassDepthStencilAttachment {
+            view,
+            depth_ops: Some(t::DepthOps {
+                load: t::DepthLoadOp::Clear(0.0),
+                store: t::StoreOp::Store,
+            }),
+            stencil_ops: None,
+        }),
         timestamp_writes: None,
         occlusion_query_set: None,
         multiview_mask: None,
@@ -276,15 +426,29 @@ fn depth_only(view: u64) -> t::RenderPassDescriptor {
 }
 
 fn set_group(index: u32, grp: u64) -> t::RenderCommand {
-    t::RenderCommand::SetBindGroup(t::SetBindGroup { index, group: Some(grp), offsets: Vec::new() })
+    t::RenderCommand::SetBindGroup(t::SetBindGroup {
+        index,
+        group: Some(grp),
+        offsets: Vec::new(),
+    })
 }
 
 fn set_vb(buffer: u64) -> t::RenderCommand {
-    t::RenderCommand::SetVertexBuffer(t::SetVertexBuffer { slot: 0, buffer, offset: 0, size: None })
+    t::RenderCommand::SetVertexBuffer(t::SetVertexBuffer {
+        slot: 0,
+        buffer,
+        offset: 0,
+        size: None,
+    })
 }
 
 fn draw(n: u32) -> t::RenderCommand {
-    t::RenderCommand::Draw(t::Draw { vertex_count: n, instance_count: 1, first_vertex: 0, first_instance: 0 })
+    t::RenderCommand::Draw(t::Draw {
+        vertex_count: n,
+        instance_count: 1,
+        first_vertex: 0,
+        first_instance: 0,
+    })
 }
 
 pub struct Sized {
@@ -369,21 +533,44 @@ pub struct View<'a> {
 }
 
 pub fn open_device() -> R<(u64, u64)> {
-    let adapter = g::request_adapter(t::AdapterOptions { power_preference: t::PowerPreference::HighPerformance, force_fallback_adapter: false, compatible_surface: None }).map_err(|err| format!("adapter: {err:?}"))?;
-    let device = g::request_device(adapter, &t::DeviceDescriptor { label: Some(String::from("hush")), required_features: Vec::new(), required_limits: Vec::new() }).map_err(|err| format!("device: {err:?}"))?;
+    let adapter = g::request_adapter(t::AdapterOptions {
+        power_preference: t::PowerPreference::HighPerformance,
+        force_fallback_adapter: false,
+        compatible_surface: None,
+    })
+    .map_err(|err| format!("adapter: {err:?}"))?;
+    let device = g::request_device(
+        adapter,
+        &t::DeviceDescriptor {
+            label: Some(String::from("hush")),
+            required_features: Vec::new(),
+            required_limits: Vec::new(),
+        },
+    )
+    .map_err(|err| format!("device: {err:?}"))?;
     Ok((adapter, device))
 }
 
 /// The torch's view and projection, for its shadow map.
 pub fn torch_matrix(pos: V3, dir: V3, cos: f32) -> Mat {
-    let up = if dir.y.abs() > 0.95 { v3(1.0, 0.0, 0.0) } else { v3(0.0, 1.0, 0.0) };
+    let up = if dir.y.abs() > 0.95 {
+        v3(1.0, 0.0, 0.0)
+    } else {
+        v3(0.0, 1.0, 0.0)
+    };
     let view = look_at(pos, pos.add(dir), up);
     let fov = cos.clamp(0.2, 0.99).acos() * 2.0 + 0.25;
     mul(&perspective_reversed(fov, 1.0, 0.08), &view)
 }
 
 impl Renderer {
-    pub fn new(device: u64, surface: Option<(u64, String)>, offscreen_format: &str, house_mesh: &[f32], tex_size: u32) -> R<Renderer> {
+    pub fn new(
+        device: u64,
+        surface: Option<(u64, String)>,
+        offscreen_format: &str,
+        house_mesh: &[f32],
+        tex_size: u32,
+    ) -> R<Renderer> {
         let (surface, format) = match surface {
             Some((s, f)) => (Some(s), f),
             None => (None, String::from(offscreen_format)),
@@ -393,22 +580,96 @@ impl Renderer {
         use t::TextureSampleType as St;
         use t::TextureViewDimension as Vd;
         let levels = tex::all_layers(tex_size);
-        let tex_array = texture(device, tex_size, tex_size, tex::LAYERS, levels.len() as u32, "rgba8unorm", sampled)?;
+        let tex_array = texture(
+            device,
+            tex_size,
+            tex_size,
+            tex::LAYERS,
+            levels.len() as u32,
+            "rgba8unorm",
+            sampled,
+        )?;
         for (k, data) in levels.iter().enumerate() {
             let size = (tex_size >> k).max(1);
-            write_layers(device, tex_array, k as u32, data, size, size, tex::LAYERS, 4)?;
+            write_layers(
+                device,
+                tex_array,
+                k as u32,
+                data,
+                size,
+                size,
+                tex::LAYERS,
+                4,
+            )?;
         }
         let tex_view = view(tex_array, Some(Vd::D2Array))?;
-        let font_tex = texture(device, font::CELL_W * font::GLYPHS, font::CELL_H, 1, 1, "r8unorm", sampled)?;
-        write_layers(device, font_tex, 0, &font::atlas(), font::CELL_W * font::GLYPHS, font::CELL_H, 1, 1)?;
+        let font_tex = texture(
+            device,
+            font::CELL_W * font::GLYPHS,
+            font::CELL_H,
+            1,
+            1,
+            "r8unorm",
+            sampled,
+        )?;
+        write_layers(
+            device,
+            font_tex,
+            0,
+            &font::atlas(),
+            font::CELL_W * font::GLYPHS,
+            font::CELL_H,
+            1,
+            1,
+        )?;
         let font_view = view(font_tex, None)?;
-        let shadow_tex = texture(device, SHADOW_SIZE, SHADOW_SIZE, 1, 1, DEPTH, t::TextureUsages::TEXTURE_BINDING | t::TextureUsages::RENDER_ATTACHMENT)?;
+        let shadow_tex = texture(
+            device,
+            SHADOW_SIZE,
+            SHADOW_SIZE,
+            1,
+            1,
+            DEPTH,
+            t::TextureUsages::TEXTURE_BINDING | t::TextureUsages::RENDER_ATTACHMENT,
+        )?;
         let shadow_view = view(shadow_tex, None)?;
-        let samp_tex = sampler(device, t::FilterMode::Linear, t::FilterMode::Linear, t::AddressMode::Repeat, None, 8)?;
-        let samp_lin = sampler(device, t::FilterMode::Linear, t::FilterMode::Nearest, t::AddressMode::ClampToEdge, None, 1)?;
-        let samp_cmp = sampler(device, t::FilterMode::Linear, t::FilterMode::Nearest, t::AddressMode::ClampToEdge, Some(t::CompareFunction::GreaterEqual), 1)?;
-        let samp_font = sampler(device, t::FilterMode::Nearest, t::FilterMode::Nearest, t::AddressMode::ClampToEdge, None, 1)?;
-        let frame_buf = buffer(device, FRAME_BYTES, t::BufferUsages::UNIFORM | t::BufferUsages::COPY_DST)?;
+        let samp_tex = sampler(
+            device,
+            t::FilterMode::Linear,
+            t::FilterMode::Linear,
+            t::AddressMode::Repeat,
+            None,
+            8,
+        )?;
+        let samp_lin = sampler(
+            device,
+            t::FilterMode::Linear,
+            t::FilterMode::Nearest,
+            t::AddressMode::ClampToEdge,
+            None,
+            1,
+        )?;
+        let samp_cmp = sampler(
+            device,
+            t::FilterMode::Linear,
+            t::FilterMode::Nearest,
+            t::AddressMode::ClampToEdge,
+            Some(t::CompareFunction::GreaterEqual),
+            1,
+        )?;
+        let samp_font = sampler(
+            device,
+            t::FilterMode::Nearest,
+            t::FilterMode::Nearest,
+            t::AddressMode::ClampToEdge,
+            None,
+            1,
+        )?;
+        let frame_buf = buffer(
+            device,
+            FRAME_BYTES,
+            t::BufferUsages::UNIFORM | t::BufferUsages::COPY_DST,
+        )?;
         let vb = t::BufferUsages::VERTEX | t::BufferUsages::COPY_DST;
         let static_bytes = bytes_of(house_mesh);
         let static_vb = buffer(device, static_bytes.len() as u64, vb)?;
@@ -416,13 +677,50 @@ impl Renderer {
         let dyn_vb = buffer(device, (MAX_DYN * FLOATS * 4) as u64, vb)?;
         let text_buf = buffer(device, (MAX_GLYPHS * 6 * 32) as u64, vb)?;
         let l_frame = layout(device, &[(0, B::Uniform)])?;
-        let l_scene = layout(device, &[(0, B::Uniform), (1, B::Sampler), (2, B::Tex(St::Float(true), Vd::D2Array)), (3, B::Tex(St::Depth, Vd::D2)), (4, B::Compare)])?;
-        let l_post = layout(device, &[(0, B::Sampler), (1, B::Tex(St::Float(true), Vd::D2))])?;
-        let l_final = layout(device, &[(0, B::Uniform), (1, B::Sampler), (2, B::Tex(St::Float(true), Vd::D2)), (3, B::Tex(St::Float(true), Vd::D2))])?;
-        let l_font = layout(device, &[(0, B::Sampler), (1, B::Tex(St::Float(true), Vd::D2))])?;
+        let l_scene = layout(
+            device,
+            &[
+                (0, B::Uniform),
+                (1, B::Sampler),
+                (2, B::Tex(St::Float(true), Vd::D2Array)),
+                (3, B::Tex(St::Depth, Vd::D2)),
+                (4, B::Compare),
+            ],
+        )?;
+        let l_post = layout(
+            device,
+            &[(0, B::Sampler), (1, B::Tex(St::Float(true), Vd::D2))],
+        )?;
+        let l_final = layout(
+            device,
+            &[
+                (0, B::Uniform),
+                (1, B::Sampler),
+                (2, B::Tex(St::Float(true), Vd::D2)),
+                (3, B::Tex(St::Float(true), Vd::D2)),
+            ],
+        )?;
+        let l_font = layout(
+            device,
+            &[(0, B::Sampler), (1, B::Tex(St::Float(true), Vd::D2))],
+        )?;
         let g_frame = group(device, l_frame, &[(0, Res::Buf(frame_buf))])?;
-        let g_scene = group(device, l_scene, &[(0, Res::Buf(frame_buf)), (1, Res::Samp(samp_tex)), (2, Res::View(tex_view)), (3, Res::View(shadow_view)), (4, Res::Samp(samp_cmp))])?;
-        let g_font = group(device, l_font, &[(0, Res::Samp(samp_font)), (1, Res::View(font_view))])?;
+        let g_scene = group(
+            device,
+            l_scene,
+            &[
+                (0, Res::Buf(frame_buf)),
+                (1, Res::Samp(samp_tex)),
+                (2, Res::View(tex_view)),
+                (3, Res::View(shadow_view)),
+                (4, Res::Samp(samp_cmp)),
+            ],
+        )?;
+        let g_font = group(
+            device,
+            l_font,
+            &[(0, Res::Samp(samp_font)), (1, Res::View(font_view))],
+        )?;
         let m_scene = module(device, "scene", SCENE)?;
         let m_bloom = module(device, "bloom", BLOOM)?;
         let m_final = module(device, "final", FINAL)?;
@@ -430,18 +728,89 @@ impl Renderer {
             vec![t::VertexBufferLayout {
                 array_stride: (FLOATS * 4) as u64,
                 step_mode: t::VertexStepMode::Vertex,
-                attributes: vec![attr("float32x4", 0, 0), attr("float32x4", 16, 1), attr("float32x4", 32, 2), attr("float32x4", 48, 3)],
+                attributes: vec![
+                    attr("float32x4", 0, 0),
+                    attr("float32x4", 16, 1),
+                    attr("float32x4", 32, 2),
+                    attr("float32x4", 48, 3),
+                ],
             }]
         };
-        let p_shadow = pipeline(device, Pipe { layouts: &[l_frame], module: m_scene, vs: "vs_shadow", fs: None, buffers: mesh_layout(), depth: Some(depth_state(-2, -1.5)), target: None, blend: None })?;
-        let p_scene = pipeline(device, Pipe { layouts: &[l_scene], module: m_scene, vs: "vs_scene", fs: Some("fs_scene"), buffers: mesh_layout(), depth: Some(depth_state(0, 0.0)), target: Some(HDR), blend: None })?;
-        let full = |fs: &str, blend: Option<t::BlendState>| pipeline(device, Pipe { layouts: &[l_post], module: m_bloom, vs: "vs_full", fs: Some(fs), buffers: Vec::new(), depth: None, target: Some(HDR), blend });
+        let p_shadow = pipeline(
+            device,
+            Pipe {
+                layouts: &[l_frame],
+                module: m_scene,
+                vs: "vs_shadow",
+                fs: None,
+                buffers: mesh_layout(),
+                depth: Some(depth_state(-2, -1.5)),
+                target: None,
+                blend: None,
+            },
+        )?;
+        let p_scene = pipeline(
+            device,
+            Pipe {
+                layouts: &[l_scene],
+                module: m_scene,
+                vs: "vs_scene",
+                fs: Some("fs_scene"),
+                buffers: mesh_layout(),
+                depth: Some(depth_state(0, 0.0)),
+                target: Some(HDR),
+                blend: None,
+            },
+        )?;
+        let full = |fs: &str, blend: Option<t::BlendState>| {
+            pipeline(
+                device,
+                Pipe {
+                    layouts: &[l_post],
+                    module: m_bloom,
+                    vs: "vs_full",
+                    fs: Some(fs),
+                    buffers: Vec::new(),
+                    depth: None,
+                    target: Some(HDR),
+                    blend,
+                },
+            )
+        };
         let p_bright = full("fs_bright", None)?;
         let p_down = full("fs_down", None)?;
         let p_up = full("fs_up", Some(additive()))?;
-        let p_final = pipeline(device, Pipe { layouts: &[l_final], module: m_final, vs: "vs_final", fs: Some("fs_final"), buffers: Vec::new(), depth: None, target: Some(&format), blend: None })?;
-        let text_layout = vec![t::VertexBufferLayout { array_stride: 32, step_mode: t::VertexStepMode::Vertex, attributes: vec![attr("float32x4", 0, 0), attr("float32x4", 16, 1)] }];
-        let p_text = pipeline(device, Pipe { layouts: &[l_final, l_font], module: m_final, vs: "vs_text", fs: Some("fs_text"), buffers: text_layout, depth: None, target: Some(&format), blend: Some(alpha_blend()) })?;
+        let p_final = pipeline(
+            device,
+            Pipe {
+                layouts: &[l_final],
+                module: m_final,
+                vs: "vs_final",
+                fs: Some("fs_final"),
+                buffers: Vec::new(),
+                depth: None,
+                target: Some(&format),
+                blend: None,
+            },
+        )?;
+        let text_layout = vec![t::VertexBufferLayout {
+            array_stride: 32,
+            step_mode: t::VertexStepMode::Vertex,
+            attributes: vec![attr("float32x4", 0, 0), attr("float32x4", 16, 1)],
+        }];
+        let p_text = pipeline(
+            device,
+            Pipe {
+                layouts: &[l_final, l_font],
+                module: m_final,
+                vs: "vs_text",
+                fs: Some("fs_text"),
+                buffers: text_layout,
+                depth: None,
+                target: Some(&format),
+                blend: Some(alpha_blend()),
+            },
+        )?;
         Ok(Renderer {
             device,
             surface,
@@ -513,7 +882,11 @@ impl Renderer {
         self.surface_size = (w, h);
         self.release_sized();
         let px = (w * h) as f32;
-        let fit = if px > self.max_pixels { (self.max_pixels / px).sqrt() } else { 1.0 };
+        let fit = if px > self.max_pixels {
+            (self.max_pixels / px).sqrt()
+        } else {
+            1.0
+        };
         let k = fit * self.scale;
         let rw = ((w as f32 * k) as u32).max(32);
         let rh = ((h as f32 * k) as u32).max(32);
@@ -532,7 +905,13 @@ impl Renderer {
             bloom.push(mk(bw, bh, HDR)?);
         }
         let samp = self.samp_lin;
-        let post = |v: u64| group(device, self.l_post, &[(0, Res::Samp(samp)), (1, Res::View(v))]);
+        let post = |v: u64| {
+            group(
+                device,
+                self.l_post,
+                &[(0, Res::Samp(samp)), (1, Res::View(v))],
+            )
+        };
         let g_bright = post(hdr.1)?;
         let mut g_down = Vec::new();
         for i in 1..BLOOM_LEVELS {
@@ -542,8 +921,26 @@ impl Renderer {
         for i in (1..BLOOM_LEVELS).rev() {
             g_up.push(post(bloom[i].1)?);
         }
-        let g_final = group(device, self.l_final, &[(0, Res::Buf(self.frame_buf)), (1, Res::Samp(samp)), (2, Res::View(hdr.1)), (3, Res::View(bloom[0].1))])?;
-        self.sized = Some(Sized { render: (rw, rh), hdr, depth, bloom, g_bright, g_down, g_up, g_final });
+        let g_final = group(
+            device,
+            self.l_final,
+            &[
+                (0, Res::Buf(self.frame_buf)),
+                (1, Res::Samp(samp)),
+                (2, Res::View(hdr.1)),
+                (3, Res::View(bloom[0].1)),
+            ],
+        )?;
+        self.sized = Some(Sized {
+            render: (rw, rh),
+            hdr,
+            depth,
+            bloom,
+            g_bright,
+            g_down,
+            g_up,
+            g_final,
+        });
         Ok(())
     }
 
@@ -557,23 +954,42 @@ impl Renderer {
         f.extend_from_slice(&v.view_proj);
         f.extend_from_slice(&light_vp);
         f.extend_from_slice(&[v.eye.x, v.eye.y, v.eye.z, v.time]);
-        f.extend_from_slice(&[v.ambient, v.fog, v.brightness, if self.srgb_encode { 1.0 } else { 0.0 }]);
+        f.extend_from_slice(&[
+            v.ambient,
+            v.fog,
+            v.brightness,
+            if self.srgb_encode { 1.0 } else { 0.0 },
+        ]);
         f.extend_from_slice(&v.fx);
-        f.extend_from_slice(&[rw as f32, rh as f32, self.surface_size.0 as f32, self.surface_size.1 as f32]);
-        f.extend_from_slice(&[if v.torch_shadow { 1.0 } else { 0.0 }, v.beam, (self.frame_no % 64) as f32, v.pulse]);
+        f.extend_from_slice(&[
+            rw as f32,
+            rh as f32,
+            self.surface_size.0 as f32,
+            self.surface_size.1 as f32,
+        ]);
+        f.extend_from_slice(&[
+            if v.torch_shadow { 1.0 } else { 0.0 },
+            v.beam,
+            (self.frame_no % 64) as f32,
+            v.pulse,
+        ]);
         let mut bytes = bytes_of(&f);
         let nl = v.lights.len().min(MAX_LIGHTS);
         let ns = v.spots.len().min(MAX_SPOTS);
         let mut l = Vec::with_capacity(MAX_LIGHTS * 8);
         for i in 0..MAX_LIGHTS {
             match v.lights.get(i) {
-                Some(x) if i < nl => l.extend_from_slice(&[x.pos.x, x.pos.y, x.pos.z, x.radius, x.color[0], x.color[1], x.color[2], 0.0]),
+                Some(x) if i < nl => l.extend_from_slice(&[
+                    x.pos.x, x.pos.y, x.pos.z, x.radius, x.color[0], x.color[1], x.color[2], 0.0,
+                ]),
                 _ => l.extend_from_slice(&[0.0, -1000.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.0]),
             }
         }
         for i in 0..MAX_SPOTS {
             match v.spots.get(i) {
-                Some(s) if i < ns => l.extend_from_slice(&[s.pos.x, s.pos.y, s.pos.z, s.power, s.dir.x, s.dir.y, s.dir.z, s.cos]),
+                Some(s) if i < ns => l.extend_from_slice(&[
+                    s.pos.x, s.pos.y, s.pos.z, s.power, s.dir.x, s.dir.y, s.dir.z, s.cos,
+                ]),
                 _ => l.extend_from_slice(&[0.0, -1000.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.99]),
             }
         }
@@ -598,43 +1014,118 @@ impl Renderer {
         self.write_frame(v)?;
         let dyn_verts = (v.dynamic.len() / FLOATS).min(MAX_DYN);
         if dyn_verts > 0 {
-            g::write_buffer(self.device, self.dyn_vb, 0, &bytes_of(&v.dynamic[..dyn_verts * FLOATS])).map_err(e("dynamic"))?;
+            g::write_buffer(
+                self.device,
+                self.dyn_vb,
+                0,
+                &bytes_of(&v.dynamic[..dyn_verts * FLOATS]),
+            )
+            .map_err(e("dynamic"))?;
         }
         let glyph_verts = (v.text.len() / 8).min(MAX_GLYPHS * 6);
         if glyph_verts > 0 {
-            g::write_buffer(self.device, self.text_buf, 0, &bytes_of(&v.text[..glyph_verts * 8])).map_err(e("text"))?;
+            g::write_buffer(
+                self.device,
+                self.text_buf,
+                0,
+                &bytes_of(&v.text[..glyph_verts * 8]),
+            )
+            .map_err(e("text"))?;
         }
-        let s = self.sized.as_ref().ok_or_else(|| String::from("not sized"))?;
+        let s = self
+            .sized
+            .as_ref()
+            .ok_or_else(|| String::from("not sized"))?;
         let enc = g::create_command_encoder(self.device, None).map_err(e("encoder"))?;
-        let black = t::Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 };
-        let run = |desc: t::RenderPassDescriptor, cmds: Vec<t::RenderCommand>| g::encode_render_pass(enc, &desc, &cmds).map_err(e("pass"));
+        let black = t::Color {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 1.0,
+        };
+        let run = |desc: t::RenderPassDescriptor, cmds: Vec<t::RenderCommand>| {
+            g::encode_render_pass(enc, &desc, &cmds).map_err(e("pass"))
+        };
         // 1. The torch's shadows.
         if v.torch_shadow {
             let casters = v.casters.min(dyn_verts) as u32;
-            let mut cmds = vec![t::RenderCommand::SetPipeline(self.p_shadow), set_group(0, self.g_frame), set_vb(self.static_vb), draw(self.static_verts)];
+            let mut cmds = vec![
+                t::RenderCommand::SetPipeline(self.p_shadow),
+                set_group(0, self.g_frame),
+                set_vb(self.static_vb),
+                draw(self.static_verts),
+            ];
             if casters > 0 {
                 cmds.extend([set_vb(self.dyn_vb), draw(casters)]);
             }
             run(depth_only(self.shadow_view), cmds)?;
         }
         // 2. The house.
-        let mut scene = vec![t::RenderCommand::SetPipeline(self.p_scene), set_group(0, self.g_scene), set_vb(self.static_vb), draw(self.static_verts)];
+        let mut scene = vec![
+            t::RenderCommand::SetPipeline(self.p_scene),
+            set_group(0, self.g_scene),
+            set_vb(self.static_vb),
+            draw(self.static_verts),
+        ];
         if dyn_verts > 0 {
             scene.extend([set_vb(self.dyn_vb), draw(dyn_verts as u32)]);
         }
-        run(pass(s.hdr.1, Some(t::Color { r: 0.004, g: 0.005, b: 0.008, a: 1.0 }), Some(s.depth.1)), scene)?;
+        run(
+            pass(
+                s.hdr.1,
+                Some(t::Color {
+                    r: 0.004,
+                    g: 0.005,
+                    b: 0.008,
+                    a: 1.0,
+                }),
+                Some(s.depth.1),
+            ),
+            scene,
+        )?;
         // 3. Bloom, down then up.
-        run(pass(s.bloom[0].1, Some(black), None), vec![t::RenderCommand::SetPipeline(self.p_bright), set_group(0, s.g_bright), draw(3)])?;
+        run(
+            pass(s.bloom[0].1, Some(black), None),
+            vec![
+                t::RenderCommand::SetPipeline(self.p_bright),
+                set_group(0, s.g_bright),
+                draw(3),
+            ],
+        )?;
         for i in 1..BLOOM_LEVELS {
-            run(pass(s.bloom[i].1, Some(black), None), vec![t::RenderCommand::SetPipeline(self.p_down), set_group(0, s.g_down[i - 1]), draw(3)])?;
+            run(
+                pass(s.bloom[i].1, Some(black), None),
+                vec![
+                    t::RenderCommand::SetPipeline(self.p_down),
+                    set_group(0, s.g_down[i - 1]),
+                    draw(3),
+                ],
+            )?;
         }
         for (k, i) in (0..BLOOM_LEVELS - 1).rev().enumerate() {
-            run(pass(s.bloom[i].1, None, None), vec![t::RenderCommand::SetPipeline(self.p_up), set_group(0, s.g_up[k]), draw(3)])?;
+            run(
+                pass(s.bloom[i].1, None, None),
+                vec![
+                    t::RenderCommand::SetPipeline(self.p_up),
+                    set_group(0, s.g_up[k]),
+                    draw(3),
+                ],
+            )?;
         }
         // 4. Onto the window, and the words.
-        let mut fin = vec![t::RenderCommand::SetPipeline(self.p_final), set_group(0, s.g_final), draw(3)];
+        let mut fin = vec![
+            t::RenderCommand::SetPipeline(self.p_final),
+            set_group(0, s.g_final),
+            draw(3),
+        ];
         if glyph_verts > 0 {
-            fin.extend([t::RenderCommand::SetPipeline(self.p_text), set_group(0, s.g_final), set_group(1, self.g_font), set_vb(self.text_buf), draw(glyph_verts as u32)]);
+            fin.extend([
+                t::RenderCommand::SetPipeline(self.p_text),
+                set_group(0, s.g_final),
+                set_group(1, self.g_font),
+                set_vb(self.text_buf),
+                draw(glyph_verts as u32),
+            ]);
         }
         run(pass(target, Some(black), None), fin)?;
         let commands = g::finish_encoder(enc, None).map_err(e("finish"))?;
@@ -644,7 +1135,9 @@ impl Renderer {
     }
 
     pub fn prepare(&mut self) -> R<bool> {
-        let Some(surface) = self.surface else { return Ok(false) };
+        let Some(surface) = self.surface else {
+            return Ok(false);
+        };
         let size = g::surface_pixel_size(surface).map_err(e("surface size"))?;
         if size.0 == 0 || size.1 == 0 {
             return Ok(false);
@@ -668,7 +1161,9 @@ impl Renderer {
     }
 
     pub fn present(&mut self, v: &View) -> R<bool> {
-        let Some(surface) = self.surface else { return Ok(false) };
+        let Some(surface) = self.surface else {
+            return Ok(false);
+        };
         if !self.prepare()? {
             return Ok(false);
         }
@@ -694,13 +1189,33 @@ impl Renderer {
     pub fn read_back(&self, tex: u64, w: u32, h: u32) -> R<[f32; 3]> {
         let row = (w * 4).div_ceil(256) * 256;
         let size = (row * h) as u64;
-        let buf = buffer(self.device, size, t::BufferUsages::COPY_DST | t::BufferUsages::MAP_READ)?;
+        let buf = buffer(
+            self.device,
+            size,
+            t::BufferUsages::COPY_DST | t::BufferUsages::MAP_READ,
+        )?;
         let enc = g::create_command_encoder(self.device, None).map_err(e("encoder"))?;
         g::copy_texture_to_buffer(
             enc,
-            t::TexelCopyTextureInfo { texture: tex, mip_level: 0, origin: t::Origin3d { x: 0, y: 0, z: 0 }, aspect: t::TextureAspect::All },
-            t::TexelCopyBufferInfo { buffer: buf, layout: t::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) } },
-            t::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            t::TexelCopyTextureInfo {
+                texture: tex,
+                mip_level: 0,
+                origin: t::Origin3d { x: 0, y: 0, z: 0 },
+                aspect: t::TextureAspect::All,
+            },
+            t::TexelCopyBufferInfo {
+                buffer: buf,
+                layout: t::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: Some(h),
+                },
+            },
+            t::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
         )
         .map_err(e("copy"))?;
         let cmd = g::finish_encoder(enc, None).map_err(e("finish"))?;
@@ -726,7 +1241,15 @@ impl Renderer {
     }
 
     pub fn offscreen_target(&self, w: u32, h: u32) -> R<(u64, u64)> {
-        let tex = texture(self.device, w, h, 1, 1, &self.format, t::TextureUsages::RENDER_ATTACHMENT | t::TextureUsages::COPY_SRC)?;
+        let tex = texture(
+            self.device,
+            w,
+            h,
+            1,
+            1,
+            &self.format,
+            t::TextureUsages::RENDER_ATTACHMENT | t::TextureUsages::COPY_SRC,
+        )?;
         Ok((tex, view(tex, None)?))
     }
 }

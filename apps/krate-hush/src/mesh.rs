@@ -211,7 +211,11 @@ impl Mesh {
                 e - sg * r
             }
         };
-        v3(c(s[0], out[0], lo.x, hi.x), c(s[1], out[1], lo.y, hi.y), c(s[2], out[2], lo.z, hi.z))
+        v3(
+            c(s[0], out[0], lo.x, hi.x),
+            c(s[1], out[1], lo.y, hi.y),
+            c(s[2], out[2], lo.z, hi.z),
+        )
     }
 
     fn uv_of(p: V3, n: V3, d: f32) -> (f32, f32) {
@@ -243,7 +247,10 @@ impl Mesh {
             for s in sg {
                 let (u, w) = ((axis + 1) % 3, (axis + 2) % 3);
                 let mut corners = [v3(0.0, 0.0, 0.0); 4];
-                for (k, (su, sw)) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].iter().enumerate() {
+                for (k, (su, sw)) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+                    .iter()
+                    .enumerate()
+                {
                     let mut sv = [0.0f32; 3];
                     let mut o = [false; 3];
                     sv[axis] = s;
@@ -275,7 +282,16 @@ impl Mesh {
                     let mut n = [0.0f32; 3];
                     n[a] = sa * 0.7071;
                     n[b] = sb * 0.7071;
-                    self.poly(&[mk(-1.0, true), mk(1.0, true), mk(1.0, false), mk(-1.0, false)], v3(n[0], n[1], n[2]), m);
+                    self.poly(
+                        &[
+                            mk(-1.0, true),
+                            mk(1.0, true),
+                            mk(1.0, false),
+                            mk(-1.0, false),
+                        ],
+                        v3(n[0], n[1], n[2]),
+                        m,
+                    );
                 }
             }
         }
@@ -284,7 +300,11 @@ impl Mesh {
             for sy in sg {
                 for sz in sg {
                     let s = [sx, sy, sz];
-                    let pts = [p(s, [true, false, false]), p(s, [false, true, false]), p(s, [false, false, true])];
+                    let pts = [
+                        p(s, [true, false, false]),
+                        p(s, [false, true, false]),
+                        p(s, [false, false, true]),
+                    ];
                     self.poly(&pts, v3(sx, sy, sz).scale(0.577), m);
                 }
             }
@@ -420,7 +440,12 @@ impl Mesh {
         let dn = d.scale(1.0 / len);
         let mut u = side_hint.sub(dn.scale(side_hint.dot(dn)));
         if u.len() < 1e-3 {
-            u = if dn.y.abs() > 0.9 { v3(1.0, 0.0, 0.0) } else { v3(0.0, 1.0, 0.0) }.cross(dn);
+            u = if dn.y.abs() > 0.9 {
+                v3(1.0, 0.0, 0.0)
+            } else {
+                v3(0.0, 1.0, 0.0)
+            }
+            .cross(dn);
         }
         let u = u.norm();
         let w = dn.cross(u).norm();
@@ -434,7 +459,12 @@ impl Mesh {
             let n0 = o0.add(dn.scale(slope)).norm();
             let n1 = o1.add(dn.scale(slope)).norm();
             let (u0, u1) = (i as f32 / sides as f32, (i + 1) as f32 / sides as f32);
-            let (p00, p01, p11, p10) = (a.add(o0.scale(ra)), a.add(o1.scale(ra)), b.add(o1.scale(rb)), b.add(o0.scale(rb)));
+            let (p00, p01, p11, p10) = (
+                a.add(o0.scale(ra)),
+                a.add(o1.scale(ra)),
+                b.add(o1.scale(rb)),
+                b.add(o0.scale(rb)),
+            );
             let vl = len * m.density;
             self.vert(p00, n0, (u0, vl), &m);
             self.vert(p01, n1, (u1, vl), &m);
@@ -459,12 +489,25 @@ impl Mesh {
     /// A ring-by-ring surface of revolution around `axis` through `base`:
     /// each ring is (height, radius x, radius z, centre offset), shaded
     /// smooth. `wobble` bends the outline per angle (folds in cloth).
-    pub fn lathe(&mut self, base: V3, right: V3, up: V3, fwd: V3, rings: &[(f32, f32, f32, f32)], sides: u32, wobble: &dyn Fn(usize, f32) -> f32, m: Mtl) {
+    pub fn lathe(
+        &mut self,
+        base: V3,
+        right: V3,
+        up: V3,
+        fwd: V3,
+        rings: &[(f32, f32, f32, f32)],
+        sides: u32,
+        wobble: &dyn Fn(usize, f32) -> f32,
+        m: Mtl,
+    ) {
         let tau = core::f32::consts::TAU;
         let point = |ri: usize, a: f32| -> V3 {
             let (h, rx, rz, off) = rings[ri];
             let k = 1.0 + wobble(ri, a);
-            base.add(up.scale(h)).add(fwd.scale(off)).add(right.scale(a.cos() * rx * k)).add(fwd.scale(a.sin() * rz * k))
+            base.add(up.scale(h))
+                .add(fwd.scale(off))
+                .add(right.scale(a.cos() * rx * k))
+                .add(fwd.scale(a.sin() * rz * k))
         };
         let normal = |ri: usize, a: f32| -> V3 {
             let r0 = ri.saturating_sub(1);
@@ -477,8 +520,18 @@ impl Mesh {
             for i in 0..sides {
                 let a0 = i as f32 / sides as f32 * tau;
                 let a1 = (i + 1) as f32 / sides as f32 * tau;
-                let (p00, p01, p10, p11) = (point(ri, a0), point(ri, a1), point(ri + 1, a0), point(ri + 1, a1));
-                let (n00, n01, n10, n11) = (normal(ri, a0), normal(ri, a1), normal(ri + 1, a0), normal(ri + 1, a1));
+                let (p00, p01, p10, p11) = (
+                    point(ri, a0),
+                    point(ri, a1),
+                    point(ri + 1, a0),
+                    point(ri + 1, a1),
+                );
+                let (n00, n01, n10, n11) = (
+                    normal(ri, a0),
+                    normal(ri, a1),
+                    normal(ri + 1, a0),
+                    normal(ri + 1, a1),
+                );
                 let d = m.density;
                 let (u0, u1) = (a0 / tau * 2.0 * d, a1 / tau * 2.0 * d);
                 let (v0, v1) = (-rings[ri].0 * d, -rings[ri + 1].0 * d);

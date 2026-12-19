@@ -1272,8 +1272,16 @@ fn rocking_horse(m: &mut Mesh) {
 
 fn railing(b: &mut Build, a: V3, c: V3) {
     let wood = mtl(tex::WOOD, [0.5, 0.4, 0.35]).density(2.0).room(b.room);
-    b.mesh.cuboid(v3(a.x - 0.045, a.y + 0.88, a.z - 0.045), v3(c.x + 0.045, a.y + 0.95, c.z + 0.045), wood);
-    b.mesh.cuboid(v3(a.x - 0.03, a.y + 0.02, a.z - 0.03), v3(c.x + 0.03, a.y + 0.08, c.z + 0.03), wood);
+    b.mesh.cuboid(
+        v3(a.x - 0.045, a.y + 0.88, a.z - 0.045),
+        v3(c.x + 0.045, a.y + 0.95, c.z + 0.045),
+        wood,
+    );
+    b.mesh.cuboid(
+        v3(a.x - 0.03, a.y + 0.02, a.z - 0.03),
+        v3(c.x + 0.03, a.y + 0.08, c.z + 0.03),
+        wood,
+    );
     let len = c.sub(a).len();
     let n = (len / 0.16) as u32;
     for i in 0..=n {
@@ -1281,17 +1289,35 @@ fn railing(b: &mut Build, a: V3, c: V3) {
         let end = i == 0 || i == n;
         if end {
             // Newel posts, with a ball on top.
-            b.mesh.cuboid(v3(p.x - 0.05, a.y, p.z - 0.05), v3(p.x + 0.05, a.y + 1.05, p.z + 0.05), wood);
-            b.mesh.tube(v3(p.x, a.y + 1.05, p.z), v3(p.x, a.y + 1.15, p.z), 0.05, 0.0, 10, v3(1.0, 0.0, 0.0), wood);
+            b.mesh.cuboid(
+                v3(p.x - 0.05, a.y, p.z - 0.05),
+                v3(p.x + 0.05, a.y + 1.05, p.z + 0.05),
+                wood,
+            );
+            b.mesh.tube(
+                v3(p.x, a.y + 1.05, p.z),
+                v3(p.x, a.y + 1.15, p.z),
+                0.05,
+                0.0,
+                10,
+                v3(1.0, 0.0, 0.0),
+                wood,
+            );
             continue;
         }
         // A turned baluster: thin, swelling, thin.
         let y = |k: f32| v3(p.x, a.y + 0.08 + k * 0.8, p.z);
-        b.mesh.tube(y(0.0), y(0.2), 0.018, 0.026, 8, v3(1.0, 0.0, 0.0), wood);
-        b.mesh.tube(y(0.2), y(0.55), 0.026, 0.014, 8, v3(1.0, 0.0, 0.0), wood);
-        b.mesh.tube(y(0.55), y(1.0), 0.014, 0.018, 8, v3(1.0, 0.0, 0.0), wood);
+        b.mesh
+            .tube(y(0.0), y(0.2), 0.018, 0.026, 8, v3(1.0, 0.0, 0.0), wood);
+        b.mesh
+            .tube(y(0.2), y(0.55), 0.026, 0.014, 8, v3(1.0, 0.0, 0.0), wood);
+        b.mesh
+            .tube(y(0.55), y(1.0), 0.014, 0.018, 8, v3(1.0, 0.0, 0.0), wood);
     }
-    b.solid(v3(a.x - 0.05, a.y, a.z - 0.05), v3(c.x + 0.05, a.y + 1.0, c.z + 0.05));
+    b.solid(
+        v3(a.x - 0.05, a.y, a.z - 0.05),
+        v3(c.x + 0.05, a.y + 1.0, c.z + 0.05),
+    );
 }
 
 /// A flight of stairs in the box x0..x1, rising from h0 at z = za to h1 at
@@ -1590,7 +1616,10 @@ pub fn build() -> House {
             // wall: the lines that make a room read as built.
             if ya < 0.01 && yb > WALL_H - 0.01 {
                 for (side, m) in [(-1.0f32, neg), (1.0, pos)] {
-                    if matches!(m.room, OUTSIDE | GARAGE | BASEMENT | BOILER | CELLAR | ATTIC | PORCH) {
+                    if matches!(
+                        m.room,
+                        OUTSIDE | GARAGE | BASEMENT | BOILER | CELLAR | ATTIC | PORCH
+                    ) {
                         continue;
                     }
                     let trim = mtl(tex::WOOD, [0.42, 0.37, 0.33]).density(3.0).room(m.room);
@@ -1699,7 +1728,11 @@ pub fn build() -> House {
             if matches!(g.kind, Gap::Door(_) | Gap::Arch) {
                 for side in [-1.0f32, 1.0] {
                     let probe = wall.c + side * 0.3;
-                    let room = if wall.along_z { room_at(&rooms, wall.lvl, probe, g.at) } else { room_at(&rooms, wall.lvl, g.at, probe) };
+                    let room = if wall.along_z {
+                        room_at(&rooms, wall.lvl, probe, g.at)
+                    } else {
+                        room_at(&rooms, wall.lvl, g.at, probe)
+                    };
                     if room == OUTSIDE {
                         continue;
                     }
@@ -1788,18 +1821,29 @@ pub fn build() -> House {
         }
         // A frame and a sill on the inside, and curtains in the lived-in rooms.
         if room != OUTSIDE {
-            let side = if along_z { (inner - c).signum() } else { (inner - c).signum() };
+            let side = if along_z {
+                (inner - c).signum()
+            } else {
+                (inner - c).signum()
+            };
             let face = c + side * T * 0.5;
             let trim = mtl(tex::WOOD, [0.4, 0.35, 0.3]).density(3.0).room(room);
             let bar = |b: &mut Build, s0: f32, s1: f32, h0: f32, h1: f32, out: f32| {
-                let (p, q) = if along_z { (v3(face, h0, s0), v3(face + side * out, h1, s1)) } else { (v3(s0, h0, face), v3(s1, h1, face + side * out)) };
+                let (p, q) = if along_z {
+                    (v3(face, h0, s0), v3(face + side * out, h1, s1))
+                } else {
+                    (v3(s0, h0, face), v3(s1, h1, face + side * out))
+                };
                 b.mesh.cuboid(p, q, trim);
             };
             bar(&mut b, g0 - 0.07, g0, gy0 - 0.05, gy1 + 0.07, 0.03);
             bar(&mut b, g1, g1 + 0.07, gy0 - 0.05, gy1 + 0.07, 0.03);
             bar(&mut b, g0 - 0.09, g1 + 0.09, gy1, gy1 + 0.08, 0.03);
             bar(&mut b, g0 - 0.12, g1 + 0.12, gy0 - 0.04, gy0, 0.09);
-            if matches!(room, LIVING | DINING | BEDROOM | MASTER | NURSERY | STUDY | KITCHEN) {
+            if matches!(
+                room,
+                LIVING | DINING | BEDROOM | MASTER | NURSERY | STUDY | KITCHEN
+            ) {
                 let tint = match room {
                     LIVING | DINING => [0.35, 0.12, 0.1],
                     MASTER => [0.18, 0.2, 0.3],
@@ -1809,8 +1853,26 @@ pub fn build() -> House {
                 let cloth = mtl(tex::FABRIC, tint).density(3.0).room(room);
                 // A pole, and two hanging panels that fall in soft folds.
                 let rod_y = gy1 + 0.18;
-                let (ra, rb) = if along_z { (v3(face + side * 0.1, rod_y, g0 - 0.35), v3(face + side * 0.1, rod_y, g1 + 0.35)) } else { (v3(g0 - 0.35, rod_y, face + side * 0.1), v3(g1 + 0.35, rod_y, face + side * 0.1)) };
-                b.mesh.tube(ra, rb, 0.015, 0.015, 8, v3(0.0, 1.0, 0.0), mtl(tex::METAL, [0.3, 0.25, 0.15]).room(room));
+                let (ra, rb) = if along_z {
+                    (
+                        v3(face + side * 0.1, rod_y, g0 - 0.35),
+                        v3(face + side * 0.1, rod_y, g1 + 0.35),
+                    )
+                } else {
+                    (
+                        v3(g0 - 0.35, rod_y, face + side * 0.1),
+                        v3(g1 + 0.35, rod_y, face + side * 0.1),
+                    )
+                };
+                b.mesh.tube(
+                    ra,
+                    rb,
+                    0.015,
+                    0.015,
+                    8,
+                    v3(0.0, 1.0, 0.0),
+                    mtl(tex::METAL, [0.3, 0.25, 0.15]).room(room),
+                );
                 for (s0, s1) in [(g0 - 0.33, g0 + 0.12), (g1 - 0.12, g1 + 0.33)] {
                     let folds = 9;
                     let bottom = y0 + 0.4;
@@ -1820,8 +1882,23 @@ pub fn build() -> House {
                         let w1 = s0 + (s1 - s0) * u1;
                         let o0 = 0.06 + 0.035 * (u0 * folds as f32 * core::f32::consts::PI).sin();
                         let o1 = 0.06 + 0.035 * (u1 * folds as f32 * core::f32::consts::PI).sin();
-                        let pt = |w: f32, o: f32, y: f32| if along_z { v3(face + side * o, y, w) } else { v3(w, y, face + side * o) };
-                        b.mesh.quad([pt(w0, o0, bottom), pt(w1, o1, bottom), pt(w1, o1, rod_y), pt(w0, o0, rod_y)], [(u0, 2.0), (u1, 2.0), (u1, 0.0), (u0, 0.0)], &cloth);
+                        let pt = |w: f32, o: f32, y: f32| {
+                            if along_z {
+                                v3(face + side * o, y, w)
+                            } else {
+                                v3(w, y, face + side * o)
+                            }
+                        };
+                        b.mesh.quad(
+                            [
+                                pt(w0, o0, bottom),
+                                pt(w1, o1, bottom),
+                                pt(w1, o1, rod_y),
+                                pt(w0, o0, rod_y),
+                            ],
+                            [(u0, 2.0), (u1, 2.0), (u1, 0.0), (u0, 0.0)],
+                            &cloth,
+                        );
                     }
                 }
             }
