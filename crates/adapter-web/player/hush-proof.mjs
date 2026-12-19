@@ -229,6 +229,68 @@ if (want('fullscreen')) {
   await webkit.close();
 }
 
+if (want('copy')) {
+  // COPY LINK puts a link on the clipboard that opens straight into this
+  // house; a friend who opens it is in. COPY CODE copies the code.
+  const code = `c${Date.now().toString(36).slice(-5)}`;
+  const press = async (page, id) => {
+    const o = await outText(page);
+    const l = o.split('\n').filter((x) => x.startsWith('buttons:Lobby')).at(-1) || '';
+    const m = l.match(new RegExp(` ${id}=(\\d+),(\\d+)`));
+    const box = await page.evaluate(() => { const r = document.getElementById('screen').getBoundingClientRect(); return { x: r.x, y: r.y }; });
+    if (!m) return false;
+    await page.mouse.click(box.x + Number(m[1]), box.y + Number(m[2]));
+    return true;
+  };
+  const host = await open([`host=${code}`, `hub=${WS}`, 'name=HOSTY', 'wait', 'stay', 'seconds=80'], { width: 1280, height: 720 }, { permissions: ['clipboard-read', 'clipboard-write'] });
+  await host.page.waitForFunction(() => /buttons:Lobby .*52=/.test(window.__krate.out), null, { timeout: 40000 }).catch(() => {});
+  await host.page.waitForTimeout(800);
+  const pressedLink = await press(host.page, 52);
+  await host.page.waitForTimeout(700);
+  await shot(host.page, 'copy-link-copied');
+  const clip = await host.page.evaluate(() => navigator.clipboard.readText()).catch((e) => `(${e})`);
+  const want = `${HUB}/run/${hash}?arg=join%3D${code}`;
+  check(pressedLink && clip === want && /copy:ok /.test(await outText(host.page)), `COPY LINK copies ${clip}`, { want, clip });
+  await press(host.page, 51);
+  await host.page.waitForTimeout(500);
+  const clip2 = await host.page.evaluate(() => navigator.clipboard.readText()).catch((e) => `(${e})`);
+  check(clip2 === code.toUpperCase(), `COPY CODE copies ${clip2}`, clip2);
+  const friend = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const fp = await friend.newPage();
+  await fp.goto(`${clip}&probe=1&arg=${encodeURIComponent(`hub=${WS}`)}&arg=name%3DFRIEND&arg=stay`);
+  await fp.waitForFunction(() => window.__krate && ['consent', 'app'].includes(window.__krate.state), null, { timeout: 60000 }).catch(() => {});
+  if (await fp.evaluate(() => window.__krate.state) === 'consent') await fp.click('#consentAllow');
+  await fp.waitForFunction(() => /room:/.test(window.__krate.out), null, { timeout: 30000 }).catch(() => {});
+  await fp.waitForTimeout(4000);
+  const [hs, fs] = [await last(host.page), await last(fp)];
+  check(hs.players === '2' && fs.players === '2' && fs.screen === 'Lobby', `the link opens straight into the house: host sees ${hs.players}, friend sees ${fs.players} on ${fs.screen}`, { hs, fs });
+  await shot(fp, 'copy-link-friend-in');
+  await shot(host.page, 'copy-roster-two');
+  await friend.close();
+  await host.context.close();
+  // Safari copies only inside the tap: Krate's own Copy button finishes it.
+  const webkit = await engines.webkit.launch({ headless: true });
+  const wc = await webkit.newContext({ viewport: { width: 1280, height: 720 } });
+  const wp = await wc.newPage();
+  await wp.goto(`${HUB}/run/${hash}?probe=1&arg=${encodeURIComponent(`host=w${code}`)}&arg=${encodeURIComponent(`hub=${WS}`)}&arg=name%3DSAFARI&arg=wait&arg=stay`);
+  await wp.waitForFunction(() => window.__krate && ['consent', 'app'].includes(window.__krate.state), null, { timeout: 60000 }).catch(() => {});
+  if (await wp.evaluate(() => window.__krate.state) === 'consent') await wp.click('#consentAllow');
+  await wp.waitForFunction(() => /buttons:Lobby .*52=/.test(window.__krate.out), null, { timeout: 60000 }).catch(() => {});
+  await wp.waitForTimeout(800);
+  await press(wp, 52);
+  await wp.waitForTimeout(900);
+  const ask = await wp.evaluate(() => ({ shown: !document.getElementById('copyAsk').hidden, words: document.getElementById('copyAskWords').textContent }));
+  check(/copy:ok /.test(await outText(wp)), `WebKit: COPY LINK ${ask.shown ? `shows Krate's Copy button with "${ask.words}"` : 'copies at once'}`, ask);
+  await shot(wp, 'copy-webkit');
+  if (ask.shown) {
+    await wp.click('#copyAskGo');
+    await wp.waitForTimeout(300);
+    const said = await wp.evaluate(() => document.getElementById('copyAskGo').textContent);
+    check(said === 'Copied' || said === 'Copy', `WebKit: the Copy button answers "${said}"`, said);
+  }
+  await webkit.close();
+}
+
 if (want('refused')) {
   // A code nobody opened: the join is refused in words, the code stays to
   // be fixed, and no empty house starts.

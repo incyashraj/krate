@@ -49,7 +49,7 @@ use krate::{
     io::{args, stdio, streams::OutputStream},
     store as kv,
     time::clock,
-    ui::{events, pointer, screen, text_entry, touch, tree, types, window},
+    ui::{clipboard, events, pointer, screen, text_entry, touch, tree, types, window},
     Guest,
 };
 use math::*;
@@ -105,6 +105,11 @@ struct Options {
     say: Option<String>,
     /// For pictures: things placed by hand (kind, where).
     place: Vec<(String, V3)>,
+    /// The address this copy was opened from (the tab tells it), for a
+    /// link that opens straight into a house.
+    link: Option<String>,
+    /// With host=: open the house and wait in its lobby, not start.
+    wait: bool,
 }
 
 fn options() -> Options {
@@ -136,6 +141,8 @@ fn options() -> Options {
         open_mic: false,
         say: None,
         place: Vec::new(),
+        link: None,
+        wait: false,
     };
     let nums =
         |s: &str| -> Vec<f32> { s.split(',').filter_map(|x| x.trim().parse().ok()).collect() };
@@ -146,6 +153,7 @@ fn options() -> Options {
             "light" => o.light = true,
             "nohud" => o.nohud = true,
             "stay" => o.stay = true,
+            "wait" => o.wait = true,
             "tour" => o.tour = Some(String::from("door")),
             "freeze" => o.freeze = true,
             "kneel" => o.kneel = true,
@@ -183,6 +191,11 @@ fn options() -> Options {
         }
         if let Some(v) = w.strip_prefix("host=") {
             o.host = Some(String::from(v).to_ascii_lowercase());
+        }
+        if let Some(v) = w.strip_prefix("krate-link=") {
+            if v.starts_with("https://") || v.starts_with("http://") {
+                o.link = Some(String::from(v));
+            }
         }
         if let Some(v) = w.strip_prefix("join=") {
             o.join = Some(String::from(v).to_ascii_lowercase());
@@ -687,6 +700,8 @@ const B_LEVEL: u32 = 43;
 const B_MIC: u32 = 44;
 /// B_MUTE + player number.
 const B_MUTE: u32 = 50;
+const B_COPY_CODE: u32 = 51;
+const B_COPY_LINK: u32 = 52;
 
 const LEVEL_WORDS: [&str; 3] = [
     "FIVE DAYS. HE LEARNS AS YOU GO. FOR A FIRST TIME.",
@@ -833,6 +848,8 @@ struct App {
     kstate_was: u8,
     /// The last code typed had no house behind it.
     join_refused: bool,
+    /// Which copy button was pressed and when (seconds), to say COPIED.
+    copied: Option<(u32, f64, bool)>,
     /// The roster: held open with Tab, or toggled with WHO on a phone.
     roster_open: bool,
     roster_shown: bool,
@@ -909,6 +926,7 @@ impl App {
             chat_heard: Default::default(),
             kstate_was: 0,
             join_refused: false,
+            copied: None,
             roster_open: false,
             roster_shown: false,
             at_applied: 0,
@@ -2327,7 +2345,7 @@ impl Guest for Component {
             app.net.join_existing(&code);
             app.screen = Screen::Lobby;
         }
-        let mut auto_start = opt.host.is_some();
+        let mut auto_start = opt.host.is_some() && !opt.wait;
         let shown = opt.screen.clone().unwrap_or_default();
         let set_scene = |app: &mut App, opt: &Options| {
             app.new_house(seed);
@@ -2452,6 +2470,8 @@ impl Guest for Component {
         let mut fps = 0.0f32;
         let mut focus: Option<u32> = None;
         let mut prev_buttons: Vec<(u32, Rect)> = Vec::new();
+        let mut told_buttons: Vec<u32> = Vec::new();
+        let mut density_now = 1.0f32;
         let mut hover: Option<(f32, f32)> = None;
         let mut want_capture = false;
         let mut saved_ok = true;
@@ -2522,6 +2542,7 @@ impl Guest for Component {
             let (sw, sh) = r.surface_size;
             let screen = (sw.max(1) as f32, sh.max(1) as f32);
             let density = (screen.0 / logical.0).max(0.5);
+            density_now = density;
             let to_px = |p: (f32, f32)| (p.0 * density, p.1 * density);
             if let Some(p) = pointer::position(win) {
                 hover = Some(to_px(p));
@@ -2856,20 +2877,75 @@ impl Guest for Component {
                         px,
                         if app.net.link == Link::Live { DIM } else { RED },
                     );
+                    // Copy the code, or a link that opens straight into
+                    // this house (the tab says where Hush was opened from).
+                    let now_s = clock::monotonic_nanos() as f64 / 1e9;
+                    let code_up = app.net.code.to_ascii_uppercase();
+                    let link = opt
+                        .link
+                        .as_ref()
+                        .map(|l| format!("{}?arg=join%3D{}", l, app.net.code));
+                    for (id, text) in [
+                        (B_COPY_CODE, Some(code_up.clone())),
+                        (B_COPY_LINK, link.clone()),
+                    ] {
+                        if let (true, Some(t)) = (clicked(id), text) {
+                            let ok = clipboard::write_text(&t).is_ok();
+                            line(
+                                &out,
+                                &format!("copy:{} {}", if ok { "ok" } else { "refused" }, t),
+                            );
+                            app.copied = Some((id, now_s, ok));
+                        }
+                    }
+                    let said = |id: u32, label: &'static str| -> &'static str {
+                        match app.copied {
+                            Some((c, t, ok)) if c == id && now_s - t < 1.6 => {
+                                if ok {
+                                    "COPIED"
+                                } else {
+                                    "COULD NOT COPY"
+                                }
+                            }
+                            _ => label,
+                        }
+                    };
                     ui.panel(
                         screen.0 * 0.5 - px * 50.0,
                         screen.1 * 0.24,
                         px * 100.0,
-                        px * 34.0,
+                        px * 50.0,
                     );
                     ui.centre("HOUSE CODE", screen.1 * 0.24 + px * 4.0, px, DIM);
-                    ui.centre(
-                        &app.net.code.to_ascii_uppercase(),
-                        screen.1 * 0.24 + px * 14.0,
-                        px * 3.0,
-                        PALE,
-                    );
-                    let mut y = screen.1 * 0.24 + px * 42.0;
+                    // Inside the panel, whatever the code's length.
+                    let cp = font::fit(&code_up, px * 2.4, px * 92.0);
+                    ui.centre(&code_up, screen.1 * 0.24 + px * 13.5, cp, PALE);
+                    let by = screen.1 * 0.24 + px * 34.0;
+                    if link.is_some() {
+                        ui.button(
+                            B_COPY_CODE,
+                            said(B_COPY_CODE, "COPY CODE"),
+                            screen.0 * 0.5 - px * 24.0,
+                            by,
+                            px * 44.0,
+                        );
+                        ui.button(
+                            B_COPY_LINK,
+                            said(B_COPY_LINK, "COPY LINK"),
+                            screen.0 * 0.5 + px * 24.0,
+                            by,
+                            px * 44.0,
+                        );
+                    } else {
+                        ui.button(
+                            B_COPY_CODE,
+                            said(B_COPY_CODE, "COPY CODE"),
+                            screen.0 * 0.5,
+                            by,
+                            px * 60.0,
+                        );
+                    }
+                    let mut y = screen.1 * 0.24 + px * 58.0;
                     y = draw_roster(&mut ui, &app, screen.0 * 0.5, y, px, false);
                     y += px * 4.0;
                     let level_label = format!("DIFFICULTY: {}", rules(app.level).name);
@@ -4130,6 +4206,24 @@ impl Guest for Component {
                     return 1;
                 }
             }
+            // Where the buttons are, in the window's points, each time the
+            // set changes: a probe presses them where a person would.
+            {
+                let ids: Vec<u32> = ui.buttons.iter().map(|b| b.0).collect();
+                if ids != told_buttons {
+                    let mut l = format!("buttons:{:?}", app.screen);
+                    for (id, r) in &ui.buttons {
+                        l.push_str(&format!(
+                            " {}={:.0},{:.0}",
+                            id,
+                            (r.x + r.w * 0.5) / density_now,
+                            (r.y + r.h * 0.5) / density_now
+                        ));
+                    }
+                    line(&out, &l);
+                    told_buttons = ids;
+                }
+            }
             prev_buttons = core::mem::take(&mut ui.buttons);
             busy += clock::monotonic_nanos() - began;
             let now = clock::monotonic_nanos();
@@ -4247,7 +4341,13 @@ fn draw_roster(ui: &mut Ui, app: &App, cx: f32, top: f32, px: f32, playing: bool
     }
     let tp = (px * 0.8).round().max(2.0);
     let row_h = tp * 13.0;
-    let w = px * 120.0;
+    // Wide enough for the longest name beside its place, never past the screen.
+    let need = rows
+        .iter()
+        .map(|(_, n, st)| ui.width(n, tp) + ui.width(st, tp))
+        .fold(0.0f32, f32::max)
+        + tp * 20.0;
+    let w = need.max(px * 120.0).min(ui.screen.0 * 0.96);
     let h = tp * 14.0 + row_h * rows.len() as f32;
     ui.panel(cx - w * 0.5, top, w, h);
     ui.text(
