@@ -661,14 +661,7 @@ pub fn person(m: &mut Mesh, ps: &Pose, look: &Look, room: u8, fine: bool) {
             );
         }
         TOP_JACKET => {
-            // Open at the front over a pale shirt, the collar turned down.
-            m.obox(
-                on(0.43, 0.0, 0.119 * bulk),
-                right.scale(0.05),
-                axis.scale(0.2),
-                tfwd.scale(0.008),
-                cloth([0.4, 0.39, 0.37], room),
-            );
+            // The collar turned down; the front is the jacket's own cloth.
             for side in [-1.0f32, 1.0] {
                 m.obox(
                     on(0.6, side * 0.075, 0.07),
