@@ -400,7 +400,7 @@ impl Settings {
             quality: 0,
             invert: false,
             bright: 1.0,
-            name: String::from("GUEST"),
+            name: String::new(),
             open_mic: false,
         };
         if let Ok(Some(b)) = kv::get("settings") {
@@ -417,8 +417,10 @@ impl Settings {
                         .min(3);
                     s.invert = p[3] == "1";
                     s.bright = p[4].parse().unwrap_or(1.0);
-                    if !p[5].is_empty() {
-                        s.name = String::from(p[5]);
+                    // A name from before the first-run question (or the old
+                    // GUEST) means the question is still to be asked.
+                    if !p[5].is_empty() && p[5] != "GUEST" {
+                        s.name = clean_name(p[5]);
                     }
                     s.open_mic = p.get(6) == Some(&"1");
                     s.voices = p.get(7).and_then(|v| v.parse().ok()).unwrap_or(1.0);
@@ -674,6 +676,8 @@ impl Touch {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Screen {
+    /// The first time: what the others should call you.
+    Name,
     Title,
     Difficulty,
     Join,
@@ -693,6 +697,7 @@ const B_SETTINGS: u32 = 14;
 const B_BACK: u32 = 15;
 const B_START: u32 = 16;
 const B_JOIN_GO: u32 = 17;
+const B_NAME_OK: u32 = 55;
 const B_RESUME: u32 = 18;
 const B_QUIT: u32 = 19;
 const B_AGAIN: u32 = 20;
@@ -729,6 +734,22 @@ const HOWTO: &str = "YOU WAKE IN A HOUSE THAT IS NOT YOURS. SOMETHING KEEPS IT.\
 
 /// What a line of chat may hold: the letters the house's font can draw,
 /// no control characters, at most 80 of them.
+/// A name: chat's letters, without its punctuation, at most 12.
+fn clean_name(s: &str) -> String {
+    let mut out = String::new();
+    for c in clean_chat(s).chars() {
+        if c.is_ascii_alphanumeric() || c == ' ' {
+            out.push(c);
+        }
+    }
+    out.trim()
+        .chars()
+        .take(12)
+        .collect::<String>()
+        .trim()
+        .into()
+}
+
 fn clean_chat(s: &str) -> String {
     let mut out = String::new();
     for c in s.chars() {
@@ -899,6 +920,12 @@ struct App {
     day_card: f32,
     join_code: String,
     name_edit: bool,
+    /// The name before Settings started changing it, kept if it is cleared.
+    name_before: String,
+    /// What is being typed on the first-run name screen.
+    name_typing: String,
+    /// Where to go once the first-run name is given: host or join a code.
+    after_name: Option<(bool, String)>,
     host_was: u8,
     out_saw_power: bool,
     started_at: f32,
@@ -982,6 +1009,9 @@ impl App {
             day_card: 0.0,
             join_code: String::new(),
             name_edit: false,
+            name_before: String::new(),
+            name_typing: String::new(),
+            after_name: None,
             host_was: 1,
             out_saw_power: false,
             started_at: 0.0,
@@ -1212,7 +1242,7 @@ impl App {
                 else {
                     return;
                 };
-                let name = r.word().unwrap_or("GUEST");
+                let name = r.word().unwrap_or("");
                 // Their clock when they said it (older copies send none).
                 let sent = r
                     .word()
@@ -1539,7 +1569,8 @@ impl App {
             .chars()
             .map(|c| if c == ' ' { '_' } else { c })
             .collect();
-        w.s(if name.is_empty() { "GUEST" } else { &name });
+        let fallback = format!("PLAYER_{}", me);
+        w.s(if name.is_empty() { &fallback } else { &name });
         w.s(&format!("{:.3}", self.wall));
         self.net.send(&w.0);
     }
@@ -2398,8 +2429,20 @@ impl Guest for Component {
             ),
         );
 
-        // Straight in, when asked.
-        if let Some(code) = opt.host.clone() {
+        // The first time, before anything else: a name for the others.
+        // Not for check runs and scenes, which bring their own.
+        let ask_name = app.settings.name.is_empty() && opt.screen.is_none() && !opt.quick && opt.tour.is_none();
+        // Straight in, when asked (once there is a name).
+        if ask_name {
+            app.after_name = opt
+                .host
+                .clone()
+                .map(|c| (true, c))
+                .or_else(|| opt.join.clone().map(|c| (false, c)));
+            app.screen = Screen::Name;
+            text_entry::start(win);
+            line(&out, "name:asked");
+        } else if let Some(code) = opt.host.clone() {
             app.solo = false;
             app.net.join(&code);
             app.screen = Screen::Lobby;
@@ -2757,6 +2800,58 @@ impl Guest for Component {
             ui.focus = focus;
             let mut menu_ids: Vec<u32> = Vec::new();
             match app.screen {
+                Screen::Name => {
+                    take_typing(&mut app.name_typing, &fr.typed, 12, false);
+                    if pressed("backspace") {
+                        app.name_typing.pop();
+                    }
+                    let name = clean_name(&app.name_typing);
+                    let ready = !name.is_empty();
+                    if ready && (pressed("enter") || clicked(B_NAME_OK)) {
+                        app.settings.name = name.clone();
+                        let kept = app.settings.save();
+                        text_entry::stop(win);
+                        line(&out, &format!("name:set {} kept {}", name, kept));
+                        match app.after_name.take() {
+                            Some((true, code)) => {
+                                app.solo = false;
+                                app.net.join(&code);
+                                app.screen = Screen::Lobby;
+                            }
+                            Some((false, code)) => {
+                                app.solo = false;
+                                app.net.join_existing(&code);
+                                app.screen = Screen::Lobby;
+                            }
+                            None => app.screen = Screen::Title,
+                        }
+                    }
+                    let px = ui.px;
+                    ui.centre("HUSH", screen.1 * 0.14, px * 3.0, RED);
+                    ui.centre(
+                        "WHAT SHOULD THE OTHERS CALL YOU?",
+                        screen.1 * 0.14 + px * 30.0,
+                        px,
+                        INK,
+                    );
+                    ui.centre(
+                        "YOU CAN CHANGE IT LATER IN SETTINGS",
+                        screen.1 * 0.14 + px * 42.0,
+                        (px * 0.75).round().max(2.0),
+                        DIM,
+                    );
+                    let mut shown = app.name_typing.clone();
+                    if (app.time * 2.0) as i32 % 2 == 0 && shown.chars().count() < 12 {
+                        shown.push('_');
+                    }
+                    let top = screen.1 * 0.14 + px * 56.0;
+                    ui.panel(screen.0 * 0.5 - px * 50.0, top, px * 100.0, px * 22.0);
+                    let np = font::fit(&shown, px * 2.0, px * 94.0);
+                    ui.centre(&shown, top + px * 5.0, np, PALE);
+                    let items = [(B_NAME_OK, if ready { "THAT IS ME" } else { "TYPE A NAME" })];
+                    ui.menu(&items, top + px * 30.0);
+                    menu_ids = items.iter().map(|i| i.0).collect();
+                }
                 Screen::Title => {
                     if clicked(B_SOLO) {
                         app.screen = Screen::Difficulty;
@@ -3137,6 +3232,7 @@ impl Guest for Component {
                     if clicked(B_NAME) {
                         app.name_edit = !app.name_edit;
                         if app.name_edit {
+                            app.name_before = app.settings.name.clone();
                             text_entry::start(win);
                         } else {
                             text_entry::stop(win);
@@ -3144,9 +3240,12 @@ impl Guest for Component {
                         }
                     }
                     if changed {
-                        if app.settings.name.trim().is_empty() {
-                            app.settings.name = String::from("GUEST");
-                        }
+                        let n = clean_name(&app.settings.name);
+                        app.settings.name = if n.is_empty() {
+                            app.name_before.clone()
+                        } else {
+                            n
+                        };
                         saved_ok = app.settings.save();
                         if let Some(s) = app.sound.as_mut() {
                             s.volume = app.settings.volume;

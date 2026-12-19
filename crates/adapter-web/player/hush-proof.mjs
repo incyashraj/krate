@@ -406,6 +406,64 @@ if (want('feel')) {
   check(after.keeper.max < Math.max(6, after.keeperOnHost.max * 1.6) && after.hostWalker.max < 6, 'behind a slow, uneven network nothing snaps: the Keeper and the others never jump faster than they move', results.feel);
 }
 
+if (want('name')) {
+  // The first time Hush opens it asks for a name (never GUEST), keeps it,
+  // and does not ask again; a link straight into a house asks first, then
+  // goes in. On a phone the keyboard comes up from a tap (K-1424).
+  const { context, page, errors } = await open([`hub=${WS}`, 'seconds=60']);
+  await page.waitForFunction(() => /name:asked/.test(window.__krate.out), null, { timeout: 40000 }).catch(() => {});
+  await page.waitForTimeout(800);
+  await shot(page, 'name-first-run');
+  const asked = /name:asked/.test(await outText(page));
+  await page.locator('#screen').click();
+  await page.keyboard.type('ana bel!');
+  await page.waitForTimeout(300);
+  await shot(page, 'name-typed');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(900);
+  const o1 = await outText(page);
+  const st1 = await last(page);
+  check(asked && /name:set ANA BEL kept true/.test(o1) && st1.screen === 'Title', `the first open asks for a name, cleans it ("${(o1.match(/name:set .*/) || [''])[0]}") and goes on to ${st1.screen}`, o1.split('\n').filter((l) => l.startsWith('name:')));
+  await page.reload();
+  await page.waitForFunction(() => window.__krate && ['consent', 'app'].includes(window.__krate.state), null, { timeout: 60000 }).catch(() => {});
+  if (await page.evaluate(() => window.__krate.state) === 'consent') await page.click('#consentAllow');
+  await waitFps(page);
+  await page.waitForTimeout(1500);
+  const o2 = await outText(page);
+  const st2 = await last(page);
+  check(!/name:asked/.test(o2) && st2.screen === 'Title', `opened again, it keeps the name and does not ask (screen ${st2.screen})`, o2.split('\n').filter((l) => l.startsWith('name:')));
+  check(errors.length === 0, 'no console errors around the name', errors.slice(0, 3));
+  await context.close();
+  // A friend's link, first time, on an iPhone in WebKit: name, then in.
+  const code = `n${Date.now().toString(36).slice(-5)}`;
+  const hostT = await open([`host=${code}`, `hub=${WS}`, 'name=HOSTY', 'wait', 'stay', 'seconds=60']);
+  await hostT.page.waitForFunction(() => /room:/.test(window.__krate.out), null, { timeout: 40000 }).catch(() => {});
+  const wk = await engines.webkit.launch({ headless: true });
+  const wc = await wk.newContext({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 3, hasTouch: true });
+  const wp = await wc.newPage();
+  await wp.goto(`${HUB}/run/${hash}?probe=1&arg=${encodeURIComponent(`join=${code}`)}&arg=${encodeURIComponent(`hub=${WS}`)}&arg=stay`);
+  await wp.waitForFunction(() => window.__krate && ['consent', 'app'].includes(window.__krate.state), null, { timeout: 60000 }).catch(() => {});
+  if (await wp.evaluate(() => window.__krate.state) === 'consent') await wp.click('#consentAllow');
+  await wp.waitForFunction(() => /name:asked/.test(window.__krate.out), null, { timeout: 60000 }).catch(() => {});
+  await wp.waitForTimeout(800);
+  await wp.touchscreen.tap(196, 500);
+  await wp.waitForTimeout(500);
+  await wp.keyboard.type('Mira');
+  await wp.waitForTimeout(300);
+  await shot(wp, 'name-iphone');
+  await wp.keyboard.press('Enter');
+  await wp.waitForFunction(() => /room:/.test(window.__krate.out), null, { timeout: 30000 }).catch(() => {});
+  await hostT.page.waitForTimeout(3000);
+  const wo = await outText(wp);
+  const ho = await outText(hostT.page);
+  const hs = await last(hostT.page);
+  check(/name:set MIRA/.test(wo) && /room:/.test(wo) && hs.players === '2', `a first-time friend on an iPhone gives a name, then lands in the house (host sees ${hs.players})`, wo.split('\n').filter((l) => /^(name|room|join)/.test(l)));
+  await shot(hostT.page, 'name-host-roster');
+  await wk.close();
+  await hostT.context.close();
+  void ho;
+}
+
 if (want('refused')) {
   // A code nobody opened: the join is refused in words, the code stays to
   // be fixed, and no empty house starts.
@@ -466,7 +524,7 @@ if (want('weak')) {
 if (want('play')) {
   // A person at the keyboard: the title, play alone, wake, walk, look, take
   // the note, read it, turn on the torch, crouch, run.
-  const { context, page, errors } = await open(['seconds=120', 'seed=777']);
+  const { context, page, errors } = await open(['seconds=120', 'seed=777', 'name=YOU']);
   await waitFps(page);
   await page.waitForTimeout(1500);
   await shot(page, 'play-title');
@@ -476,9 +534,17 @@ if (want('play')) {
   await page.keyboard.press('ArrowDown');
   await page.waitForTimeout(300);
   await page.keyboard.press('Enter');
+  await page.waitForTimeout(800);
+  // PLAY ALONE asks how hard first: Enter takes the first, NORMAL.
+  const pick = await last(page);
+  if (pick.screen === 'Difficulty') {
+    await page.keyboard.press('ArrowDown');
+    await page.waitForTimeout(200);
+    await page.keyboard.press('Enter');
+  }
   await page.waitForTimeout(2500);
   let s = await last(page);
-  check(s.screen === 'Play', `Enter on PLAY ALONE starts the house (${s.screen})`, s);
+  check(s.screen === 'Play', `Enter on PLAY ALONE, then NORMAL, starts the house (${pick.screen} -> ${s.screen})`, s);
   await page.waitForTimeout(4000);
   const before = await last(page);
   await page.keyboard.down('ArrowLeft');
