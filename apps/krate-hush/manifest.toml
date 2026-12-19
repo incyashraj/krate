@@ -21,6 +21,11 @@ rationale = "Play in one house with up to three friends, by a code you share"
 required = false
 
 [[capabilities]]
+cap = "audio.capture"
+rationale = "Talk to the others in the house (hold V); the Keeper hears you too"
+required = false
+
+[[capabilities]]
 cap = "store.kv"
 rationale = "Remember your name and your settings"
 required = false

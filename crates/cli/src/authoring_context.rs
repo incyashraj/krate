@@ -1453,8 +1453,16 @@ snapshot about ten times a second; everyone else sends their own \
 position and what they asked to do. When that player leaves, the next \
 lowest carries on from the last snapshot, so the game never stops. Show \
 the code big in a lobby with a way to type one in, and keep playing alone \
-working with no network at all. `apps/krate-hush` is a four-player game \
-built this way.\n\n\
+working with no network at all. Chat is a text message like any other \
+(`M <player> <words>`): keep only letters the font draws, cap it near 80 \
+characters, allow a few lines in five seconds, and add a line when \
+someone joins or leaves. Voice is binary messages in the same room: read \
+`krate:audio/capture` at 16 kHz mono (declare `audio.capture`, \
+`required = false`), send each 100 ms as 4-bit IMA-ADPCM (about 830 \
+bytes, 8 KB a second), play it through the app's own mixer, and keep the \
+game whole for someone who says no to the microphone. Hold a key to talk \
+by default; open mic is a setting. `apps/krate-hush` is a four-player \
+game built this way, voices and chat included.\n\n\
 7. **A protocol of your own is still the same grant.** For a game server, \
 QUIC, or any TCP or UDP protocol, `krate:net/sockets` connects \
 (`tcp-connect`), sends datagrams (`udp-send`) and looks names up \

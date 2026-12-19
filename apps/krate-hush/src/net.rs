@@ -49,6 +49,8 @@ pub enum Incoming {
     Gone(u8),
     /// From another player.
     Peer(String),
+    /// Bytes from another player (voices).
+    Bytes(Vec<u8>),
 }
 
 fn json_num(text: &str, key: &str) -> Option<i64> {
@@ -167,6 +169,18 @@ impl Net {
         }
     }
 
+    /// Bytes to everyone else in the room, under its 8 KB cap.
+    pub fn send_bytes(&mut self, bytes: Vec<u8>) {
+        if self.link != Link::Live || bytes.len() > 8000 {
+            return;
+        }
+        if let Some(h) = self.handle {
+            if ws::send(h, WsMessage::Binary(bytes)).is_ok() {
+                self.sent += 1;
+            }
+        }
+    }
+
     /// Everything that arrived since last time.
     pub fn poll(&mut self, dt: f32) -> Vec<Incoming> {
         let mut out = Vec::new();
@@ -230,7 +244,10 @@ impl Net {
                         out.push(Incoming::Peer(t));
                     }
                 }
-                WsEvent::Message(WsMessage::Binary(_)) => {}
+                WsEvent::Message(WsMessage::Binary(b)) => {
+                    self.received += 1;
+                    out.push(Incoming::Bytes(b));
+                }
                 WsEvent::Closed | WsEvent::UnknownHandle => {
                     self.handle = None;
                     if self.link != Link::Off {

@@ -339,7 +339,9 @@ fn wet_click(seed: u32) -> Vec<f32> {
         for i in 0..n(0.05) {
             let t = i as f32 / RATE;
             if let Some(o) = out.get_mut(at + i) {
-                *o += (r.next() * 0.5 + (TAU * (900.0 - k as f32 * 200.0) * t).sin()) * (-t * 160.0).exp() * 0.8;
+                *o += (r.next() * 0.5 + (TAU * (900.0 - k as f32 * 200.0) * t).sin())
+                    * (-t * 160.0).exp()
+                    * 0.8;
             }
         }
     }
@@ -390,7 +392,9 @@ fn yell() -> Vec<f32> {
     for (i, s) in out.iter_mut().enumerate() {
         let t = i as f32 / RATE;
         ph += TAU * (330.0 - t * 120.0) / RATE;
-        let v = (ph.sin() + 0.5 * (ph * 2.0).sin() + 0.25 * (ph * 3.0).sin() + r.next() * 0.3) * (t / 0.02).min(1.0) * (1.0 - t / len);
+        let v = (ph.sin() + 0.5 * (ph * 2.0).sin() + 0.25 * (ph * 3.0).sin() + r.next() * 0.3)
+            * (t / 0.02).min(1.0)
+            * (1.0 - t / len);
         *s = v * 0.5;
     }
     lowpass(&mut out, 2600.0);
@@ -457,7 +461,23 @@ struct Voice {
     lp: (f32, f32),
 }
 
+/// A player's voice arriving through the room: 32 kHz samples waiting to
+/// be heard, and how it sounds from here.
+#[derive(Default)]
+struct Talk {
+    q: alloc::collections::VecDeque<f32>,
+    primed: bool,
+    gl: f32,
+    gr: f32,
+    muffle: f32,
+    lp: (f32, f32),
+    last: f32,
+}
+
 pub struct Sound {
+    talks: [Talk; 5],
+    /// How loud each player's voice is, as you hear it (for the proof and the icon).
+    pub heard: [f32; 5],
     stream: u64,
     clips: Vec<Vec<f32>>,
     voices: Vec<Voice>,
@@ -588,7 +608,11 @@ impl Sound {
                 for i in 0..n(1.2) {
                     let t = i as f32 / RATE;
                     if let Some(o) = out.get_mut(at + i) {
-                        *o += ((TAU * 1760.0 * t).sin() + 0.6 * (TAU * 2490.0 * t).sin() + 0.3 * (TAU * 4100.0 * t).sin()) * (-t * 5.0).exp() * 0.18;
+                        *o += ((TAU * 1760.0 * t).sin()
+                            + 0.6 * (TAU * 2490.0 * t).sin()
+                            + 0.3 * (TAU * 4100.0 * t).sin())
+                            * (-t * 5.0).exp()
+                            * 0.18;
                     }
                 }
             }
@@ -602,6 +626,8 @@ impl Sound {
         });
         clips.push(yell());
         Some(Sound {
+            talks: Default::default(),
+            heard: [0.0; 5],
             stream,
             clips,
             voices: Vec::new(),
@@ -618,6 +644,32 @@ impl Sound {
     }
 
     /// A sound with no place: in both ears.
+    /// 16 kHz speech from player `p`, doubled to the mixer's 32 kHz.
+    pub fn talk_push(&mut self, p: usize, pcm: &[i16]) {
+        let Some(t) = self.talks.get_mut(p) else {
+            return;
+        };
+        for &s in pcm {
+            let v = s as f32 / 32768.0;
+            t.q.push_back((t.last + v) * 0.5);
+            t.q.push_back(v);
+            t.last = v;
+        }
+        // Never more than 0.6 s behind: drop the oldest.
+        while t.q.len() > 19_200 {
+            t.q.pop_front();
+        }
+    }
+
+    /// Where player `p`'s voice comes from this frame.
+    pub fn talk_place(&mut self, p: usize, gl: f32, gr: f32, muffle: f32) {
+        if let Some(t) = self.talks.get_mut(p) {
+            t.gl = gl;
+            t.gr = gr;
+            t.muffle = muffle;
+        }
+    }
+
     pub fn play(&mut self, sound: usize, gain: f32) {
         self.voices.push(Voice {
             sound,
@@ -711,6 +763,31 @@ impl Sound {
                 let c = (pulse + scrape) * self.chase_amt;
                 l += c;
                 r += c;
+            }
+            for (ti, t) in self.talks.iter_mut().enumerate() {
+                // Wait for 150 ms in hand before starting, so the network's
+                // jitter does not chop the words.
+                if !t.primed && t.q.len() >= 4800 {
+                    t.primed = true;
+                }
+                if !t.primed {
+                    continue;
+                }
+                match t.q.pop_front() {
+                    Some(mut s) => {
+                        if t.muffle > 0.0 {
+                            let a = 1.0 - t.muffle;
+                            t.lp.0 += (s - t.lp.0) * a * 0.5;
+                            t.lp.1 += (t.lp.0 - t.lp.1) * a * 0.5;
+                            s = t.lp.1;
+                        }
+                        l += s * t.gl;
+                        r += s * t.gr;
+                        let e = (s * (t.gl + t.gr) * 0.5).abs();
+                        self.heard[ti] += (e - self.heard[ti]) * (1.0 / 8000.0);
+                    }
+                    None => t.primed = false,
+                }
             }
             for v in self.voices.iter_mut() {
                 if let Some(s) = self.clips[v.sound].get(v.at) {

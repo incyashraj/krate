@@ -33,6 +33,7 @@ mod mesh;
 mod net;
 mod render;
 mod sound;
+mod talk;
 mod tex;
 
 use alloc::format;
@@ -98,6 +99,8 @@ struct Options {
     kneel: bool,
     tame: bool,
     level: u8,
+    open_mic: bool,
+    say: Option<String>,
     /// For pictures: things placed by hand (kind, where).
     place: Vec<(String, V3)>,
 }
@@ -127,6 +130,8 @@ fn options() -> Options {
         kneel: false,
         tame: false,
         level: 0,
+        open_mic: false,
+        say: None,
         place: Vec::new(),
     };
     let nums =
@@ -142,6 +147,7 @@ fn options() -> Options {
             "freeze" => o.freeze = true,
             "kneel" => o.kneel = true,
             "tame" => o.tame = true,
+            "openmic" => o.open_mic = true,
             _ => {}
         }
         if let Some(v) = w.strip_prefix("seconds=").and_then(|s| s.parse().ok()) {
@@ -200,7 +206,13 @@ fn options() -> Options {
                 }
             }
         }
-        if let Some(v) = w.strip_prefix("difficulty=").and_then(|s| s.parse::<u8>().ok()) {
+        if let Some(v) = w.strip_prefix("say=") {
+            o.say = Some(v.replace('_', " "));
+        }
+        if let Some(v) = w
+            .strip_prefix("difficulty=")
+            .and_then(|s| s.parse::<u8>().ok())
+        {
             o.level = v.min(2);
         }
         if let Some(v) = w.strip_prefix("hide=").and_then(|s| s.parse::<u8>().ok()) {
@@ -223,6 +235,8 @@ struct Settings {
     invert: bool,
     bright: f32,
     name: String,
+    /// Voices: false is hold V (or the TALK button) to talk.
+    open_mic: bool,
 }
 
 impl Settings {
@@ -234,6 +248,7 @@ impl Settings {
             invert: false,
             bright: 1.0,
             name: String::from("GUEST"),
+            open_mic: false,
         };
         if let Ok(Some(b)) = kv::get("settings") {
             if let Ok(t) = core::str::from_utf8(&b) {
@@ -247,6 +262,7 @@ impl Settings {
                     if !p[5].is_empty() {
                         s.name = String::from(p[5]);
                     }
+                    s.open_mic = p.get(6) == Some(&"1");
                 }
             }
         }
@@ -254,13 +270,14 @@ impl Settings {
     }
     fn save(&self) -> bool {
         let t = format!(
-            "{:.2}|{:.2}|{}|{}|{:.2}|{}",
+            "{:.2}|{:.2}|{}|{}|{:.2}|{}|{}",
             self.look,
             self.volume,
             self.lines,
             if self.invert { 1 } else { 0 },
             self.bright,
-            self.name
+            self.name,
+            if self.open_mic { 1 } else { 0 }
         );
         kv::set("settings", t.as_bytes()).is_ok()
     }
@@ -367,6 +384,7 @@ struct Touch {
     pressed: Vec<u32>,
     held: Vec<u32>,
     taps: Vec<(f32, f32)>,
+    online: bool,
 }
 
 // Touch buttons, as fractions of the screen and of its height.
@@ -377,7 +395,9 @@ const T_RUN: u32 = 4;
 const T_DROP: u32 = 5;
 const T_THROW: u32 = 6;
 const T_PAUSE: u32 = 7;
-const TOUCH_BUTTONS: [(u32, f32, f32, f32, &str); 7] = [
+const T_TALK: u32 = 8;
+const T_CHAT: u32 = 9;
+const TOUCH_BUTTONS: [(u32, f32, f32, f32, &str); 9] = [
     (T_USE, 0.86, 0.7, 0.11, "USE"),
     (T_TORCH, 0.7, 0.84, 0.07, "TORCH"),
     (T_CROUCH, 0.95, 0.47, 0.06, "DUCK"),
@@ -385,7 +405,14 @@ const TOUCH_BUTTONS: [(u32, f32, f32, f32, &str); 7] = [
     (T_DROP, 0.8, 0.45, 0.055, "DROP"),
     (T_THROW, 0.63, 0.43, 0.055, "THROW"),
     (T_PAUSE, 0.06, 0.1, 0.05, "II"),
+    (T_TALK, 0.95, 0.22, 0.06, "TALK"),
+    (T_CHAT, 0.16, 0.1, 0.045, "CHAT"),
 ];
+
+/// The touch buttons that mean something now (talk and chat only online).
+fn touch_shown(id: u32, online: bool) -> bool {
+    online || (id != T_TALK && id != T_CHAT)
+}
 
 impl Touch {
     fn update(&mut self, now: &[(u64, f32, f32)], w: f32, h: f32, playing: bool) {
@@ -422,10 +449,14 @@ impl Touch {
             }
             let role = if !playing {
                 Finger::Tap
-            } else if let Some(b) = TOUCH_BUTTONS.iter().find(|b| {
-                let (bx, by, r) = (b.1 * w, b.2 * h, b.3 * h * 1.25);
-                (x - bx) * (x - bx) + (y - by) * (y - by) <= r * r
-            }) {
+            } else if let Some(b) = TOUCH_BUTTONS
+                .iter()
+                .filter(|b| touch_shown(b.0, self.online))
+                .find(|b| {
+                    let (bx, by, r) = (b.1 * w, b.2 * h, b.3 * h * 1.25);
+                    (x - bx) * (x - bx) + (y - by) * (y - by) <= r * r
+                })
+            {
                 self.pressed.push(b.0);
                 Finger::Button(b.0)
             } else if x < w * 0.45
@@ -505,6 +536,9 @@ const B_NORMAL: u32 = 40;
 const B_HARD: u32 = 41;
 const B_NIGHTMARE: u32 = 42;
 const B_LEVEL: u32 = 43;
+const B_MIC: u32 = 44;
+/// B_MUTE + player number.
+const B_MUTE: u32 = 50;
 
 const LEVEL_WORDS: [&str; 3] = [
     "FIVE DAYS. HE LEARNS AS YOU GO. FOR A FIRST TIME.",
@@ -513,6 +547,22 @@ const LEVEL_WORDS: [&str; 3] = [
 ];
 
 const HOWTO: &str = "YOU WAKE IN A HOUSE THAT IS NOT YOURS. SOMETHING KEEPS IT.\nTHE FRONT DOOR HAS FOUR LOCKS. FIND WHAT OPENS THEM, OR ANOTHER WAY.\n\nHE HEARS RUNNING, DOORS, DROPPED THINGS, LOOSE BOARDS AND GLASS.\nHE SEES YOUR TORCH. HE LEARNS: WHERE YOU HID, DOORS YOU LEFT OPEN,\nWHAT YOU WENT FOR. EACH DAY HE LEAVES TRAPS. CROUCH, LOOK DOWN.\n\nIN THE CELLAR SOMETHING ELSE MOVES WHEN NO LIGHT IS ON IT.\nKEEP YOUR TORCH ON IT. BATTERIES ARE FEW.";
+
+/// What a line of chat may hold: the letters the house's font can draw,
+/// no control characters, at most 80 of them.
+fn clean_chat(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        if out.chars().count() >= 80 {
+            break;
+        }
+        let c = c.to_ascii_uppercase();
+        if c.is_ascii_alphanumeric() || " .,:-!?/+()=".contains(c) {
+            out.push(c);
+        }
+    }
+    String::from(out.trim())
+}
 
 fn rand_code(seed: u64) -> String {
     let letters = b"abcdefghjkmnpqrstuvwxyz23456789";
@@ -617,6 +667,23 @@ struct App {
     waiting_click: bool,
     /// The difficulty the next house starts at.
     level: u8,
+    /// Your microphone, and the others' voices.
+    mic: talk::Mic,
+    speaking_t: [f32; 5],
+    voice_pos: [V3; 5],
+    muted: [bool; 5],
+    voice_rx: [u32; 5],
+    voice_log_t: f32,
+    talk_noise_t: f32,
+    mic_told: bool,
+    /// Text in the house: (player, name, words, when).
+    chat: Vec<(u8, String, String, f32)>,
+    chat_open: bool,
+    chat_text: String,
+    chat_sent: Vec<f32>,
+    chat_heard: [Vec<f32>; 5],
+    kstate_was: u8,
+    at_applied: u32,
     /// The tour's own legs want to run.
     bot_run: bool,
     /// A shape at the edge of the torch, there and gone (yours alone).
@@ -674,6 +741,21 @@ impl App {
             beat_t: 9.0,
             waiting_click: false,
             level: 0,
+            mic: talk::Mic::new(),
+            speaking_t: [-100.0; 5],
+            voice_pos: [v3(0.0, 0.0, 0.0); 5],
+            muted: [false; 5],
+            voice_rx: [0; 5],
+            voice_log_t: 0.0,
+            talk_noise_t: 0.0,
+            mic_told: false,
+            chat: Vec::new(),
+            chat_open: false,
+            chat_text: String::new(),
+            chat_sent: Vec::new(),
+            chat_heard: Default::default(),
+            kstate_was: 0,
+            at_applied: 0,
             bot_run: false,
             glimpse: None,
             glimpse_t: 50.0,
@@ -708,6 +790,51 @@ impl App {
 
     fn say(&mut self, s: &str) {
         self.toast = Some((String::from(s), 3.0));
+    }
+
+    fn player_name(&self, p: u8) -> String {
+        if p == self.me_n() {
+            return self.settings.name.clone();
+        }
+        let n = &self.game.players[(p.clamp(1, 4) - 1) as usize].name;
+        if n.is_empty() {
+            format!("PLAYER {}", p)
+        } else {
+            n.clone()
+        }
+    }
+
+    fn chat_line(&mut self, p: u8, words: &str) {
+        let name = if p == 0 {
+            String::new()
+        } else {
+            self.player_name(p)
+        };
+        self.chat.push((p, name, String::from(words), self.time));
+        if self.chat.len() > 8 {
+            self.chat.remove(0);
+        }
+    }
+
+    /// Send a line of chat: printable, short, and not more than three in
+    /// five seconds.
+    fn send_chat(&mut self, out: &OutputStream) {
+        let words = clean_chat(&self.chat_text);
+        self.chat_text.clear();
+        if words.is_empty() {
+            return;
+        }
+        let now = self.time;
+        self.chat_sent.retain(|t| now - *t < 5.0);
+        if self.chat_sent.len() >= 3 {
+            self.say("SLOW DOWN: A FEW WORDS AT A TIME");
+            return;
+        }
+        self.chat_sent.push(now);
+        let me = self.me_n();
+        self.net.send(&format!("M {} {}", me, words));
+        line(out, &format!("chat:sent {}", words));
+        self.chat_line(me, &words);
     }
 
     /// Start a fresh house (solo, or as the one who made it online).
@@ -791,6 +918,25 @@ impl App {
     }
 
     fn on_peer(&mut self, text: &str, out: &OutputStream) {
+        if let Some(rest) = text.strip_prefix("M ") {
+            let mut it = rest.splitn(2, ' ');
+            let p = it.next().and_then(|n| n.parse::<u8>().ok()).unwrap_or(0);
+            let words = clean_chat(it.next().unwrap_or(""));
+            if (1..=4).contains(&p) && p != self.me_n() && !words.is_empty() {
+                let now = self.time;
+                let heard = &mut self.chat_heard[p as usize];
+                heard.retain(|t| now - *t < 5.0);
+                if heard.len() < 5 {
+                    heard.push(now);
+                    line(
+                        out,
+                        &format!("chat:from {} {}: {}", p, self.player_name(p), words),
+                    );
+                    self.chat_line(p, &words);
+                }
+            }
+            return;
+        }
         let mut parts = text.split(' ');
         match parts.next() {
             Some("S") => {
@@ -953,7 +1099,20 @@ impl App {
             EV_HATCH => snd(&mut self.sound, S_CREAK_DOOR, e.pos, 1.0, 18.0),
             EV_FUEL => snd(&mut self.sound, S_POUR, e.pos, 1.0, 10.0),
             EV_SPOTTED => {
-                line(out, &format!("spotted:player {} at {:.1},{:.1},{:.1} keeper {:.1},{:.1},{:.1} t={:.0}", e.a, e.pos.x, e.pos.y, e.pos.z, self.game.keeper.pos.x, self.game.keeper.pos.y, self.game.keeper.pos.z, self.game.day_time));
+                line(
+                    out,
+                    &format!(
+                        "spotted:player {} at {:.1},{:.1},{:.1} keeper {:.1},{:.1},{:.1} t={:.0}",
+                        e.a,
+                        e.pos.x,
+                        e.pos.y,
+                        e.pos.z,
+                        self.game.keeper.pos.x,
+                        self.game.keeper.pos.y,
+                        self.game.keeper.pos.z,
+                        self.game.day_time
+                    ),
+                );
                 if e.a == me {
                     if let Some(s) = self.sound.as_mut() {
                         s.play(S_STING, 1.0);
@@ -1056,10 +1215,16 @@ impl App {
             EV_KNOCK => snd(&mut self.sound, S_KNOCK, e.pos, 1.0, 10.0),
             EV_STEPS_ABOVE => {
                 // Slow steps crossing the ceiling, one after another.
-                let dir = v3(hash2(e.id as i32, 1, 3) - 0.5, 0.0, hash2(e.id as i32, 2, 3) - 0.5).norm();
+                let dir = v3(
+                    hash2(e.id as i32, 1, 3) - 0.5,
+                    0.0,
+                    hash2(e.id as i32, 2, 3) - 0.5,
+                )
+                .norm();
                 for k in 0..7 {
                     let at = e.pos.add(dir.scale(k as f32 * 0.75));
-                    self.later.push((self.time + k as f32 * 0.8, S_KSTEP + k % 4, at, 1.25, 18.0));
+                    self.later
+                        .push((self.time + k as f32 * 0.8, S_KSTEP + k % 4, at, 1.25, 18.0));
                 }
             }
             EV_MUSIC_BOX => snd(&mut self.sound, S_MUSIC, e.pos, 0.9, 16.0),
@@ -1072,12 +1237,24 @@ impl App {
             EV_CHIME => snd(&mut self.sound, S_CHIME, e.pos, 1.0, 30.0),
             EV_CREAK => snd(&mut self.sound, S_FLOOR, e.pos, 0.9, 12.0),
             EV_HEAD => snd(&mut self.sound, S_WETCLICK, e.pos, 1.2, 9.0),
-            EV_GLASS => snd(&mut self.sound, S_CRUNCH, e.pos, if e.a == 1 { 1.0 } else { 0.35 }, 14.0),
+            EV_GLASS => snd(
+                &mut self.sound,
+                S_CRUNCH,
+                e.pos,
+                if e.a == 1 { 1.0 } else { 0.35 },
+                14.0,
+            ),
             EV_BELL => snd(&mut self.sound, S_BELL, e.pos, 1.0, 22.0),
             EV_DISARM => snd(&mut self.sound, S_SNAP, e.pos, 0.6, 10.0),
             EV_SHUT_BEHIND => {
                 snd(&mut self.sound, S_DOOR_SHUT, e.pos, 1.0, 18.0);
-                snd(&mut self.sound, S_WETCLICK, e.pos.add(v3(0.0, 1.0, 0.0)), 1.0, 9.0);
+                snd(
+                    &mut self.sound,
+                    S_WETCLICK,
+                    e.pos.add(v3(0.0, 1.0, 0.0)),
+                    1.0,
+                    9.0,
+                );
             }
             EV_TRAP => {
                 snd(&mut self.sound, S_SNAP, e.pos, 1.4, 26.0);
@@ -1087,9 +1264,21 @@ impl App {
                     }
                     self.say("A TRAP. YOUR LEG. HE HEARD THAT");
                 } else {
-                    snd(&mut self.sound, S_YELL, e.pos.add(v3(0.0, 1.2, 0.0)), 1.0, 30.0);
+                    snd(
+                        &mut self.sound,
+                        S_YELL,
+                        e.pos.add(v3(0.0, 1.2, 0.0)),
+                        1.0,
+                        30.0,
+                    );
                 }
-                line(out, &format!("trap:player {} at {:.1},{:.1},{:.1}", e.a, e.pos.x, e.pos.y, e.pos.z));
+                line(
+                    out,
+                    &format!(
+                        "trap:player {} at {:.1},{:.1},{:.1}",
+                        e.a, e.pos.x, e.pos.y, e.pos.z
+                    ),
+                );
             }
             EV_PALE => {
                 line(out, &format!("pale:caught player {}", e.a));
@@ -1255,7 +1444,21 @@ impl App {
         let k = &g.keeper;
         let kroom = house.room_at(k.pos.add(v3(0.0, 0.3, 0.0)));
         if scare_k.is_none() && g.keeper.state != KState::Catch {
-            draw::keeper(dynamic, k.pos, k.yaw, draw::Pose { stride: k.stride, reach: k.reach, kneel: k.kneel, head: k.head, still: k.halt > 0.0, t, shade: 1.0 }, kroom);
+            draw::keeper(
+                dynamic,
+                k.pos,
+                k.yaw,
+                draw::Pose {
+                    stride: k.stride,
+                    reach: k.reach,
+                    kneel: k.kneel,
+                    head: k.head,
+                    still: k.halt > 0.0,
+                    t,
+                    shade: 1.0,
+                },
+                kroom,
+            );
         }
         for (q, p) in g.players.iter().enumerate() {
             if q as u8 + 1 == me || !p.present || p.escaped || p.hidden.is_some() {
@@ -1267,13 +1470,35 @@ impl App {
         // The pale thing, in the basement once the cellar is open.
         if g.has(F_CELLAR) {
             let pr = house.room_at(g.pale.pos.add(v3(0.0, 0.3, 0.0)));
-            draw::pale(dynamic, g.pale.pos, g.pale.yaw, g.pale.crawl, g.pale.moving, t, pr);
+            draw::pale(
+                dynamic,
+                g.pale.pos,
+                g.pale.yaw,
+                g.pale.crawl,
+                g.pale.moving,
+                t,
+                pr,
+            );
         }
         draw::traps(dynamic, house, g, t);
         // A shape at the edge of the torch.
         if let Some((p, yaw, _, _)) = self.glimpse {
             let gr = house.room_at(p.add(v3(0.0, 0.3, 0.0)));
-            draw::keeper(dynamic, p, yaw, draw::Pose { stride: t * 2.0, reach: 0.0, kneel: 0.0, head: 0.4, still: true, t, shade: 0.35 }, gr);
+            draw::keeper(
+                dynamic,
+                p,
+                yaw,
+                draw::Pose {
+                    stride: t * 2.0,
+                    reach: 0.0,
+                    kneel: 0.0,
+                    head: 0.4,
+                    still: true,
+                    t,
+                    shade: 0.35,
+                },
+                gr,
+            );
         }
         let casters = dynamic.verts();
         let room = house.room_at(eye.sub(v3(0.0, 1.0, 0.0)));
@@ -1529,7 +1754,12 @@ fn quick(out: &OutputStream) -> i32 {
     let mut g = Game::new(&house, 21);
     g.players[0].present = true;
     g.players[0].pos = v3(8.0, 0.0, 10.0);
-    g.traps.push(Trap { pos: v3(8.0, 0.0, 10.0), kind: 1, armed: true, door: 0 });
+    g.traps.push(Trap {
+        pos: v3(8.0, 0.0, 10.0),
+        kind: 1,
+        armed: true,
+        door: 0,
+    });
     g.keeper.pos = v3(8.0, 0.0, 3.0);
     g.keeper.state = KState::Patrol;
     g.day_time = 300.0;
@@ -1574,7 +1804,13 @@ fn quick(out: &OutputStream) -> i32 {
     g.keeper.state = KState::Patrol;
     g.day_time = 300.0;
     g.step(&house, 1.0 / 30.0);
-    ok(!g.door_want[1] && matches!(g.keeper.state, KState::Search | KState::Investigate) && g.events.iter().any(|e| e.kind == EV_SHUT_BEHIND), "closes_open_doors", &mut fails);
+    ok(
+        !g.door_want[1]
+            && matches!(g.keeper.state, KState::Search | KState::Investigate)
+            && g.events.iter().any(|e| e.kind == EV_SHUT_BEHIND),
+        "closes_open_doors",
+        &mut fails,
+    );
     // Nightmare is one night: the first catch ends it.
     let mut g = Game::new(&house, 24);
     g.set_difficulty(&house, 2);
@@ -1586,8 +1822,17 @@ fn quick(out: &OutputStream) -> i32 {
     for _ in 0..30 {
         g.step(&house, 1.0 / 30.0);
     }
-    let one_battery = g.items.iter().filter(|it| it.kind == BATTERY && !it.gone).count() == 1;
-    ok(g.phase == Phase::Lost && one_battery && !g.traps.is_empty(), "nightmare_one_night", &mut fails);
+    let one_battery = g
+        .items
+        .iter()
+        .filter(|it| it.kind == BATTERY && !it.gone)
+        .count()
+        == 1;
+    ok(
+        g.phase == Phase::Lost && one_battery && !g.traps.is_empty(),
+        "nightmare_one_night",
+        &mut fails,
+    );
     // He never stands stuck at the attic hatch: from the top of the ladder
     // he finds his way back down within half a minute.
     let mut g = Game::new(&house, 25);
@@ -1606,6 +1851,61 @@ fn quick(out: &OutputStream) -> i32 {
         left_attic |= g.keeper.pos.y < 4.0 && flat_dist(g.keeper.pos, v3(7.7, 0.0, 7.0)) > 2.5;
     }
     ok(left_attic, "keeper_leaves_attic", &mut fails);
+    // A voice frame survives the wire: 100 ms at 16 kHz, well under the
+    // room's 8 KB, and close to what was said.
+    {
+        let pcm: Vec<i16> = (0..1600)
+            .map(|i| ((i as f32 * 0.055).sin() * 9000.0) as i16)
+            .collect();
+        let b = talk::pack(2, 7, v3(1.0, 2.0, 3.0), talk::Adpcm::default(), &pcm);
+        let back = talk::unpack(&b);
+        let err = back.as_ref().map(|pk| {
+            let n = pk.pcm.len().min(pcm.len());
+            let e: f32 = (0..n)
+                .map(|i| (pk.pcm[i] as f32 - pcm[i] as f32).abs())
+                .sum::<f32>()
+                / n as f32;
+            e
+        });
+        let shape = back
+            .as_ref()
+            .map(|pk| pk.from == 2 && pk.seq == 7 && pk.pcm.len() == 1600 && pk.pos.z == 3.0)
+            .unwrap_or(false);
+        ok(
+            b.len() < 1000 && shape && err.unwrap_or(1e9) < 400.0,
+            "voice_frame_round_trip",
+            &mut fails,
+        );
+        let near = talk::place(
+            v3(0.0, 1.6, 2.0),
+            v3(0.0, 1.6, 0.0),
+            v3(1.0, 0.0, 0.0),
+            false,
+        );
+        let wall = talk::place(
+            v3(0.0, 1.6, 2.0),
+            v3(0.0, 1.6, 0.0),
+            v3(1.0, 0.0, 0.0),
+            true,
+        );
+        let far = talk::place(
+            v3(0.0, 1.6, 12.0),
+            v3(0.0, 1.6, 0.0),
+            v3(1.0, 0.0, 0.0),
+            false,
+        );
+        ok(
+            wall.0 + wall.1 < near.0 + near.1 && far.0 + far.1 < near.0 + near.1,
+            "voice_quieter_far_and_through_walls",
+            &mut fails,
+        );
+        ok(
+            clean_chat("hi\u{7}  there\n<script>") == "HI  THERESCRIPT"
+                && clean_chat(&"A".repeat(300)).len() == 80,
+            "chat_is_cleaned_and_capped",
+            &mut fails,
+        );
+    }
     // The house survives the wire: a snapshot read back is the same house.
     let mut a = Game::new(&house, 55);
     a.flags = F_POWER | F_CHAIN;
@@ -1660,6 +1960,7 @@ fn quick(out: &OutputStream) -> i32 {
             invert: false,
             bright: 1.0,
             name: String::from("CHECK"),
+            open_mic: false,
         },
         net::SERVER,
     );
@@ -1754,7 +2055,7 @@ fn quick(out: &OutputStream) -> i32 {
 impl Guest for Component {
     fn run() -> i32 {
         let out = stdio::stdout();
-        let opt = options();
+        let mut opt = options();
         if opt.quick {
             return quick(&out);
         }
@@ -1896,8 +2197,18 @@ impl Guest for Component {
                         app.game.pale.pos = *p;
                         app.game.pale.yaw = yaw_to(*p, app.me.pos);
                     }
-                    "trap" => app.game.traps.push(Trap { pos: *p, kind: 1, armed: true, door: 0 }),
-                    "glass" => app.game.traps.push(Trap { pos: *p, kind: 0, armed: true, door: 0 }),
+                    "trap" => app.game.traps.push(Trap {
+                        pos: *p,
+                        kind: 1,
+                        armed: true,
+                        door: 0,
+                    }),
+                    "glass" => app.game.traps.push(Trap {
+                        pos: *p,
+                        kind: 0,
+                        armed: true,
+                        door: 0,
+                    }),
                     _ => app.glimpse = Some((*p, yaw_to(*p, app.me.pos), -1000.0, 1.0e6)),
                 }
             }
@@ -1944,6 +2255,7 @@ impl Guest for Component {
             pressed: Vec::new(),
             held: Vec::new(),
             taps: Vec::new(),
+            online: false,
         };
         let mut logical = (1280.0f32, 720.0f32);
         let start = clock::monotonic_nanos();
@@ -2014,6 +2326,7 @@ impl Guest for Component {
                 .iter()
                 .map(|t| (t.id, t.x * density, t.y * density))
                 .collect();
+            touch.online = app.net.online();
             touch.update(
                 &fingers,
                 screen.0,
@@ -2056,6 +2369,7 @@ impl Guest for Component {
                     }
                     Incoming::Joined(p) => {
                         line(&out, &format!("peer-joined:{}", p));
+                        app.chat_line(0, &format!("PLAYER {} CAME INTO THE HOUSE", p));
                         app.send_me();
                         app.game.players[(p - 1) as usize].present = true;
                         if app.started && app.is_host() {
@@ -2064,6 +2378,8 @@ impl Guest for Component {
                     }
                     Incoming::Gone(p) => {
                         line(&out, &format!("peer-gone:{}", p));
+                        let who = app.player_name(p);
+                        app.chat_line(0, &format!("{} LEFT", who));
                         let pl = &mut app.game.players[(p - 1) as usize];
                         pl.present = false;
                         let pos = pl.pos;
@@ -2082,6 +2398,21 @@ impl Guest for Component {
                         ));
                     }
                     Incoming::Peer(t) => app.on_peer(&t, &out),
+                    Incoming::Bytes(b) => {
+                        if let Some(pk) = talk::unpack(&b) {
+                            let p = pk.from as usize;
+                            if pk.from != app.me_n() {
+                                app.voice_rx[p] += 1;
+                                app.speaking_t[p] = app.time;
+                                app.voice_pos[p] = pk.pos;
+                                if !app.muted[p] {
+                                    if let Some(s) = app.sound.as_mut() {
+                                        s.talk_push(p, &pk.pcm);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             for q in 1..=4u8 {
@@ -2190,7 +2521,10 @@ impl Guest for Component {
                     menu_ids = items.iter().map(|i| i.0).collect();
                 }
                 Screen::Difficulty => {
-                    let chosen = [(B_NORMAL, 0u8), (B_HARD, 1), (B_NIGHTMARE, 2)].iter().find(|(b, _)| clicked(*b)).map(|(_, l)| *l);
+                    let chosen = [(B_NORMAL, 0u8), (B_HARD, 1), (B_NIGHTMARE, 2)]
+                        .iter()
+                        .find(|(b, _)| clicked(*b))
+                        .map(|(_, l)| *l);
                     if let Some(l) = chosen {
                         app.level = l;
                         app.solo = true;
@@ -2205,14 +2539,24 @@ impl Guest for Component {
                     }
                     let px = ui.px;
                     ui.centre("HOW LONG CAN YOU LAST", screen.1 * 0.12, px * 2.0, INK);
-                    let items = [(B_NORMAL, "NORMAL"), (B_HARD, "HARD"), (B_NIGHTMARE, "NIGHTMARE"), (B_BACK, "BACK")];
+                    let items = [
+                        (B_NORMAL, "NORMAL"),
+                        (B_HARD, "HARD"),
+                        (B_NIGHTMARE, "NIGHTMARE"),
+                        (B_BACK, "BACK"),
+                    ];
                     let mut y = screen.1 * 0.3;
                     for (i, (id, label)) in items.iter().enumerate() {
                         let w = (px * 80.0).min(screen.0 * 0.86);
                         ui.button(*id, label, screen.0 * 0.5, y, w);
                         y += px * 15.0;
                         if let Some(words) = LEVEL_WORDS.get(i) {
-                            ui.centre(words, y, (px * 0.75).round().max(2.0), if i == 2 { RED } else { DIM });
+                            ui.centre(
+                                words,
+                                y,
+                                (px * 0.75).round().max(2.0),
+                                if i == 2 { RED } else { DIM },
+                            );
                             y += px * 11.0;
                         }
                     }
@@ -2292,7 +2636,11 @@ impl Guest for Component {
                     y += px * 4.0;
                     let level_label = format!("DIFFICULTY: {}", rules(app.level).name);
                     let items: Vec<(u32, &str)> = if host {
-                        vec![(B_LEVEL, level_label.as_str()), (B_START, "START"), (B_BACK, "LEAVE")]
+                        vec![
+                            (B_LEVEL, level_label.as_str()),
+                            (B_START, "START"),
+                            (B_BACK, "LEAVE"),
+                        ]
                     } else {
                         vec![(B_BACK, "LEAVE")]
                     };
@@ -2399,6 +2747,10 @@ impl Guest for Component {
                         app.settings.invert = !app.settings.invert;
                         changed = true;
                     }
+                    if clicked(B_MIC) {
+                        app.settings.open_mic = !app.settings.open_mic;
+                        changed = true;
+                    }
                     if clicked(B_NAME) {
                         app.name_edit = !app.name_edit;
                         if app.name_edit {
@@ -2456,7 +2808,10 @@ impl Guest for Component {
                         format!("NAME: {}", app.settings.name)
                     };
                     let items = [
-                        (B_PIXELS, format!("QUALITY: {}", app.settings.quality_name())),
+                        (
+                            B_PIXELS,
+                            format!("QUALITY: {}", app.settings.quality_name()),
+                        ),
                         (
                             B_INVERT,
                             format!(
@@ -2465,6 +2820,14 @@ impl Guest for Component {
                             ),
                         ),
                         (B_NAME, name_label),
+                        (
+                            B_MIC,
+                            String::from(if app.settings.open_mic {
+                                "VOICE: MIC ALWAYS OPEN"
+                            } else {
+                                "VOICE: HOLD V TO TALK"
+                            }),
+                        ),
                         (B_BACK, String::from("BACK")),
                     ];
                     let refs: Vec<(u32, &str)> =
@@ -2596,7 +2959,18 @@ impl Guest for Component {
                         app.screen = Screen::Settings;
                     } else if clicked(B_HOWTO) {
                         app.screen = Screen::HowTo;
+                    } else if clicked(B_MIC) {
+                        app.settings.open_mic = !app.settings.open_mic;
+                        saved_ok = app.settings.save();
+                    } else if let Some(q) = (1..=4u32).find(|q| clicked(B_MUTE + q)) {
+                        app.muted[q as usize] = !app.muted[q as usize];
+                        line(
+                            &out,
+                            &format!("mute:player {} {}", q, app.muted[q as usize]),
+                        );
                     } else if clicked(B_QUIT) {
+                        app.mic.close();
+                        app.chat.clear();
                         app.net.close();
                         app.started = false;
                         app.paused = false;
@@ -2715,8 +3089,157 @@ impl Guest for Component {
                 }
 
                 // Moving and looking.
-                let busy =
-                    app.paused || app.me.caught.is_some() || modal || app.me.escaped.is_some();
+                // Chat: T or Enter to type, Enter to send, Escape to drop it.
+                let mut chat_just_opened = false;
+                if app.net.online() && !app.paused && !modal {
+                    if app.chat_open {
+                        if pressed("enter") {
+                            app.send_chat(&out);
+                            app.chat_open = false;
+                            text_entry::stop(win);
+                        } else if pressed("escape") {
+                            app.chat_open = false;
+                            app.chat_text.clear();
+                            text_entry::stop(win);
+                        }
+                    } else if pressed("t") || pressed("enter") || touch.pressed.contains(&T_CHAT) {
+                        app.chat_open = true;
+                        chat_just_opened = true;
+                        app.chat_text.clear();
+                        let keyboard = text_entry::start(win);
+                        line(&out, &format!("chat:open keyboard {}", keyboard));
+                    }
+                }
+                if app.chat_open && !chat_just_opened {
+                    for c in fr.typed.chars() {
+                        if app.chat_text.chars().count() < 80 && !c.is_control() {
+                            app.chat_text.push(c.to_ascii_uppercase());
+                        }
+                    }
+                    if pressed("backspace") {
+                        app.chat_text.pop();
+                    }
+                }
+                // Online, `at=` places you once the house has started (a join
+                // builds the house and wakes you in bed first).
+                if let Some((p, yaw)) = opt.at {
+                    if app.started && !app.solo && app.at_applied != app.game.seed {
+                        app.at_applied = app.game.seed;
+                        app.me.pos = p;
+                        app.me.yaw = yaw;
+                        app.me.wake = 0.0;
+                    }
+                }
+                if let Some(say) = opt.say.take() {
+                    if app.net.online() && app.started && app.time - app.started_at > 12.0 {
+                        app.chat_text = say;
+                        app.send_chat(&out);
+                    } else {
+                        opt.say = Some(say);
+                    }
+                }
+                // Voices: hold V (or TALK) to talk, or an open microphone.
+                {
+                    let held_v = !app.chat_open && (events::key_held("v") || events::key_held("V"));
+                    let want = app.net.online()
+                        && app.started
+                        && !app.paused
+                        && (app.settings.open_mic
+                            || opt.open_mic
+                            || held_v
+                            || touch.held.contains(&T_TALK));
+                    if want && app.mic.state == talk::MicState::Off {
+                        app.mic.open();
+                        line(
+                            &out,
+                            &format!(
+                                "mic:{}",
+                                match &app.mic.state {
+                                    talk::MicState::Live => String::from("live"),
+                                    talk::MicState::Refused(w) => w.clone(),
+                                    _ => String::from("off"),
+                                }
+                            ),
+                        );
+                    }
+                    if let talk::MicState::Refused(w) = app.mic.state.clone() {
+                        if want && !app.mic_told {
+                            app.mic_told = true;
+                            app.say(&w);
+                        }
+                    }
+                    app.mic.talking = want && app.mic.state == talk::MicState::Live;
+                    let me_n = app.me_n();
+                    let mouth = app
+                        .me
+                        .pos
+                        .add(v3(0.0, if app.me.crouch { 1.0 } else { 1.6 }, 0.0));
+                    let was_live = app.mic.state == talk::MicState::Live;
+                    for pk in app.mic.pump(me_n, mouth) {
+                        app.net.send_bytes(pk);
+                    }
+                    if was_live {
+                        if let talk::MicState::Refused(w) = &app.mic.state {
+                            line(&out, &format!("mic:{}", w));
+                        }
+                    }
+                    // He hears you talk like any other sound: a whisper is
+                    // nearly nothing, a shout carries through the house.
+                    app.talk_noise_t -= dt;
+                    if app.mic.talking && app.mic.level > 0.015 && app.talk_noise_t <= 0.0 {
+                        let loud = clamp(app.mic.level * 5.0, 0.06, 1.0);
+                        let at = app.me.pos;
+                        app.noise(at, loud);
+                        app.talk_noise_t = 0.5;
+                        line(
+                            &out,
+                            &format!("voice:noise {:.2} level {:.3}", loud, app.mic.level),
+                        );
+                    }
+                    // Where each voice comes from, as heard from here.
+                    let ear = app.ear();
+                    let doors = app.game.door_boxes(&app.house);
+                    let now = app.time;
+                    app.voice_log_t -= dt;
+                    let log_now = app.voice_log_t <= 0.0;
+                    if log_now {
+                        app.voice_log_t = 1.0;
+                    }
+                    for p in 1..=4usize {
+                        if p as u8 == me_n || now - app.speaking_t[p] > 1.0 {
+                            continue;
+                        }
+                        let from = app.voice_pos[p];
+                        let wall = app.house.blocked(ear.pos, from, &doors);
+                        let (gl, gr, muffle) = talk::place(from, ear.pos, ear.right, wall);
+                        if let Some(s) = app.sound.as_mut() {
+                            s.talk_place(p, gl, gr, muffle);
+                            if log_now {
+                                line(&out, &format!("voice:heard player {} level {:.4} gain {:.3} wall {} dist {:.1} packets {} from {:.1},{:.1},{:.1} ear {:.1},{:.1},{:.1}", p, s.heard[p], (gl + gr) * 0.5, wall, from.sub(ear.pos).len(), app.voice_rx[p], from.x, from.y, from.z, ear.pos.x, ear.pos.y, ear.pos.z));
+                            }
+                        }
+                    }
+                    // For the proof: when he turns toward a sound.
+                    let ks = app.game.keeper.state as u8;
+                    if app.is_host() && ks != app.kstate_was {
+                        if app.game.keeper.state == KState::Investigate {
+                            let g = app.game.keeper_goal();
+                            line(
+                                &out,
+                                &format!(
+                                    "keeper:listening toward {:.1},{:.1},{:.1}",
+                                    g.x, g.y, g.z
+                                ),
+                            );
+                        }
+                        app.kstate_was = ks;
+                    }
+                }
+                let busy = app.paused
+                    || app.me.caught.is_some()
+                    || modal
+                    || app.me.escaped.is_some()
+                    || app.chat_open;
                 let mut motion = pointer::take_motion(win);
                 if !captured {
                     motion = (0.0, 0.0);
@@ -2793,7 +3316,8 @@ impl Guest for Component {
                     }
                 }
                 if app.me.light && !frozen {
-                    app.me.battery = (app.me.battery - dt / rules(app.game.difficulty).battery_secs).max(0.0);
+                    app.me.battery =
+                        (app.me.battery - dt / rules(app.game.difficulty).battery_secs).max(0.0);
                     if app.me.battery <= 0.0 {
                         app.me.light = false;
                         app.say("THE TORCH DIES");
@@ -2834,7 +3358,9 @@ impl Guest for Component {
                         2.3
                     } * if hurt { 0.62 } else { 1.0 };
                     if app.me.run {
-                        app.me.stamina = (app.me.stamina - dt / if app.game.difficulty == 0 { 8.0 } else { 6.0 }).max(0.0);
+                        app.me.stamina = (app.me.stamina
+                            - dt / if app.game.difficulty == 0 { 8.0 } else { 6.0 })
+                        .max(0.0);
                     } else {
                         app.me.stamina = (app.me.stamina + dt / 9.0).min(1.0);
                     }
@@ -3056,7 +3582,11 @@ impl Guest for Component {
                 }
                 app.day_card = (app.day_card - dt).max(0.0);
                 let warn = rules(app.game.difficulty).warnings;
-                fx[0] = if hunted && warn { 0.6 + app.fear * 0.4 } else { 0.0 };
+                fx[0] = if hunted && warn {
+                    0.6 + app.fear * 0.4
+                } else {
+                    0.0
+                };
                 if app.me.wake > 0.0 && app.me.caught.is_none() {
                     fx[2] = clamp(app.me.wake / 3.0, 0.0, 1.0);
                 }
@@ -3079,7 +3609,8 @@ impl Guest for Component {
                     }
                     // Sounds that were waiting for their moment.
                     let now_t = app.time;
-                    let due: Vec<(f32, usize, V3, f32, f32)> = app.later.iter().filter(|l| l.0 <= now_t).copied().collect();
+                    let due: Vec<(f32, usize, V3, f32, f32)> =
+                        app.later.iter().filter(|l| l.0 <= now_t).copied().collect();
                     app.later.retain(|l| l.0 > now_t);
                     for (_, id, at, gain, reach) in due {
                         s.at(id, at, gain, reach, &ear);
@@ -3160,7 +3691,11 @@ impl Guest for Component {
                         app.glimpse = None;
                     }
                 }
-                let calm = !hunted && kd > 11.0 && app.me.hidden.is_none() && app.game.day_time > 25.0 && app.me.caught.is_none();
+                let calm = !hunted
+                    && kd > 11.0
+                    && app.me.hidden.is_none()
+                    && app.game.day_time > 25.0
+                    && app.me.caught.is_none();
                 if app.glimpse.is_none() && app.glimpse_t <= 0.0 && calm {
                     app.glimpse_t = 40.0 + hash2((app.time * 7.0) as i32, 9, 21) * 50.0;
                     let lvl = level_of(app.me.pos.y + 0.2);
@@ -3185,10 +3720,27 @@ impl Guest for Component {
                     }
                     if let Some((_, at)) = best {
                         let crossing = hash2((app.time * 3.0) as i32, 4, 8) < 0.5;
-                        let face = if crossing { yaw + core::f32::consts::FRAC_PI_2 } else { yaw_to(at, app.me.pos) };
-                        let start = if crossing { at.sub(look_dir(face, 0.0).scale(1.2)) } else { at };
+                        let face = if crossing {
+                            yaw + core::f32::consts::FRAC_PI_2
+                        } else {
+                            yaw_to(at, app.me.pos)
+                        };
+                        let start = if crossing {
+                            at.sub(look_dir(face, 0.0).scale(1.2))
+                        } else {
+                            at
+                        };
                         app.glimpse = Some((start, face, 0.0, if crossing { 3.2 } else { 2.4 }));
-                        line(&out, &format!("glimpse:{} at {:.1},{:.1},{:.1}", if crossing { "crossing" } else { "standing" }, at.x, at.y, at.z));
+                        line(
+                            &out,
+                            &format!(
+                                "glimpse:{} at {:.1},{:.1},{:.1}",
+                                if crossing { "crossing" } else { "standing" },
+                                at.x,
+                                at.y,
+                                at.z
+                            ),
+                        );
                     }
                 }
                 // Other people's footsteps.
@@ -3262,7 +3814,11 @@ impl Guest for Component {
             }
             let title_torch = !spots.is_empty();
             let casters = app.scene(eye, yaw, pitch, &mut dynm, &mut lights, &mut spots, scare_k);
-            let my_torch = title_torch || (app.screen == Screen::Play && app.me.light && app.me.battery > 0.0 && app.me.caught.is_none());
+            let my_torch = title_torch
+                || (app.screen == Screen::Play
+                    && app.me.light
+                    && app.me.battery > 0.0
+                    && app.me.caught.is_none());
             if matches!(app.screen, Screen::Won) {
                 fx[2] = 0.55;
             }
@@ -3295,7 +3851,11 @@ impl Guest for Component {
                 spots: &spots,
                 torch_shadow: my_torch && !spots.is_empty(),
                 beam: if my_torch { 1.0 } else { 0.0 },
-                pulse: if app.fear > 0.3 { (-app.beat_t * 7.0).exp() * app.fear } else { 0.0 },
+                pulse: if app.fear > 0.3 {
+                    (-app.beat_t * 7.0).exp() * app.fear
+                } else {
+                    0.0
+                },
                 dynamic: &dynm.v,
                 casters,
                 text: &ui.v,
@@ -3526,7 +4086,13 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
     if mine.trapped > 0.0 {
         ui.centre("YOUR LEG IS CAUGHT IN A TRAP", h * 0.62, px, RED);
     } else if mine.hurt > 0.0 {
-        ui.text("LIMPING", px * 4.0, y - px * 22.0, (px * 0.75).round().max(2.0), RED);
+        ui.text(
+            "LIMPING",
+            px * 4.0,
+            y - px * 22.0,
+            (px * 0.75).round().max(2.0),
+            RED,
+        );
     }
     // Names over the others.
     let (eye, yaw, pitch) = app.me.eye(&app.house);
@@ -3554,9 +4120,23 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
         let np = (px * 0.75).round().max(2.0);
         let label = if p.down > 0.0 {
             format!("{} (TAKEN)", name)
+        } else if app.muted[q + 1] {
+            format!("{} (MUTED)", name)
         } else {
             name
         };
+        if app.time - app.speaking_t[q + 1] < 0.4 && !app.muted[q + 1] {
+            // Speaking: a small mouth of light beside the name.
+            let lw = ui.width(&label, np);
+            let pulse = 0.6 + 0.4 * (app.time * 14.0).sin().abs();
+            ui.disc(
+                sx + lw * 0.5 + np * 4.0,
+                sy - np * 4.5,
+                np * 2.2,
+                [0.9, 0.85, 0.6, pulse],
+                false,
+            );
+        }
         ui.centre_at(
             &label,
             sx,
@@ -3564,6 +4144,92 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
             np,
             [col[0] * 1.8, col[1] * 1.8, col[2] * 1.8, 0.9],
         );
+    }
+    // Chat: the last few lines, fading, bottom left.
+    if app.net.online() || !app.chat.is_empty() {
+        let cp = (px * 0.75).round().max(2.0);
+        let mut y = h - px * 36.0;
+        if app.chat_open {
+            let typed = format!("SAY: {}_", app.chat_text);
+            let tw = ui.width(&typed, cp).max(px * 60.0);
+            ui.panel(px * 3.0, y - cp * 2.0, tw + px * 3.0, cp * 11.0);
+            ui.text(&typed, px * 4.5, y, cp, INK);
+            y -= cp * 12.0;
+        }
+        for (p, name, words, at) in app.chat.iter().rev().take(5) {
+            let age = app.time - at;
+            let a = if app.chat_open {
+                1.0
+            } else {
+                clamp((14.0 - age) / 4.0, 0.0, 1.0)
+            };
+            if a <= 0.0 {
+                continue;
+            }
+            if *p == 0 {
+                ui.text(words, px * 4.0, y, cp, [0.62, 0.58, 0.52, a * 0.9]);
+            } else {
+                let col = PLAYER_COLOURS[(*p - 1) as usize];
+                let who = format!("{}: ", name);
+                ui.text(
+                    &who,
+                    px * 4.0,
+                    y,
+                    cp,
+                    [col[0] * 1.9, col[1] * 1.9, col[2] * 1.9, a],
+                );
+                let ww = ui.width(&who, cp);
+                ui.text(words, px * 4.0 + ww, y, cp, [0.86, 0.82, 0.76, a]);
+            }
+            y -= cp * 10.0;
+        }
+    }
+    if app.net.online() {
+        let cp = (px * 0.75).round().max(2.0);
+        if app.mic.talking {
+            let lvl = clamp(app.mic.level * 6.0, 0.0, 1.0);
+            ui.text(
+                "TALKING",
+                w - px * 50.0,
+                h - px * 24.0,
+                cp,
+                [0.9, 0.85, 0.6, 1.0],
+            );
+            ui.rect(
+                w - px * 50.0,
+                h - px * 18.0,
+                px * 30.0,
+                cp,
+                [0.1, 0.1, 0.1, 0.7],
+            );
+            ui.rect(
+                w - px * 50.0,
+                h - px * 18.0,
+                px * 30.0 * lvl,
+                cp,
+                if lvl > 0.6 {
+                    [0.8, 0.15, 0.1, 0.9]
+                } else {
+                    [0.85, 0.8, 0.6, 0.9]
+                },
+            );
+        } else if app.time - app.started_at < 30.0
+            && !touch.seen
+            && !matches!(app.mic.state, talk::MicState::Refused(_))
+        {
+            let hint = if app.settings.open_mic {
+                "MIC OPEN.  T TO TYPE"
+            } else {
+                "HOLD V TO TALK.  T TO TYPE"
+            };
+            ui.text(
+                hint,
+                w - ui.width(hint, cp) - px * 4.0,
+                h - px * 24.0,
+                cp,
+                DIM,
+            );
+        }
     }
     if let Some((s, t)) = app.toast.as_ref() {
         ui.centre(s, h * 0.72, px, [0.85, 0.8, 0.72, clamp(*t, 0.0, 1.0)]);
@@ -3630,7 +4296,12 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
     if app.waiting_click && app.me.caught.is_none() && app.me.escaped.is_none() {
         ui.rect(0.0, h * 0.42, w, px * 26.0, [0.0, 0.0, 0.0, 0.6]);
         ui.centre("CLICK TO PLAY", h * 0.42 + px * 5.0, px * 1.5, PALE);
-        ui.centre("THE HOUSE WAITS WHILE YOUR MOUSE IS AWAY", h * 0.42 + px * 17.0, (px * 0.75).round().max(2.0), DIM);
+        ui.centre(
+            "THE HOUSE WAITS WHILE YOUR MOUSE IS AWAY",
+            h * 0.42 + px * 17.0,
+            (px * 0.75).round().max(2.0),
+            DIM,
+        );
     }
     if app.paused {
         ui.rect(0.0, 0.0, w, h, [0.0, 0.0, 0.0, 0.55]);
@@ -3643,15 +4314,35 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
                 RED,
             );
         }
-        ui.menu(
-            &[
-                (B_RESUME, "BACK TO THE HOUSE"),
-                (B_PAUSE_SETTINGS, "SETTINGS"),
-                (B_HOWTO, "HOW TO PLAY"),
-                (B_QUIT, "LEAVE"),
-            ],
-            h * 0.34,
-        );
+        let mic_label = String::from(if app.settings.open_mic {
+            "MIC: ALWAYS OPEN"
+        } else {
+            "MIC: HOLD V TO TALK"
+        });
+        let mut items: Vec<(u32, String)> = vec![
+            (B_RESUME, String::from("BACK TO THE HOUSE")),
+            (B_PAUSE_SETTINGS, String::from("SETTINGS")),
+            (B_HOWTO, String::from("HOW TO PLAY")),
+        ];
+        if app.net.online() {
+            items.push((B_MIC, mic_label));
+            for q in 1..=4u8 {
+                if q != me && g.players[(q - 1) as usize].present {
+                    let n = app.player_name(q);
+                    items.push((
+                        B_MUTE + q as u32,
+                        if app.muted[q as usize] {
+                            format!("HEAR {}", n)
+                        } else {
+                            format!("MUTE {}", n)
+                        },
+                    ));
+                }
+            }
+        }
+        items.push((B_QUIT, String::from("LEAVE")));
+        let refs: Vec<(u32, &str)> = items.iter().map(|(i, l)| (*i, l.as_str())).collect();
+        ui.menu(&refs, h * 0.3);
     }
     // Touch controls.
     if touch.seen && !app.paused {
@@ -3680,6 +4371,9 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
             false,
         );
         for (id, bx, by, r, label) in TOUCH_BUTTONS {
+            if !touch_shown(id, app.net.online()) {
+                continue;
+            }
             let held = touch.held.contains(&id);
             let (bx, by, r) = (bx * w, by * h, r * h);
             ui.disc(
@@ -3909,7 +4603,10 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
                 }
             }
         }
-        line(out, &format!("tour:woke on day {}, going back to the job", app.game.day));
+        line(
+            out,
+            &format!("tour:woke on day {}, going back to the job", app.game.day),
+        );
         return None;
     }
     let me = app.me_n();
@@ -3937,11 +4634,23 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
             app.me.hidden = Some(h);
             app.me.pos = hd.exit;
             t.hiding = Some((h, 0.0, true));
-            line(out, &format!("tour:hid in {} from him", app.house.rooms[hd.room as usize].name));
+            line(
+                out,
+                &format!(
+                    "tour:hid in {} from him",
+                    app.house.rooms[hd.room as usize].name
+                ),
+            );
             return None;
         }
         let held = held + dt;
-        let near = (level_of(k_pos.y + 0.2) == level_of(hd.exit.y + 0.2) && k_pos.sub(hd.exit).len() < 15.0) || k_pos.sub(hd.exit).len() < 8.0 || (matches!(k_state, KState::Search | KState::Investigate | KState::Check) && k_pos.sub(hd.exit).len() < 12.0);
+        let near = (level_of(k_pos.y + 0.2) == level_of(hd.exit.y + 0.2)
+            && k_pos.sub(hd.exit).len() < 15.0)
+            || k_pos.sub(hd.exit).len() < 8.0
+            || (matches!(
+                k_state,
+                KState::Search | KState::Investigate | KState::Check
+            ) && k_pos.sub(hd.exit).len() < 12.0);
         if held < 6.0 || (near && held < 25.0) || hunted {
             t.hiding = Some((h, held, true));
             return None;
@@ -3962,10 +4671,12 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
             }
             let dm = hd.exit.sub(p).len();
             let dk = hd.exit.sub(k_pos).len();
-            if dm > reach || dk < dm + 1.5 {
+            if dm > reach || dk < dm + 1.5 || app.game.hide_memory.get(i).copied().unwrap_or(0) > 0
+            {
                 continue;
             }
-            let score = dm - dk * 0.3 + app.game.hide_memory.get(i).copied().unwrap_or(0) as f32 * 10.0;
+            let score =
+                dm - dk * 0.3 + app.game.hide_memory.get(i).copied().unwrap_or(0) as f32 * 10.0;
             if best.map(|b| score < b.0).unwrap_or(true) {
                 best = Some((score, i as u8));
             }
@@ -3981,9 +4692,21 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
         }
     }
     // Close and coming this way, not yet hunting: get out of his road.
-    let facing_me = look_dir(app.game.keeper.yaw + app.game.keeper.head, 0.0).dot(p.sub(k_pos).norm()) > 0.2;
+    let facing_me =
+        look_dir(app.game.keeper.yaw + app.game.keeper.head, 0.0).dot(p.sub(k_pos).norm()) > 0.2;
     let noticed = app.game.saw_recently(me, 0.6);
-    if !hunted && !noticed && (k_pos.sub(p).len() < 4.5 || (facing_me && k_pos.sub(p).len() < 10.0 && !app.house.blocked(p.add(v3(0.0, 1.2, 0.0)), k_pos.add(v3(0.0, 1.8, 0.0)), &app.game.door_boxes(&app.house)))) {
+    if !hunted
+        && !noticed
+        && same_floor
+        && (k_pos.sub(p).len() < 4.5
+            || (facing_me
+                && k_pos.sub(p).len() < 10.0
+                && !app.house.blocked(
+                    p.add(v3(0.0, 1.2, 0.0)),
+                    k_pos.add(v3(0.0, 1.8, 0.0)),
+                    &app.game.door_boxes(&app.house),
+                )))
+    {
         if let Some(h) = pick_hide(app, 6.0) {
             t.hiding = Some((h, 0.0, false));
             t.walk = None;
@@ -4003,8 +4726,12 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
                 if nl != lvl && (nl as i32 - lvl as i32).abs() != 1 {
                     continue;
                 }
-                let out_of_sight = app.house.blocked(k_pos.add(v3(0.0, 1.9, 0.0)), n.add(v3(0.0, 1.2, 0.0)), &[]);
-                let score = n.sub(k_pos).len() - n.sub(p).len() * 0.6 + if nl != lvl { 3.0 } else { 0.0 } + if out_of_sight { 5.0 } else { 0.0 };
+                let out_of_sight =
+                    app.house
+                        .blocked(k_pos.add(v3(0.0, 1.9, 0.0)), n.add(v3(0.0, 1.2, 0.0)), &[]);
+                let score = n.sub(k_pos).len() - n.sub(p).len() * 0.6
+                    + if nl != lvl { 3.0 } else { 0.0 }
+                    + if out_of_sight { 5.0 } else { 0.0 };
                 if best.map(|b| score > b.0).unwrap_or(true) {
                     best = Some((score, *n));
                 }
@@ -4043,7 +4770,8 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
         for (a, b) in ends {
             for (mine, his) in [(a, b), (b, a)] {
                 let (m, hpos) = (app.house.nodes[mine], app.house.nodes[his]);
-                if m.sub(p).len() < 2.0 && level_of(hpos.y + 0.2) == level_of(k_pos.y + 0.2) && hpos.sub(k_pos).len() < 5.0 && t.face_t > -30.0 {
+                let near_either = hpos.sub(k_pos).len() < 7.0 || m.sub(k_pos).len() < 5.0;
+                if m.sub(p).len() < 3.0 && near_either && t.face_t > -30.0 {
                     t.face_t -= dt;
                     let wait_yaw = app.me.yaw;
                     app.me.crouch = true;
@@ -4052,8 +4780,30 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
             }
         }
     }
+    // Look down: spring shut a bear trap in the way, creep over glass.
+    let mut over_glass = false;
+    for (i, tr) in app.game.traps.clone().iter().enumerate() {
+        if !tr.armed || (tr.pos.y - p.y).abs() > 0.6 {
+            continue;
+        }
+        let d = flat_dist(tr.pos, p);
+        if tr.kind == 1 && d < 1.3 {
+            app.act(Act::Use(Target::Trap(i as u8)));
+            line(
+                out,
+                &format!(
+                    "tour:sprang a trap shut at {:.1},{:.1},{:.1}",
+                    tr.pos.x, tr.pos.y, tr.pos.z
+                ),
+            );
+        }
+        if tr.kind == 0 && d < 1.4 {
+            over_glass = true;
+        }
+    }
     // Quiet when he is near or on this floor: crouch.
-    app.me.crouch = (same_floor && k_pos.sub(p).len() < 14.0) || k_pos.sub(p).len() < 7.0;
+    app.me.crouch =
+        (same_floor && k_pos.sub(p).len() < 14.0) || k_pos.sub(p).len() < 7.0 || over_glass;
     // In the basement the torch stays on, and every so often the pale thing
     // gets looked at until it stops.
     let below = level_of(p.y + 0.2) == 0;

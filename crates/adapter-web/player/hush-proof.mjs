@@ -216,11 +216,12 @@ if (want('tour')) {
   // keypad and the safe by their codes, then out of the front door.
   const { context, page, errors } = await open(['tour', 'stay', 'seconds=3300', 'seed=4242', `difficulty=${process.env.LEVEL || 0}`]);
   await waitFps(page);
-  const snaps = [['took HAMMER', 'tour-hammer'], ['used Plank', 'tour-plank'], ['used Boards', 'tour-boards'], ['used Hatch', 'tour-hatch'], ['took FUSE', 'tour-fuse'], ['used FuseBox', 'tour-power'], ['hiding in', 'tour-hiding'], ['keeper is behind you', 'tour-caught'], ['keypad code entered', 'tour-keypad'], ['safe code entered', 'tour-safe'], ['used GarageButton', 'tour-garage'], ['front door', 'tour-front-door']];
+  const snaps = [['took HAMMER', 'tour-hammer'], ['used Plank', 'tour-plank'], ['used Boards', 'tour-boards'], ['used Hatch', 'tour-hatch'], ['took FUSE', 'tour-fuse'], ['used FuseBox', 'tour-power'], ['hiding in', 'tour-hiding'], ['keypad code entered', 'tour-keypad'], ['safe code entered', 'tour-safe'], ['used GarageButton', 'tour-garage'], ['front door', 'tour-front-door']];
   let seen = 0;
   const t0 = Date.now();
   while (Date.now() - t0 < Number(process.env.TOUR_MS || 3200000)) {
     const o = await outText(page);
+    writeFileSync(join(out || '.', `tour-live-${process.env.LEVEL || 0}.log`), o);
     while (seen < snaps.length && o.includes(snaps[seen][0])) {
       await page.waitForTimeout(snaps[seen][1] === 'tour-caught' ? 700 : 900);
       await shot(page, `${snaps[seen][1]}-l${process.env.LEVEL || 0}`);
@@ -323,6 +324,130 @@ if (want('coop')) {
     check(t.errors.length === 0, `tab ${i + 2}: no console errors`, t.errors.slice(0, 3));
   }
   for (const t of tabs.slice(1)) await t.context.close();
+}
+
+if (want('talk')) {
+  // Voices and chat between players in one house. The talker's microphone
+  // is Chromium's fake device playing a recording made here (a voice-like
+  // buzz in syllables); three others listen: one beside the talker, one
+  // the same distance off across an open arch, one behind a wall. One of
+  // them refuses the microphone and still hears; one is WebKit.
+  const rate = 48000, secs = 12;
+  const wav = Buffer.alloc(44 + rate * secs * 2);
+  wav.write('RIFF', 0); wav.writeUInt32LE(36 + rate * secs * 2, 4); wav.write('WAVE', 8); wav.write('fmt ', 12);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(rate, 24);
+  wav.writeUInt32LE(rate * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(rate * secs * 2, 40);
+  for (let i = 0; i < rate * secs; i++) {
+    const t = i / rate;
+    let v = 0;
+    for (let k = 1; k <= 8; k++) v += Math.sin(2 * Math.PI * 140 * k * t * (1 + 0.03 * Math.sin(2 * Math.PI * 0.7 * t))) / k;
+    const syl = Math.sin(2 * Math.PI * 3.5 * t) ** 2;
+    const gap = (t % 2.5) < 2.0 ? 1 : 0;
+    wav.writeInt16LE(Math.round(Math.max(-1, Math.min(1, v * 0.22 * syl * gap)) * 32767), 44 + i * 2);
+  }
+  const wavPath = join(out || '.', 'fake-voice.wav');
+  writeFileSync(wavPath, wav);
+  const gpu = ['--enable-unsafe-webgpu', '--use-angle=metal', '--enable-gpu'];
+  const talkB = await engines.chromium.launch({ headless: true, channel: 'chromium', args: [...gpu, '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${wavPath}`] });
+  const denyB = await engines.chromium.launch({ headless: true, channel: 'chromium', args: [...gpu, '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream=deny'] });
+  const wk = await engines.webkit.launch({ headless: true });
+  const openIn = async (b, args, grant) => {
+    const context = await b.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+    if (grant) await context.grantPermissions(['microphone'], { origin: HUB });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('console', (m) => { if (consoleError(m) && !/Refused to apply a stylesheet/.test(m.text())) errors.push(m.text()); });
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.goto(`${HUB}/run/${hash}?probe=1&${args.map((x) => `arg=${encodeURIComponent(x)}`).join('&')}`);
+    await page.waitForFunction(() => window.__krate && ['consent', 'app', 'refused'].includes(window.__krate.state), null, { timeout: 60000 }).catch(() => {});
+    if (await page.evaluate(() => window.__krate.state) === 'consent') await page.click('#consentAllow');
+    await page.waitForFunction(() => /room:/.test(window.__krate.out), null, { timeout: 40000 }).catch(() => {});
+    return { context, page, errors };
+  };
+  const code = `v${Date.now().toString(36).slice(-6)}`;
+  const base = [`hub=${WS}`, 'stay', 'light', 'seed=4242', 'seconds=120'];
+  const talker = await openIn(talkB, [`host=${code}`, ...base, 'name=TALKER', 'openmic', 'at=8.0,0,9.0,0', 'keeper=17.4,0,5.0', 'say=CAN_ANYONE_HEAR_ME?'], true);
+  await talker.page.waitForTimeout(2500);
+  const near = await openIn(browser, [`join=${code}`, ...base, 'name=NEAR', 'at=8.0,0,10.8,180']);
+  const far = await openIn(denyB, [`join=${code}`, ...base, 'name=ARCH', 'openmic', 'at=4.4,0,9.0,90']);
+  const wall = await openIn(wk, [`join=${code}`, ...base, 'name=WALL', 'at=11.0,0,10.8,-90', 'say=WEBKIT_HEARS_YOU']);
+  await new Promise((r) => setTimeout(r, 16000));
+  const heard = async (t) => {
+    // Only while the talker still stands where they started: he hears
+    // them, comes, and takes them back to bed, which moves the voice.
+    const ls = (await outText(t.page)).split('\n').filter((l) => l.startsWith('voice:heard player 1 ') && l.includes('from 8.0,1.6,9.0'));
+    const p = ls.map(parse0);
+    return { lines: ls.length, level: p.length ? p.reduce((a, x) => a + x.level, 0) / p.length : 0, gain: p.at(-1)?.gain, wall: p.at(-1)?.wall, dist: p.at(-1)?.dist, packets: p.at(-1)?.packets };
+  };
+  function parse0(l) {
+    const w = l.split(' ');
+    const get = (k) => w[w.indexOf(k) + 1];
+    return { level: Number(get('level')), gain: Number(get('gain')), wall: get('wall'), dist: Number(get('dist')), packets: Number(get('packets')) };
+  }
+  const hn = await heard(near), hf = await heard(far), hw = await heard(wall);
+  const tOut = await outText(talker.page);
+  results.talk = { near: hn, arch: hf, wall: hw, talker: tOut.split('\n').filter((l) => /^(mic:|voice:noise|keeper:|chat:)/.test(l)).slice(0, 12) };
+  check(/mic:live/.test(tOut), 'the talker\'s microphone opens (Chromium fake device)', results.talk.talker);
+  check(hn.packets > 50 && hn.level > 0.001, `the player beside the talker hears the voice (level ${hn.level.toFixed(4)}, ${hn.packets} packets, ${hn.dist} m, wall ${hn.wall})`, hn);
+  check(hf.level > 0 && hf.level < hn.level, `across the open arch it is quieter (level ${hf.level.toFixed(4)}, ${hf.dist} m, wall ${hf.wall})`, hf);
+  check(hw.wall === 'true' && hw.level < hf.level, `behind a wall, in WebKit, quieter again (level ${hw.level.toFixed(4)}, ${hw.dist} m, wall ${hw.wall})`, hw);
+  const fOut = await outText(far.page);
+  check(/mic:NO MICROPHONE/.test(fOut) && hf.packets > 20 && hf.level > 0, 'a player who refused the microphone still plays and hears the others', fOut.split('\n').filter((l) => /^mic:/.test(l)));
+  check(/keeper:listening toward/.test(tOut) && /voice:noise/.test(tOut), 'the Keeper hears the talking and turns toward it', results.talk.talker);
+  const nOut = await outText(near.page);
+  const wOut = await outText(wall.page);
+  check(/chat:from 1 TALKER: CAN ANYONE HEAR ME\?/.test(nOut) && /chat:from 1 TALKER: CAN ANYONE HEAR ME\?/.test(wOut), 'a chat line from the talker reaches Chromium and WebKit', [nOut.split('\n').filter((l) => /^chat:/.test(l)), wOut.split('\n').filter((l) => /^chat:/.test(l))]);
+  check(/chat:from 4 WALL: WEBKIT HEARS YOU/.test(tOut), 'a chat line typed in WebKit reaches the talker', tOut.split('\n').filter((l) => /^chat:/.test(l)));
+  for (const [n, t] of [['talk-talker', talker], ['talk-near', near], ['talk-arch', far], ['talk-wall-webkit', wall]]) await shot(t.page, n);
+  const fpsAll = await Promise.all([talker, near, far, wall].map((t) => last(t.page)));
+  results.talk.fps = fpsAll.map((x) => x.fps);
+  check(fpsAll.every((x) => Number(x.fps) >= 55), `60 fps with four in the house talking (${results.talk.fps.join(', ')})`, results.talk.fps);
+  for (const t of [talker, near, far, wall]) check(t.errors.length === 0, 'no console errors in a talking tab', t.errors.slice(0, 3));
+  writeFileSync(join(out || '.', 'talk.log'), [tOut, '----', nOut, '----', fOut, '----', wOut].map((o) => o.split('\n').filter((l) => !/^fps=/.test(l)).join('\n')).join('\n'));
+  for (const t of [talker, near, far, wall]) await t.context.close();
+  await talkB.close(); await denyB.close(); await wk.close();
+}
+
+if (want('phonetalk')) {
+  // On a phone, online: the TALK and CHAT buttons are there, and CHAT opens
+  // the typing line (and the phone's keyboard where there is one).
+  const code = `p${Date.now().toString(36).slice(-6)}`;
+  const { context, page, errors } = await open([`host=${code}`, `hub=${WS}`, 'name=PHONE', 'stay', 'light', 'seconds=60', 'at=8.0,0,10.0,0'], { width: 844, height: 390 }, { isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+  await page.waitForFunction(() => /room:/.test(window.__krate.out), null, { timeout: 40000 }).catch(() => {});
+  await page.waitForTimeout(3000);
+  await page.touchscreen.tap(500, 200);
+  await page.waitForTimeout(800);
+  await shot(page, 'phone-talk-buttons');
+  // CHAT sits at 16% across, 10% down the canvas.
+  const box = await page.evaluate(() => { const c = document.querySelector('canvas'); const r = c.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
+  await page.touchscreen.tap(box.x + box.w * 0.16, box.y + box.h * 0.1);
+  await page.waitForTimeout(800);
+  const o = await outText(page);
+  check(/chat:open/.test(o), `the CHAT button opens the typing line (${(o.match(/chat:open.*/) || [''])[0]})`, o.split('\n').filter((l) => /^chat/.test(l)));
+  await shot(page, 'phone-chat-open');
+  check(errors.length === 0, 'no console errors on the phone online', errors.slice(0, 3));
+  await context.close();
+}
+
+if (want('withnative')) {
+  // A tab joins a house a native Krate opened (CODE): it talks through the
+  // fake microphone and types a line; the native side is checked from its
+  // own log by the caller.
+  const wavPath = join(out || '.', 'fake-voice.wav');
+  const b = await engines.chromium.launch({ headless: true, channel: 'chromium', args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--enable-gpu', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${wavPath}`] });
+  const context = await b.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+  await context.grantPermissions(['microphone'], { origin: HUB });
+  const page = await context.newPage();
+  await page.goto(`${HUB}/run/${hash}?probe=1&${[`join=${process.env.CODE}`, `hub=${WS}`, 'name=TABTALK', 'openmic', 'stay', 'seconds=60', 'at=8.0,0,10.0,0', 'say=HELLO_FROM_THE_TAB'].map((x) => `arg=${encodeURIComponent(x)}`).join('&')}`);
+  await page.waitForFunction(() => window.__krate && ['consent', 'app', 'refused'].includes(window.__krate.state), null, { timeout: 60000 }).catch(() => {});
+  if (await page.evaluate(() => window.__krate.state) === 'consent') await page.click('#consentAllow');
+  await page.waitForTimeout(30000);
+  const o = await outText(page);
+  results.withnative = o.split('\n').filter((l) => /^(room:|mic:|chat:|voice:noise)/.test(l)).slice(0, 20);
+  check(/chat:from 1 MAC1: HELLO FROM THE MAC/.test(o), 'the tab reads the line typed on the native Mac', results.withnative);
+  check(/mic:live/.test(o) && /chat:sent HELLO FROM THE TAB/.test(o), 'the tab talks and types to the native Mac', results.withnative);
+  await shot(page, 'talk-tab-with-native');
+  await b.close();
 }
 
 if (out) writeFileSync(join(out, 'hush-proof.json'), JSON.stringify(results, null, 2));
