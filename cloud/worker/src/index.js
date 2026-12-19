@@ -650,10 +650,11 @@ export default {
       }
       if (request.method === "GET" && pathname.startsWith("/play/")) {
         // A live game room. The code IS the room: the Durable Object named
-        // by it springs into existence on the first connection, the second
-        // connection becomes player 2, and everything either sends is
-        // relayed to the other. Same possession-is-membership model as the
-        // shared store: anyone holding the code is in the room.
+        // by it springs into existence on the first connection, each
+        // connection takes the lowest free player number (two seats, or up
+        // to four with ?seats=4), and everything one sends is relayed to the
+        // others. Same possession-is-membership model as the shared store:
+        // anyone holding the code is in the room.
         if (request.headers.get("Upgrade") !== "websocket") {
           return cors(text("this endpoint speaks WebSocket", 426));
         }
@@ -6738,65 +6739,9 @@ function cors(response) {
 
 export { Crowd } from "./crowd.js";
 
-// One live game room: up to two players, everything relayed to the other.
-//
-// The room holds no game state and never inspects a message -- the players'
-// machines own the game, the room owns only the pipe. That keeps it correct
-// for any game an app invents, and keeps this code too small to be wrong.
-export class Room {
-  constructor(state) {
-    this.state = state;
-    this.sessions = [];
-  }
-
-  async fetch(request) {
-    if (request.headers.get("Upgrade") !== "websocket") {
-      return new Response("this endpoint speaks WebSocket", { status: 426 });
-    }
-    if (this.sessions.length >= 2) {
-      return new Response("room is full", { status: 409 });
-    }
-    const pair = new WebSocketPair();
-    const [client, server] = Object.values(pair);
-    server.accept();
-    const player = this.sessions.length === 0 ? 1 : 2;
-    const session = { socket: server, player };
-    this.sessions.push(session);
-
-    // Tell the joiner who they are, and both sides who is present.
-    server.send(JSON.stringify({ t: "role", p: player, peers: this.sessions.length - 1 }));
-    for (const other of this.sessions) {
-      if (other !== session) {
-        other.socket.send(JSON.stringify({ t: "peer-joined", p: player }));
-      }
-    }
-
-    server.addEventListener("message", (event) => {
-      // Relay only; bounded so one player cannot balloon the other's memory.
-      if (typeof event.data === "string" && event.data.length > 8192) return;
-      for (const other of this.sessions) {
-        if (other !== session) {
-          try {
-            other.socket.send(event.data);
-          } catch (e) {}
-        }
-      }
-    });
-
-    const drop = () => {
-      this.sessions = this.sessions.filter((s) => s !== session);
-      for (const other of this.sessions) {
-        try {
-          other.socket.send(JSON.stringify({ t: "peer-gone", p: player }));
-        } catch (e) {}
-      }
-    };
-    server.addEventListener("close", drop);
-    server.addEventListener("error", drop);
-
-    return new Response(null, { status: 101, webSocket: client });
-  }
-}
+// One live game room: two seats, or up to four for a game that asks
+// (src/room.js).
+export { Room } from "./room.js";
 
 // ================================================================= no paid plans
 //

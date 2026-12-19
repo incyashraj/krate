@@ -1,0 +1,104 @@
+ready:8 ms house, 76736 triangles, format bgra8unorm-srgb, sound on
+tour:opened door 10
+tour:opened door 9
+tour:reading note 100
+tour:hid in HALL from him
+tour:came out after 25 s
+tour:hid in HALL from him
+tour:came out after 25 s
+tour:hid in HALL from him
+tour:came out after 23 s
+tour:opened door 6
+tour:took HAMMER at 1.3 m, holding true
+tour:used Plank flags 4096 -> 4100
+keeper:listening toward 8.0,1.0,12.0
+tour:opened door 2
+tour:took CROWBAR at 1.0 m, holding true
+tour:opened door 3
+tour:used Boards flags 4100 -> 5124
+keeper:listening toward 8.6,1.0,2.0
+tour:opened door 5
+spotted:player 1 at 8.2,0.0,1.8 keeper 7.8,0.0,4.2 t=207
+caught:player 1 day 2 at 8.2,0.0,3.4 keeper 7.8,0.0,4.2 pale 14.6,-3.0,11.2 t=207
+tour:woke on day 2, going back to the job
+tour:opened door 10
+tour:opened door 9
+spotted:player 1 at 9.6,0.9,4.0 keeper 8.2,0.0,7.8 t=37
+trap:player 1 at 5.8,3.0,4.4
+keeper:listening toward 5.8,3.0,4.4
+tour:hid in NURSERY from him
+tour:came out after 25 s
+tour:opened door 9
+tour:opened door 11
+tour:stuck at 8.2,0.0,1.5 going to 9.3,0.0,1.5; stepping on
+tour:took BOLT CUTTERS at 1.6 m, holding true
+tour:stuck at 9.0,0.0,1.0 going to 8.0,0.0,1.0; stepping on
+tour:used Chain flags 21508 -> 21510
+tour:hid in HALL from him
+tour:came out after 25 s
+tour:hid in HALL from him
+tour:came out after 18 s
+tour:hid in HALL from him
+tour:came out after 25 s
+stare:player 1 at 3.0,0.0,8.5
+tour:hid in HALL from him
+tour:came out after 25 s
+tour:hid in HALL from him
+tour:came out after 25 s
+tour:hid in HALL from him
+tour:came out after 20 s
+tour:opened door 11
+spotted:player 1 at 8.0,3.0,1.0 keeper 7.4,3.0,3.6 t=347
+tour:hid in HALL from him
+caught:player 1 day 3 at 9.0,0.0,10.9 keeper 8.4,0.0,10.9 pale 14.6,-3.0,11.2 t=359
+tour:woke on day 3, going back to the job
+tour:came out after 25 s
+tour:sprang a trap shut at 10.1,3.0,9.1
+tour:took BRASS KEY at 1.0 m, holding true
+tour:hid in BIG BEDROOM from him
+tour:came out after 25 s
+tour:hid in BIG BEDROOM from him
+tour:came out after 25 s
+tour:hid in BIG BEDROOM from him
+tour:came out after 15 s
+tour:hid in BIG BEDROOM from him
+tour:came out after 25 s
+tour:hid in BIG BEDROOM from him
+tour:came out after 25 s
+tour:hid in BIG BEDROOM from him
+tour:came out after 25 s
+spotted:player 1 at 10.7,3.0,10.8 keeper 12.3,3.0,8.0 t=267
+caught:player 1 day 4 at 6.5,3.0,0.7 keeper 6.9,3.0,1.6 pale 14.6,-3.0,11.2 t=272
+tour:woke on day 4, going back to the job
+tour:sprang a trap shut at 6.1,3.0,8.9
+tour:used Padlock flags 21510 -> 21511
+tour:sprang a trap shut at 11.1,0.0,6.9
+keeper:listening toward 11.1,0.0,6.9
+tour:took HOOK POLE at 1.4 m, holding true
+spotted:player 1 at 11.1,0.0,7.7 keeper 14.0,0.0,6.7 t=49
+keeper:listening toward 8.9,0.2,5.1
+tour:hid in NURSERY from him
+tour:came out after 13 s
+tour:hid in NURSERY from him
+tour:came out after 25 s
+stare:player 1 at 7.7,3.0,5.0
+tour:hid in NURSERY from him
+tour:came out after 25 s
+tour:hid in SPARE ROOM from him
+tour:came out after 25 s
+tour:hid in BIG BEDROOM from him
+tour:came out after 16 s
+tour:used Hatch flags 21511 -> 22023
+tour:stuck at 1.7,3.0,3.5 going to 1.5,6.0,3.5; stepping on
+tour:took FUSE at 1.0 m, holding true
+spotted:player 1 at 6.5,3.0,8.5 keeper 5.6,3.0,9.1 t=268
+caught:player 1 day 5 at 8.2,3.0,9.0 keeper 7.2,3.0,9.0 pale 14.6,-3.0,11.2 t=269
+tour:woke on day 5, going back to the job
+tour:hid in BIG BEDROOM from him
+tour:came out after 25 s
+tour:hid in BIG BEDROOM from him
+tour:came out after 25 s
+tour:hid in BIG BEDROOM from him
+tour:came out after 24 s
+tour:took CELLAR KEY at 1.0 m, holding true
+tour:hid in SPARE ROOM from him

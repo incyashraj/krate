@@ -1,0 +1,155 @@
+ready:8 ms house, 76736 triangles, format bgra8unorm-srgb, sound on
+stare:player 1 at 8.0,0.0,1.0
+mic:live
+room:vtzguuw player 1 of 1 here
+voice:noise 0.66 level 0.131
+voice:noise 0.56 level 0.112
+voice:noise 0.65 level 0.130
+voice:noise 0.56 level 0.111
+keeper:listening toward 8.0,0.0,9.0
+voice:noise 0.50 level 0.100
+voice:noise 0.66 level 0.131
+peer-joined:2
+voice:noise 0.54 level 0.109
+voice:noise 0.66 level 0.131
+voice:noise 0.24 level 0.047
+voice:noise 0.65 level 0.130
+voice:noise 0.55 level 0.109
+voice:noise 0.40 level 0.079
+voice:noise 0.70 level 0.140
+peer-joined:3
+spotted:player 1 at 8.0,0.0,9.0 keeper 8.0,0.0,4.3 t=308
+voice:noise 0.50 level 0.100
+voice:noise 0.64 level 0.128
+peer-joined:4
+voice:noise 0.55 level 0.109
+voice:noise 0.63 level 0.126
+voice:noise 0.12 level 0.023
+caught:player 1 day 2 at 8.0,0.0,9.0 keeper 8.0,0.0,8.1 pale 14.6,-3.0,11.2 t=310
+voice:noise 0.65 level 0.131
+voice:noise 0.61 level 0.122
+voice:noise 0.65 level 0.129
+voice:noise 0.56 level 0.111
+chat:sent CAN ANYONE HEAR ME?
+voice:noise 0.62 level 0.123
+keeper:listening toward 8.0,0.0,9.0
+voice:noise 0.62 level 0.123
+voice:noise 0.40 level 0.080
+voice:noise 0.70 level 0.140
+voice:noise 0.50 level 0.100
+voice:noise 0.61 level 0.122
+voice:noise 0.60 level 0.120
+spotted:player 4 at 11.0,0.0,10.8 keeper 14.5,0.0,6.0 t=4
+voice:noise 0.60 level 0.121
+voice:noise 0.36 level 0.073
+voice:noise 0.63 level 0.126
+voice:noise 0.61 level 0.122
+voice:noise 0.61 level 0.122
+voice:noise 0.55 level 0.109
+voice:noise 0.50 level 0.100
+voice:noise 0.63 level 0.126
+chat:from 4 WALL: WEBKIT HEARS YOU
+voice:noise 0.61 level 0.122
+caught:player 4 day 3 at 11.0,0.0,10.8 keeper 11.0,0.0,9.9 pale 14.6,-3.0,11.2 t=9
+voice:noise 0.63 level 0.125
+voice:noise 0.15 level 0.030
+voice:noise 0.61 level 0.122
+voice:noise 0.63 level 0.126
+voice:noise 0.61 level 0.122
+keeper:listening toward 2.6,3.0,8.4
+spotted:player 3 at 4.4,0.0,9.0 keeper 3.2,0.0,8.6 t=0
+voice:noise 0.61 level 0.121
+voice:noise 0.46 level 0.091
+caught:player 3 day 4 at 4.4,0.0,9.0 keeper 3.5,0.0,8.7 pale 14.6,-3.0,11.2 t=1
+
+----
+ready:8 ms house, 76736 triangles, format bgra8unorm-srgb, sound on
+room:vtzguuw player 2 of 2 here
+voice:heard player 1 level 0.1100 gain 1.321 wall false dist 1.8 packets 10 from 8.0,1.6,9.0 ear 8.0,1.6,10.8
+voice:heard player 1 level 0.0584 gain 1.321 wall false dist 1.8 packets 20 from 8.0,1.6,9.0 ear 8.0,1.6,10.8
+voice:heard player 1 level 0.1121 gain 1.321 wall false dist 1.8 packets 30 from 8.0,1.6,9.0 ear 8.0,1.6,10.8
+peer-joined:3
+voice:heard player 1 level 0.0604 gain 1.321 wall false dist 1.8 packets 40 from 8.0,1.6,9.0 ear 8.0,1.6,10.8
+spotted:player 1 at 8.0,0.0,9.0 keeper 8.0,0.0,4.3 t=308
+voice:heard player 1 level 0.1039 gain 1.321 wall false dist 1.8 packets 50 from 8.0,1.6,9.0 ear 8.0,1.6,10.8
+peer-joined:4
+voice:heard player 1 level 0.1005 gain 1.321 wall false dist 1.8 packets 60 from 8.0,1.6,9.0 ear 8.0,1.6,10.8
+caught:player 1 day 2 at 8.0,0.0,9.0 keeper 8.0,0.0,7.6 pale 14.6,-3.0,11.2 t=310
+voice:heard player 1 level 0.0515 gain 1.321 wall false dist 1.8 packets 70 from 8.0,1.6,9.0 ear 8.0,1.6,10.8
+voice:heard player 1 level 0.0976 gain 1.321 wall false dist 1.8 packets 80 from 8.0,1.6,9.0 ear 8.0,1.6,10.8
+chat:from 1 TALKER: CAN ANYONE HEAR ME?
+voice:heard player 1 level 0.0896 gain 1.321 wall false dist 1.8 packets 91 from 8.0,1.6,9.0 ear 8.0,1.6,10.8
+voice:heard player 1 level 0.0188 gain 0.090 wall true dist 6.6 packets 101 from 2.6,4.6,8.4 ear 8.0,1.6,10.8
+voice:heard player 1 level 0.0025 gain 0.090 wall true dist 6.6 packets 111 from 2.6,4.6,8.4 ear 8.0,1.6,10.8
+voice:heard player 1 level 0.0044 gain 0.090 wall true dist 6.6 packets 121 from 2.6,4.6,8.4 ear 8.0,1.6,10.8
+spotted:player 4 at 11.0,0.0,10.8 keeper 14.5,0.0,5.9 t=4
+voice:heard player 1 level 0.0049 gain 0.090 wall true dist 6.6 packets 131 from 2.6,4.6,8.4 ear 8.0,1.6,10.8
+voice:heard player 1 level 0.0049 gain 0.090 wall true dist 6.6 packets 141 from 2.6,4.6,8.4 ear 8.0,1.6,10.8
+voice:heard player 1 level 0.0055 gain 0.090 wall true dist 6.6 packets 151 from 2.6,4.6,8.4 ear 8.0,1.6,10.8
+voice:heard player 1 level 0.0017 gain 0.090 wall true dist 6.6 packets 161 from 2.6,4.6,8.4 ear 8.0,1.6,10.8
+chat:from 4 WALL: WEBKIT HEARS YOU
+voice:heard player 1 level 0.0067 gain 0.090 wall true dist 6.6 packets 171 from 2.6,4.6,8.4 ear 8.0,1.6,10.8
+caught:player 4 day 3 at 11.0,0.0,10.8 keeper 11.2,0.0,9.4 pale 14.6,-3.0,11.2 t=9
+voice:heard player 1 level 0.0061 gain 0.090 wall true dist 6.6 packets 182 from 2.6,4.6,8.4 ear 8.0,1.6,10.8
+voice:heard player 1 level 0.0022 gain 0.090 wall true dist 6.6 packets 192 from 2.6,4.6,8.4 ear 8.0,1.6,10.8
+spotted:player 3 at 4.4,0.0,9.0 keeper 3.2,0.0,8.6 t=0
+voice:heard player 1 level 0.0043 gain 0.090 wall true dist 6.6 packets 202 from 2.6,4.6,8.4 ear 8.0,1.6,10.8
+caught:player 3 day 4 at 4.4,0.0,9.0 keeper 3.3,0.0,8.6 pale 14.6,-3.0,11.2 t=1
+
+----
+ready:8 ms house, 76736 triangles, format bgra8unorm-srgb, sound on
+room:vtzguuw player 3 of 3 here
+mic:NO MICROPHONE HERE. YOU CAN STILL HEAR THE OTHERS
+voice:heard player 1 level 0.0000 gain 1.073 wall false dist 3.6 packets 1 from 8.0,1.6,9.0 ear 4.4,1.6,9.0
+spotted:player 1 at 8.0,0.0,9.0 keeper 8.0,0.0,4.3 t=308
+voice:heard player 1 level 0.0741 gain 1.073 wall false dist 3.6 packets 11 from 8.0,1.6,9.0 ear 4.4,1.6,9.0
+peer-joined:4
+voice:heard player 1 level 0.0929 gain 1.073 wall false dist 3.6 packets 21 from 8.0,1.6,9.0 ear 4.4,1.6,9.0
+caught:player 1 day 2 at 8.0,0.0,9.0 keeper 8.0,0.0,7.6 pale 14.6,-3.0,11.2 t=310
+voice:heard player 1 level 0.0245 gain 1.073 wall false dist 3.6 packets 31 from 8.0,1.6,9.0 ear 4.4,1.6,9.0
+voice:heard player 1 level 0.0921 gain 1.073 wall false dist 3.6 packets 41 from 8.0,1.6,9.0 ear 4.4,1.6,9.0
+chat:from 1 TALKER: CAN ANYONE HEAR ME?
+voice:heard player 1 level 0.0870 gain 1.073 wall false dist 3.6 packets 51 from 8.0,1.6,9.0 ear 4.4,1.6,9.0
+voice:heard player 1 level 0.0522 gain 0.150 wall true dist 3.5 packets 61 from 2.6,4.6,8.4 ear 4.4,1.6,9.0
+voice:heard player 1 level 0.0091 gain 0.150 wall true dist 3.5 packets 71 from 2.6,4.6,8.4 ear 4.4,1.6,9.0
+voice:heard player 1 level 0.0057 gain 0.150 wall true dist 3.5 packets 81 from 2.6,4.6,8.4 ear 4.4,1.6,9.0
+spotted:player 4 at 11.0,0.0,10.8 keeper 14.5,0.0,5.9 t=4
+voice:heard player 1 level 0.0090 gain 0.150 wall true dist 3.5 packets 92 from 2.6,4.6,8.4 ear 4.4,1.6,9.0
+voice:heard player 1 level 0.0015 gain 0.150 wall true dist 3.5 packets 102 from 2.6,4.6,8.4 ear 4.4,1.6,9.0
+voice:heard player 1 level 0.0057 gain 0.150 wall true dist 3.5 packets 112 from 2.6,4.6,8.4 ear 4.4,1.6,9.0
+voice:heard player 1 level 0.0088 gain 0.150 wall true dist 3.5 packets 122 from 2.6,4.6,8.4 ear 4.4,1.6,9.0
+voice:heard player 1 level 0.0114 gain 0.150 wall true dist 3.5 packets 132 from 2.6,4.6,8.4 ear 4.4,1.6,9.0
+chat:from 4 WALL: WEBKIT HEARS YOU
+caught:player 4 day 3 at 11.0,0.0,10.8 keeper 11.2,0.0,9.4 pale 14.6,-3.0,11.2 t=9
+voice:heard player 1 level 0.0064 gain 0.150 wall true dist 3.5 packets 142 from 2.6,4.6,8.4 ear 4.4,1.6,9.0
+voice:heard player 1 level 0.0019 gain 0.150 wall true dist 3.5 packets 152 from 2.6,4.6,8.4 ear 4.4,1.6,9.0
+voice:heard player 1 level 0.0122 gain 0.150 wall true dist 3.5 packets 162 from 2.6,4.6,8.4 ear 4.4,1.6,9.0
+spotted:player 3 at 4.4,0.0,9.0 keeper 3.2,0.0,8.6 t=0
+voice:heard player 1 level 0.0078 gain 0.150 wall true dist 3.5 packets 172 from 2.6,4.6,8.4 ear 4.4,1.6,9.0
+caught:player 3 day 4 at 4.4,0.0,9.0 keeper 3.3,0.0,8.6 pale 14.6,-3.0,11.2 t=1
+
+----
+ready:12 ms house, 76736 triangles, format bgra8unorm-srgb, sound on
+room:vtzguuw player 4 of 4 here
+voice:heard player 1 level 0.0286 gain 0.365 wall true dist 3.5 packets 10 from 8.0,1.6,9.0 ear 11.0,1.6,10.8
+caught:player 1 day 2 at 8.0,0.0,9.0 keeper 8.0,0.0,7.6 pale 14.6,-3.0,11.2 t=310
+voice:heard player 1 level 0.0188 gain 0.365 wall true dist 3.5 packets 21 from 8.0,1.6,9.0 ear 11.0,1.6,10.8
+voice:heard player 1 level 0.0272 gain 0.365 wall true dist 3.5 packets 31 from 8.0,1.6,9.0 ear 11.0,1.6,10.8
+chat:from 1 TALKER: CAN ANYONE HEAR ME?
+voice:heard player 1 level 0.0269 gain 0.365 wall true dist 3.5 packets 41 from 8.0,1.6,9.0 ear 11.0,1.6,10.8
+voice:heard player 1 level 0.0060 gain 0.064 wall true dist 9.2 packets 51 from 2.6,4.6,8.4 ear 11.0,1.6,10.8
+voice:heard player 1 level 0.0011 gain 0.064 wall true dist 9.2 packets 61 from 2.6,4.6,8.4 ear 11.0,1.6,10.8
+voice:heard player 1 level 0.0030 gain 0.064 wall true dist 9.2 packets 71 from 2.6,4.6,8.4 ear 11.0,1.6,10.8
+spotted:player 4 at 11.0,0.0,10.8 keeper 14.5,0.0,5.9 t=4
+voice:heard player 1 level 0.0030 gain 0.064 wall true dist 9.2 packets 81 from 2.6,4.6,8.4 ear 11.0,1.6,10.8
+voice:heard player 1 level 0.0030 gain 0.064 wall true dist 9.2 packets 91 from 2.6,4.6,8.4 ear 11.0,1.6,10.8
+voice:heard player 1 level 0.0035 gain 0.064 wall true dist 9.2 packets 101 from 2.6,4.6,8.4 ear 11.0,1.6,10.8
+voice:heard player 1 level 0.0009 gain 0.064 wall true dist 9.2 packets 111 from 2.6,4.6,8.4 ear 11.0,1.6,10.8
+chat:sent WEBKIT HEARS YOU
+voice:heard player 1 level 0.0041 gain 0.064 wall true dist 9.2 packets 121 from 2.6,4.6,8.4 ear 11.0,1.6,10.8
+caught:player 4 day 3 at 11.0,0.0,10.8 keeper 11.2,0.0,9.4 pale 14.6,-3.0,11.2 t=9
+voice:heard player 1 level 0.0048 gain 0.064 wall true dist 9.2 packets 132 from 2.6,4.6,8.4 ear 11.0,1.6,10.8
+voice:heard player 1 level 0.0027 gain 0.064 wall true dist 9.2 packets 142 from 2.6,4.6,8.4 ear 11.0,1.6,10.8
+spotted:player 3 at 4.4,0.0,9.0 keeper 3.2,0.0,8.6 t=0
+voice:heard player 1 level 0.0027 gain 0.064 wall true dist 9.2 packets 152 from 2.6,4.6,8.4 ear 11.0,1.6,10.8
+caught:player 3 day 4 at 4.4,0.0,9.0 keeper 3.3,0.0,8.6 pale 14.6,-3.0,11.2 t=1

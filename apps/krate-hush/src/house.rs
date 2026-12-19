@@ -1,0 +1,3008 @@
+// The house: four floors of rooms, every wall, floor, stair and piece of
+// furniture, built from the plan below into one mesh, plus everything the
+// game asks of the building -- where you can stand, what blocks a step or
+// a line of sight, which lamp lights which room, where the Keeper can walk.
+//
+// x runs east, z south, y up, in metres. The basement floor is at -3, the
+// ground floor at 0, the upstairs at 3 and the attic at 6.
+use crate::math::*;
+use crate::mesh::*;
+use crate::tex;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::f32::consts::{FRAC_PI_2, PI};
+use krate::prelude::*;
+
+pub const LEVEL_Y: [f32; 4] = [-3.0, 0.0, 3.0, 6.0];
+pub const WALL_H: f32 = 2.9;
+const T: f32 = 0.16;
+
+pub fn level_of(y: f32) -> usize {
+    if y < -1.4 {
+        0
+    } else if y < 1.6 {
+        1
+    } else if y < 4.6 {
+        2
+    } else {
+        3
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Aabb {
+    pub min: V3,
+    pub max: V3,
+}
+
+pub fn aabb(a: V3, b: V3) -> Aabb {
+    Aabb {
+        min: v3(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z)),
+        max: v3(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z)),
+    }
+}
+
+impl Aabb {
+    /// Where along a→b the segment first enters the box, 0..1.
+    pub fn hit(&self, a: V3, b: V3) -> Option<f32> {
+        let d = b.sub(a);
+        let mut t0 = 0.0f32;
+        let mut t1 = 1.0f32;
+        for (o, dv, lo, hi) in [
+            (a.x, d.x, self.min.x, self.max.x),
+            (a.y, d.y, self.min.y, self.max.y),
+            (a.z, d.z, self.min.z, self.max.z),
+        ] {
+            if dv.abs() < 1e-7 {
+                if o < lo || o > hi {
+                    return None;
+                }
+            } else {
+                let mut ta = (lo - o) / dv;
+                let mut tb = (hi - o) / dv;
+                if ta > tb {
+                    core::mem::swap(&mut ta, &mut tb);
+                }
+                t0 = t0.max(ta);
+                t1 = t1.min(tb);
+                if t0 > t1 {
+                    return None;
+                }
+            }
+        }
+        Some(t0)
+    }
+}
+
+// ---- rooms -----------------------------------------------------------------------
+
+pub struct Room {
+    pub lvl: usize,
+    pub x0: f32,
+    pub z0: f32,
+    pub x1: f32,
+    pub z1: f32,
+    pub name: &'static str,
+    pub wall: Mtl,
+    pub floor: Mtl,
+    pub ceil: Mtl,
+    /// Rooms open to this one without a door: their lamps reach here.
+    pub open_to: &'static [u8],
+}
+
+pub const OUTSIDE: u8 = 0;
+pub const LIVING: u8 = 1;
+pub const HALL: u8 = 2;
+pub const KITCHEN: u8 = 3;
+pub const DINING: u8 = 4;
+pub const STAIRS: u8 = 5;
+pub const BATH_G: u8 = 6;
+pub const LAUNDRY: u8 = 7;
+pub const GARAGE: u8 = 8;
+pub const CORRIDOR: u8 = 9;
+pub const BEDROOM: u8 = 10;
+pub const MASTER: u8 = 11;
+pub const NURSERY: u8 = 12;
+pub const BATH_U: u8 = 13;
+pub const STUDY: u8 = 14;
+pub const ATTIC: u8 = 15;
+pub const BASEMENT: u8 = 16;
+pub const BOILER: u8 = 17;
+pub const CELLAR: u8 = 18;
+pub const PORCH: u8 = 19;
+pub const ROOMS: usize = 20;
+
+const W: [f32; 3] = [1.0, 1.0, 1.0];
+
+fn rooms() -> Vec<Room> {
+    let r =
+        |lvl, x0, z0, x1, z1, name, wall: Mtl, floor: Mtl, ceil: Mtl, open_to: &'static [u8]| {
+            Room {
+                lvl,
+                x0,
+                z0,
+                x1,
+                z1,
+                name,
+                wall,
+                floor,
+                ceil,
+                open_to,
+            }
+        };
+    let ceil = mtl(tex::CEILING, [0.8, 0.78, 0.72]);
+    let wood_floor = mtl(tex::FLOOR, W);
+    vec![
+        r(
+            1,
+            -30.0,
+            -30.0,
+            50.0,
+            50.0,
+            "OUTSIDE",
+            mtl(tex::BOARDS, [0.42, 0.42, 0.45]),
+            mtl(tex::DIRT, [0.5, 0.5, 0.5]),
+            ceil,
+            &[],
+        ),
+        r(
+            1,
+            0.0,
+            6.0,
+            6.0,
+            12.0,
+            "LIVING ROOM",
+            mtl(tex::STRIPE, W),
+            wood_floor,
+            ceil,
+            &[HALL],
+        ),
+        r(
+            1,
+            6.0,
+            6.0,
+            10.0,
+            12.0,
+            "HALL",
+            mtl(tex::DAMASK, W),
+            wood_floor,
+            ceil,
+            &[LIVING, STAIRS],
+        ),
+        r(
+            1,
+            10.0,
+            6.0,
+            16.0,
+            12.0,
+            "KITCHEN",
+            mtl(tex::TILE, [0.85, 0.85, 0.8]),
+            mtl(tex::CHECKER, W),
+            ceil,
+            &[],
+        ),
+        r(
+            1,
+            0.0,
+            0.0,
+            6.0,
+            6.0,
+            "DINING ROOM",
+            mtl(tex::FLORAL, [0.85, 0.8, 0.8]),
+            wood_floor,
+            ceil,
+            &[],
+        ),
+        r(
+            1,
+            6.0,
+            0.0,
+            10.0,
+            6.0,
+            "STAIRS",
+            mtl(tex::DAMASK, [0.9, 0.9, 0.9]),
+            wood_floor,
+            ceil,
+            &[HALL],
+        ),
+        r(
+            1,
+            10.0,
+            0.0,
+            13.0,
+            6.0,
+            "BATHROOM",
+            mtl(tex::TILE, [0.7, 0.8, 0.8]),
+            mtl(tex::TILE, [0.6, 0.6, 0.6]),
+            ceil,
+            &[],
+        ),
+        r(
+            1,
+            13.0,
+            0.0,
+            16.0,
+            6.0,
+            "LAUNDRY",
+            mtl(tex::PLASTER, W),
+            mtl(tex::CONCRETE, W),
+            ceil,
+            &[],
+        ),
+        r(
+            1,
+            16.0,
+            0.0,
+            22.0,
+            6.0,
+            "GARAGE",
+            mtl(tex::BRICK, [0.7, 0.7, 0.7]),
+            mtl(tex::CONCRETE, [0.8, 0.8, 0.8]),
+            mtl(tex::BOARDS, [0.5, 0.5, 0.5]),
+            &[],
+        ),
+        r(
+            2,
+            6.0,
+            0.0,
+            10.0,
+            12.0,
+            "LANDING",
+            mtl(tex::DAMASK, [0.8, 0.8, 0.85]),
+            mtl(tex::CARPET, W),
+            ceil,
+            &[],
+        ),
+        r(
+            2,
+            0.0,
+            6.0,
+            6.0,
+            12.0,
+            "SPARE ROOM",
+            mtl(tex::SCRAWL, W),
+            wood_floor,
+            ceil,
+            &[],
+        ),
+        r(
+            2,
+            10.0,
+            6.0,
+            16.0,
+            12.0,
+            "BIG BEDROOM",
+            mtl(tex::DAMASK, [0.7, 0.75, 0.9]),
+            mtl(tex::CARPET, [0.7, 0.8, 0.9]),
+            ceil,
+            &[],
+        ),
+        r(
+            2,
+            0.0,
+            0.0,
+            6.0,
+            6.0,
+            "NURSERY",
+            mtl(tex::STRIPE, [0.9, 0.75, 0.8]),
+            wood_floor,
+            ceil,
+            &[],
+        ),
+        r(
+            2,
+            10.0,
+            0.0,
+            13.0,
+            6.0,
+            "UPSTAIRS BATH",
+            mtl(tex::TILE, [0.75, 0.75, 0.7]),
+            mtl(tex::TILE, [0.5, 0.5, 0.5]),
+            ceil,
+            &[],
+        ),
+        r(
+            2,
+            13.0,
+            0.0,
+            16.0,
+            6.0,
+            "STUDY",
+            mtl(tex::PANEL, W),
+            mtl(tex::CARPET, [0.6, 0.9, 0.6]),
+            ceil,
+            &[],
+        ),
+        r(
+            3,
+            0.0,
+            0.0,
+            16.0,
+            12.0,
+            "ATTIC",
+            mtl(tex::BOARDS, W),
+            mtl(tex::BOARDS, [0.8, 0.8, 0.8]),
+            mtl(tex::BOARDS, W),
+            &[],
+        ),
+        r(
+            0,
+            0.0,
+            0.0,
+            10.0,
+            12.0,
+            "BASEMENT",
+            mtl(tex::BRICK, W),
+            mtl(tex::DIRT, W),
+            mtl(tex::CONCRETE, [0.6, 0.6, 0.6]),
+            &[],
+        ),
+        r(
+            0,
+            10.0,
+            0.0,
+            16.0,
+            6.0,
+            "BOILER ROOM",
+            mtl(tex::BRICK, [0.8, 0.6, 0.5]),
+            mtl(tex::CONCRETE, [0.6, 0.6, 0.6]),
+            mtl(tex::CONCRETE, [0.6, 0.6, 0.6]),
+            &[],
+        ),
+        r(
+            0,
+            10.0,
+            6.0,
+            16.0,
+            12.0,
+            "CELLAR",
+            mtl(tex::BRICK, [0.6, 0.6, 0.6]),
+            mtl(tex::DIRT, W),
+            mtl(tex::CONCRETE, [0.6, 0.6, 0.6]),
+            &[BASEMENT],
+        ),
+        r(
+            1,
+            5.0,
+            12.0,
+            11.0,
+            16.0,
+            "PORCH",
+            mtl(tex::BOARDS, W),
+            mtl(tex::BOARDS, [0.6, 0.6, 0.6]),
+            ceil,
+            &[],
+        ),
+    ]
+}
+
+// ---- the plan: walls and their openings ----------------------------------------
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Gap {
+    /// A doorway with door number n.
+    Door(u8),
+    Arch,
+    Window,
+}
+
+struct Opening {
+    at: f32,
+    w: f32,
+    bottom: f32,
+    top: f32,
+    kind: Gap,
+}
+
+const fn door(at: f32, n: u8) -> Opening {
+    Opening {
+        at,
+        w: 1.0,
+        bottom: 0.0,
+        top: 2.15,
+        kind: Gap::Door(n),
+    }
+}
+const fn door_w(at: f32, w: f32, top: f32, n: u8) -> Opening {
+    Opening {
+        at,
+        w,
+        bottom: 0.0,
+        top,
+        kind: Gap::Door(n),
+    }
+}
+const fn arch(at: f32, w: f32) -> Opening {
+    Opening {
+        at,
+        w,
+        bottom: 0.0,
+        top: 2.4,
+        kind: Gap::Arch,
+    }
+}
+const fn window(at: f32) -> Opening {
+    Opening {
+        at,
+        w: 1.1,
+        bottom: 0.9,
+        top: 2.0,
+        kind: Gap::Window,
+    }
+}
+
+/// A straight wall: on `lvl`, at x = `c` running along z (`along_z`), or at
+/// z = `c` running along x, from `a` to `b`, `h` high.
+struct Wall {
+    lvl: usize,
+    along_z: bool,
+    c: f32,
+    a: f32,
+    b: f32,
+    h: f32,
+    gaps: &'static [Opening],
+}
+
+const fn wz(lvl: usize, x: f32, a: f32, b: f32, gaps: &'static [Opening]) -> Wall {
+    Wall {
+        lvl,
+        along_z: true,
+        c: x,
+        a,
+        b,
+        h: WALL_H,
+        gaps,
+    }
+}
+const fn wx(lvl: usize, z: f32, a: f32, b: f32, gaps: &'static [Opening]) -> Wall {
+    Wall {
+        lvl,
+        along_z: false,
+        c: z,
+        a,
+        b,
+        h: WALL_H,
+        gaps,
+    }
+}
+
+// Doors by number.
+pub const D_FRONT: u8 = 0;
+pub const D_BASEMENT: u8 = 4;
+pub const D_CUPBOARD: u8 = 5;
+pub const D_GARAGE: u8 = 15;
+
+const WALLS: &[Wall] = &[
+    // ground floor, outside
+    wx(
+        1,
+        0.0,
+        0.0,
+        16.0,
+        &[window(3.0), window(11.5), window(14.5)],
+    ),
+    wx(
+        1,
+        12.0,
+        0.0,
+        16.0,
+        &[window(3.0), door_w(8.0, 1.2, 2.2, D_FRONT), window(13.0)],
+    ),
+    wz(1, 0.0, 0.0, 12.0, &[window(3.0), window(7.0)]),
+    wz(1, 16.0, 6.0, 12.0, &[window(9.0)]),
+    wx(1, 0.0, 16.0, 22.0, &[]),
+    wz(1, 22.0, 0.0, 6.0, &[window(3.0)]),
+    wx(1, 6.0, 16.0, 22.0, &[door_w(19.0, 4.0, 2.6, D_GARAGE)]),
+    // ground floor, inside
+    wz(1, 6.0, 6.0, 12.0, &[arch(9.0, 2.0)]),
+    wz(1, 10.0, 6.0, 12.0, &[door(9.0, 1)]),
+    wx(1, 6.0, 0.0, 6.0, &[door(3.0, 2)]),
+    wx(1, 6.0, 6.0, 10.0, &[arch(8.0, 2.2)]),
+    wx(1, 6.0, 10.0, 16.0, &[door(11.5, 7), door(14.5, 6)]),
+    wz(1, 6.0, 0.0, 6.0, &[door_w(5.4, 0.9, 2.15, 3)]),
+    wz(1, 10.0, 0.0, 6.0, &[]),
+    wz(1, 13.0, 0.0, 6.0, &[]),
+    wz(1, 16.0, 0.0, 6.0, &[door(3.0, 8)]),
+    // the stairs down, walled in, with the basement door
+    wz(1, 7.4, 0.0, 4.8, &[door_w(0.45, 0.8, 2.15, D_BASEMENT)]),
+    wx(1, 4.8, 6.0, 7.4, &[]),
+    // the cupboard under the stairs, boarded shut
+    wz(1, 8.6, 0.0, 3.0, &[door_w(1.95, 0.8, 1.5, D_CUPBOARD)]),
+    // upstairs, outside
+    wx(
+        2,
+        0.0,
+        0.0,
+        16.0,
+        &[window(3.0), window(11.5), window(14.5)],
+    ),
+    wx(
+        2,
+        12.0,
+        0.0,
+        16.0,
+        &[window(3.0), window(8.0), window(13.0)],
+    ),
+    wz(2, 0.0, 0.0, 12.0, &[window(3.0), window(9.0)]),
+    wz(2, 16.0, 0.0, 12.0, &[window(3.0), window(9.0)]),
+    // upstairs, inside
+    wz(2, 6.0, 0.0, 12.0, &[door(4.5, 9), door(9.0, 10)]),
+    wz(
+        2,
+        10.0,
+        0.0,
+        12.0,
+        &[door_w(0.45, 0.8, 2.15, 11), door(9.0, 12)],
+    ),
+    wx(2, 6.0, 0.0, 6.0, &[]),
+    wx(2, 6.0, 10.0, 16.0, &[door(14.5, 13)]),
+    wz(2, 13.0, 0.0, 6.0, &[]),
+    // basement
+    wx(0, 0.0, 0.0, 16.0, &[]),
+    wx(0, 12.0, 0.0, 16.0, &[]),
+    wz(0, 0.0, 0.0, 12.0, &[]),
+    wz(0, 16.0, 0.0, 12.0, &[]),
+    wz(0, 10.0, 0.0, 6.0, &[door(3.0, 14)]),
+    wz(0, 10.0, 6.0, 12.0, &[arch(9.0, 1.4)]),
+    wx(0, 6.0, 10.0, 16.0, &[]),
+    wz(0, 7.4, 0.0, 4.8, &[]),
+    wz(0, 6.0, 0.0, 4.8, &[]),
+];
+
+// ---- doors -----------------------------------------------------------------------
+
+pub struct DoorDef {
+    /// The hinge, at floor height.
+    pub hinge: V3,
+    /// From the hinge to the latch when closed.
+    pub along: V3,
+    pub w: f32,
+    pub h: f32,
+    /// Which way it swings: +1 or -1 about y.
+    pub swing: f32,
+    pub lvl: usize,
+    /// Its middle, at handle height: where a person reaches for it.
+    pub centre: V3,
+    pub rooms: (u8, u8),
+}
+
+// ---- lamps ----------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum LampKind {
+    Steady,
+    Flicker,
+    Fire,
+    /// The lamp that dies on the first day.
+    Dying,
+    /// Only once the fuse is in.
+    Power,
+    Moon,
+    Porch,
+}
+
+pub struct Lamp {
+    pub pos: V3,
+    pub color: [f32; 3],
+    pub radius: f32,
+    pub room: u8,
+    pub mask: u32,
+    pub kind: LampKind,
+}
+
+// ---- where a person stands ---------------------------------------------------------
+
+#[derive(Clone, Copy)]
+pub struct Walk {
+    pub x0: f32,
+    pub z0: f32,
+    pub x1: f32,
+    pub z1: f32,
+    /// Flat at h0, or a ramp from h0 at z = za to h1 at z = zb.
+    pub h0: f32,
+    pub h1: f32,
+    pub ramp: Option<(f32, f32)>,
+    pub ladder: bool,
+}
+
+impl Walk {
+    fn height(&self, z: f32) -> f32 {
+        match self.ramp {
+            None => self.h0,
+            Some((za, zb)) => lerp(self.h0, self.h1, clamp((z - za) / (zb - za), 0.0, 1.0)),
+        }
+    }
+}
+
+// ---- hiding places ----------------------------------------------------------------
+
+#[derive(Clone, Copy)]
+pub struct Hide {
+    pub room: u8,
+    /// Where the person reaches to hide.
+    pub at: V3,
+    /// Where the eye is while hidden, and which way it looks.
+    pub eye: V3,
+    pub yaw: f32,
+    /// Where they stand when they come out.
+    pub exit: V3,
+    /// 0 under a bed, 1 a wardrobe (slats to look through), 2 a chest
+    /// (a crack under the lid).
+    pub kind: u8,
+}
+
+// ---- the Keeper's paths ---------------------------------------------------------------
+
+pub struct Edge {
+    pub a: usize,
+    pub b: usize,
+    pub door: Option<u8>,
+    pub ladder: bool,
+}
+
+/// Where an item may be found: on a surface, in a room.
+#[derive(Clone, Copy)]
+pub struct Spot {
+    pub pos: V3,
+    pub room: u8,
+}
+
+/// Things fixed in the house that a person uses.
+pub struct Fixtures {
+    pub keypad: V3,
+    pub fuse_box: V3,
+    pub safe: V3,
+    pub car: V3,
+    pub car_fuel: V3,
+    pub garage_button: V3,
+    pub hatch: (f32, f32, f32, f32),
+    pub hatch_pull: V3,
+    pub clock: V3,
+    pub doll: V3,
+    pub rocking: V3,
+    pub sheet: V3,
+    pub tv: V3,
+}
+
+pub struct House {
+    pub rooms: Vec<Room>,
+    pub lamps: Vec<Lamp>,
+    pub walks: Vec<Walk>,
+    pub boxes: Vec<Aabb>,
+    /// Boxes before this index are walls, floors and railings; the rest
+    /// is furniture (which blocks walking and sight, not reaching).
+    pub walls_end: usize,
+    pub mesh: Mesh,
+    pub doors: Vec<DoorDef>,
+    pub hides: Vec<Hide>,
+    pub nodes: Vec<V3>,
+    pub edges: Vec<Edge>,
+    pub spots: Vec<Spot>,
+    pub creaks: Vec<V3>,
+    pub vases: Vec<V3>,
+    pub notes: Vec<Spot>,
+    pub fix: Fixtures,
+    pub patrol: Vec<usize>,
+}
+
+fn rect_minus(r: (f32, f32, f32, f32), h: (f32, f32, f32, f32)) -> Vec<(f32, f32, f32, f32)> {
+    let (x0, z0, x1, z1) = r;
+    let (hx0, hz0, hx1, hz1) = h;
+    if hx1 <= x0 || hx0 >= x1 || hz1 <= z0 || hz0 >= z1 {
+        return vec![r];
+    }
+    let mut out = Vec::new();
+    if hz0 > z0 {
+        out.push((x0, z0, x1, hz0));
+    }
+    if hz1 < z1 {
+        out.push((x0, hz1, x1, z1));
+    }
+    let (mz0, mz1) = (hz0.max(z0), hz1.min(z1));
+    if hx0 > x0 {
+        out.push((x0, mz0, hx0, mz1));
+    }
+    if hx1 < x1 {
+        out.push((hx1, mz0, x1, mz1));
+    }
+    out
+}
+
+/// Holes in each level's floor: the stairs down, the stairs up, the hatch.
+const HOLE_BASEMENT_STAIRS: (f32, f32, f32, f32) = (6.0, 0.9, 7.4, 4.8);
+const HOLE_UP_STAIRS: (f32, f32, f32, f32) = (8.6, 0.9, 10.0, 5.4);
+pub const HATCH: (f32, f32, f32, f32) = (7.0, 6.4, 8.4, 8.4);
+
+fn floor_holes(lvl: usize) -> &'static [(f32, f32, f32, f32)] {
+    match lvl {
+        1 => &[HOLE_BASEMENT_STAIRS],
+        2 => &[HOLE_UP_STAIRS],
+        3 => &[HATCH],
+        _ => &[],
+    }
+}
+
+/// Builds the static house into a mesh, adding the colliders as it goes.
+struct Build {
+    mesh: Mesh,
+    boxes: Vec<Aabb>,
+    room: u8,
+    y: f32,
+}
+
+impl Build {
+    fn solid(&mut self, a: V3, b: V3) {
+        self.boxes.push(aabb(a, b));
+    }
+
+    /// A piece of furniture built in its own space (front toward -z), turned
+    /// a quarter `rot` times and set down at (x, z) on the room's floor.
+    /// `half` is its footprint and height for collisions; None walks through.
+    fn put(
+        &mut self,
+        x: f32,
+        z: f32,
+        rot: u8,
+        half: Option<(f32, f32, f32)>,
+        f: impl FnOnce(&mut Mesh),
+    ) {
+        let mut m = Mesh::new();
+        f(&mut m);
+        let start = self.mesh.verts();
+        self.mesh
+            .place(&m, v3(x, self.y, z), rot as f32 * FRAC_PI_2);
+        self.mesh.set_room(start, self.room);
+        if let Some((hx, hz, hy)) = half {
+            let (ex, ez) = if rot % 2 == 1 { (hz, hx) } else { (hx, hz) };
+            self.solid(v3(x - ex, self.y, z - ez), v3(x + ex, self.y + hy, z + ez));
+        }
+    }
+}
+
+// ---- materials --------------------------------------------------------------------
+
+const WOOD_M: Mtl = mtl(tex::WOOD, W).density(2.0);
+const DARK_WOOD: Mtl = mtl(tex::WOOD, [0.6, 0.55, 0.5]).density(2.0);
+const FAB: Mtl = mtl(tex::FABRIC, W).density(2.0);
+const METAL_M: Mtl = mtl(tex::METAL, W).density(2.0);
+const WHITE: Mtl = mtl(tex::FLAT, [0.7, 0.7, 0.68]);
+const BLACK: Mtl = mtl(tex::FLAT, [0.04, 0.04, 0.04]);
+const CERAMIC: Mtl = mtl(tex::FLAT, [0.75, 0.75, 0.72]);
+const RUST_M: Mtl = mtl(tex::RUST, W).density(2.0);
+const PAPER_M: Mtl = mtl(tex::PAPER, W);
+
+// ---- furniture, built at the origin, front toward -z --------------------------------
+
+fn bed(m: &mut Mesh, w: f32, l: f32, blanket: [f32; 3]) {
+    let (hw, hl) = (w * 0.5, l * 0.5);
+    for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        m.cuboid(
+            v3(sx * hw - 0.04 * sx, 0.0, sz * hl - 0.04 * sz),
+            v3(sx * hw, 0.32, sz * hl),
+            DARK_WOOD,
+        );
+    }
+    m.cuboid(v3(-hw, 0.3, -hl), v3(hw, 0.4, hl), DARK_WOOD);
+    m.cuboid(
+        v3(-hw + 0.03, 0.4, -hl + 0.03),
+        v3(hw - 0.03, 0.56, hl - 0.03),
+        mtl(tex::FABRIC, [0.75, 0.72, 0.65]).density(2.0),
+    );
+    m.cuboid(
+        v3(-hw + 0.02, 0.5, -hl + 0.02),
+        v3(hw - 0.02, 0.6, hl * 0.45),
+        FAB.tint(blanket),
+    );
+    m.cuboid(
+        v3(-hw + 0.12, 0.56, hl - 0.45),
+        v3(hw - 0.12, 0.68, hl - 0.1),
+        mtl(tex::FABRIC, [0.85, 0.83, 0.78]).density(3.0),
+    );
+    m.cuboid(v3(-hw, 0.0, hl), v3(hw, 1.15, hl + 0.06), DARK_WOOD);
+    m.cuboid(v3(-hw, 0.32, -hl - 0.06), v3(hw, 0.7, -hl), DARK_WOOD);
+}
+
+fn wardrobe(m: &mut Mesh) {
+    // Back, sides, floor and top; the front is slats with gaps, so whoever
+    // hides inside can see out.
+    m.cuboid(v3(-0.55, 0.0, 0.26), v3(0.55, 2.05, 0.3), DARK_WOOD);
+    m.cuboid(v3(-0.55, 0.0, -0.3), v3(-0.51, 2.05, 0.3), DARK_WOOD);
+    m.cuboid(v3(0.51, 0.0, -0.3), v3(0.55, 2.05, 0.3), DARK_WOOD);
+    m.cuboid(v3(-0.55, 0.0, -0.3), v3(0.55, 0.45, 0.3), DARK_WOOD);
+    m.cuboid(v3(-0.55, 1.93, -0.3), v3(0.55, 2.05, 0.3), DARK_WOOD);
+    m.cuboid(v3(-0.6, 2.05, -0.34), v3(0.6, 2.15, 0.34), DARK_WOOD);
+    // Slatted doors, a seam between them, two knobs.
+    for i in 0..9 {
+        let y = 0.5 + i as f32 * 0.15;
+        m.cuboid(v3(-0.5, y, -0.33), v3(0.5, y + 0.06, -0.3), WOOD_M);
+    }
+    m.cuboid(v3(-0.01, 0.1, -0.335), v3(0.01, 1.95, -0.3), BLACK);
+    m.cuboid(v3(-0.08, 1.0, -0.36), v3(-0.04, 1.05, -0.33), METAL_M);
+    m.cuboid(v3(0.04, 1.0, -0.36), v3(0.08, 1.05, -0.33), METAL_M);
+}
+
+fn table(m: &mut Mesh, w: f32, d: f32, h: f32, top: Mtl) {
+    let (hw, hd) = (w * 0.5, d * 0.5);
+    m.cuboid(v3(-hw, h - 0.05, -hd), v3(hw, h, hd), top);
+    for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        let (x, z) = (sx * (hw - 0.06), sz * (hd - 0.06));
+        m.cuboid(
+            v3(x - 0.03, 0.0, z - 0.03),
+            v3(x + 0.03, h - 0.05, z + 0.03),
+            DARK_WOOD,
+        );
+    }
+}
+
+fn chair(m: &mut Mesh) {
+    table(m, 0.42, 0.42, 0.46, WOOD_M);
+    m.cuboid(v3(-0.21, 0.46, 0.17), v3(0.21, 1.0, 0.21), WOOD_M);
+}
+
+fn sofa(m: &mut Mesh, w: f32, tint: [f32; 3]) {
+    let hw = w * 0.5;
+    let f = FAB.tint(tint);
+    m.cuboid(v3(-hw, 0.08, -0.42), v3(hw, 0.45, 0.42), f);
+    m.cuboid(v3(-hw, 0.08, 0.22), v3(hw, 0.95, 0.42), f);
+    m.cuboid(v3(-hw, 0.08, -0.42), v3(-hw + 0.18, 0.65, 0.42), f);
+    m.cuboid(v3(hw - 0.18, 0.08, -0.42), v3(hw, 0.65, 0.42), f);
+    m.cuboid(
+        v3(-hw + 0.2, 0.45, -0.4),
+        v3(hw - 0.2, 0.55, 0.2),
+        f.tint([tint[0] * 1.1, tint[1] * 1.1, tint[2] * 1.1]),
+    );
+}
+
+fn shelf(m: &mut Mesh, w: f32, h: f32, d: f32, books: bool, seed: u32) {
+    let (hw, hd) = (w * 0.5, d * 0.5);
+    m.cuboid(v3(-hw, 0.0, hd - 0.03), v3(hw, h, hd), DARK_WOOD);
+    m.cuboid(v3(-hw, 0.0, -hd), v3(-hw + 0.03, h, hd), DARK_WOOD);
+    m.cuboid(v3(hw - 0.03, 0.0, -hd), v3(hw, h, hd), DARK_WOOD);
+    let rows = (h / 0.42) as u32;
+    let mut rng = Rng::new(seed);
+    for r in 0..=rows {
+        let y = r as f32 * (h - 0.03) / rows as f32;
+        m.cuboid(v3(-hw, y, -hd), v3(hw, y + 0.03, hd), DARK_WOOD);
+        if r == rows {
+            break;
+        }
+        let mut x = -hw + 0.04;
+        while x < hw - 0.1 {
+            let bw = 0.03 + rng.f() * 0.05;
+            if rng.f() < 0.15 {
+                x += bw * 2.0;
+                continue;
+            }
+            let bh = 0.2 + rng.f() * 0.14;
+            let tint = if books {
+                [
+                    [0.5, 0.15, 0.12],
+                    [0.15, 0.25, 0.18],
+                    [0.2, 0.2, 0.35],
+                    [0.45, 0.38, 0.25],
+                    [0.2, 0.18, 0.16],
+                ][rng.below(5)]
+            } else {
+                [0.3 + rng.f() * 0.3, 0.3 + rng.f() * 0.2, 0.2]
+            };
+            if books {
+                m.cuboid(
+                    v3(x, y + 0.03, -hd + 0.04),
+                    v3(x + bw, y + 0.03 + bh, hd - 0.06),
+                    mtl(tex::FLAT, tint),
+                );
+            } else {
+                // Jars: short, glassy, something dark inside.
+                m.prism(
+                    v3(x + 0.05, y + 0.03, 0.0),
+                    v3(x + 0.05, y + 0.18, 0.0),
+                    0.045,
+                    0.04,
+                    6,
+                    mtl(tex::FLAT, tint),
+                );
+                x += 0.06;
+            }
+            x += bw + 0.005;
+        }
+    }
+}
+
+fn counter(m: &mut Mesh, w: f32) {
+    let hw = w * 0.5;
+    m.cuboid(
+        v3(-hw, 0.0, -0.3),
+        v3(hw, 0.86, 0.3),
+        mtl(tex::WOOD, [0.75, 0.7, 0.62]).density(2.0),
+    );
+    m.cuboid(
+        v3(-hw, 0.86, -0.32),
+        v3(hw, 0.92, 0.32),
+        mtl(tex::CONCRETE, [0.8, 0.78, 0.72]).density(2.0),
+    );
+    m.cuboid(
+        v3(-hw + 0.03, 0.6, -0.31),
+        v3(hw - 0.03, 0.8, -0.3),
+        mtl(tex::WOOD, [0.6, 0.55, 0.5]).density(3.0),
+    );
+    m.cuboid(v3(-0.05, 0.68, -0.33), v3(0.05, 0.71, -0.31), METAL_M);
+}
+
+fn painting(m: &mut Mesh, w: f32, h: f32, layer: u8) {
+    // Hung flat on a wall, facing -z; the frame is part of the picture.
+    m.cuboid(v3(-w * 0.5, 0.0, 0.0), v3(w * 0.5, h, 0.04), DARK_WOOD);
+    let (x, z) = (w * 0.5, -0.003);
+    m.quad(
+        [v3(x, h, z), v3(-x, h, z), v3(-x, 0.0, z), v3(x, 0.0, z)],
+        [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)],
+        &mtl(layer, W),
+    );
+}
+
+fn lamp_shade(m: &mut Mesh, glow: f32) {
+    m.cuboid(v3(-0.01, 0.0, -0.01), v3(0.01, 0.35, 0.01), BLACK);
+    m.prism(
+        v3(0.0, -0.18, 0.0),
+        v3(0.0, 0.0, 0.0),
+        0.22,
+        0.12,
+        8,
+        mtl(tex::FABRIC, [0.6, 0.5, 0.35]).glow(glow * 0.3),
+    );
+    m.prism(
+        v3(0.0, -0.13, 0.0),
+        v3(0.0, -0.05, 0.0),
+        0.05,
+        0.05,
+        6,
+        mtl(tex::FLAT, [1.0, 0.85, 0.6]).glow(glow),
+    );
+}
+
+fn car(m: &mut Mesh) {
+    // An old estate car, its nose toward -z.
+    let body = mtl(tex::METAL, [0.35, 0.12, 0.1]).density(1.0);
+    m.cuboid(v3(-0.88, 0.3, -2.0), v3(0.88, 0.85, 2.0), body);
+    m.cuboid(
+        v3(-0.82, 0.85, -0.7),
+        v3(0.82, 1.35, 1.8),
+        mtl(tex::GLASS, [0.6, 0.6, 0.7]),
+    );
+    m.cuboid(v3(-0.84, 1.33, -0.7), v3(0.84, 1.4, 1.8), body);
+    for (x, z) in [(-0.86, -1.3), (0.86, -1.3), (-0.86, 1.3), (0.86, 1.3)] {
+        m.prism(
+            v3(x - 0.12, 0.32, z),
+            v3(x + 0.12, 0.32, z),
+            0.32,
+            0.32,
+            10,
+            BLACK,
+        );
+    }
+    m.cuboid(
+        v3(-0.7, 0.55, -2.03),
+        v3(-0.45, 0.7, -2.0),
+        mtl(tex::FLAT, [0.6, 0.6, 0.5]),
+    );
+    m.cuboid(
+        v3(0.45, 0.55, -2.03),
+        v3(0.7, 0.7, -2.0),
+        mtl(tex::FLAT, [0.6, 0.6, 0.5]),
+    );
+    m.cuboid(v3(-0.9, 0.25, -2.05), v3(0.9, 0.35, -1.95), METAL_M);
+    m.cuboid(v3(-0.9, 0.25, 1.95), v3(0.9, 0.35, 2.05), METAL_M);
+}
+
+fn grandfather_clock(m: &mut Mesh) {
+    m.cuboid(v3(-0.25, 0.0, -0.2), v3(0.25, 2.1, 0.2), DARK_WOOD);
+    m.cuboid(
+        v3(-0.18, 1.55, -0.21),
+        v3(0.18, 1.9, -0.2),
+        mtl(tex::PAPER, [0.9, 0.85, 0.7]),
+    );
+    m.cuboid(v3(-0.01, 1.72, -0.215), v3(0.01, 1.85, -0.21), BLACK);
+    m.cuboid(v3(-0.01, 1.72, -0.215), v3(0.09, 1.74, -0.21), BLACK);
+    m.cuboid(
+        v3(-0.15, 0.3, -0.21),
+        v3(0.15, 1.45, -0.205),
+        mtl(tex::GLASS, [0.5, 0.5, 0.5]),
+    );
+}
+
+fn fireplace(m: &mut Mesh) {
+    let brick = mtl(tex::BRICK, W).density(2.0);
+    m.cuboid(v3(-0.9, 0.0, -0.1), v3(-0.5, 1.2, 0.35), brick);
+    m.cuboid(v3(0.5, 0.0, -0.1), v3(0.9, 1.2, 0.35), brick);
+    m.cuboid(v3(-0.9, 0.8, -0.1), v3(0.9, 1.2, 0.35), brick);
+    m.cuboid(v3(-1.0, 1.2, -0.2), v3(1.0, 1.3, 0.35), DARK_WOOD);
+    m.cuboid(v3(-0.5, 0.0, 0.1), v3(0.5, 0.8, 0.35), BLACK);
+    // Embers.
+    for i in 0..5 {
+        let x = -0.3 + i as f32 * 0.15;
+        m.cuboid(
+            v3(x, 0.02, 0.0),
+            v3(x + 0.1, 0.07, 0.15),
+            mtl(tex::FLAT, [1.0, 0.3, 0.05]).glow(1.2),
+        );
+    }
+    m.cuboid(v3(-0.5, 1.3, 0.25), v3(0.5, 2.9, 0.35), brick);
+}
+
+fn bathtub(m: &mut Mesh, water: [f32; 3]) {
+    m.cuboid(v3(-0.4, 0.0, -0.85), v3(0.4, 0.55, 0.85), CERAMIC);
+    m.cuboid(
+        v3(-0.33, 0.35, -0.78),
+        v3(0.33, 0.551, 0.78),
+        mtl(tex::FLAT, water).glow(0.02),
+    );
+}
+
+fn toilet(m: &mut Mesh) {
+    m.cuboid(v3(-0.18, 0.0, -0.25), v3(0.18, 0.42, 0.15), CERAMIC);
+    m.cuboid(v3(-0.2, 0.42, -0.28), v3(0.2, 0.46, 0.15), CERAMIC);
+    m.cuboid(v3(-0.22, 0.42, 0.12), v3(0.22, 0.85, 0.3), CERAMIC);
+}
+
+fn sink(m: &mut Mesh) {
+    m.cuboid(
+        v3(-0.3, 0.0, -0.22),
+        v3(0.3, 0.8, 0.25),
+        mtl(tex::WOOD, [0.8, 0.8, 0.8]).density(2.0),
+    );
+    m.cuboid(v3(-0.32, 0.8, -0.25), v3(0.32, 0.88, 0.27), CERAMIC);
+    m.cuboid(v3(-0.03, 0.88, 0.15), v3(0.03, 1.05, 0.2), METAL_M);
+}
+
+fn mirror(m: &mut Mesh, broken: bool) {
+    m.cuboid_faces(
+        v3(-0.3, 0.0, 0.0),
+        v3(0.3, 0.7, 0.03),
+        [
+            Some(DARK_WOOD),
+            Some(DARK_WOOD),
+            Some(DARK_WOOD),
+            Some(DARK_WOOD),
+            Some(
+                mtl(
+                    tex::GLASS,
+                    if broken {
+                        [0.5, 0.45, 0.45]
+                    } else {
+                        [0.8, 0.85, 0.9]
+                    },
+                )
+                .glow(0.04),
+            ),
+            Some(DARK_WOOD),
+        ],
+    );
+}
+
+fn boxes_pile(m: &mut Mesh, seed: u32) {
+    let mut rng = Rng::new(seed);
+    let card = |t: f32| mtl(tex::BOARDS, [0.55 * t, 0.45 * t, 0.3 * t]).density(2.0);
+    let mut y = 0.0;
+    for _ in 0..(2 + rng.below(2)) {
+        let (w, h, d) = (
+            0.35 + rng.f() * 0.25,
+            0.3 + rng.f() * 0.2,
+            0.35 + rng.f() * 0.2,
+        );
+        let (ox, oz) = (rng.s() * 0.08, rng.s() * 0.08);
+        m.cuboid(
+            v3(ox - w, y, oz - d),
+            v3(ox + w, y + h, oz + d),
+            card(0.7 + rng.f() * 0.4),
+        );
+        y += h;
+    }
+}
+
+fn dress_form(m: &mut Mesh) {
+    m.prism(v3(0.0, 0.0, 0.0), v3(0.0, 0.9, 0.0), 0.02, 0.02, 4, BLACK);
+    m.prism(v3(0.0, 0.0, 0.0), v3(0.0, 0.04, 0.0), 0.25, 0.25, 6, BLACK);
+    m.prism(
+        v3(0.0, 0.85, 0.0),
+        v3(0.0, 1.25, 0.0),
+        0.2,
+        0.15,
+        8,
+        mtl(tex::FABRIC, [0.6, 0.55, 0.45]).density(2.0),
+    );
+    m.prism(
+        v3(0.0, 1.25, 0.0),
+        v3(0.0, 1.5, 0.0),
+        0.15,
+        0.2,
+        8,
+        mtl(tex::FABRIC, [0.6, 0.55, 0.45]).density(2.0),
+    );
+    m.prism(
+        v3(0.0, 1.5, 0.0),
+        v3(0.0, 1.58, 0.0),
+        0.2,
+        0.05,
+        8,
+        mtl(tex::FABRIC, [0.6, 0.55, 0.45]).density(2.0),
+    );
+}
+
+fn boiler(m: &mut Mesh) {
+    m.prism(v3(0.0, 0.0, 0.0), v3(0.0, 2.0, 0.0), 0.55, 0.55, 12, RUST_M);
+    m.prism(v3(0.0, 2.0, 0.0), v3(0.0, 2.9, 0.0), 0.08, 0.08, 6, RUST_M);
+    m.prism(v3(-0.8, 1.6, 0.0), v3(0.0, 1.6, 0.0), 0.06, 0.06, 6, RUST_M);
+    m.cuboid(
+        v3(-0.15, 0.25, -0.57),
+        v3(0.15, 0.45, -0.5),
+        mtl(tex::FLAT, [1.0, 0.25, 0.05]).glow(1.0),
+    );
+}
+
+fn chair_with_ropes(m: &mut Mesh) {
+    chair(m);
+    let rope = mtl(tex::FABRIC, [0.6, 0.5, 0.3]).density(4.0);
+    m.cuboid(v3(-0.23, 0.5, 0.14), v3(0.23, 0.55, 0.24), rope);
+    m.cuboid(v3(-0.23, 0.78, 0.14), v3(0.23, 0.83, 0.24), rope);
+    m.cuboid(v3(-0.22, 0.2, -0.22), v3(-0.18, 0.25, -0.18), rope);
+    m.cuboid(v3(0.18, 0.2, -0.22), v3(0.22, 0.25, -0.18), rope);
+    // A dark stain under it.
+    m.cuboid(
+        v3(-0.6, 0.005, -0.5),
+        v3(0.5, 0.01, 0.6),
+        mtl(tex::FLAT, [0.12, 0.02, 0.02]),
+    );
+}
+
+fn cage(m: &mut Mesh) {
+    let bar = RUST_M;
+    for i in 0..9 {
+        let t = -0.8 + i as f32 * 0.2;
+        m.cuboid(v3(t - 0.015, 0.0, -0.8), v3(t + 0.015, 1.6, -0.77), bar);
+        m.cuboid(v3(t - 0.015, 0.0, 0.77), v3(t + 0.015, 1.6, 0.8), bar);
+        m.cuboid(v3(-0.8, 0.0, t - 0.015), v3(-0.77, 1.6, t + 0.015), bar);
+    }
+    m.cuboid(v3(-0.8, 1.58, -0.8), v3(0.8, 1.62, 0.8), bar);
+    m.cuboid(
+        v3(-0.75, 0.0, -0.75),
+        v3(0.75, 0.04, 0.75),
+        mtl(tex::FABRIC, [0.3, 0.28, 0.22]),
+    );
+}
+
+fn freezer(m: &mut Mesh) {
+    m.cuboid(
+        v3(-0.75, 0.0, -0.4),
+        v3(0.75, 0.9, 0.4),
+        mtl(tex::METAL, [0.8, 0.8, 0.75]).density(1.0),
+    );
+    m.cuboid(
+        v3(-0.77, 0.9, -0.42),
+        v3(0.77, 0.97, 0.42),
+        mtl(tex::METAL, [0.7, 0.7, 0.65]).density(1.0),
+    );
+    m.cuboid(v3(-0.2, 0.8, -0.44), v3(0.2, 0.85, -0.42), BLACK);
+}
+
+fn trunk(m: &mut Mesh) {
+    m.cuboid(
+        v3(-0.55, 0.0, -0.32),
+        v3(0.55, 0.55, 0.32),
+        mtl(tex::WOOD, [0.5, 0.35, 0.25]).density(2.0),
+    );
+    m.cuboid(v3(-0.57, 0.55, -0.34), v3(0.57, 0.62, 0.34), DARK_WOOD);
+    for x in [-0.4, 0.4] {
+        m.cuboid(
+            v3(x - 0.03, 0.0, -0.335),
+            v3(x + 0.03, 0.62, 0.335),
+            METAL_M,
+        );
+    }
+}
+
+fn crib(m: &mut Mesh) {
+    let w = mtl(tex::FLAT, [0.65, 0.6, 0.55]);
+    m.cuboid(v3(-0.4, 0.3, -0.65), v3(0.4, 0.35, 0.65), w);
+    for i in 0..13 {
+        let z = -0.6 + i as f32 * 0.1;
+        m.cuboid(v3(-0.42, 0.0, z - 0.012), v3(-0.39, 0.95, z + 0.012), w);
+        if i != 6 && i != 7 {
+            m.cuboid(v3(0.39, 0.0, z - 0.012), v3(0.42, 0.95, z + 0.012), w);
+        }
+    }
+    m.cuboid(v3(-0.42, 0.9, -0.66), v3(0.42, 0.95, 0.66), w);
+}
+
+fn workbench(m: &mut Mesh) {
+    table(m, 1.8, 0.7, 0.9, WOOD_M);
+    m.cuboid(
+        v3(-0.9, 0.9, 0.3),
+        v3(0.9, 1.7, 0.35),
+        mtl(tex::BOARDS, [0.6, 0.55, 0.5]).density(2.0),
+    );
+    for i in 0..6 {
+        let x = -0.7 + i as f32 * 0.28;
+        m.cuboid(v3(x, 1.25, 0.26), v3(x + 0.04, 1.45, 0.3), METAL_M);
+    }
+}
+
+fn washing_machine(m: &mut Mesh) {
+    m.cuboid(v3(-0.3, 0.0, -0.3), v3(0.3, 0.85, 0.3), WHITE);
+    m.prism(
+        v3(0.0, 0.42, -0.31),
+        v3(0.0, 0.42, -0.3),
+        0.18,
+        0.18,
+        10,
+        mtl(tex::GLASS, W),
+    );
+}
+
+fn fridge(m: &mut Mesh) {
+    m.cuboid(
+        v3(-0.35, 0.0, -0.33),
+        v3(0.35, 1.8, 0.33),
+        mtl(tex::METAL, [0.85, 0.85, 0.8]).density(1.0),
+    );
+    m.cuboid(v3(-0.35, 1.18, -0.34), v3(0.35, 1.2, -0.33), BLACK);
+    m.cuboid(v3(0.25, 0.8, -0.38), v3(0.28, 1.1, -0.34), METAL_M);
+}
+
+fn stove(m: &mut Mesh) {
+    m.cuboid(
+        v3(-0.3, 0.0, -0.3),
+        v3(0.3, 0.9, 0.3),
+        mtl(tex::METAL, [0.5, 0.5, 0.48]).density(2.0),
+    );
+    for (x, z) in [(-0.13, -0.12), (0.13, -0.12), (-0.13, 0.12), (0.13, 0.12)] {
+        m.prism(v3(x, 0.9, z), v3(x, 0.92, z), 0.09, 0.09, 8, BLACK);
+    }
+    m.cuboid(v3(-0.25, 0.15, -0.31), v3(0.25, 0.6, -0.3), BLACK);
+}
+
+fn rocking_horse(m: &mut Mesh) {
+    let w = mtl(tex::WOOD, [0.7, 0.55, 0.4]).density(2.0);
+    m.cuboid(v3(-0.08, 0.0, -0.45), v3(-0.05, 0.08, 0.45), w);
+    m.cuboid(v3(0.05, 0.0, -0.45), v3(0.08, 0.08, 0.45), w);
+    m.cuboid(v3(-0.1, 0.35, -0.3), v3(0.1, 0.55, 0.3), w);
+    m.cuboid(v3(-0.07, 0.5, -0.45), v3(0.07, 0.8, -0.28), w);
+    m.cuboid(v3(-0.06, 0.7, -0.55), v3(0.06, 0.8, -0.42), w);
+    m.cuboid(v3(-0.08, 0.05, -0.25), v3(0.08, 0.35, -0.2), w);
+    m.cuboid(v3(-0.08, 0.05, 0.2), v3(0.08, 0.35, 0.25), w);
+}
+
+fn railing(b: &mut Build, a: V3, c: V3) {
+    let wood = mtl(tex::WOOD, [0.5, 0.4, 0.35]).density(2.0).room(b.room);
+    b.mesh.cuboid(
+        v3(a.x - 0.045, a.y + 0.88, a.z - 0.045),
+        v3(c.x + 0.045, a.y + 0.95, c.z + 0.045),
+        wood,
+    );
+    b.mesh.cuboid(
+        v3(a.x - 0.03, a.y + 0.02, a.z - 0.03),
+        v3(c.x + 0.03, a.y + 0.08, c.z + 0.03),
+        wood,
+    );
+    let len = c.sub(a).len();
+    let n = (len / 0.16) as u32;
+    for i in 0..=n {
+        let p = a.lerp(c, i as f32 / n.max(1) as f32);
+        let end = i == 0 || i == n;
+        if end {
+            // Newel posts, with a ball on top.
+            b.mesh.cuboid(
+                v3(p.x - 0.05, a.y, p.z - 0.05),
+                v3(p.x + 0.05, a.y + 1.05, p.z + 0.05),
+                wood,
+            );
+            b.mesh.tube(
+                v3(p.x, a.y + 1.05, p.z),
+                v3(p.x, a.y + 1.15, p.z),
+                0.05,
+                0.0,
+                10,
+                v3(1.0, 0.0, 0.0),
+                wood,
+            );
+            continue;
+        }
+        // A turned baluster: thin, swelling, thin.
+        let y = |k: f32| v3(p.x, a.y + 0.08 + k * 0.8, p.z);
+        b.mesh
+            .tube(y(0.0), y(0.2), 0.018, 0.026, 8, v3(1.0, 0.0, 0.0), wood);
+        b.mesh
+            .tube(y(0.2), y(0.55), 0.026, 0.014, 8, v3(1.0, 0.0, 0.0), wood);
+        b.mesh
+            .tube(y(0.55), y(1.0), 0.014, 0.018, 8, v3(1.0, 0.0, 0.0), wood);
+    }
+    b.solid(
+        v3(a.x - 0.05, a.y, a.z - 0.05),
+        v3(c.x + 0.05, a.y + 1.0, c.z + 0.05),
+    );
+}
+
+/// A flight of stairs in the box x0..x1, rising from h0 at z = za to h1 at
+/// z = zb, drawn as steps over a solid side.
+fn stairs(b: &mut Build, x0: f32, x1: f32, za: f32, zb: f32, h0: f32, h1: f32) {
+    let steps = 15;
+    let m = mtl(tex::WOOD, [0.75, 0.6, 0.5]).density(2.0).room(b.room);
+    let dz = (zb - za) / steps as f32;
+    let dh = (h1 - h0) / steps as f32;
+    for i in 0..steps {
+        let z = za + dz * i as f32;
+        let top = h0 + dh * (i + 1) as f32;
+        let (lo, hi) = (top.min(h0).min(h1), top);
+        let lo = if dh > 0.0 { lo } else { top };
+        let hi = if dh > 0.0 { hi } else { h0 + dh * i as f32 };
+        b.mesh
+            .cuboid(v3(x0, lo.min(hi) - 0.15, z), v3(x1, lo.max(hi), z + dz), m);
+    }
+    // The underside: a sloped plank so the stairs read as solid from below.
+    let under = mtl(tex::PLASTER, [0.5, 0.48, 0.45]).room(b.room);
+    b.mesh.quad(
+        [
+            v3(x0, h0 - 0.15, za),
+            v3(x1, h0 - 0.15, za),
+            v3(x1, h1 - 0.15, zb),
+            v3(x0, h1 - 0.15, zb),
+        ],
+        [(0.0, 0.0), (1.0, 0.0), (1.0, 4.0), (0.0, 4.0)],
+        &under,
+    );
+}
+
+impl House {
+    pub fn room_at(&self, p: V3) -> u8 {
+        let lvl = level_of(p.y);
+        for (i, r) in self.rooms.iter().enumerate().skip(1) {
+            if (r.lvl == lvl || (i as u8 == PORCH && lvl == 1))
+                && p.x >= r.x0
+                && p.x < r.x1
+                && p.z >= r.z0
+                && p.z < r.z1
+            {
+                return i as u8;
+            }
+        }
+        OUTSIDE
+    }
+
+    /// The rooms a light in `room` reaches.
+    pub fn mask_for(&self, room: u8) -> u32 {
+        let mut m = 1u32 << room;
+        if let Some(r) = self.rooms.get(room as usize) {
+            for o in r.open_to {
+                m |= 1 << o;
+            }
+        }
+        m
+    }
+
+    /// The floor under a point, if there is one within a step of it.
+    pub fn floor_at(&self, x: f32, z: f32, y: f32, ladder: bool) -> Option<f32> {
+        let mut best: Option<f32> = None;
+        for w in &self.walks {
+            if w.ladder && !ladder {
+                continue;
+            }
+            if x >= w.x0 && x <= w.x1 && z >= w.z0 && z <= w.z1 {
+                let h = w.height(z);
+                if h <= y + 0.45 && best.map(|b| h > b).unwrap_or(true) {
+                    best = Some(h);
+                }
+            }
+        }
+        best
+    }
+
+    /// Whether a line from a to b passes through something solid.
+    pub fn blocked(&self, a: V3, b: V3, extra: &[Aabb]) -> bool {
+        self.boxes
+            .iter()
+            .chain(extra.iter())
+            .any(|bx| bx.hit(a, b).is_some())
+    }
+
+    /// Push a standing circle (feet at p.y, `r` round, `h` tall) out of
+    /// everything solid. Returns the corrected position.
+    pub fn collide(&self, mut p: V3, r: f32, h: f32, extra: &[Aabb]) -> V3 {
+        for _ in 0..3 {
+            for bx in self.boxes.iter().chain(extra.iter()) {
+                if bx.max.y <= p.y + 0.35 || bx.min.y >= p.y + h || bx.max.y - bx.min.y < 0.15 {
+                    continue;
+                }
+                let cx = clamp(p.x, bx.min.x, bx.max.x);
+                let cz = clamp(p.z, bx.min.z, bx.max.z);
+                let (dx, dz) = (p.x - cx, p.z - cz);
+                let d2 = dx * dx + dz * dz;
+                if d2 >= r * r {
+                    continue;
+                }
+                if d2 > 1e-8 {
+                    let d = d2.sqrt();
+                    p.x = cx + dx / d * r;
+                    p.z = cz + dz / d * r;
+                } else {
+                    // Centre inside the box: out by the shortest way.
+                    let opts = [
+                        (p.x - bx.min.x + r, -1.0, 0.0),
+                        (bx.max.x - p.x + r, 1.0, 0.0),
+                        (p.z - bx.min.z + r, 0.0, -1.0),
+                        (bx.max.z - p.z + r, 0.0, 1.0),
+                    ];
+                    let mut best = opts[0];
+                    for o in opts {
+                        if o.0 < best.0 {
+                            best = o;
+                        }
+                    }
+                    p.x += best.1 * best.0;
+                    p.z += best.2 * best.0;
+                }
+            }
+        }
+        p
+    }
+
+    /// The node nearest to p on its level that p can see.
+    pub fn nearest_node(&self, p: V3, extra: &[Aabb]) -> usize {
+        let lvl = level_of(p.y + 0.2);
+        let mut best = (f32::MAX, 0usize);
+        let mut fallback = (f32::MAX, 0usize);
+        for (i, n) in self.nodes.iter().enumerate() {
+            if level_of(n.y + 0.2) != lvl {
+                continue;
+            }
+            let d = n.sub(p).len();
+            if d < fallback.0 {
+                fallback = (d, i);
+            }
+            if d < best.0
+                && !self.blocked(p.add(v3(0.0, 1.0, 0.0)), n.add(v3(0.0, 1.0, 0.0)), extra)
+            {
+                best = (d, i);
+            }
+        }
+        if best.0 < f32::MAX {
+            best.1
+        } else {
+            fallback.1
+        }
+    }
+
+    /// The shortest path between two nodes over the edges allowed now.
+    pub fn path(&self, from: usize, to: usize, open: &dyn Fn(&Edge) -> bool) -> Vec<usize> {
+        let n = self.nodes.len();
+        let mut dist = vec![f32::MAX; n];
+        let mut prev = vec![usize::MAX; n];
+        let mut done = vec![false; n];
+        if from >= n || to >= n {
+            return Vec::new();
+        }
+        dist[from] = 0.0;
+        for _ in 0..n {
+            let mut u = usize::MAX;
+            let mut best = f32::MAX;
+            for i in 0..n {
+                if !done[i] && dist[i] < best {
+                    best = dist[i];
+                    u = i;
+                }
+            }
+            if u == usize::MAX || u == to {
+                break;
+            }
+            done[u] = true;
+            for e in &self.edges {
+                let v = if e.a == u {
+                    e.b
+                } else if e.b == u {
+                    e.a
+                } else {
+                    continue;
+                };
+                if !open(e) {
+                    continue;
+                }
+                let d = dist[u] + self.nodes[u].sub(self.nodes[v]).len();
+                if d < dist[v] {
+                    dist[v] = d;
+                    prev[v] = u;
+                }
+            }
+        }
+        if dist[to] == f32::MAX {
+            return Vec::new();
+        }
+        let mut out = vec![to];
+        let mut c = to;
+        while prev[c] != usize::MAX {
+            c = prev[c];
+            out.push(c);
+        }
+        out.reverse();
+        out
+    }
+}
+
+// ---- building it ------------------------------------------------------------------
+
+pub fn build() -> House {
+    let rooms = rooms();
+    let mut b = Build {
+        mesh: Mesh::new(),
+        boxes: Vec::new(),
+        room: 0,
+        y: 0.0,
+    };
+    let room_at = |rooms: &[Room], lvl: usize, x: f32, z: f32| -> u8 {
+        for (i, r) in rooms.iter().enumerate().skip(1) {
+            if r.lvl == lvl && i as u8 != PORCH && x >= r.x0 && x < r.x1 && z >= r.z0 && z < r.z1 {
+                return i as u8;
+            }
+        }
+        OUTSIDE
+    };
+    let side_mtl = |rooms: &[Room], lvl: usize, x: f32, z: f32| -> Mtl {
+        let r = room_at(rooms, lvl, x, z);
+        let m = if r == OUTSIDE {
+            if lvl == 0 {
+                mtl(tex::BRICK, [0.5, 0.5, 0.5])
+            } else {
+                rooms[0].wall
+            }
+        } else {
+            rooms[r as usize].wall
+        };
+        m.room(r)
+    };
+
+    // Walls.
+    let mut doors: Vec<DoorDef> = Vec::new();
+    let mut windows: Vec<(usize, bool, f32, f32, f32, f32)> = Vec::new();
+    for wall in WALLS {
+        let y0 = LEVEL_Y[wall.lvl];
+        let mut gaps: Vec<&Opening> = wall.gaps.iter().collect();
+        gaps.sort_by(|a, c| {
+            a.at.partial_cmp(&c.at)
+                .unwrap_or(core::cmp::Ordering::Equal)
+        });
+        // A box between t0 and t1 along the wall, from height ya to yb.
+        // Where rooms meet along this wall: each side of a piece must face
+        // one room, so pieces are cut there.
+        let mut cuts: Vec<f32> = Vec::new();
+        for r in rooms.iter().skip(1) {
+            if r.lvl != wall.lvl {
+                continue;
+            }
+            if wall.along_z {
+                cuts.extend_from_slice(&[r.z0, r.z1]);
+            } else {
+                cuts.extend_from_slice(&[r.x0, r.x1]);
+            }
+        }
+        let one_piece = |b: &mut Build, t0: f32, t1: f32, ya: f32, yb: f32| {
+            let (a, c) = if wall.along_z {
+                (
+                    v3(wall.c - T * 0.5, y0 + ya, t0),
+                    v3(wall.c + T * 0.5, y0 + yb, t1),
+                )
+            } else {
+                (
+                    v3(t0, y0 + ya, wall.c - T * 0.5),
+                    v3(t1, y0 + yb, wall.c + T * 0.5),
+                )
+            };
+            let mid = (t0 + t1) * 0.5;
+            let (neg, pos) = if wall.along_z {
+                (
+                    side_mtl(&rooms, wall.lvl, wall.c - 0.3, mid),
+                    side_mtl(&rooms, wall.lvl, wall.c + 0.3, mid),
+                )
+            } else {
+                (
+                    side_mtl(&rooms, wall.lvl, mid, wall.c - 0.3),
+                    side_mtl(&rooms, wall.lvl, mid, wall.c + 0.3),
+                )
+            };
+            let cap = Some(mtl(tex::WOOD, [0.5, 0.45, 0.4]).room(neg.room));
+            let faces = if wall.along_z {
+                [Some(neg), Some(pos), cap, cap, cap, cap]
+            } else {
+                [cap, cap, cap, cap, Some(neg), Some(pos)]
+            };
+            b.mesh.cuboid_faces(a, c, faces);
+            b.solid(a, c);
+            // Skirting boards and a cornice on each room's side of a full
+            // wall: the lines that make a room read as built.
+            if ya < 0.01 && yb > WALL_H - 0.01 {
+                for (side, m) in [(-1.0f32, neg), (1.0, pos)] {
+                    if matches!(
+                        m.room,
+                        OUTSIDE | GARAGE | BASEMENT | BOILER | CELLAR | ATTIC | PORCH
+                    ) {
+                        continue;
+                    }
+                    let trim = mtl(tex::WOOD, [0.42, 0.37, 0.33]).density(3.0).room(m.room);
+                    let face = wall.c + side * T * 0.5;
+                    let strip = |b: &mut Build, h0: f32, h1: f32, out: f32| {
+                        let (p, q) = if wall.along_z {
+                            (v3(face, y0 + h0, t0), v3(face + side * out, y0 + h1, t1))
+                        } else {
+                            (v3(t0, y0 + h0, face), v3(t1, y0 + h1, face + side * out))
+                        };
+                        b.mesh.cuboid(p, q, trim);
+                    };
+                    strip(b, 0.0, 0.15, 0.022);
+                    strip(b, 0.15, 0.17, 0.012);
+                    strip(b, WALL_H - 0.1, WALL_H, 0.045);
+                    strip(b, WALL_H - 0.13, WALL_H - 0.1, 0.02);
+                }
+            }
+        };
+        let piece = |b: &mut Build, t0: f32, t1: f32, ya: f32, yb: f32| {
+            if t1 - t0 < 0.01 || yb - ya < 0.01 {
+                return;
+            }
+            let mut marks: Vec<f32> = vec![t0, t1];
+            for c in &cuts {
+                if *c > t0 + 0.01 && *c < t1 - 0.01 {
+                    marks.push(*c);
+                }
+            }
+            marks.sort_by(|a, c| a.partial_cmp(c).unwrap_or(core::cmp::Ordering::Equal));
+            marks.dedup_by(|a, c| (*a - *c).abs() < 0.01);
+            for w in marks.windows(2) {
+                one_piece(b, w[0], w[1], ya, yb);
+            }
+        };
+        let mut t = wall.a;
+        for g in &gaps {
+            let (g0, g1) = (g.at - g.w * 0.5, g.at + g.w * 0.5);
+            piece(&mut b, t, g0, 0.0, wall.h);
+            piece(&mut b, g0, g1, g.top, wall.h);
+            piece(&mut b, g0, g1, 0.0, g.bottom);
+            t = g1;
+            match g.kind {
+                Gap::Window => windows.push((wall.lvl, wall.along_z, wall.c, g0, g1, y0)),
+                Gap::Door(n) => {
+                    let (hinge, along) = if wall.along_z {
+                        (v3(wall.c, y0, g0), v3(0.0, 0.0, 1.0))
+                    } else {
+                        (v3(g0, y0, wall.c), v3(1.0, 0.0, 0.0))
+                    };
+                    let centre = if wall.along_z {
+                        v3(wall.c, y0 + 1.0, g.at)
+                    } else {
+                        v3(g.at, y0 + 1.0, wall.c)
+                    };
+                    let (ra, rb) = if wall.along_z {
+                        (
+                            room_at(&rooms, wall.lvl, wall.c - 0.3, g.at),
+                            room_at(&rooms, wall.lvl, wall.c + 0.3, g.at),
+                        )
+                    } else {
+                        (
+                            room_at(&rooms, wall.lvl, g.at, wall.c - 0.3),
+                            room_at(&rooms, wall.lvl, g.at, wall.c + 0.3),
+                        )
+                    };
+                    while doors.len() <= n as usize {
+                        doors.push(DoorDef {
+                            hinge: v3(0.0, 0.0, 0.0),
+                            along: v3(1.0, 0.0, 0.0),
+                            w: 1.0,
+                            h: 2.1,
+                            swing: 1.0,
+                            lvl: 0,
+                            centre: v3(0.0, -100.0, 0.0),
+                            rooms: (0, 0),
+                        });
+                    }
+                    // Doors open into the room that is not the hall or the
+                    // landing, so they never cover a corridor.
+                    let into_pos = !(rb == HALL || rb == CORRIDOR || rb == STAIRS || rb == OUTSIDE);
+                    let swing = if wall.along_z {
+                        if into_pos {
+                            1.0
+                        } else {
+                            -1.0
+                        }
+                    } else if into_pos {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    doors[n as usize] = DoorDef {
+                        hinge,
+                        along,
+                        w: g.w,
+                        h: g.top,
+                        swing,
+                        lvl: wall.lvl,
+                        centre,
+                        rooms: (ra, rb),
+                    };
+                }
+                Gap::Arch => {}
+            }
+            if matches!(g.kind, Gap::Door(_) | Gap::Arch) {
+                for side in [-1.0f32, 1.0] {
+                    let probe = wall.c + side * 0.3;
+                    let room = if wall.along_z {
+                        room_at(&rooms, wall.lvl, probe, g.at)
+                    } else {
+                        room_at(&rooms, wall.lvl, g.at, probe)
+                    };
+                    if room == OUTSIDE {
+                        continue;
+                    }
+                    let trim = mtl(tex::WOOD, [0.4, 0.35, 0.3]).density(3.0).room(room);
+                    let face = wall.c + side * T * 0.5;
+                    let bar = |b: &mut Build, s0: f32, s1: f32, h0: f32, h1: f32| {
+                        let (p, q) = if wall.along_z {
+                            (v3(face, y0 + h0, s0), v3(face + side * 0.03, y0 + h1, s1))
+                        } else {
+                            (v3(s0, y0 + h0, face), v3(s1, y0 + h1, face + side * 0.03))
+                        };
+                        b.mesh.cuboid(p, q, trim);
+                    };
+                    bar(&mut b, g0 - 0.08, g0, 0.0, g.top + 0.08);
+                    bar(&mut b, g1, g1 + 0.08, 0.0, g.top + 0.08);
+                    bar(&mut b, g0 - 0.1, g1 + 0.1, g.top, g.top + 0.1);
+                }
+            }
+        }
+        piece(&mut b, t, wall.b, 0.0, wall.h);
+    }
+    // The front door opens outward onto the porch, the garage door upward.
+    if let Some(d) = doors.get_mut(D_FRONT as usize) {
+        d.swing = -1.0;
+    }
+
+    // Windows: night behind dirty glass, boards nailed across.
+    let mut lamps: Vec<Lamp> = Vec::new();
+    for (lvl, along_z, c, g0, g1, y0) in windows {
+        let (gy0, gy1) = (y0 + 0.9, y0 + 2.0);
+        let inner = if along_z {
+            if c < 8.0 {
+                c + 0.09
+            } else {
+                c - 0.09
+            }
+        } else if c < 6.0 {
+            c + 0.09
+        } else {
+            c - 0.09
+        };
+        let mid = (g0 + g1) * 0.5;
+        let room = if along_z {
+            room_at(&rooms, lvl, inner + (inner - c) * 3.0, mid)
+        } else {
+            room_at(&rooms, lvl, mid, inner + (inner - c) * 3.0)
+        };
+        let glass = mtl(tex::GLASS, [0.8, 0.85, 1.0]).glow(0.35).room(room);
+        let plank = mtl(tex::BOARDS, [0.6, 0.55, 0.5]).density(2.0).room(room);
+        if along_z {
+            b.mesh.quad(
+                [
+                    v3(c, gy0, g0),
+                    v3(c, gy0, g1),
+                    v3(c, gy1, g1),
+                    v3(c, gy1, g0),
+                ],
+                [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)],
+                &glass,
+            );
+            for (k, y) in [0.25f32, 0.6, 0.9].iter().enumerate() {
+                let tilt = if k == 1 { 0.12 } else { -0.05 };
+                let (p, ax) = (v3(inner, gy0 + y, mid), v3(0.0, tilt, 0.68));
+                b.mesh
+                    .obox(p, v3(0.02, 0.0, 0.0), v3(0.0, 0.09, 0.0), ax, plank);
+            }
+            b.solid(v3(c - 0.1, gy0, g0), v3(c + 0.1, gy1, g1));
+        } else {
+            b.mesh.quad(
+                [
+                    v3(g0, gy0, c),
+                    v3(g1, gy0, c),
+                    v3(g1, gy1, c),
+                    v3(g0, gy1, c),
+                ],
+                [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)],
+                &glass,
+            );
+            for (k, y) in [0.25f32, 0.6, 0.9].iter().enumerate() {
+                let tilt = if k == 1 { 0.12 } else { -0.05 };
+                let (p, ax) = (v3(mid, gy0 + y, inner), v3(0.68, tilt, 0.0));
+                b.mesh
+                    .obox(p, ax, v3(0.0, 0.09, 0.0), v3(0.0, 0.0, 0.02), plank);
+            }
+            b.solid(v3(g0, gy0, c - 0.1), v3(g1, gy1, c + 0.1));
+        }
+        // A frame and a sill on the inside, and curtains in the lived-in rooms.
+        if room != OUTSIDE {
+            let side = if along_z {
+                (inner - c).signum()
+            } else {
+                (inner - c).signum()
+            };
+            let face = c + side * T * 0.5;
+            let trim = mtl(tex::WOOD, [0.4, 0.35, 0.3]).density(3.0).room(room);
+            let bar = |b: &mut Build, s0: f32, s1: f32, h0: f32, h1: f32, out: f32| {
+                let (p, q) = if along_z {
+                    (v3(face, h0, s0), v3(face + side * out, h1, s1))
+                } else {
+                    (v3(s0, h0, face), v3(s1, h1, face + side * out))
+                };
+                b.mesh.cuboid(p, q, trim);
+            };
+            bar(&mut b, g0 - 0.07, g0, gy0 - 0.05, gy1 + 0.07, 0.03);
+            bar(&mut b, g1, g1 + 0.07, gy0 - 0.05, gy1 + 0.07, 0.03);
+            bar(&mut b, g0 - 0.09, g1 + 0.09, gy1, gy1 + 0.08, 0.03);
+            bar(&mut b, g0 - 0.12, g1 + 0.12, gy0 - 0.04, gy0, 0.09);
+            if matches!(
+                room,
+                LIVING | DINING | BEDROOM | MASTER | NURSERY | STUDY | KITCHEN
+            ) {
+                let tint = match room {
+                    LIVING | DINING => [0.35, 0.12, 0.1],
+                    MASTER => [0.18, 0.2, 0.3],
+                    NURSERY => [0.4, 0.3, 0.32],
+                    _ => [0.3, 0.27, 0.2],
+                };
+                let cloth = mtl(tex::FABRIC, tint).density(3.0).room(room);
+                // A pole, and two hanging panels that fall in soft folds.
+                let rod_y = gy1 + 0.18;
+                let (ra, rb) = if along_z {
+                    (
+                        v3(face + side * 0.1, rod_y, g0 - 0.35),
+                        v3(face + side * 0.1, rod_y, g1 + 0.35),
+                    )
+                } else {
+                    (
+                        v3(g0 - 0.35, rod_y, face + side * 0.1),
+                        v3(g1 + 0.35, rod_y, face + side * 0.1),
+                    )
+                };
+                b.mesh.tube(
+                    ra,
+                    rb,
+                    0.015,
+                    0.015,
+                    8,
+                    v3(0.0, 1.0, 0.0),
+                    mtl(tex::METAL, [0.3, 0.25, 0.15]).room(room),
+                );
+                for (s0, s1) in [(g0 - 0.33, g0 + 0.12), (g1 - 0.12, g1 + 0.33)] {
+                    let folds = 9;
+                    let bottom = y0 + 0.4;
+                    for k in 0..folds {
+                        let (u0, u1) = (k as f32 / folds as f32, (k + 1) as f32 / folds as f32);
+                        let w0 = s0 + (s1 - s0) * u0;
+                        let w1 = s0 + (s1 - s0) * u1;
+                        let o0 = 0.06 + 0.035 * (u0 * folds as f32 * core::f32::consts::PI).sin();
+                        let o1 = 0.06 + 0.035 * (u1 * folds as f32 * core::f32::consts::PI).sin();
+                        let pt = |w: f32, o: f32, y: f32| {
+                            if along_z {
+                                v3(face + side * o, y, w)
+                            } else {
+                                v3(w, y, face + side * o)
+                            }
+                        };
+                        b.mesh.quad(
+                            [
+                                pt(w0, o0, bottom),
+                                pt(w1, o1, bottom),
+                                pt(w1, o1, rod_y),
+                                pt(w0, o0, rod_y),
+                            ],
+                            [(u0, 2.0), (u1, 2.0), (u1, 0.0), (u0, 0.0)],
+                            &cloth,
+                        );
+                    }
+                }
+            }
+        }
+        // Moonlight through a few of them.
+        if room != OUTSIDE
+            && matches!(
+                room,
+                LIVING | KITCHEN | MASTER | BEDROOM | DINING | NURSERY | STUDY
+            )
+        {
+            let into = if along_z {
+                v3(inner + (inner - c) * 8.0, gy0 + 0.4, mid)
+            } else {
+                v3(mid, gy0 + 0.4, inner + (inner - c) * 8.0)
+            };
+            lamps.push(Lamp {
+                pos: into,
+                color: [0.18, 0.24, 0.42],
+                radius: 3.6,
+                room,
+                mask: 0,
+                kind: LampKind::Moon,
+            });
+        }
+    }
+
+    // Floors and ceilings, per room, around the holes.
+    let mut walks: Vec<Walk> = Vec::new();
+    for (i, r) in rooms.iter().enumerate().skip(1) {
+        let y = LEVEL_Y[r.lvl];
+        b.room = i as u8;
+        let mut pieces = vec![(r.x0, r.z0, r.x1, r.z1)];
+        for h in floor_holes(r.lvl) {
+            pieces = pieces.into_iter().flat_map(|p| rect_minus(p, *h)).collect();
+        }
+        for (x0, z0, x1, z1) in &pieces {
+            b.mesh.cuboid_faces(
+                v3(*x0, y - 0.12, *z0),
+                v3(*x1, y, *z1),
+                [None, None, None, Some(r.floor.room(i as u8)), None, None],
+            );
+            b.solid(v3(*x0, y - 0.12, *z0), v3(*x1, y - 0.02, *z1));
+            walks.push(Walk {
+                x0: *x0,
+                z0: *z0,
+                x1: *x1,
+                z1: *z1,
+                h0: y,
+                h1: y,
+                ramp: None,
+                ladder: false,
+            });
+        }
+        // The ceiling has the holes of the floor above.
+        if r.lvl < 3 && i as u8 != PORCH {
+            let mut ceil = vec![(r.x0, r.z0, r.x1, r.z1)];
+            for h in floor_holes(r.lvl + 1) {
+                ceil = ceil.into_iter().flat_map(|p| rect_minus(p, *h)).collect();
+            }
+            for (x0, z0, x1, z1) in ceil {
+                b.mesh.cuboid_faces(
+                    v3(x0, y + WALL_H, z0),
+                    v3(x1, y + 3.0 - 0.12, z1),
+                    [None, None, Some(r.ceil.room(i as u8)), None, None, None],
+                );
+            }
+        }
+    }
+    // The ground outside, dark earth, and a lawn of nothing beyond.
+    b.room = OUTSIDE;
+    b.mesh.cuboid_faces(
+        v3(-30.0, -0.25, -30.0),
+        v3(50.0, -0.05, 50.0),
+        [
+            None,
+            None,
+            None,
+            Some(mtl(tex::DIRT, [0.35, 0.35, 0.32]).density(0.5)),
+            None,
+            None,
+        ],
+    );
+    // The roof over the garage and the porch.
+    b.mesh.cuboid_faces(
+        v3(16.0, 2.9, 0.0),
+        v3(22.0, 3.1, 6.0),
+        [
+            None,
+            None,
+            Some(rooms[GARAGE as usize].ceil.room(GARAGE)),
+            Some(rooms[0].wall),
+            None,
+            None,
+        ],
+    );
+    b.room = PORCH;
+    b.mesh.cuboid(
+        v3(5.0, 2.7, 12.0),
+        v3(11.0, 2.85, 14.5),
+        mtl(tex::BOARDS, [0.4, 0.4, 0.4]).room(PORCH),
+    );
+    for x in [5.2, 10.8] {
+        b.mesh.cuboid(
+            v3(x - 0.08, 0.0, 14.2),
+            v3(x + 0.08, 2.7, 14.36),
+            mtl(tex::WOOD, [0.5, 0.5, 0.5]).room(PORCH),
+        );
+    }
+
+    // Stairs: up from the stair hall, down to the basement, the attic ladder.
+    b.room = STAIRS;
+    stairs(&mut b, 8.6, 10.0, 5.4, 0.9, 0.0, 3.0);
+    stairs(&mut b, 6.0, 7.4, 0.9, 4.8, 0.0, -3.0);
+    walks.push(Walk {
+        x0: 8.6,
+        z0: 0.9,
+        x1: 10.0,
+        z1: 5.4,
+        h0: 0.0,
+        h1: 3.0,
+        ramp: Some((5.4, 0.9)),
+        ladder: false,
+    });
+    walks.push(Walk {
+        x0: 6.0,
+        z0: 0.9,
+        x1: 7.4,
+        z1: 4.8,
+        h0: 0.0,
+        h1: -3.0,
+        ramp: Some((0.9, 4.8)),
+        ladder: false,
+    });
+    walks.push(Walk {
+        x0: 7.0,
+        z0: 5.4,
+        x1: 8.4,
+        z1: 8.4,
+        h0: 3.0,
+        h1: 6.0,
+        ramp: Some((5.4, 8.4)),
+        ladder: true,
+    });
+    // Nobody walks under the stairs: a solid side, low enough that a person
+    // on the steps passes over it.
+    b.solid(v3(8.55, 0.0, 3.0), v3(8.65, 1.0, 4.9));
+    b.solid(v3(8.6, 0.0, 3.0), v3(10.0, 1.55, 3.1));
+    b.mesh.cuboid(
+        v3(8.6, 0.0, 3.0),
+        v3(10.0, 1.55, 3.1),
+        mtl(tex::PLASTER, [0.55, 0.5, 0.45]).room(STAIRS),
+    );
+    // A side panel under the rising stairs.
+    b.mesh.quad(
+        [
+            v3(8.6, 0.0, 3.1),
+            v3(8.6, 0.0, 5.4),
+            v3(8.6, 0.0, 5.4),
+            v3(8.6, 1.5, 3.1),
+        ],
+        [(0.0, 0.0), (2.0, 0.0), (2.0, 0.0), (0.0, 1.5)],
+        &mtl(tex::DAMASK, [0.8, 0.8, 0.8]).room(STAIRS),
+    );
+    // Railings round the stairwell upstairs.
+    b.room = CORRIDOR;
+    b.y = 3.0;
+    railing(&mut b, v3(8.6, 3.0, 0.9), v3(8.6, 3.0, 5.4));
+    railing(&mut b, v3(8.6, 3.0, 5.4), v3(10.0, 3.0, 5.4));
+    // The attic: a steep roof, low walls under it, boards across the floor.
+    b.room = ATTIC;
+    b.y = 6.0;
+    let roof = mtl(tex::BOARDS, [0.55, 0.5, 0.45]).room(ATTIC);
+    for (z0, z1, y0, y1) in [(0.0, 6.0, 6.0, 9.4), (12.0, 6.0, 6.0, 9.4)] {
+        b.mesh.quad(
+            [
+                v3(0.0, y0, z0),
+                v3(16.0, y0, z0),
+                v3(16.0, y1, z1),
+                v3(0.0, y1, z1),
+            ],
+            [(0.0, 0.0), (16.0, 0.0), (16.0, 6.0), (0.0, 6.0)],
+            &roof,
+        );
+        let _ = (z1, y1);
+    }
+    for x in [0.0f32, 16.0] {
+        b.mesh.tri(
+            v3(x, 6.0, 0.0),
+            v3(x, 6.0, 12.0),
+            v3(x, 9.4, 6.0),
+            (0.0, 0.0),
+            (12.0, 0.0),
+            (6.0, 3.4),
+            &roof,
+        );
+        b.solid(v3(x - 0.1, 6.0, 0.0), v3(x + 0.1, 9.4, 12.0));
+    }
+    // Rafters.
+    for i in 0..9 {
+        let x = 0.9 + i as f32 * 1.8;
+        for (z0, z1) in [(0.0f32, 6.0f32), (12.0, 6.0)] {
+            let a = v3(x, 6.0 + 0.0, z0);
+            let c = v3(x, 9.3, z1);
+            b.mesh.prism(
+                a.add(v3(0.0, -0.08, 0.0)),
+                c.add(v3(0.0, -0.08, 0.0)),
+                0.06,
+                0.06,
+                4,
+                DARK_WOOD.room(ATTIC),
+            );
+        }
+    }
+    for z in [2.6f32, 9.4] {
+        b.mesh
+            .cuboid(v3(0.0, 6.0, z - 0.06), v3(16.0, 7.95, z + 0.06), roof);
+        b.solid(v3(0.0, 6.0, z - 0.06), v3(16.0, 9.0, z + 0.06));
+    }
+
+    // ---- furniture, room by room -------------------------------------------------
+    let walls_end = b.boxes.len();
+    let mut hides: Vec<Hide> = Vec::new();
+    let mut spots: Vec<Spot> = Vec::new();
+    let mut notes: Vec<Spot> = Vec::new();
+    let mut vases: Vec<V3> = Vec::new();
+    let spot = |spots: &mut Vec<Spot>, x: f32, y: f32, z: f32, room: u8| {
+        spots.push(Spot {
+            pos: v3(x, y, z),
+            room,
+        })
+    };
+
+    // Living room.
+    b.room = LIVING;
+    b.y = 0.0;
+    b.put(3.0, 11.5, 0, Some((1.1, 0.42, 0.9)), |m| {
+        sofa(m, 2.2, [0.25, 0.32, 0.25])
+    });
+    b.put(0.35, 9.0, 3, Some((1.0, 0.25, 1.3)), fireplace);
+    b.put(2.2, 8.0, 1, Some((0.45, 0.45, 0.9)), |m| {
+        sofa(m, 0.9, [0.4, 0.25, 0.2])
+    });
+    b.put(3.0, 10.0, 0, Some((0.5, 0.3, 0.45)), |m| {
+        table(m, 1.0, 0.6, 0.45, WOOD_M)
+    });
+    b.put(5.5, 11.6, 0, Some((0.25, 0.25, 0.65)), |m| {
+        table(m, 0.5, 0.5, 0.65, WOOD_M)
+    });
+    b.put(1.0, 6.25, 2, Some((0.6, 0.18, 2.0)), |m| {
+        shelf(m, 1.2, 2.0, 0.35, true, 11)
+    });
+    b.put(5.6, 7.0, 1, Some((0.5, 0.3, 0.8)), |m| {
+        // An old television on a stand, its screen dead grey.
+        table(m, 0.9, 0.5, 0.5, DARK_WOOD);
+        m.cuboid(
+            v3(-0.32, 0.5, -0.22),
+            v3(0.32, 0.95, 0.22),
+            mtl(tex::WOOD, [0.4, 0.3, 0.2]).density(2.0),
+        );
+        m.cuboid(
+            v3(-0.25, 0.56, -0.225),
+            v3(0.18, 0.9, -0.22),
+            mtl(tex::GLASS, [0.3, 0.32, 0.3]),
+        );
+    });
+    b.mesh.cuboid(
+        v3(1.7, 0.0, 8.6),
+        v3(4.3, 0.01, 10.6),
+        mtl(tex::CARPET, [0.7, 0.6, 0.6]).density(1.0).room(LIVING),
+    );
+    b.put(3.0, 6.06, 2, None, |m| {
+        m.cuboid(v3(-10.0, 0.0, 0.0), v3(-10.0, 0.0, 0.0), WHITE)
+    });
+    b.put(3.0, 11.94, 0, None, |m| {
+        let mut p = Mesh::new();
+        painting(&mut p, 0.8, 1.0, tex::PORTRAIT);
+        m.place(&p, v3(0.0, 1.5, 0.0), 0.0);
+    });
+    spot(&mut spots, 3.0, 0.46, 10.0, LIVING);
+    spot(&mut spots, 5.5, 0.66, 11.6, LIVING);
+    spot(&mut spots, 1.0, 1.28, 6.3, LIVING);
+    spot(&mut spots, 0.9, 1.31, 9.3, LIVING);
+    vases.push(v3(5.5, 0.66, 11.45));
+    notes.push(Spot {
+        pos: v3(3.2, 0.46, 9.9),
+        room: LIVING,
+    });
+
+    // Hall.
+    b.room = HALL;
+    b.put(6.25, 7.2, 3, Some((0.25, 0.2, 2.1)), grandfather_clock);
+    b.put(9.65, 10.9, 1, Some((0.55, 0.3, 2.1)), wardrobe);
+    hides.push(Hide {
+        room: HALL,
+        at: v3(9.3, 1.0, 10.9),
+        eye: v3(9.68, 1.55, 10.9),
+        yaw: FRAC_PI_2,
+        exit: v3(9.0, 0.0, 10.9),
+        kind: 1,
+    });
+    b.put(6.3, 10.8, 3, Some((0.3, 0.2, 0.8)), |m| {
+        table(m, 0.6, 0.4, 0.8, WOOD_M)
+    });
+    b.mesh.cuboid(
+        v3(7.2, 0.0, 7.0),
+        v3(8.8, 0.01, 11.6),
+        mtl(tex::CARPET, W).room(HALL),
+    );
+    spot(&mut spots, 6.3, 0.81, 10.95, HALL);
+    vases.push(v3(6.3, 0.81, 10.6));
+    // The keypad beside the front door, inside.
+    let keypad = v3(9.05, 1.35, 11.9);
+    b.mesh.cuboid(
+        v3(8.9, 1.15, 11.88),
+        v3(9.2, 1.55, 11.92),
+        mtl(tex::METAL, [0.4, 0.4, 0.42]).room(HALL),
+    );
+
+    // Kitchen.
+    b.room = KITCHEN;
+    for (i, x) in [10.9f32, 11.5, 12.1, 12.7, 13.3, 13.9, 14.5]
+        .iter()
+        .enumerate()
+    {
+        match i {
+            2 => b.put(*x, 11.6, 0, Some((0.3, 0.32, 0.92)), |m| {
+                counter(m, 0.6);
+                m.cuboid(v3(-0.22, 0.85, -0.2), v3(0.22, 0.921, 0.2), METAL_M);
+            }),
+            4 => b.put(*x, 11.6, 0, Some((0.3, 0.32, 0.92)), stove),
+            _ => b.put(*x, 11.6, 0, Some((0.3, 0.32, 0.92)), |m| counter(m, 0.6)),
+        }
+    }
+    b.put(15.4, 11.6, 0, Some((0.35, 0.34, 1.8)), fridge);
+    b.put(13.0, 8.8, 0, Some((0.8, 0.5, 0.78)), |m| {
+        table(m, 1.6, 1.0, 0.78, WOOD_M)
+    });
+    for (x, z, r) in [
+        (12.4, 8.0, 2u8),
+        (13.6, 8.0, 2),
+        (12.4, 9.6, 0),
+        (13.6, 9.6, 0),
+    ] {
+        b.put(x, z, r, Some((0.2, 0.2, 0.5)), chair);
+    }
+    b.put(15.75, 7.2, 1, Some((0.6, 0.18, 1.8)), |m| {
+        shelf(m, 1.2, 1.8, 0.3, false, 12)
+    });
+    spot(&mut spots, 11.5, 0.93, 11.6, KITCHEN);
+    spot(&mut spots, 14.5, 0.93, 11.6, KITCHEN);
+    spot(&mut spots, 13.2, 0.79, 8.6, KITCHEN);
+    spot(&mut spots, 15.7, 1.25, 7.0, KITCHEN);
+    notes.push(Spot {
+        pos: v3(12.7, 0.79, 9.0),
+        room: KITCHEN,
+    });
+
+    // Dining room.
+    b.room = DINING;
+    b.put(3.0, 3.0, 0, Some((1.2, 0.5, 0.78)), |m| {
+        table(m, 2.4, 1.0, 0.78, DARK_WOOD)
+    });
+    for (x, z, r) in [
+        (2.2, 2.2, 2u8),
+        (3.0, 2.2, 2),
+        (3.8, 2.2, 2),
+        (2.2, 3.8, 0),
+        (3.0, 3.8, 0),
+        (3.8, 3.8, 0),
+    ] {
+        b.put(x, z, r, Some((0.2, 0.2, 0.5)), chair);
+    }
+    b.put(3.0, 0.3, 2, Some((0.9, 0.25, 0.9)), |m| {
+        table(m, 1.8, 0.5, 0.9, DARK_WOOD);
+        m.cuboid(v3(-0.88, 0.1, -0.24), v3(0.88, 0.85, 0.24), DARK_WOOD);
+    });
+    b.put(5.65, 1.2, 1, Some((0.5, 0.25, 1.9)), |m| {
+        shelf(m, 1.0, 1.9, 0.4, false, 13)
+    });
+    b.put(5.95, 2.6, 1, None, |m| {
+        let mut p = Mesh::new();
+        painting(&mut p, 0.9, 0.7, tex::DRAWING);
+        m.place(&p, v3(0.0, 1.4, 0.0), 0.0);
+    });
+    spot(&mut spots, 3.0, 0.91, 0.3, DINING);
+    spot(&mut spots, 2.4, 0.79, 3.0, DINING);
+    spot(&mut spots, 0.4, 0.0, 5.5, DINING);
+    notes.push(Spot {
+        pos: v3(3.6, 0.79, 3.1),
+        room: DINING,
+    });
+
+    // The stair hall and the cupboard under the stairs.
+    b.room = STAIRS;
+    b.put(7.48, 2.6, 3, None, |m| {
+        let mut p = Mesh::new();
+        painting(&mut p, 0.7, 0.9, tex::PORTRAIT);
+        m.place(&p, v3(0.0, 1.4, 0.0), 0.0);
+    });
+    spot(&mut spots, 9.3, 0.0, 1.5, STAIRS); // inside the cupboard
+
+    // Downstairs bathroom.
+    b.room = BATH_G;
+    b.put(12.4, 0.4, 2, Some((0.22, 0.3, 0.85)), toilet);
+    b.put(10.8, 0.35, 2, Some((0.32, 0.27, 0.9)), sink);
+    b.put(10.8, 0.08, 2, None, |m| {
+        let mut p = Mesh::new();
+        mirror(&mut p, false);
+        m.place(&p, v3(0.0, 1.3, 0.0), 0.0);
+    });
+    b.put(12.55, 3.6, 0, Some((0.4, 0.85, 0.55)), |m| {
+        bathtub(m, [0.2, 0.25, 0.22])
+    });
+    spot(&mut spots, 10.8, 0.89, 0.4, BATH_G);
+    spot(&mut spots, 12.2, 0.0, 5.5, BATH_G);
+
+    // Laundry.
+    b.room = LAUNDRY;
+    b.put(13.5, 0.4, 2, Some((0.3, 0.3, 0.85)), washing_machine);
+    b.put(14.2, 0.4, 2, Some((0.3, 0.3, 0.85)), washing_machine);
+    b.put(15.72, 5.2, 1, Some((0.5, 0.2, 1.8)), |m| {
+        shelf(m, 1.0, 1.8, 0.35, false, 14)
+    });
+    b.put(13.4, 5.5, 0, Some((0.3, 0.3, 1.5)), |m| {
+        m.prism(
+            v3(0.0, 0.0, 0.0),
+            v3(0.0, 1.5, 0.0),
+            0.3,
+            0.3,
+            10,
+            mtl(tex::METAL, [0.7, 0.7, 0.68]).density(2.0),
+        )
+    });
+    spot(&mut spots, 13.5, 0.86, 0.4, LAUNDRY);
+    spot(&mut spots, 15.7, 1.21, 5.0, LAUNDRY);
+    spot(&mut spots, 15.6, 0.0, 0.5, LAUNDRY);
+
+    // Garage.
+    b.room = GARAGE;
+    let car_at = v3(19.0, 0.0, 2.6);
+    b.put(car_at.x, car_at.z, 2, Some((0.9, 2.0, 1.4)), car);
+    b.put(21.6, 1.6, 1, Some((0.9, 0.35, 0.9)), workbench);
+    b.put(21.7, 4.7, 1, Some((0.5, 0.2, 1.8)), |m| {
+        shelf(m, 1.0, 1.8, 0.35, false, 15)
+    });
+    for (x, z) in [(16.7, 0.6), (16.7, 1.4)] {
+        b.put(x, z, 0, Some((0.35, 0.35, 0.25)), |m| {
+            m.prism(v3(0.0, 0.0, 0.0), v3(0.0, 0.25, 0.0), 0.35, 0.35, 10, BLACK)
+        });
+    }
+    let garage_button = v3(16.12, 1.3, 5.2);
+    b.mesh.cuboid(
+        v3(16.08, 1.2, 5.1),
+        v3(16.14, 1.4, 5.3),
+        mtl(tex::METAL, [0.5, 0.5, 0.3]).room(GARAGE),
+    );
+    spot(&mut spots, 21.6, 0.91, 1.3, GARAGE);
+    spot(&mut spots, 21.7, 1.21, 4.5, GARAGE);
+    spot(&mut spots, 17.0, 0.26, 1.0, GARAGE);
+
+    // Upstairs: the landing.
+    b.room = CORRIDOR;
+    b.y = 3.0;
+    b.put(6.3, 11.0, 3, Some((0.3, 0.2, 0.8)), |m| {
+        table(m, 0.6, 0.4, 0.8, WOOD_M)
+    });
+    b.put(9.95, 11.0, 1, None, |m| {
+        let mut p = Mesh::new();
+        painting(&mut p, 0.7, 0.9, tex::PORTRAIT);
+        m.place(&p, v3(0.0, 1.4, 0.0), 0.0);
+    });
+    b.mesh.cuboid(
+        v3(6.6, 3.0, 6.0),
+        v3(9.4, 3.01, 11.6),
+        mtl(tex::CARPET, [0.8, 0.8, 0.8]).room(CORRIDOR),
+    );
+    spot(&mut spots, 6.3, 3.81, 11.15, CORRIDOR);
+    vases.push(v3(6.3, 3.81, 10.8));
+    notes.push(Spot {
+        pos: v3(6.35, 3.81, 11.3),
+        room: CORRIDOR,
+    });
+
+    // The spare room: where you wake.
+    b.room = BEDROOM;
+    b.put(1.05, 9.0, 3, Some((0.5, 1.0, 0.65)), |m| {
+        bed(m, 1.0, 2.0, [0.4, 0.35, 0.3])
+    });
+    hides.push(Hide {
+        room: BEDROOM,
+        at: v3(2.3, 3.3, 9.0),
+        eye: v3(1.2, 3.2, 9.0),
+        yaw: -FRAC_PI_2,
+        exit: v3(2.5, 3.0, 9.0),
+        kind: 0,
+    });
+    b.put(0.3, 7.7, 3, Some((0.22, 0.22, 0.55)), |m| {
+        table(m, 0.44, 0.44, 0.55, DARK_WOOD)
+    });
+    b.put(0.3, 7.7, 3, None, |m| {
+        let mut p = Mesh::new();
+        lamp_shade(&mut p, 1.0);
+        m.place(&p, v3(0.0, 0.9, 0.0), 0.0);
+    });
+    b.put(1.5, 6.32, 2, Some((0.55, 0.3, 2.1)), wardrobe);
+    hides.push(Hide {
+        room: BEDROOM,
+        at: v3(1.5, 4.0, 6.9),
+        eye: v3(1.5, 4.55, 6.32),
+        yaw: PI,
+        exit: v3(1.5, 3.0, 7.2),
+        kind: 1,
+    });
+    b.put(5.7, 11.3, 1, Some((0.5, 0.25, 0.9)), |m| {
+        table(m, 1.0, 0.5, 0.9, DARK_WOOD);
+        m.cuboid(v3(-0.48, 0.1, -0.24), v3(0.48, 0.85, 0.24), DARK_WOOD);
+    });
+    spot(&mut spots, 0.3, 3.56, 7.6, BEDROOM);
+    spot(&mut spots, 5.7, 3.91, 11.0, BEDROOM);
+    notes.push(Spot {
+        pos: v3(0.32, 3.56, 7.85),
+        room: BEDROOM,
+    });
+
+    // The big bedroom.
+    b.room = MASTER;
+    b.put(14.95, 9.0, 1, Some((0.8, 1.05, 0.65)), |m| {
+        bed(m, 1.6, 2.1, [0.35, 0.1, 0.1])
+    });
+    hides.push(Hide {
+        room: MASTER,
+        at: v3(13.6, 3.3, 9.0),
+        eye: v3(14.7, 3.2, 9.0),
+        yaw: FRAC_PI_2,
+        exit: v3(13.4, 3.0, 9.0),
+        kind: 0,
+    });
+    b.put(11.2, 11.68, 0, Some((0.55, 0.3, 2.1)), wardrobe);
+    hides.push(Hide {
+        room: MASTER,
+        at: v3(11.2, 4.0, 11.1),
+        eye: v3(11.2, 4.55, 11.68),
+        yaw: 0.0,
+        exit: v3(11.2, 3.0, 10.8),
+        kind: 1,
+    });
+    for z in [7.7f32, 10.3] {
+        b.put(15.7, z, 1, Some((0.22, 0.22, 0.55)), |m| {
+            table(m, 0.44, 0.44, 0.55, DARK_WOOD)
+        });
+    }
+    b.put(11.8, 6.3, 2, Some((0.6, 0.25, 0.9)), |m| {
+        table(m, 1.2, 0.5, 0.9, DARK_WOOD);
+        m.cuboid(v3(-0.58, 0.1, -0.24), v3(0.58, 0.85, 0.24), DARK_WOOD);
+        let mut p = Mesh::new();
+        mirror(&mut p, true);
+        m.place(&p, v3(0.0, 1.0, 0.22), PI);
+    });
+    let safe = v3(15.5, 3.0, 11.5);
+    b.put(15.55, 11.55, 1, Some((0.32, 0.32, 0.65)), |m| {
+        m.cuboid(
+            v3(-0.32, 0.0, -0.32),
+            v3(0.32, 0.65, 0.32),
+            mtl(tex::METAL, [0.3, 0.32, 0.3]).density(1.0),
+        );
+        m.prism(
+            v3(0.0, 0.38, -0.33),
+            v3(0.0, 0.38, -0.36),
+            0.07,
+            0.07,
+            10,
+            METAL_M,
+        );
+    });
+    b.put(13.2, 11.95, 0, None, |m| {
+        let mut p = Mesh::new();
+        painting(&mut p, 0.9, 0.7, tex::PORTRAIT);
+        m.place(&p, v3(0.0, 1.5, 0.0), 0.0);
+    });
+    spot(&mut spots, 15.7, 3.56, 7.7, MASTER);
+    spot(&mut spots, 15.7, 3.56, 10.3, MASTER);
+    spot(&mut spots, 11.8, 3.91, 6.3, MASTER);
+    vases.push(v3(12.3, 3.91, 6.3));
+    notes.push(Spot {
+        pos: v3(15.65, 3.56, 10.1),
+        room: MASTER,
+    });
+
+    // The nursery.
+    b.room = NURSERY;
+    b.put(0.9, 1.5, 3, Some((0.45, 0.85, 0.6)), |m| {
+        bed(m, 0.9, 1.7, [0.5, 0.35, 0.45])
+    });
+    hides.push(Hide {
+        room: NURSERY,
+        at: v3(2.0, 3.3, 1.5),
+        eye: v3(1.0, 3.2, 1.5),
+        yaw: -FRAC_PI_2,
+        exit: v3(2.2, 3.0, 1.5),
+        kind: 0,
+    });
+    b.put(4.6, 0.75, 0, Some((0.42, 0.66, 0.95)), crib);
+    b.put(2.5, 5.2, 0, Some((0.12, 0.5, 0.8)), rocking_horse);
+    b.put(5.4, 5.4, 1, Some((0.5, 0.3, 0.6)), trunk);
+    b.put(3.0, 0.06, 2, None, |m| {
+        let mut p = Mesh::new();
+        painting(&mut p, 0.6, 0.6, tex::DRAWING);
+        m.place(&p, v3(0.0, 1.2, 0.0), 0.0);
+    });
+    b.put(5.94, 2.0, 1, None, |m| {
+        let mut p = Mesh::new();
+        painting(&mut p, 0.5, 0.5, tex::DRAWING);
+        m.place(&p, v3(0.0, 1.0, 0.0), 0.0);
+    });
+    for (x, z, s) in [
+        (2.6, 2.4, 0.07f32),
+        (2.8, 2.5, 0.06),
+        (2.7, 2.3, 0.05),
+        (3.5, 1.2, 0.07),
+    ] {
+        let tint = [0.6 + s, 0.3, 0.25];
+        b.mesh.cuboid(
+            v3(x - s, 3.0, z - s),
+            v3(x + s, 3.0 + s * 2.0, z + s),
+            mtl(tex::FLAT, tint).room(NURSERY),
+        );
+    }
+    spot(&mut spots, 5.4, 3.62, 5.4, NURSERY);
+    spot(&mut spots, 3.4, 3.0, 4.0, NURSERY);
+    notes.push(Spot {
+        pos: v3(4.6, 3.31, 0.9),
+        room: NURSERY,
+    });
+
+    // Upstairs bath.
+    b.room = BATH_U;
+    b.put(11.2, 5.55, 1, Some((0.85, 0.4, 0.55)), |m| {
+        bathtub(m, [0.22, 0.04, 0.03])
+    });
+    b.put(12.65, 2.5, 1, Some((0.32, 0.27, 0.9)), sink);
+    b.put(12.92, 2.5, 1, None, |m| {
+        let mut p = Mesh::new();
+        mirror(&mut p, true);
+        m.place(&p, v3(0.0, 1.3, 0.0), 0.0);
+    });
+    b.put(11.5, 0.4, 2, Some((0.22, 0.3, 0.85)), toilet);
+    spot(&mut spots, 12.65, 3.89, 2.5, BATH_U);
+    spot(&mut spots, 10.4, 3.0, 4.2, BATH_U);
+
+    // The study.
+    b.room = STUDY;
+    b.put(14.5, 0.55, 2, Some((0.7, 0.4, 0.78)), |m| {
+        table(m, 1.4, 0.8, 0.78, DARK_WOOD);
+        m.cuboid(v3(-0.68, 0.1, -0.38), v3(-0.3, 0.73, 0.38), DARK_WOOD);
+        // A typewriter.
+        m.cuboid(
+            v3(-0.2, 0.78, -0.15),
+            v3(0.2, 0.9, 0.15),
+            mtl(tex::METAL, [0.25, 0.25, 0.25]).density(2.0),
+        );
+        m.cuboid(v3(-0.15, 0.9, 0.05), v3(0.15, 1.05, 0.08), PAPER_M);
+    });
+    b.put(14.5, 1.4, 0, Some((0.2, 0.2, 0.5)), chair);
+    b.put(13.25, 3.5, 3, Some((0.9, 0.2, 2.2)), |m| {
+        shelf(m, 1.8, 2.2, 0.38, true, 16)
+    });
+    b.put(15.2, 0.4, 2, None, |m| {
+        let mut p = Mesh::new();
+        lamp_shade(&mut p, 0.8);
+        m.place(&p, v3(0.0, 1.05, 0.0), 0.0);
+    });
+    spot(&mut spots, 14.0, 3.79, 0.5, STUDY);
+    spot(&mut spots, 13.3, 4.28, 3.2, STUDY);
+    spot(&mut spots, 15.5, 3.0, 5.4, STUDY);
+    notes.push(Spot {
+        pos: v3(14.8, 3.79, 0.6),
+        room: STUDY,
+    });
+    notes.push(Spot {
+        pos: v3(13.3, 3.85, 4.0),
+        room: STUDY,
+    });
+
+    // The attic.
+    b.room = ATTIC;
+    b.y = 6.0;
+    let mut sheet = v3(0.0, 0.0, 0.0);
+    for (i, (x, z)) in [
+        (1.5f32, 3.5f32),
+        (2.5, 8.5),
+        (5.0, 3.3),
+        (11.0, 3.4),
+        (13.8, 8.4),
+        (15.0, 4.0),
+    ]
+    .iter()
+    .enumerate()
+    {
+        b.put(*x, *z, (i % 4) as u8, Some((0.5, 0.45, 0.9)), |m| {
+            boxes_pile(m, 200 + i as u32)
+        });
+    }
+    b.put(10.0, 8.6, 0, Some((0.55, 0.32, 0.62)), trunk);
+    hides.push(Hide {
+        room: ATTIC,
+        at: v3(10.0, 6.6, 8.0),
+        eye: v3(10.0, 6.69, 8.35),
+        yaw: 0.0,
+        exit: v3(10.0, 6.0, 7.7),
+        kind: 2,
+    });
+    b.put(4.0, 7.0, 1, Some((0.25, 0.25, 1.6)), dress_form);
+    b.put(12.5, 6.2, 3, Some((0.42, 0.66, 0.95)), crib);
+    b.put(6.0, 4.0, 2, Some((0.2, 0.2, 0.5)), chair);
+    {
+        sheet.x = 3.2;
+        sheet.z = 4.8;
+        sheet.y = 6.0;
+    }
+    spot(&mut spots, 1.5, 6.9, 3.5, ATTIC);
+    spot(&mut spots, 13.8, 6.85, 8.4, ATTIC);
+    spot(&mut spots, 15.0, 6.9, 4.0, ATTIC);
+    spot(&mut spots, 6.0, 6.46, 4.0, ATTIC);
+    notes.push(Spot {
+        pos: v3(10.0, 6.63, 8.6),
+        room: ATTIC,
+    });
+
+    // The basement.
+    b.room = BASEMENT;
+    b.y = -3.0;
+    for z in [3.0f32, 6.5, 10.0] {
+        b.put(0.3, z, 3, Some((0.9, 0.22, 2.0)), |m| {
+            shelf(m, 1.8, 2.0, 0.4, false, 30 + z as u32)
+        });
+    }
+    b.put(5.0, 11.6, 0, Some((0.9, 0.35, 0.9)), workbench);
+    b.put(4.0, 6.5, 0, Some((0.22, 0.22, 0.5)), chair_with_ropes);
+    b.put(8.6, 10.4, 0, Some((0.8, 0.8, 1.6)), cage);
+    b.put(2.4, 11.55, 0, Some((0.77, 0.42, 0.97)), freezer);
+    hides.push(Hide {
+        room: BASEMENT,
+        at: v3(2.4, -2.3, 10.9),
+        eye: v3(2.4, -1.97, 11.2),
+        yaw: 0.0,
+        exit: v3(2.4, -3.0, 10.7),
+        kind: 2,
+    });
+    for (x, z) in [(3.6f32, 6.0f32), (4.4, 7.0), (6.0, 9.5)] {
+        b.mesh.prism(
+            v3(x, -0.12, z),
+            v3(x, -1.6, z),
+            0.02,
+            0.02,
+            4,
+            METAL_M.room(BASEMENT),
+        );
+    }
+    spot(&mut spots, 0.4, -1.65, 6.5, BASEMENT);
+    spot(&mut spots, 5.5, -2.09, 11.5, BASEMENT);
+    spot(&mut spots, 9.0, -3.0, 1.0, BASEMENT);
+    notes.push(Spot {
+        pos: v3(4.6, -2.09, 11.5),
+        room: BASEMENT,
+    });
+
+    // Boiler room and cellar.
+    b.room = BOILER;
+    b.put(14.6, 3.0, 0, Some((0.6, 0.6, 2.0)), boiler);
+    let fuse_box = v3(12.0, -1.6, 0.12);
+    b.mesh.cuboid(
+        v3(11.7, -1.95, 0.08),
+        v3(12.3, -1.25, 0.25),
+        mtl(tex::METAL, [0.45, 0.48, 0.42]).room(BOILER),
+    );
+    b.mesh.prism(
+        v3(12.3, -1.6, 0.15),
+        v3(14.0, -1.6, 0.15),
+        0.03,
+        0.03,
+        4,
+        BLACK.room(BOILER),
+    );
+    spot(&mut spots, 11.0, -3.0, 5.4, BOILER);
+    spot(&mut spots, 15.4, -3.0, 0.6, BOILER);
+    b.room = CELLAR;
+    for z in [7.0f32, 8.6, 10.2] {
+        b.put(15.6, z, 1, Some((0.7, 0.2, 1.8)), |m| {
+            shelf(m, 1.4, 1.8, 0.35, false, 40 + z as u32)
+        });
+    }
+    for (x, z) in [(11.0f32, 11.3f32), (11.9, 11.3), (11.0, 10.5)] {
+        b.put(x, z, 0, Some((0.38, 0.38, 0.9)), |m| {
+            m.prism(
+                v3(0.0, 0.0, 0.0),
+                v3(0.0, 0.9, 0.0),
+                0.38,
+                0.38,
+                10,
+                mtl(tex::WOOD, [0.55, 0.4, 0.3]).density(2.0),
+            )
+        });
+    }
+    spot(&mut spots, 13.0, -3.0, 11.4, CELLAR);
+    spot(&mut spots, 15.5, -2.39, 8.6, CELLAR);
+    spot(&mut spots, 12.5, -3.0, 6.6, CELLAR);
+
+    // ---- lamps ---------------------------------------------------------------------
+    let mut lamp = |pos: V3, color: [f32; 3], radius: f32, room: u8, kind: LampKind| {
+        lamps.push(Lamp {
+            pos,
+            color,
+            radius,
+            room,
+            mask: 0,
+            kind,
+        });
+    };
+    let warm = [1.0, 0.72, 0.42];
+    lamp(
+        v3(8.0, 2.45, 9.0),
+        [0.9, 0.68, 0.45],
+        6.0,
+        HALL,
+        LampKind::Flicker,
+    );
+    lamp(
+        v3(0.9, 0.5, 9.0),
+        [1.2, 0.4, 0.1],
+        4.5,
+        LIVING,
+        LampKind::Fire,
+    );
+    lamp(
+        v3(13.0, 2.5, 9.0),
+        [0.7, 0.75, 0.6],
+        5.5,
+        KITCHEN,
+        LampKind::Flicker,
+    );
+    lamp(
+        v3(8.0, 2.5, 3.0),
+        [0.8, 0.6, 0.4],
+        4.5,
+        STAIRS,
+        LampKind::Steady,
+    );
+    lamp(
+        v3(19.0, 2.7, 3.0),
+        [0.7, 0.85, 0.9],
+        7.0,
+        GARAGE,
+        LampKind::Power,
+    );
+    lamp(v3(8.0, 5.5, 3.0), warm, 5.0, CORRIDOR, LampKind::Steady);
+    lamp(v3(8.0, 5.5, 10.0), warm, 5.5, CORRIDOR, LampKind::Dying);
+    lamp(
+        v3(0.4, 3.85, 7.7),
+        [1.1, 0.68, 0.36],
+        6.2,
+        BEDROOM,
+        LampKind::Steady,
+    );
+    lamp(
+        v3(0.4, 3.6, 5.5),
+        [0.4, 0.45, 0.9],
+        2.5,
+        NURSERY,
+        LampKind::Steady,
+    );
+    lamp(
+        v3(15.2, 4.0, 0.5),
+        [0.5, 0.8, 0.45],
+        3.5,
+        STUDY,
+        LampKind::Steady,
+    );
+    lamp(v3(8.0, 8.4, 5.5), warm, 6.0, ATTIC, LampKind::Flicker);
+    lamp(
+        v3(4.0, -0.6, 6.5),
+        [0.9, 0.6, 0.35],
+        5.0,
+        BASEMENT,
+        LampKind::Flicker,
+    );
+    lamp(
+        v3(14.6, -2.5, 2.3),
+        [1.0, 0.3, 0.05],
+        3.0,
+        BOILER,
+        LampKind::Fire,
+    );
+    lamp(
+        v3(8.0, 2.4, 13.2),
+        [0.6, 0.7, 0.9],
+        6.0,
+        PORCH,
+        LampKind::Porch,
+    );
+    let mut house = House {
+        rooms,
+        lamps,
+        walks,
+        boxes: b.boxes,
+        walls_end,
+        mesh: Mesh::new(),
+        doors,
+        hides,
+        nodes: Vec::new(),
+        edges: Vec::new(),
+        spots,
+        creaks: vec![
+            v3(8.5, 0.0, 10.2),
+            v3(7.2, 3.0, 10.6),
+            v3(8.0, 3.0, 3.0),
+            v3(4.0, 0.0, 8.2),
+            v3(12.0, 0.0, 10.4),
+            v3(6.0, 6.0, 6.0),
+            v3(12.3, 3.0, 8.0),
+            v3(3.0, 3.0, 4.2),
+            v3(5.0, -3.0, 8.5),
+        ],
+        vases,
+        notes,
+        fix: Fixtures {
+            keypad,
+            fuse_box,
+            safe,
+            car: car_at,
+            car_fuel: v3(20.0, 0.9, 3.8),
+            garage_button,
+            hatch: HATCH,
+            hatch_pull: v3(7.7, 5.7, 7.4),
+            clock: v3(6.25, 0.0, 7.2),
+            doll: v3(3.0, 3.0, 3.2),
+            rocking: v3(4.5, 3.0, 7.2),
+            sheet,
+            tv: v3(5.4, 0.75, 7.0),
+        },
+        patrol: Vec::new(),
+    };
+    for i in 0..house.lamps.len() {
+        let m = house.mask_for(house.lamps[i].room);
+        house.lamps[i].mask = m;
+    }
+    // Creaky boards look a shade darker, for the person who notices.
+    for c in house.creaks.clone() {
+        let room = house.room_at(c.add(v3(0.0, 0.2, 0.0)));
+        b.mesh.cuboid(
+            v3(c.x - 0.45, c.y + 0.002, c.z - 0.1),
+            v3(c.x + 0.45, c.y + 0.006, c.z + 0.1),
+            mtl(tex::FLOOR, [0.55, 0.5, 0.45]).room(room),
+        );
+    }
+    house.mesh = b.mesh;
+    nav(&mut house);
+    house
+}
+
+/// The Keeper's paths: a node in each room and at each opening, and the
+/// stairs between floors.
+fn nav(h: &mut House) {
+    let n = |lvl: usize, x: f32, z: f32| v3(x, LEVEL_Y[lvl], z);
+    let nodes = vec![
+        n(1, 3.0, 8.5),   // 0 living
+        n(1, 8.0, 9.0),   // 1 hall
+        n(1, 8.0, 11.2),  // 2 hall by the front door
+        n(1, 13.0, 10.4), // 3 kitchen
+        n(1, 4.5, 4.8),   // 4 dining
+        n(1, 8.0, 5.4),   // 5 stair hall
+        n(1, 8.0, 1.0),   // 6 stair hall north
+        n(1, 11.5, 2.5),  // 7 bathroom
+        n(1, 14.5, 3.0),  // 8 laundry
+        n(1, 17.4, 5.0),  // 9 garage
+        n(1, 6.0, 9.0),   // 10 arch living-hall
+        n(1, 10.0, 9.0),  // 11 door hall-kitchen
+        n(1, 3.0, 6.0),   // 12 door living-dining
+        n(1, 6.0, 5.4),   // 13 door dining-stairs
+        n(1, 7.4, 0.45),  // 14 basement door
+        n(1, 6.7, 0.45),  // 15 top of the basement stairs
+        n(1, 14.5, 6.0),  // 16 door kitchen-laundry
+        n(1, 11.5, 6.0),  // 17 door kitchen-bath
+        n(1, 16.0, 3.0),  // 18 door laundry-garage
+        n(1, 8.0, 6.0),   // 19 arch hall-stairs
+        n(1, 9.3, 5.8),   // 20 foot of the stairs
+        n(2, 9.3, 0.45),  // 21 top of the stairs
+        n(2, 7.6, 1.0),   // 22 landing north
+        n(2, 7.4, 4.5),   // 23 landing middle
+        n(2, 8.0, 9.0),   // 24 landing south
+        n(2, 8.0, 11.2),  // 25 landing end
+        n(2, 6.0, 4.5),   // 26 nursery door
+        n(2, 6.0, 9.0),   // 27 spare room door
+        n(2, 10.0, 0.45), // 28 bath door
+        n(2, 10.0, 9.0),  // 29 big bedroom door
+        n(2, 14.5, 6.0),  // 30 study door
+        n(2, 3.4, 3.6),   // 31 nursery
+        n(2, 3.5, 9.6),   // 32 spare room
+        n(2, 11.4, 2.6),  // 33 upstairs bath
+        n(2, 12.6, 8.8),  // 34 big bedroom
+        n(2, 14.5, 3.0),  // 35 study
+        n(2, 7.7, 5.0),   // 36 foot of the ladder
+        n(3, 7.7, 8.8),   // 37 top of the ladder
+        n(3, 4.0, 5.5),   // 38 attic west
+        n(3, 9.6, 5.0),   // 39 attic middle
+        n(3, 12.0, 5.5),  // 40 attic east
+        n(0, 6.7, 5.4),   // 41 foot of the basement stairs
+        n(0, 4.5, 8.5),   // 42 basement middle
+        n(0, 4.5, 3.0),   // 43 basement north
+        n(0, 8.5, 7.5),   // 44 basement east
+        n(0, 10.0, 3.0),  // 45 boiler door
+        n(0, 12.6, 3.0),  // 46 boiler room
+        n(0, 10.0, 9.0),  // 47 cellar arch
+        n(0, 13.0, 9.0),  // 48 cellar
+        n(1, 11.0, 9.0),  // 49 kitchen, by the hall door
+        n(1, 11.0, 7.0),  // 50 kitchen, north-west
+        n(1, 14.8, 7.0),  // 51 kitchen, north-east
+        n(1, 11.0, 10.5), // 52 kitchen, south-west
+        n(0, 8.6, 5.6),   // 53 basement, past the stairs
+        n(3, 9.6, 8.8),   // 54 attic, beside the ladder
+        n(2, 6.5, 6.0),   // 55 landing, west of the attic ladder
+        n(2, 6.5, 9.0),   // 56 landing, past the attic ladder
+    ];
+    let e = |a: usize, b: usize| Edge {
+        a,
+        b,
+        door: None,
+        ladder: false,
+    };
+    let d = |a: usize, b: usize, door: u8| Edge {
+        a,
+        b,
+        door: Some(door),
+        ladder: false,
+    };
+    let edges = vec![
+        e(0, 10),
+        e(10, 1),
+        e(1, 2),
+        e(1, 11),
+        d(11, 49, 1),
+        e(49, 52),
+        e(52, 3),
+        e(49, 50),
+        e(50, 51),
+        e(0, 12),
+        d(12, 4, 2),
+        e(4, 13),
+        d(13, 5, 3),
+        e(1, 19),
+        e(19, 5),
+        e(5, 6),
+        d(6, 14, D_BASEMENT),
+        e(14, 15),
+        e(51, 16),
+        d(16, 8, 6),
+        e(50, 17),
+        d(17, 7, 7),
+        d(8, 18, 8),
+        e(18, 9),
+        e(19, 20),
+        e(20, 21),
+        e(21, 22),
+        e(22, 23),
+        // The attic ladder fills the middle of the landing: round it by the west side.
+        e(23, 55),
+        e(55, 56),
+        e(56, 24),
+        e(24, 25),
+        e(23, 26),
+        d(26, 31, 9),
+        e(24, 27),
+        d(27, 32, 10),
+        e(21, 28),
+        d(28, 33, 11),
+        e(24, 29),
+        d(29, 34, 12),
+        e(34, 30),
+        d(30, 35, 13),
+        e(23, 36),
+        Edge {
+            a: 36,
+            b: 37,
+            door: None,
+            ladder: true,
+        },
+        e(37, 54),
+        e(54, 39),
+        e(39, 38),
+        e(39, 40),
+        e(15, 41),
+        e(41, 42),
+        e(42, 43),
+        e(42, 44),
+        e(41, 53),
+        e(53, 45),
+        e(53, 44),
+        d(45, 46, 14),
+        e(44, 47),
+        e(47, 48),
+    ];
+    h.nodes = nodes;
+    h.edges = edges;
+    h.patrol = vec![
+        0, 2, 3, 4, 7, 8, 9, 22, 25, 31, 32, 33, 34, 35, 38, 40, 42, 43, 46, 48,
+    ];
+}

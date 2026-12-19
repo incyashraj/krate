@@ -1,0 +1,41 @@
+[app]
+id = "dev.krate.hush"
+name = "Hush"
+version = "0.1.0"
+entry = "target/wasm32-wasip1/release/krate_hush.wasm"
+world = "krate:app/gui@0.2.0"
+
+[[capabilities]]
+cap = "ui.window:create"
+rationale = "A window for the house"
+required = true
+
+[[capabilities]]
+cap = "audio.playback"
+rationale = "Footsteps, doors, the Keeper's breathing and your heartbeat"
+required = false
+
+[[capabilities]]
+cap = "net.connect:hub.krate.tech:443"
+rationale = "Play in one house with up to three friends, by a code you share"
+required = false
+
+[[capabilities]]
+cap = "audio.capture"
+rationale = "Talk to the others in the house (hold V); the Keeper hears you too"
+required = false
+
+[[capabilities]]
+cap = "store.kv"
+rationale = "Remember your name and your settings"
+required = false
+
+[[capabilities]]
+cap = "io.args"
+rationale = "Open straight into a house by its code"
+required = true
+
+[[capabilities]]
+cap = "io.stdout"
+rationale = "Report the frame rate and what happened, for checks"
+required = true

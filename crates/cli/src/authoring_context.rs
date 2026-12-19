@@ -1437,6 +1437,34 @@ arrives once; `message(text|binary)` are the server's messages in order; \
 `closed`/`failed` retire the handle. `ws::send(handle, message)` queues \
 and returns. Reconnect on `failed` with a short backoff, and keep \
 rendering the last known state meanwhile, exactly like rule 5.\n\n\
+6b. **A game for friends: Krate's game rooms.** A multiplayer game needs \
+no server of its own. Declare `net.connect:hub.krate.tech:443` and open \
+`wss://hub.krate.tech/play/<code>` -- the code is the room (4 to 32 \
+lower-case letters and digits; prefix it with the game's name so two games \
+never share one), and anyone holding it is in. The room only relays: \
+every message one player sends reaches all the others, at most 8 KB each. \
+It sends the joiner `{\"t\":\"role\",\"p\":N,\"peers\":K,\"present\":[...],\"seats\":S}` \
+(your number, how many others, their numbers), and everyone \
+`{\"t\":\"peer-joined\",\"p\":N}` and `{\"t\":\"peer-gone\",\"p\":N}`. Two \
+seats by default; ask for up to four with `?seats=4` on the address. Each \
+newcomer takes the lowest free number, so a dropped player who comes \
+back gets their seat again; a full room answers 409 before the socket \
+opens -- say \"that game is full\". The usual shape: the lowest number \
+present runs the shared world (enemies, doors, the score) and sends a \
+snapshot about ten times a second; everyone else sends their own \
+position and what they asked to do. When that player leaves, the next \
+lowest carries on from the last snapshot, so the game never stops. Show \
+the code big in a lobby with a way to type one in, and keep playing alone \
+working with no network at all. Chat is a text message like any other \
+(`M <player> <words>`): keep only letters the font draws, cap it near 80 \
+characters, allow a few lines in five seconds, and add a line when \
+someone joins or leaves. Voice is binary messages in the same room: read \
+`krate:audio/capture` at 16 kHz mono (declare `audio.capture`, \
+`required = false`), send each 100 ms as 4-bit IMA-ADPCM (about 830 \
+bytes, 8 KB a second), play it through the app's own mixer, and keep the \
+game whole for someone who says no to the microphone. Hold a key to talk \
+by default; open mic is a setting. `apps/krate-hush` is a four-player \
+game built this way, voices and chat included.\n\n\
 7. **A protocol of your own is still the same grant.** For a game server, \
 QUIC, or any TCP or UDP protocol, `krate:net/sockets` connects \
 (`tcp-connect`), sends datagrams (`udp-send`) and looks names up \

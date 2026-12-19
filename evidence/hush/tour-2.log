@@ -1,0 +1,7 @@
+tour:opened door 10
+tour:opened door 9
+tour:status job 0 Some(Read(0)) at 7.4,3.0,3.7 keeper Investigate 6.5,0.0,5.3 day 1 hiding false
+tour:sprang a trap shut at 7.5,3.0,0.8
+spotted:player 1 at 8.8,3.0,0.5 keeper 9.2,2.2,2.1 t=33
+caught:player 1 day 1 at 9.2,3.0,0.6 keeper 9.1,2.6,1.5 pale 14.6,-3.0,11.2 t=33
+lost:day 1

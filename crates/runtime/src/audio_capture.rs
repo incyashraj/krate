@@ -5,11 +5,13 @@
 
 //! ## In a browser tab
 //!
-//! There is no CPAL. A tab has `getUserMedia`, but it is a different contract:
-//! asynchronous, gated behind a permission prompt the page does not control,
-//! and delivering audio through nodes rather than a blocking device callback.
-//! Bridging it is later work. This module keeps its shapes on wasm32 so the
-//! rest of the runtime compiles unchanged, and every call answers
+//! There is no CPAL. A tab's microphone is the web Player's, not this
+//! module's: `crates/adapter-web/player/web/hosts.js` answers
+//! `krate:audio/capture` from `getUserMedia` and an AudioWorklet
+//! (`web/senses.js`), behind the same `audio.capture` grant, and resamples to
+//! the rate the app asked for (`senses-proof.mjs` proves it in Chromium and
+//! WebKit). This module keeps its shapes on wasm32 so the rest of the runtime
+//! compiles unchanged, and every call here answers
 //! `CaptureError::Unsupported` -- which the permission wall turns into words a
 //! person can act on.
 //!
