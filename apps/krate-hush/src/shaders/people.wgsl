@@ -42,11 +42,21 @@ fn skin(pos: vec3<f32>, nrm: vec4<f32>, ex: vec4<u32>, jn: vec4<u32>, wt: vec4<f
     // Hair made for a smaller head than these: lift it off the scalp.
     if (kind == 4u) { thick = 0.0035; }
     let edge = f32(ex.z) / 255.0 * 0.1;
-    let taper = clamp(edge / 0.03, 0.3, 1.0);
+    var taper = clamp(edge / 0.03, 0.3, 1.0);
+    // A top's bottom hangs loose over the trousers, most at its hem.
+    var slack = 0.0;
+    if (kind == 1u && (ex.y & 64u) != 0u) {
+        taper = 1.0;
+        slack = 0.012 * (1.0 - clamp(edge / 0.12, 0.0, 1.0));
+    }
     let n = normalize(nrm.xyz);
     // The band round a hoodie's neck is the hood's rolled edge: fuller.
     var roll = 0.0;
-    if (kind == 1u && (ex.y & 32u) != 0u && u32(person.look.x + 0.5) == 0u) { roll = 0.013; }
+    if (kind == 1u && (ex.y & 32u) != 0u) {
+        let tk = u32(person.look.x + 0.5);
+        // A hoodie's hood edge, a jacket's collar.
+        roll = select(select(0.0, 0.008, tk == 3u), 0.013, tk == 0u);
+    }
     // A coat or a jacket hangs off the chest: the stand-off measured for a
     // coat (the normal's fourth part), some of it for a hoodie.
     let top = u32(person.look.x + 0.5);
@@ -55,7 +65,7 @@ fn skin(pos: vec3<f32>, nrm: vec4<f32>, ex: vec4<u32>, jn: vec4<u32>, wt: vec4<f
         let k = select(select(select(0.15, 0.55, top == 0u), 1.0, top == 1u), 0.9, top == 3u);
         hang = max(nrm.w, 0.0) * 0.05 * k;
     }
-    let p = pos + n * (thick * taper + roll + hang);
+    let p = pos + n * (thick * taper + roll + hang + slack);
     var s: Skinned;
     s.world = skin_point(vec4<f32>(p, 1.0), jn, wt);
     s.normal = normalize(skin_point(vec4<f32>(n, 0.0), jn, wt));
@@ -91,7 +101,8 @@ fn vs_people(
     } else if (kind == 4u) {
         layer = 28 + i32(person.extra.y + 0.5);
     } else if (kind == 6u) {
-        layer = 28 + i32(person.look.y + 0.5);
+        // Brows: a plain colour (the hair card's streaks read as smudges).
+        layer = 16;
     } else if (kind == 5u) {
         layer = 30;
     } else {
@@ -101,12 +112,10 @@ fn vs_people(
         if (kind == 1u) {
             let hem = (flags & 16u) != 0u;
             let pocket = (flags & 2u) != 0u;
-            let front = (flags & 4u) != 0u;
             let collar = (flags & 8u) != 0u;
             if (top == 0u && pocket) { tint = tint * 0.78; }
             if (top == 2u && hem) { tint = tint * (0.78 + 0.08 * sin(uv.x * 900.0)); }
             if (top == 0u && hem) { tint = tint * 0.85; }
-            if ((top == 3u || top == 1u) && front) { tint = person.colours[7].rgb; }
             if (top == 3u && collar) { tint = tint * 0.8; }
         }
         if (kind == 2u && (flags & 16u) != 0u) { tint = tint * 0.88; }

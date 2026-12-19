@@ -393,7 +393,7 @@ fn options() -> Options {
                     v3(n[0], n[1], n[2]),
                     n[3].to_radians(),
                     // 10 more: holding a lit torch.
-                    (n[4] as u8).min(14),
+                    (n[4] as u8).min(17),
                     look,
                     // Where they look, up or down, in degrees.
                     p.get(6)
@@ -5423,8 +5423,10 @@ impl Guest for Component {
             }
             let title_torch = !spots.is_empty();
             let casters = app.scene(eye, yaw, pitch, &mut dynm, &mut lights, &mut spots, scare_k);
-            // Standing, walking, running, crouching (and creeping, 4).
-            let speed_of = |pose: u8| [0.0, 2.3, 3.9, 0.0, 1.25][pose.min(4) as usize];
+            // Standing, walking, running, crouching, creeping; then taken by
+            // the Keeper: struck (5), falling (6), down (7).
+            let speed_of =
+                |pose: u8| [0.0, 2.3, 3.9, 0.0, 1.25, 0.0, 0.0, 0.0][pose.min(7) as usize];
             let v = speed_of(app.char_pose);
             app.char_phase += dt * v * people::step_rate(v, app.char_pose == 3);
             let stand_in = |at: V3, yaw: f32, pose: u8, phase: f32| {
@@ -5432,7 +5434,8 @@ impl Guest for Component {
                 p.light = pose >= 10;
                 let pose = pose % 10;
                 p.run = pose == 2;
-                p.crouch = pose >= 3;
+                p.crouch = pose == 3 || pose == 4;
+                p.down = [0.0, 0.0, 0.0, 0.0, 0.0, 7.8, 6.8, 4.3][pose.min(7) as usize];
                 p.stride = if speed_of(pose) > 0.0 { 1.0 } else { 0.0 };
                 p.speed = speed_of(pose);
                 p.phase = phase;
@@ -5443,7 +5446,8 @@ impl Guest for Component {
             if app.screen == Screen::Play {
                 for (i, (at, yaw, pose, look, pitch)) in opt.figures.iter().enumerate() {
                     let v = speed_of(*pose % 10);
-                    let ph = app.time * v * people::step_rate(v, *pose % 10 >= 3) + i as f32 * 1.3;
+                    let ph = app.time * v * people::step_rate(v, matches!(*pose % 10, 3 | 4))
+                        + i as f32 * 1.3;
                     let mut p = stand_in(*at, *yaw, *pose, ph);
                     p.pitch = *pitch;
                     let room = app.house.room_at(at.add(v3(0.0, 0.3, 0.0)));

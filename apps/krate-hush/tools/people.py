@@ -166,6 +166,8 @@ SKIN, TOP, LEGS, SHOES, HAIR, EYES, BROWS = 0, 1, 2, 3, 4, 5, 6
 F_SOLE, F_POCKET, F_FRONT, F_COLLAR, F_HEM = 1, 2, 4, 8, 16
 # The band round the neckline.
 F_BAND = 32
+# The bottom of a top, which hangs loose over the trousers.
+F_WAIST = 64
 
 
 def prim_arrays(gl, prim):
@@ -419,9 +421,9 @@ def drape(skel, pos, wkind, border, slope=0.35, most=0.06, amount=0.9):
         hang = np.where(near, z[None, :] - slope * dy, -1.0).max(1)
         # Bridging across, at the same height.
         level = np.abs(dy) < 0.02
-        left = np.where(level & (dx < -0.005) & (dx > -0.13), z[None, :], -1.0).max(1)
-        right = np.where(level & (dx > 0.005) & (dx < 0.13), z[None, :], -1.0).max(1)
-        bridge = np.minimum(left, right) - 0.004
+        left = np.where(level & (dx < -0.005) & (dx > -0.18), z[None, :], -1.0).max(1)
+        right = np.where(level & (dx > 0.005) & (dx < 0.18), z[None, :], -1.0).max(1)
+        bridge = np.minimum(left, right) - 0.002
         target = np.maximum(z, np.maximum(hang, bridge))
         grow = np.clip(target - z, 0, most) * amount
         if tree is not None:
@@ -443,6 +445,9 @@ def collar_tube(skel, body, wid, wkind, sets, out_pos):
     c = p.mean(0)
     order = np.argsort(np.arctan2(p[:, 0] - c[0], p[:, 2] - c[2]))
     loop, p = loop[order], p[order]
+    # A smooth line round the neck, not the zigzag of the vertices on it.
+    for _ in range(6):
+        p = 0.5 * p + 0.25 * (np.roll(p, 1, 0) + np.roll(p, -1, 0))
     # One source vertex per welded one, for its skinning and its uv.
     first = {}
     for v in range(len(wid)):
@@ -488,12 +493,110 @@ def collar_tube(skel, body, wid, wkind, sets, out_pos):
     )
 
 
+def sstep(a, b, x):
+    k = np.clip((x - a) / (b - a), 0, 1)
+    return k * k * (3 - 2 * k)
+
+
+# How far each body is brought in from the pack's superhero build toward an
+# ordinary person: upper arm, forearm, the torso's width below the armpits
+# (the lats), the chest's depth (pecs, or the bust), the back's depth.
+SLIM = {
+    "m": dict(upper=0.74, fore=0.88, lats=0.84, chest=0.7, back=0.85, cap=0.86),
+    "f": dict(upper=0.9, fore=0.94, lats=0.95, chest=0.74, back=0.95, cap=0.95),
+}
+
+
+def loose_chest(skel, b):
+    """A top's chest does not bunch when the arms come down: on the front
+    and back of the torso the arm's and the collarbone's pull goes to the
+    chest bone instead (a shirt hangs from the shoulders, it is not the
+    pectoral muscle)."""
+    s3 = skel.index("spine_03")
+    movers = {skel.index(n) for n in ("upperarm_l", "upperarm_r", "clavicle_l", "clavicle_r")}
+    arm_x = abs(joint_pos(skel, "upperarm_l")[0])
+    jn, wt = b["jn"].copy(), b["wt"].astype(np.float64).copy()
+    pos = b["pos"]
+    for v in np.where(b["kind"] == TOP)[0]:
+        f = 1.0 - float(sstep(arm_x - 0.11, arm_x - 0.03, abs(pos[v, 0])))
+        if f <= 0:
+            continue
+        w = {}
+        for k in range(4):
+            if wt[v, k] > 0:
+                w[int(jn[v, k])] = w.get(int(jn[v, k]), 0.0) + wt[v, k]
+        moved = sum(w[j] * f for j in list(w) if j in movers)
+        if moved <= 0:
+            continue
+        for j in list(w):
+            if j in movers:
+                w[j] *= 1 - f
+        w[s3] = w.get(s3, 0.0) + moved
+        best = sorted(w.items(), key=lambda kv: -kv[1])[:4]
+        tot = sum(x for _, x in best)
+        for k in range(4):
+            if k < len(best):
+                jn[v, k], wt[v, k] = best[k][0], best[k][1] / tot
+            else:
+                jn[v, k], wt[v, k] = 0, 0.0
+    out = dict(b)
+    out["jn"], out["wt"] = jn, wt
+    return out
+
+
+def slim(skel, pos, wkind, border, gw, tag):
+    """Bring a top's body in toward an ordinary build. Only the clothed top
+    moves (the hands, neck and head are the pack's), and nothing near an
+    edge of it, so it still meets the skin at the cuffs and the collar."""
+    from scipy.spatial import cKDTree
+
+    k = SLIM[tag]
+    out = pos.copy()
+    top = (wkind == TOP) & ~border
+    edge_pts = pos[(wkind == TOP) & border]
+    dist, _ = cKDTree(edge_pts).query(pos)
+    fade = sstep(0.0, 0.07, dist) * top
+    jp = lambda n: joint_pos(skel, n)
+    # The arms, round their own bones.
+    for s in ("l", "r"):
+        for a, b, f in ((jp("upperarm_" + s), jp("lowerarm_" + s), k["upper"]), (jp("lowerarm_" + s), jp("hand_" + s), k["fore"])):
+            d = b - a
+            ln = np.linalg.norm(d)
+            ax = d / ln
+            rel = pos - a
+            t = rel @ ax / ln
+            radial = rel - np.outer(rel @ ax, ax)
+            w = gw["arm"] * (np.sign(pos[:, 0]) == np.sign(a[0])) * (t > -0.15) * (t < 1.1)
+            out += radial * ((f - 1.0) * w * fade)[:, None]
+    # The shoulders' caps, in toward each shoulder joint.
+    for side in ("l", "r"):
+        sj = jp("upperarm_" + side)
+        rel = pos - sj
+        d = np.linalg.norm(rel, axis=1)
+        w = (1.0 - sstep(0.06, 0.13, d)) * (np.sign(pos[:, 0]) == np.sign(sj[0])) * fade
+        out += rel * ((k["cap"] - 1.0) * w)[:, None]
+    # The torso: narrower below the armpits, shallower in front and behind.
+    pelvis, neck = jp("pelvis"), jp("neck_01")
+    arm_y = jp("upperarm_l")[1]
+    wt = gw["torso"] * fade
+    y = pos[:, 1]
+    cz = np.median(pos[top & (np.abs(pos[:, 0]) < 0.05), 2])
+    width = 1.0 - (1.0 - k["lats"]) * sstep(pelvis[1] + 0.12, arm_y - 0.12, y) * (1.0 - sstep(arm_y - 0.06, arm_y + 0.02, y))
+    out[:, 0] += pos[:, 0] * (width - 1.0) * wt
+    chest_band = sstep(pelvis[1] + 0.2, arm_y - 0.16, y) * (1.0 - sstep(neck[1] - 0.08, neck[1], y))
+    front = pos[:, 2] > cz
+    depth = np.where(front, 1.0 - (1.0 - k["chest"]) * chest_band, 1.0 - (1.0 - k["back"]) * chest_band)
+    out[:, 2] += (pos[:, 2] - cz) * (depth - 1.0) * wt
+    return out
+
+
 def build_body(gl, skel, tag):
     body = mesh_of(gl, {"m": "SuperHero_Male", "f": "Superhero_Female"}[tag])
     wp = skinned(skel, body)
     kind = classify_body(skel, body, wp)
     fk = faces_by_kind(body["ix"], kind)
     b = split_by_face_kind(body, fk)
+    b = loose_chest(skel, b)
     wp_s = wp[b["src"]]
     wid = weld(wp_s)
     nw = wid.max() + 1
@@ -508,6 +611,12 @@ def build_body(gl, skel, tag):
     border = np.array([len(welded_kind_sets[w]) > 1 for w in range(nw)])
     wkind = np.zeros(nw, dtype=np.int64)
     wkind[wid] = b["kind"]
+    # An ordinary build, not the pack's superhero.
+    gw_v = group_weights(skel, body)
+    gw = {g: np.zeros(nw) for g in gw_v}
+    for g in gw_v:
+        gw[g][wid] = gw_v[g][b["src"]]
+    wpos = slim(skel, wpos, wkind, border, gw, tag)
     # A hem is a straight line, not the zigzag of the triangles it crosses:
     # every vertex on the edge between two garments, or a garment and the
     # skin, goes onto the line that edge should follow.
@@ -530,7 +639,7 @@ def build_body(gl, skel, tag):
         snapped[neck_v, 1] = np.median(wpos[neck_v, 1] + 0.028 * zz) - 0.028 * zz
     wpos = snapped
     out_pos = wpos.copy()
-    for k, iters in ((TOP, 40), (LEGS, 24), (SHOES, 40)):
+    for k, iters in ((TOP, 90), (LEGS, 24), (SHOES, 40)):
         mv = (wkind == k) & ~border
         sm = taubin(wpos, adj, mv, iters)
         out_pos[mv] = sm[mv]
@@ -540,13 +649,13 @@ def build_body(gl, skel, tag):
     # Cloth hangs off a limb rather than following every muscle: round each
     # sleeve and trouser leg out toward the widest it is nearby.
     out_pos = loosen(skel, out_pos, wkind, border)
-    out_pos = drape(skel, out_pos, wkind, border)
+    out_pos = drape(skel, out_pos, wkind, border, slope=0.22)
     # A coat hangs straighter still: the chest, and the shoulder blades, fall
     # nearly straight down.
     coat_pos = drape(skel, out_pos, wkind, border, slope=0.12, most=0.07, amount=1.0)
-    for k in (TOP, LEGS):
+    for k, iters in ((TOP, 14), (LEGS, 6)):
         mv = (wkind == k) & ~border
-        sm = taubin(out_pos, adj, mv, 6)
+        sm = taubin(out_pos, adj, mv, iters)
         out_pos[mv] = sm[mv]
     new_pos = out_pos[wid]
     nrm = vertex_normals(new_pos, b["ix"], wid)
@@ -586,6 +695,7 @@ def build_body(gl, skel, tag):
     flags[top & (p[:, 1] > spine2[1] + 0.12) & (np.abs(p[:, 0]) < 0.11)] |= F_COLLAR
     # The hem and the cuffs: near an edge of the garment.
     flags[(top | (b["kind"] == LEGS)) & (edge < 0.035)] |= F_HEM
+    flags[top & (p[:, 1] < pelvis[1] + 0.22) & (np.abs(p[:, 0]) < 0.3)] |= F_WAIST
     # A little shade into the folds: concave places (armpits, the crotch,
     # behind the knees) from how far each vertex sits inside its ring.
     deg = np.asarray(adj.sum(1)).reshape(-1)
@@ -953,6 +1063,20 @@ def clips(gl, skel):
             v = [-(zs[(f + 1) % n, st[f]] - zs[(f - 1) % n, st[f]]) * FPS / 2 for f in range(n)]
             stride = max(0.0, float(np.median(v))) * n / FPS
         out.append(dict(name=name, rots=rots, pelvis=trans[:, pv], fps=FPS, loop=loop, lead=lead, stride=stride, dur=n / FPS))
+    # A loose hand: the clips hold fists, so the game lays this over them
+    # (except the hand that grips the torch). Between the pack's flat hand
+    # and the idle's fist, a third of the way.
+    idle = out[0]
+    hand = np.array([skel.rest[j][1] for j in range(len(names))], dtype=np.float64)
+    for j, nm in enumerate(names):
+        if nm.split("_")[0] in ("index", "middle", "ring", "pinky", "thumb"):
+            q = idle["rots"][0, j].copy()
+            if q @ hand[j] < 0:
+                q = -q
+            m = hand[j] * 0.65 + q * 0.35
+            hand[j] = m / np.linalg.norm(m)
+    rest_t = np.array([skel.rest[j][0] for j in range(len(names))])
+    out.append(dict(name="hands", rots=np.stack([hand, hand]), pelvis=np.stack([rest_t[skel.index("pelvis")]] * 2), fps=FPS, loop=False, lead=0.0, stride=0.0, dur=2 / FPS))
     return out
 
 

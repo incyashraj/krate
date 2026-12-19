@@ -491,7 +491,7 @@ impl Rig {
             find("crouch_walk")?,
             find("hit")?,
             find("death")?,
-            0,
+            find("hands")?,
         ];
         if bodies.len() != 2 {
             return None;
@@ -611,6 +611,8 @@ const PELVIS: usize = 1;
 /// The arm and hand joints on the right side (the converter's order: the
 /// right clavicle is joint 31 and the right hand's last finger joint 54).
 const RIGHT_ARM: core::ops::Range<usize> = 31..55;
+const LEFT_FINGERS: core::ops::Range<usize> = 11..31;
+const RIGHT_FINGERS: core::ops::Range<usize> = 35..55;
 
 /// The rules the quick check holds the model to: someone standing stands
 /// (their feet do not move however the step cycle turns, K-1428), someone
@@ -777,6 +779,16 @@ fn evaluate(rig: &Rig, body: usize, ps: &Pose) -> [M34; JOINTS] {
             rots[j] = tq[j];
         }
     }
+    // Loose hands, not the clips' fists; the torch hand keeps its grip.
+    {
+        let mut hq = [[0.0f32; 4]; JOINTS];
+        let mut hp = [0.0f32; 3];
+        rig.clips[n[9]].sample(0.0, &mut hq, &mut hp);
+        let grips = ps.light && !caught;
+        for j in LEFT_FINGERS.chain(if grips { 0..0 } else { RIGHT_FINGERS }) {
+            rots[j] = hq[j];
+        }
+    }
     // The clips were made on a body of another height.
     let k = b.rest_t[PELVIS][2] / rig.anim_pelvis[2].max(0.1);
     for p in pelvis.iter_mut() {
@@ -900,17 +912,27 @@ pub fn draw(m: &mut Mesh, ps: &Pose, look: &Look, room: u8) -> bool {
     ];
     let hc = person::HAIR_COLS[look.hair_col.min(6) as usize].1;
     let hm = rig.hair_mean[hair_layer];
+    // The hair cards' highlights lift fair hair to white: hold it down.
+    let fair = 1.0 - 0.25 * ((hc[0] + hc[1] + hc[2]) / 3.0 / 0.75).clamp(0.0, 1.0);
     let hair_t = [
-        hc[0] / hm[0].max(0.05),
-        hc[1] / hm[1].max(0.05),
-        hc[2] / hm[2].max(0.05),
+        hc[0] / hm[0].max(0.05) * fair,
+        hc[1] / hm[1].max(0.05) * fair,
+        hc[2] / hm[2].max(0.05) * fair,
     ];
-    let bm = rig.hair_mean[body.min(1)];
-    let brow_t = [
-        hc[0] / bm[0].max(0.05) * 0.85,
-        hc[1] / bm[1].max(0.05) * 0.85,
-        hc[2] / bm[2].max(0.05) * 0.85,
-    ];
+    // Brows in the hair's colour, darker for fair hair (white brows on a
+    // face read as smudges), dark brown on a shaved head.
+    let brow_t = if look.hair == person::HAIR_NONE {
+        [0.07, 0.05, 0.035]
+    } else {
+        let lum = 0.3 * hc[0] + 0.59 * hc[1] + 0.11 * hc[2];
+        let k = ((lum - 0.12) / 0.3).clamp(0.0, 1.0) * 0.8;
+        let dark = [0.13, 0.1, 0.08];
+        [
+            hc[0] + (dark[0] - hc[0]) * k,
+            hc[1] + (dark[1] - hc[1]) * k,
+            hc[2] + (dark[2] - hc[2]) * k,
+        ]
+    };
     let top_c = person::COLOURS[look.top_col.min(7) as usize].1;
     let legs_c = person::LEGS[look.legs.min(5) as usize].1;
     let shoe_c = [0.07, 0.055, 0.045];
@@ -968,44 +990,35 @@ pub fn draw(m: &mut Mesh, ps: &Pose, look: &Look, room: u8) -> bool {
                 m.tube(
                     a,
                     a.sub(su.scale(0.12)).add(fwd.scale(0.012)),
-                    0.0045,
-                    0.005,
+                    0.0022,
+                    0.0025,
                     4,
                     right,
-                    mtl(tex::FLAT, [0.8, 0.78, 0.74]).room(room),
+                    mtl(tex::CLOTH, scale3(top_c, 0.55)).density(3.0).room(room),
                 );
             }
         }
         person::TOP_RAINCOAT => {
-            // The skirt of the coat, from the waist to the knee, wide enough
-            // round the legs wherever the stride puts them.
+            // The skirt of the coat: nearly straight from the waist to just
+            // below the knee, a little flare, open at the front, swaying
+            // with the legs, never much wider than the hips.
             let at = |j: usize| w.mul(&g[j]).point(v3(0.0, 0.0, 0.0));
             let (hip_l, hip_r, knee_l, knee_r) = (at(55), at(60), at(56), at(61));
             let mid = hip_l.add(hip_r).scale(0.5);
-            // Forward, from the hips (the model's left hip is on its +x).
+            // Forward, from the hips (the model faces +z, its left hip on +x).
             let side = hip_l.sub(hip_r);
             let side = v3(side.x, 0.0, side.z).norm();
-            let fw = side.cross(up).scale(-1.0).norm();
+            let fw = side.cross(up).norm();
             let rt = fw.cross(up).norm();
             let waist = mid.add(up.scale(0.1));
-            let knees_y = knee_l.y.max(knee_r.y);
-            let drop = (waist.y - knees_y - 0.06).max(0.18);
-            let base = waist.sub(up.scale(drop));
-            let hw = if body == 0 { 0.17 } else { 0.18 };
-            // (height from the hem, half width, half depth).
+            let knees_y = (knee_l.y + knee_r.y) * 0.5;
+            let drop = (waist.y - knees_y + 0.05).max(0.2);
+            // The trousers where they are this frame (a few dozen skinned
+            // points): the hips' size, and where the legs are at each height.
             const NR: usize = 6;
-            let mut rings = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); NR];
-            for (i, r) in rings.iter_mut().enumerate() {
-                let k = i as f32 / (NR - 1) as f32;
-                *r = (
-                    drop * k,
-                    hw + 0.03 * (1.0 - k),
-                    0.125 + 0.025 * (1.0 - k),
-                    0.0,
-                );
-            }
-            // The trousers where they are this frame, round each ring's
-            // height (skinned here: a few dozen points).
+            let mut hx = 0.0f32;
+            let mut hz = 0.0f32;
+            let mut sum = [(0.0f32, 0.0f32, 0u32); NR];
             let mut near: [Vec<(f32, f32)>; NR] = Default::default();
             let gap = drop / (NR - 1) as f32;
             for (p0, jn, wt) in &b.legs {
@@ -1016,67 +1029,104 @@ pub fn draw(m: &mut Mesh, ps: &Pose, look: &Look, room: u8) -> bool {
                         p = p.add(q.scale(wt[k] as f32 / 255.0));
                     }
                 }
-                let h = p.y - base.y;
-                let rel = p.sub(base);
-                for (i, r) in rings.iter().enumerate() {
-                    if (h - r.0).abs() < gap * 0.75 {
-                        near[i].push((rel.dot(rt), rel.dot(fw)));
+                let rel = p.sub(v3(mid.x, p.y, mid.z));
+                let (x, z) = (rel.dot(rt), rel.dot(fw));
+                let below = waist.y - p.y;
+                if (0.0..0.16).contains(&below) {
+                    hx = hx.max(x.abs());
+                    hz = hz.max(z.abs());
+                }
+                for i in 0..NR {
+                    let h = drop * i as f32 / (NR - 1) as f32;
+                    if (below - h).abs() < gap * 0.75 {
+                        sum[i] = (sum[i].0 + x, sum[i].1 + z, sum[i].2 + 1);
+                        near[i].push((x, z));
                     }
                 }
             }
-            let coat = mtl(tex::CLOTH, top_c).density(3.0).room(room);
-            m.lathe(
-                base,
-                rt,
-                up,
-                fw,
-                &rings,
-                16,
-                &|ri, a| {
-                    let (rx, rz) = (rings[ri].1, rings[ri].2);
+            let hx = hx.clamp(0.12, 0.2);
+            let hz = hz.clamp(0.08, 0.16);
+            // Ring i, from the waist (0) down: its centre and its radii.
+            let ring = |i: usize| {
+                let k = i as f32 / (NR - 1) as f32;
+                let (sx, sz, n) = sum[i];
+                let (ox, oz) = if n > 0 {
+                    (sx / n as f32 * 0.8 * k, sz / n as f32 * 0.8 * k)
+                } else {
+                    (0.0, 0.0)
+                };
+                let c = v3(mid.x, waist.y - drop * k, mid.z)
+                    .add(rt.scale(ox))
+                    .add(fw.scale(oz));
+                // The most it may be: the hips and a few centimetres.
+                (c, (ox, oz), hx + 0.05 + 0.05 * k, hz + 0.045 + 0.04 * k, k)
+            };
+            const SIDES: usize = 18;
+            let mut pts = [[(v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 0.0)); SIDES + 1]; NR];
+            for (i, row) in pts.iter_mut().enumerate() {
+                let (c, (ox, oz), rx, rz, k) = ring(i);
+                // Open at the front (angle a quarter turn), wider at the hem.
+                let open = 0.12 + 0.48 * k;
+                for (s_, cell) in row.iter_mut().enumerate() {
+                    let a = core::f32::consts::FRAC_PI_2
+                        + open
+                        + (TAU - 2.0 * open) * s_ as f32 / SIDES as f32;
                     let (dx, dz) = (a.cos() * rx, a.sin() * rz);
-                    let len = (dx * dx + dz * dz).sqrt().max(1e-3);
-                    let (ux, uz) = (dx / len, dz / len);
-                    let mut need = len;
-                    for (lx, lz) in &near[ri] {
-                        need = need.max(lx * ux + lz * uz + 0.045);
+                    let most = (dx * dx + dz * dz).sqrt().max(1e-3);
+                    let (ux, uz) = (dx / most, dz / most);
+                    // Just clear of the trousers, never past the most.
+                    let mut need = most * 0.55;
+                    for (lx, lz) in &near[i] {
+                        need = need.max((lx - ox) * ux + (lz - oz) * uz + 0.028);
                     }
-                    need / len - 1.0 + if ri == 0 { 0.02 * (a * 5.0).sin() } else { 0.0 }
-                },
-                coat,
-            );
-            // A belt.
+                    let r = need.min(most);
+                    let d = rt.scale(ux).add(fw.scale(uz));
+                    *cell = (c.add(d.scale(r)), d);
+                }
+            }
+            let coat = mtl(tex::CLOTH, top_c).density(3.0).room(room);
+            let lining = mtl(tex::CLOTH, scale3(top_c, 0.45)).density(3.0).room(room);
+            for i in 0..NR - 1 {
+                for s_ in 0..SIDES {
+                    let corner = |di: usize, ds: usize| pts[i + di][s_ + ds];
+                    let uv = |di: usize, ds: usize| {
+                        ((s_ + ds) as f32 / SIDES as f32 * 3.0, (i + di) as f32 * 0.4)
+                    };
+                    let q = [corner(0, 0), corner(0, 1), corner(1, 1), corner(1, 0)];
+                    let u = [uv(0, 0), uv(0, 1), uv(1, 1), uv(1, 0)];
+                    // Outside, then the lining just inside it.
+                    for (k, mt, sign) in [(0usize, &coat, 1.0f32), (1, &lining, -1.0)] {
+                        let off = if k == 1 { -0.004 } else { 0.0 };
+                        let p = |c: (V3, V3)| c.0.add(c.1.scale(off));
+                        let order: [usize; 6] = if k == 0 {
+                            [0, 1, 2, 0, 2, 3]
+                        } else {
+                            [0, 2, 1, 0, 3, 2]
+                        };
+                        for &o in &order {
+                            m.vert(p(q[o]), q[o].1.scale(sign), u[o], mt);
+                        }
+                    }
+                }
+            }
+            // A belt round the top of it.
             let belt = mtl(tex::CLOTH, scale3(top_c, 0.6)).density(3.0).room(room);
-            m.lathe(
-                waist.sub(up.scale(0.012)),
-                rt,
-                up,
-                fw,
-                &[
-                    (0.0, hw + 0.012, 0.135, 0.0),
-                    (0.035, hw + 0.012, 0.135, 0.0),
-                ],
-                16,
-                &|_, _| 0.0,
-                belt,
-            );
+            for s_ in 0..SIDES {
+                let (a0, n0) = pts[0][s_];
+                let (a1, n1) = pts[0][s_ + 1];
+                let q = [
+                    a0.add(n0.scale(0.006)).sub(up.scale(0.005)),
+                    a1.add(n1.scale(0.006)).sub(up.scale(0.005)),
+                    a1.add(n1.scale(0.006)).add(up.scale(0.03)),
+                    a0.add(n0.scale(0.006)).add(up.scale(0.03)),
+                ];
+                for (o, nn) in [(0, n0), (1, n1), (2, n1), (0, n0), (2, n1), (3, n0)] {
+                    m.vert(q[o], nn, (o as f32 * 0.1, 0.0), &belt);
+                }
+            }
             let _ = top_m;
         }
-        person::TOP_JACKET => {
-            // A turned-down collar.
-            let nape = anchor(A_NAPE);
-            let chest = anchor(A_CHEST);
-            let spine = w.mul(&g[4]);
-            let su = spine.dir(v3(0.0, 1.0, 0.0)).norm();
-            for side in [-1.0f32, 1.0] {
-                let a = nape.add(right.scale(side * 0.05)).add(su.scale(0.02));
-                let c = chest
-                    .add(right.scale(side * 0.06))
-                    .add(su.scale(0.11))
-                    .add(fwd.scale(0.018));
-                m.tube(a, c, 0.022, 0.012, 5, fwd, top_dark);
-            }
-        }
+        // A jacket's collar is the band round its neckline (people.wgsl).
         _ => {}
     }
 
