@@ -1005,9 +1005,17 @@ export default {
       if (request.method === "GET" && pathname.startsWith("/run/")) {
         // A chat app showing a /run/ link gets the app's card, as for /a/.
         const run = RUN_PATH.exec(pathname);
-        if (run && run[1] && !run[4] && isPreviewer(request)) {
-          const card = await previewCard(run[1], env);
-          if (card) return card;
+        if (run && !run[4] && isPreviewer(request)) {
+          // The app's own link (/run/v<11 hex>, what `krate publish` prints)
+          // is the one people send: it gets the card of whichever version is
+          // current, as /a/<line> does. It used to fall through to the
+          // Player page, so a chat showed "Opening an app" and no picture.
+          const line = !run[1] && !run[2] ? pathname.slice("/run/".length).replace(/\/$/, "") : "";
+          const hash = run[1] || (LINE_ID.test(line) ? await currentHash(env, line) : null);
+          if (hash) {
+            const card = await previewCard(hash, env);
+            if (card) return card;
+          }
         }
         const page = await playerPage(request, url, env);
         if (page) return page;

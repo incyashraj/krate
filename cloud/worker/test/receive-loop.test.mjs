@@ -297,6 +297,21 @@ test("a /run/ link gets the same card; the Player page is still the Player for a
   assert.equal(page.headers.get("cross-origin-embedder-policy"), "require-corp");
 });
 
+test("the app's own /run/ link, the one `krate publish` prints, gets the app's card too", async () => {
+  const { env, hash } = await hub();
+  const line = JSON.parse(env._kv.get(`app:${hash}`)).line;
+  for (const ua of [PREVIEWER_UAS.whatsapp ? PREVIEWER_UAS.whatsapp[0] : "WhatsApp/2.24.1 A", PREVIEWER_UAS.discord[0]]) {
+    const card = await ask(env, "GET", `/run/${line}`, { ua });
+    assert.equal(card.status, 200, ua);
+    assert.equal(tag(card.text, "og:title"), JSON.parse(env._kv.get(`app:${hash}`)).name, ua);
+    assert.equal(tag(card.text, "og:url"), `https://hub.example/a/${line}`, ua);
+  }
+  // A person still gets the Player, and a line nobody published gets nothing new.
+  assert.match((await ask(env, "GET", `/run/${line}`)).text, /<title>Player<\/title>/);
+  const none = await ask(env, "GET", "/run/v00000000000", { ua: PREVIEWER_UAS.discord[0] });
+  assert.notEqual(tag(none.text, "og:title"), JSON.parse(env._kv.get(`app:${hash}`)).name);
+});
+
 test("a team's private app: the card names no app, no team and shows no picture", async () => {
   const env = withAssets(orgEnv());
   await acme(env);
