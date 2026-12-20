@@ -722,6 +722,7 @@ final class Home {
             return;
         }
         Net.prefs.edit().putLong("opened:" + app.optString("id"), System.currentTimeMillis()).apply();
+        Behind.keep(root, activity.getFilesDir());
         showLaunch(app.optString("name"), iconFor(app), null);
         send("home:open:" + app.optInt("n"));
     }
@@ -735,6 +736,7 @@ final class Home {
             return;
         }
         String icon = card.optString("icon", "");
+        Behind.keep(root, activity.getFilesDir());
         showLaunch(card.optString("name"), icon.isEmpty() ? null : icon, "Getting it from the Store");
         send("home:get:" + hash);
     }

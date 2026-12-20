@@ -35,7 +35,7 @@ final class Backdrop {
     }
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final ExecutorService WORK = Executors.newSingleThreadExecutor();
+    static final ExecutorService WORK = Executors.newSingleThreadExecutor();
     private static final LruCache<String, Made> MADE = new LruCache<>(48);
     /** The long edge the blur is worked at; the card scales it up smoothly. */
     private static final int SMALL = 40;
@@ -166,7 +166,7 @@ final class Backdrop {
         return (Color.HSVToColor(hsv) & 0x00ffffff) | (0xc4 << 24);
     }
 
-    private static int[] boxRows(int[] src, int w, int h, int rad) {
+    static int[] boxRows(int[] src, int w, int h, int rad) {
         int[] out = new int[src.length];
         for (int y = 0; y < h; y++) {
             for (int x = 0; x < w; x++) {
@@ -176,7 +176,7 @@ final class Backdrop {
         return out;
     }
 
-    private static int[] boxCols(int[] src, int w, int h, int rad) {
+    static int[] boxCols(int[] src, int w, int h, int rad) {
         int[] out = new int[src.length];
         for (int x = 0; x < w; x++) {
             for (int y = 0; y < h; y++) {
