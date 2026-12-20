@@ -228,6 +228,34 @@ struct RowProbe {
 /// One frame presented every so many before the next probe starts.
 const PROBE_EVERY: u32 = 30;
 
+/// Run `work` with every kind of GPU error caught: a validation, internal
+/// or out-of-memory error comes back as `Err` instead of going to the
+/// device's uncaptured handler.
+fn scoped<T>(device: &wgpu::Device, work: impl FnOnce() -> T) -> Result<T, String> {
+    let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let out = work();
+    let errors = [
+        pollster::block_on(validation.pop()),
+        pollster::block_on(internal.pop()),
+        pollster::block_on(memory.pop()),
+    ];
+    match errors.into_iter().flatten().next() {
+        Some(error) => Err(error.to_string()),
+        None => Ok(out),
+    }
+}
+
+/// Whether a device on `backend` may present straight to an Android
+/// window. Vulkan only: wgpu's GL backend makes its own EGL surface for the
+/// window, which the emulator's GL answered with BadAlloc and wgpu then
+/// aborted on; phones that fall back to GL are the ones with the weakest
+/// drivers, and the readback path is proven there.
+pub fn presents_directly_on_android(backend: wgpu::Backend) -> bool {
+    backend == wgpu::Backend::Vulkan
+}
+
 /// Presents an app's frames to a whole window on the app's device.
 pub struct WholeWindowPresenter {
     surface: wgpu::Surface<'static>,
@@ -297,6 +325,13 @@ impl WholeWindowPresenter {
     /// Put `frame` on the window, `window` pixels in size, at `placed`.
     /// An error means this window cannot show the app's frames: the caller
     /// goes back to reading them back.
+    ///
+    /// Nothing here may reach wgpu's fatal handler, which aborts the app: a
+    /// surface whose configure failed has no error sink, and acquiring from
+    /// it aborts (Android's emulator on GL: EGL answered BadAlloc for the
+    /// window, then `get_current_texture` aborted). So every step runs in
+    /// error scopes, and a configure that failed is never followed by an
+    /// acquire.
     pub fn present(
         &mut self,
         frame: &AppFrame,
@@ -306,43 +341,38 @@ impl WholeWindowPresenter {
         if window.0 == 0 || window.1 == 0 {
             return Ok(());
         }
-        let device = self.device.clone();
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let result = self.present_scoped(frame, window, placed);
-        if let Some(error) = pollster::block_on(scope.pop()) {
-            return Err(error.to_string());
-        }
-        result
-    }
-
-    fn present_scoped(
-        &mut self,
-        frame: &AppFrame,
-        window: (u32, u32),
-        placed: Placed,
-    ) -> Result<(), String> {
         if self.configured != window {
-            self.surface.configure(
-                &self.device,
-                &wgpu::SurfaceConfiguration {
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                    format: self.format,
-                    width: window.0,
-                    height: window.1,
-                    present_mode: wgpu::PresentMode::AutoVsync,
-                    desired_maximum_frame_latency: 2,
-                    alpha_mode: wgpu::CompositeAlphaMode::Auto,
-                    view_formats: self.view_format.into_iter().collect(),
-                },
-            );
+            self.configured = (0, 0);
+            let config = wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format: self.format,
+                width: window.0,
+                height: window.1,
+                present_mode: wgpu::PresentMode::AutoVsync,
+                desired_maximum_frame_latency: 2,
+                alpha_mode: wgpu::CompositeAlphaMode::Auto,
+                view_formats: self.view_format.into_iter().collect(),
+            };
+            let device = self.device.clone();
+            scoped(&device, || self.surface.configure(&device, &config))
+                .map_err(|e| format!("configuring the window: {e}"))?;
             self.configured = window;
         }
+        let device = self.device.clone();
+        scoped(&device, || self.present_configured(frame, placed))?
+    }
+
+    fn present_configured(&mut self, frame: &AppFrame, placed: Placed) -> Result<(), String> {
         use wgpu::CurrentSurfaceTexture;
         let shown = match self.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(t) | CurrentSurfaceTexture::Suboptimal(t) => t,
             CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => return Ok(()),
+            CurrentSurfaceTexture::Validation => {
+                return Err("the window refused a frame".to_string());
+            }
             _ => {
-                // Outdated or lost: configure again on the next frame.
+                // Outdated or lost (a rotation, the window resized): configure
+                // again on the next frame.
                 self.configured = (0, 0);
                 return Ok(());
             }
@@ -385,6 +415,14 @@ impl WholeWindowPresenter {
             return;
         }
         self.since_probe = 0;
+        // Scoped like the present: a probe that fails is skipped, never
+        // charged to the app as its own error.
+        let device = self.device.clone();
+        let probe = scoped(&device, || self.start_probe(texture, rows));
+        self.probe = probe.ok().flatten();
+    }
+
+    fn start_probe(&self, texture: &wgpu::Texture, rows: &[u32]) -> Option<RowProbe> {
         let (width, height) = (texture.width(), texture.height());
         let padded = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -439,14 +477,14 @@ impl WholeWindowPresenter {
             texture.format(),
             wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
         );
-        self.probe = Some(RowProbe {
+        Some(RowProbe {
             buffer,
             rows: rows.len(),
             width,
             padded,
             bgra,
             ready,
-        });
+        })
     }
 
     /// The rows the last probe read, once they are back; `None` until then.
@@ -527,6 +565,26 @@ mod tests {
             out.extend_from_slice(&view[start..start + (w * 4) as usize]);
         }
         out
+    }
+
+    /// K-1476 on GL: only a Vulkan device presents straight to an Android
+    /// window. On the emulator's GL, EGL refused the window (BadAlloc) and
+    /// wgpu aborted the app; GL phones read their frames back as before.
+    #[test]
+    fn only_vulkan_presents_straight_to_an_android_window() {
+        assert!(presents_directly_on_android(wgpu::Backend::Vulkan));
+        for other in [
+            wgpu::Backend::Gl,
+            wgpu::Backend::Noop,
+            wgpu::Backend::Metal,
+            wgpu::Backend::Dx12,
+            wgpu::Backend::BrowserWebGpu,
+        ] {
+            assert!(
+                !presents_directly_on_android(other),
+                "{other:?} frames are read back on Android"
+            );
+        }
     }
 
     /// A frame lands in the window pixel for pixel, at its row, with the

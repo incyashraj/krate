@@ -253,12 +253,15 @@ pub mod scene_frames {
 /// A window that can show a frame only in some layouts (Android's, which has
 /// one surface for the whole window) consumes selectively: it says per canvas
 /// whether it takes frames (`accept`), and the runtime reads back the rest.
+/// It also says which GPU APIs it presents from: Android's takes Vulkan
+/// devices only, and an app on a GL device is read back from the start.
 pub mod app_frames {
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
 
-    use vello::wgpu::{Adapter, Device, Instance, Queue, Texture};
+    use std::sync::atomic::AtomicU32;
+    use vello::wgpu::{Adapter, Backend, Backends, Device, Instance, Queue, Texture};
 
     /// One frame and the GPU it lives on.
     #[derive(Clone)]
@@ -275,6 +278,8 @@ pub mod app_frames {
     static RETIRED: AtomicBool = AtomicBool::new(false);
     static SELECTIVE: AtomicBool = AtomicBool::new(false);
     static ACCEPTED: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
+    /// The GPU APIs a selective consumer presents from, as `Backends` bits.
+    static BACKENDS: AtomicU32 = AtomicU32::new(u32::MAX);
 
     /// A window presenter can take frames from here (the macOS adapter).
     pub fn add_consumer() {
@@ -282,8 +287,10 @@ pub mod app_frames {
     }
 
     /// A window presenter can take frames only for the canvases it accepts
-    /// (the Android adapter: a canvas that is the whole window).
-    pub fn add_selective_consumer() {
+    /// (the Android adapter: a canvas that is the whole window), and only
+    /// from devices on `backends`.
+    pub fn add_selective_consumer(backends: Backends) {
+        BACKENDS.store(backends.bits(), Ordering::SeqCst);
         SELECTIVE.store(true, Ordering::SeqCst);
         CONSUMER.store(true, Ordering::SeqCst);
     }
@@ -299,14 +306,17 @@ pub mod app_frames {
         }
     }
 
-    /// Whether publishing this canvas's frame will get it on screen.
-    pub fn available_for(widget: u64) -> bool {
+    /// Whether publishing this canvas's frame, drawn on a `backend` device,
+    /// will get it on screen.
+    pub fn available_for(widget: u64, backend: Backend) -> bool {
         available()
             && (!SELECTIVE.load(Ordering::SeqCst)
-                || ACCEPTED
-                    .lock()
-                    .map(|accepted| accepted.contains(&widget))
-                    .unwrap_or(false))
+                || (Backends::from_bits_truncate(BACKENDS.load(Ordering::SeqCst))
+                    .contains(Backends::from(backend))
+                    && ACCEPTED
+                        .lock()
+                        .map(|accepted| accepted.contains(&widget))
+                        .unwrap_or(false)))
     }
 
     /// Presenting a frame from here failed: stop publishing, read back.
@@ -363,20 +373,29 @@ mod app_frame_tests {
         assert!(!app_frames::available(), "no consumer yet");
         app_frames::add_consumer();
         assert!(app_frames::available(), "the macOS window says it can");
-        assert!(app_frames::available_for(7), "every canvas, on a Mac");
-        app_frames::add_selective_consumer();
+        let (vk, gl) = (wgpu::Backend::Vulkan, wgpu::Backend::Gl);
         assert!(
-            !app_frames::available_for(7),
+            app_frames::available_for(7, wgpu::Backend::Metal),
+            "every canvas, on a Mac"
+        );
+        app_frames::add_selective_consumer(wgpu::Backends::VULKAN);
+        assert!(
+            !app_frames::available_for(7, vk),
             "a selective window takes only what it accepts"
         );
         app_frames::accept(7, true);
-        assert!(app_frames::available_for(7), "accepted");
-        assert!(!app_frames::available_for(8), "another canvas is not");
+        assert!(app_frames::available_for(7, vk), "accepted");
+        assert!(
+            !app_frames::available_for(7, gl),
+            "a GL device's frames are read back even for an accepted canvas: \
+             EGL refused Android's window (BadAlloc) and wgpu aborted"
+        );
+        assert!(!app_frames::available_for(8, vk), "another canvas is not");
         app_frames::accept(7, false);
-        assert!(!app_frames::available_for(7), "taken back");
+        assert!(!app_frames::available_for(7, vk), "taken back");
         app_frames::accept(7, true);
         app_frames::retire();
-        assert!(!app_frames::available_for(7), "retired after a failure");
+        assert!(!app_frames::available_for(7, vk), "retired after a failure");
         assert!(!app_frames::available(), "retired after a failure");
     }
 

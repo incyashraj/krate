@@ -91,6 +91,26 @@ pub(crate) fn full_window_pixels(
     fits.then_some((pixels, top as usize))
 }
 
+/// The canvas a window takes the app's GPU frames for, if any: the
+/// whole-window canvas, unless presenting to this window already failed
+/// once (`refused`), after which it reads the app's frames back for as long
+/// as the window lives -- the app's session. A failure that comes back
+/// every frame would otherwise drop and remake the window's surface sixty
+/// times a second.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn gpu_frames_for(
+    placements: &[WidgetPlacement],
+    width: u32,
+    height: u32,
+    scale: f32,
+    refused: bool,
+) -> Option<u64> {
+    if refused {
+        return None;
+    }
+    whole_window_canvas(placements, width, height, scale).map(|(widget, ..)| widget.get())
+}
+
 /// Where a krate:gpu app's frame goes in a window that shows nothing but its
 /// canvas: the widget, and the row, width and height it covers in window
 /// pixels. The layout in which Android's one surface for the whole window can
@@ -280,16 +300,34 @@ mod real {
         // one canvas (K-1476). A file named .gpu-readback in the Player's
         // own folder (adb can put one there) reads them back as before, to
         // measure the difference.
-        let readback = app
-            .external_data_path()
-            .is_some_and(|dir| dir.join(".gpu-readback").exists());
-        if readback {
+        let has = |name: &str| {
+            app.external_data_path()
+                .is_some_and(|dir| dir.join(name).exists())
+        };
+        if has(".gpu-readback") {
             log::info!("krate-gpu: .gpu-readback is there: frames are read back to the CPU");
         } else {
-            krate_presenter_gpu::shared::app_frames::add_selective_consumer();
+            use krate_presenter_gpu::vello::wgpu::Backends;
+            // Vulkan only: on GL, EGL refused the window (BadAlloc on the
+            // emulator) and wgpu aborted the app (presents_directly_on_android).
+            // .gpu-direct-any tries every API anyway, to prove a refused
+            // window falls back to reading frames back instead of aborting.
+            let any = has(".gpu-direct-any");
+            if any {
+                log::info!("krate-gpu: .gpu-direct-any is there: every GPU API tries the window");
+                TRY_ANY_API.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            krate_presenter_gpu::shared::app_frames::add_selective_consumer(if any {
+                Backends::all()
+            } else {
+                Backends::VULKAN
+            });
         }
         ANDROID_APP.with(|slot| *slot.borrow_mut() = Some(app));
     }
+
+    /// Set by .gpu-direct-any: a GL device's frames try the window too.
+    static TRY_ANY_API: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     struct Host {
         event_loop: EventLoop<()>,
@@ -446,6 +484,9 @@ mod real {
         /// What the GPU frame last showed under the bars (light top, light
         /// bottom), once a probe has come back.
         gpu_bars: Option<(bool, bool)>,
+        /// Why GPU frames could not go to this window, once they could not:
+        /// it reads them back from then on.
+        gpu_refused: Option<String>,
     }
 
     impl Drop for TrackedWindow {
@@ -547,6 +588,7 @@ mod real {
                             gpu: None,
                             accepted: None,
                             gpu_bars: None,
+                            gpu_refused: None,
                         },
                     );
                 }
@@ -1052,6 +1094,9 @@ mod real {
     /// new one came; false leaves the window to the CPU painter.
     fn draw_gpu_frame(tracked: &mut TrackedWindow, width: u32, height: u32) -> bool {
         use krate_presenter_gpu::shared::app_frames;
+        if tracked.gpu_refused.is_some() {
+            return false;
+        }
         let scale = tracked.window.scale_factor() as f32;
         let Some((widget, top, w, h)) =
             super::whole_window_canvas(&tracked.placements, width, height, scale)
@@ -1084,11 +1129,14 @@ mod real {
                     );
                     tracked.gpu = Some(gpu);
                 }
-                Err(why) => {
-                    log::warn!(
-                        "krate-gpu: the app's frames cannot go straight to the window ({why}); reading them back"
-                    );
-                    app_frames::retire();
+                Err(OpenGpu::NotNow(why)) => {
+                    // No window this moment (the app is going to the
+                    // background): this frame is lost, the next tries again.
+                    log::info!("krate-gpu: no window for the app's frame yet ({why})");
+                    return false;
+                }
+                Err(OpenGpu::Refused(why)) => {
+                    refuse_gpu(tracked, widget.get(), why);
                     return false;
                 }
             }
@@ -1111,9 +1159,7 @@ mod real {
             height: ph,
         };
         if let Err(why) = gpu.present(&frame, (width, height), placed) {
-            log::warn!("krate-gpu: presenting the app's frame failed ({why}); reading frames back");
-            tracked.gpu = None;
-            app_frames::retire();
+            refuse_gpu(tracked, widget.get(), format!("presenting failed: {why}"));
             return false;
         }
         gpu_bars(tracked, &frame, height, top, ph);
@@ -1167,20 +1213,52 @@ mod real {
         gpu.probe_rows(frame, &rows);
     }
 
+    /// Why the app's frames do not go straight to the window.
+    enum OpenGpu {
+        /// Not this frame: try again on the next.
+        NotNow(String),
+        /// Not in this window: read its frames back from now on.
+        Refused(String),
+    }
+
+    /// The window goes back to the CPU path for the rest of its life: the
+    /// GPU surface is dropped first, which disconnects Vulkan from the
+    /// native window, so softbuffer's next lock can connect the CPU again,
+    /// and the runtime is told to read this canvas's frames back.
+    fn refuse_gpu(tracked: &mut TrackedWindow, widget: u64, why: String) {
+        log::warn!("krate-gpu: the app's frames cannot go straight to the window ({why}); reading them back for this app");
+        tracked.gpu = None;
+        tracked.surface = None;
+        tracked.dirty = true;
+        tracked.gpu_refused = Some(why);
+        krate_presenter_gpu::shared::app_frames::accept(widget, false);
+        if tracked.accepted == Some(widget) {
+            tracked.accepted = None;
+        }
+    }
+
     /// A presenter for the window, on the frame's device, once the window's
     /// CPU drawing has let go of it.
     fn open_gpu_window(
         tracked: &mut TrackedWindow,
         frame: &krate_presenter_gpu::shared::app_frames::AppFrame,
-    ) -> Result<krate_presenter_gpu::whole_window::WholeWindowPresenter, String> {
+    ) -> Result<krate_presenter_gpu::whole_window::WholeWindowPresenter, OpenGpu> {
         use krate_presenter_gpu::vello::wgpu::{self, rwh};
         use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        // Before anything touches the window: the runtime should not have
+        // staged a GL device's frame, and if it did it still goes no further.
+        let backend = frame.adapter.get_info().backend;
+        if !krate_presenter_gpu::whole_window::presents_directly_on_android(backend)
+            && !TRY_ANY_API.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return Err(OpenGpu::Refused(format!("a {backend:?} device")));
+        }
         let handle = tracked
             .window
             .window_handle()
-            .map_err(|e| format!("no window handle: {e}"))?;
+            .map_err(|e| OpenGpu::NotNow(format!("no window handle: {e}")))?;
         let RawWindowHandle::AndroidNdk(ndk) = handle.as_raw() else {
-            return Err("not an Android window".to_string());
+            return Err(OpenGpu::Refused("not an Android window".to_string()));
         };
         let native = ndk.a_native_window;
         // softbuffer locked this window for the CPU, and Android keeps it
@@ -1201,6 +1279,7 @@ mod real {
         // SAFETY: the presenter is dropped with the tracked window, and on
         // suspend, before Android destroys the native window.
         unsafe { krate_presenter_gpu::whole_window::WholeWindowPresenter::new(target, frame) }
+            .map_err(OpenGpu::Refused)
     }
 
     /// Disconnect a window from CPU drawing, so a GPU API may connect.
@@ -1311,13 +1390,13 @@ mod real {
                     // Tell the runtime whether this window takes the app's
                     // GPU frames as they are, or needs them read back.
                     let size = tracked.window.inner_size();
-                    let takes = super::whole_window_canvas(
+                    let takes = super::gpu_frames_for(
                         &tracked.placements,
                         size.width,
                         size.height,
                         tracked.window.scale_factor() as f32,
-                    )
-                    .map(|(widget, ..)| widget.get());
+                        tracked.gpu_refused.is_some(),
+                    );
                     if takes != tracked.accepted {
                         if let Some(old) = tracked.accepted.take() {
                             krate_presenter_gpu::shared::app_frames::accept(old, false);
@@ -1986,6 +2065,25 @@ mod whole_window_tests {
             height: h,
             ..Default::default()
         }
+    }
+
+    /// K-1476 on GL: once a window could not show the app's GPU frames, it
+    /// asks for no more of them while it lives, the app's session -- the
+    /// emulator's GL refused the window every frame, and retrying would
+    /// remake the surface sixty times a second. (Which GPU APIs are tried at
+    /// all is presenter-gpu's `presents_directly_on_android`.)
+    #[test]
+    fn a_window_that_could_not_show_gpu_frames_reads_them_back_from_then_on() {
+        let game = canvas(0.0, 0.0, 384.0, 823.5);
+        let at = |refused| gpu_frames_for(std::slice::from_ref(&game), 1080, 2316, 2.8125, refused);
+        assert_eq!(at(false), Some(2), "a whole-window game takes GPU frames");
+        assert_eq!(at(true), None, "after a failure it reads them back");
+        let half = canvas(0.0, 0.0, 192.0, 823.5);
+        assert_eq!(
+            gpu_frames_for(std::slice::from_ref(&half), 1080, 2316, 2.8125, false),
+            None,
+            "nor does a canvas that is not the whole window"
+        );
     }
 
     /// K-1476: a game's canvas over a whole Galaxy S22 Ultra screen (1080 by

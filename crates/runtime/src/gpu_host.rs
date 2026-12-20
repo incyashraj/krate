@@ -100,6 +100,9 @@ struct DeviceEntry {
     /// The adapter it came from, which a window presenter asks whether it
     /// can show this device's frames (IC-940).
     adapter: wgpu::Adapter,
+    /// The adapter's GPU API: a window presenter may take only some (K-1476:
+    /// Android's takes Vulkan, and a GL device is read back).
+    backend: wgpu::Backend,
     /// Set by wgpu's lost callback, or by `destroy-device`.
     lost: Arc<Mutex<Option<String>>>,
     /// Errors no scope caught (from submit or poll), reported on the next call.
@@ -998,6 +1001,7 @@ impl g::Host for Phase3GuiHost {
             Obj::Device(Box::new(DeviceEntry {
                 device,
                 queue,
+                backend: info.backend,
                 adapter: a,
                 lost,
                 uncaptured,
@@ -2514,17 +2518,21 @@ impl g::Host for Phase3GuiHost {
         // GPU (IC-940); headless and --shoot runs, and every other host, read
         // them back to the CPU. Android's window takes them only while the
         // canvas is the whole window (it has one surface for all of it).
-        let canvas = match self.gpu.get_mut().objects.get(&surface) {
+        let gpu = self.gpu.get_mut();
+        let (canvas, device) = match gpu.objects.get(&surface) {
             Some(Entry {
                 obj: Obj::Surface(s),
                 ..
-            }) => Some(s.widget.get()),
-            _ => None,
+            }) => (Some(s.widget.get()), s.config.as_ref().map(|c| c.device)),
+            _ => (None, None),
         };
+        let backend = device.and_then(|d| gpu.device(d).ok()).map(|d| d.backend);
         let stage_started = std::time::Instant::now();
         if !self.headless
             && self.screenshot.is_none()
-            && canvas.is_some_and(krate_presenter_gpu::shared::app_frames::available_for)
+            && canvas.zip(backend).is_some_and(|(canvas, backend)| {
+                krate_presenter_gpu::shared::app_frames::available_for(canvas, backend)
+            })
         {
             let (window, widget, frame) = match self.gpu.get_mut().stage_frame(surface) {
                 Ok(staged) => staged,
