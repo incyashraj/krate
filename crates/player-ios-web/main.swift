@@ -17,7 +17,8 @@
 //   4.7.5  an age gate                -- apps rated above the setting are
 //          left out of the list and refused at a link or a file.
 //   4.8    sign in with Apple beside Google and GitHub, or neither of them
-//          (AccountVC, SignInHero), through the hub's own sign-in pages.
+//          (SignInButtons, in the sign-in sheet): Apple's own sheet, the
+//          hub's GitHub page, or an emailed code.
 //   5.1.1(v) delete the account inside the app (DeleteAccountVC).
 //   3.1    nothing is bought or sold here: no prices, no payment links.
 //
@@ -57,6 +58,58 @@ extension UIColor {
     static let kDanger = pair(UIColor(hex: 0xd93036), UIColor(hex: 0xff6b70))
     static let kOrange = pair(UIColor(hex: 0xe8873f), UIColor(hex: 0xf39c5b))
     static let kGreen = pair(UIColor(hex: 0x1f9d55), UIColor(hex: 0x4ade80))
+    // Studio's buttons and surfaces (redesign.css): the dark pill primary
+    // (--btn, --btn-ink), the outline secondary on the surface with its
+    // strong hairline (--surface, --line-strong), a field on --surface-2.
+    static let kBtn = pair(UIColor(hex: 0x0d0d0d), UIColor(hex: 0xf4f4f5))
+    static let kBtnInk = pair(.white, UIColor(hex: 0x0b0b0d))
+    static let kBtnIdle = pair(UIColor(hex: 0xececf0), UIColor(hex: 0x2a2a2f))
+    static let kBtnIdleInk = pair(UIColor(hex: 0xa1a1aa), UIColor(hex: 0x6e6e77))
+    static let kSurface = pair(.white, UIColor(hex: 0x18181b))
+    static let kSurface2 = pair(UIColor(hex: 0xf5f5f7), UIColor(hex: 0x1f1f23))
+    static let kLineStrong = pair(UIColor(hex: 0xe2e2e6), UIColor(hex: 0x2c2c31))
+    static let kViolet = pair(UIColor(hex: 0x7c5ce8), UIColor(hex: 0xa38dff))
+}
+
+/// Studio's shapes (redesign.css --radius, --radius-card, its pill
+/// buttons): one place, so a sheet, a card and a button agree with Studio.
+enum Theme {
+    static let radius: CGFloat = 12
+    static let card: CGFloat = 16
+    static let button: CGFloat = 50
+}
+
+/// Studio's button: a pill 50 points tall, 17 point medium type. The
+/// primary is its dark pill; the secondary sits on the surface inside a
+/// one point hairline, as Studio's outline button does.
+@MainActor func studioButton(_ title: String, primary: Bool, image: UIImage? = nil, id: String, action: @escaping () -> Void) -> UIButton {
+    var c = UIButton.Configuration.filled()
+    c.title = title
+    c.image = image
+    c.imagePadding = 8
+    c.cornerStyle = .capsule
+    c.titleLineBreakMode = .byTruncatingTail
+    c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
+        var a = a
+        a.font = kFont(.headline, .medium)
+        return a
+    }
+    c.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 18, bottom: 14, trailing: 18)
+    let b = UIButton(configuration: c, primaryAction: UIAction { _ in action() })
+    b.configurationUpdateHandler = { b in
+        guard var c = b.configuration else { return }
+        let on = b.isEnabled
+        c.baseBackgroundColor = primary ? (on ? .kBtn : .kBtnIdle) : .kSurface
+        c.baseForegroundColor = primary ? (on ? .kBtnInk : .kBtnIdleInk) : (on ? .label : .tertiaryLabel)
+        c.background.strokeColor = primary ? nil : .kLineStrong
+        c.background.strokeWidth = primary ? 0 : 1
+        if b.isHighlighted { c.baseBackgroundColor = c.baseBackgroundColor?.withAlphaComponent(primary ? 0.82 : 0.6) }
+        b.configuration = c
+    }
+    b.titleLabel?.adjustsFontForContentSizeCategory = true
+    b.accessibilityIdentifier = id
+    b.heightAnchor.constraint(greaterThanOrEqualToConstant: Theme.button).isActive = true
+    return b
 }
 
 /// Apple's side margin: 16 points on most iPhones, 20 on the widest, the
@@ -156,17 +209,24 @@ final class Panel: UIView {
     func paint() { layer.borderColor = UIColor.kLine.resolvedColor(with: traitCollection).cgColor }
 }
 
-/// A Settings-style icon: a white symbol on a coloured rounded square.
+/// A Settings-style icon: a white symbol on a coloured rounded square, at
+/// the 29 points Apple's own Settings draws them.
 @MainActor func tile(_ symbol: String, _ color: UIColor) -> UIImage {
-    let s: CGFloat = 30
+    let cfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+    return tile(image: UIImage(systemName: symbol, withConfiguration: cfg), color)
+}
+
+/// The same square around any image (GitHub's mark, from the asset catalog).
+@MainActor func tile(image: UIImage?, _ color: UIColor, inner: CGFloat? = nil) -> UIImage {
+    let s: CGFloat = 29
     return UIGraphicsImageRenderer(size: CGSize(width: s, height: s)).image { _ in
         color.setFill()
-        UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: s, height: s), cornerRadius: 7.5).fill()
-        let cfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
-        if let img = UIImage(systemName: symbol, withConfiguration: cfg)?.withTintColor(.white, renderingMode: .alwaysOriginal) {
-            img.draw(in: CGRect(x: (s - img.size.width) / 2, y: (s - img.size.height) / 2,
-                                width: img.size.width, height: img.size.height))
-        }
+        UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: s, height: s), cornerRadius: 6.5).fill()
+        guard let raw = image else { return }
+        let img = raw.withTintColor(.white, renderingMode: .alwaysOriginal)
+        var size = img.size
+        if let inner { size = CGSize(width: inner, height: inner * size.height / max(size.width, 1)) }
+        img.draw(in: CGRect(x: (s - size.width) / 2, y: (s - size.height) / 2, width: size.width, height: size.height))
     }
 }
 
@@ -460,7 +520,13 @@ enum Hub {
         do { (data, response) = try await URLSession.shared.data(for: request(path, method: method, body: body, signed: signed)) }
         catch { throw HubError.offline }
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        // Some doors answer a refusal in plain words, not JSON: those words
+        // are the message, as long as they read as a sentence.
+        if object.isEmpty, let t = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !t.isEmpty, t.count < 400, !t.hasPrefix("<"), !t.hasPrefix("{") {
+            object["message"] = t
+        }
         guard (200..<300).contains(code) else { throw HubError.status(code, object) }
         return (code, object)
     }
@@ -2886,7 +2952,7 @@ final class StackMark: UIView {
     /// over 0.2 s; 120 ms in, then 190 ms between layers.
     func stackIn() {
         stop()
-        let now = CACurrentMediaTime()
+        let now = layer.convertTime(CACurrentMediaTime(), from: nil)
         for (i, (_, g)) in layers.enumerated() {
             g.removeAllAnimations()
             if Motion.off { continue }
@@ -2915,7 +2981,7 @@ final class StackMark: UIView {
     func breathe() {
         guard !breathing, !Motion.off else { return }
         breathing = true
-        let now = CACurrentMediaTime()
+        let now = layer.convertTime(CACurrentMediaTime(), from: nil)
         let ease = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
         for (k, g) in layers {
             let part = CAKeyframeAnimation(keyPath: "transform.translation.y")
@@ -3416,7 +3482,20 @@ struct Row {
     var icon: UIImage? = nil
     var kind: Kind = .nav
     var centered = false
+    /// The measure tool's name for it (scripts/check-ios-layout.py).
+    var id: String? = nil
+    /// Shown greyed and does nothing until it is.
+    var enabled = true
     var action: (() -> Void)? = nil
+    /// A cell of its own (a card, a field) instead of a list row.
+    var cell: CellBox? = nil
+}
+
+/// A row's own cell, made when the list draws it. Boxed, so a row's
+/// trailing closure is always its action.
+struct CellBox {
+    let make: () -> UITableViewCell
+    init(_ make: @escaping () -> UITableViewCell) { self.make = make }
 }
 
 struct FormSection {
@@ -3462,7 +3541,13 @@ class FormVC: UITableViewController {
     override func tableView(_ t: UITableView, titleForFooterInSection s: Int) -> String? { sections[s].footer }
     override func tableView(_ t: UITableView, cellForRowAt i: IndexPath) -> UITableViewCell {
         let r = sections[i.section].rows[i.row]
+        if let box = r.cell {
+            let cell = box.make()
+            if let id = r.id { cell.accessibilityIdentifier = id }
+            return cell
+        }
         let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
+        cell.accessibilityIdentifier = r.id
         var c: UIListContentConfiguration = r.detail != nil ? .subtitleCell() : (r.value != nil ? .valueCell() : .cell())
         c.text = r.title
         c.secondaryText = r.detail ?? r.value
@@ -3487,16 +3572,30 @@ class FormVC: UITableViewController {
             cell.accessibilityTraits = .link
         }
         if r.centered { c.textProperties.alignment = .center }
+        if !r.enabled {
+            c.textProperties.color = .tertiaryLabel
+            cell.accessibilityTraits.insert(.notEnabled)
+        }
+        if r.action == nil || !r.enabled { cell.selectionStyle = .none }
         cell.tintColor = .kAccent
         cell.contentConfiguration = c
         return cell
     }
     override func tableView(_ t: UITableView, didSelectRowAt i: IndexPath) {
         t.deselectRow(at: i, animated: true)
-        sections[i.section].rows[i.row].action?()
+        let r = sections[i.section].rows[i.row]
+        if r.enabled { r.action?() }
     }
     override func tableView(_ t: UITableView, shouldHighlightRowAt i: IndexPath) -> Bool {
-        sections[i.section].rows[i.row].action != nil
+        let r = sections[i.section].rows[i.row]
+        return r.action != nil && r.enabled
+    }
+    /// Rebuild one section in place: a field in another keeps its keyboard.
+    func reload(section: Int, animation: UITableView.RowAnimation = .none) {
+        sections = build()
+        guard section < sections.count, section < tableView.numberOfSections,
+              sections[section].rows.count == tableView.numberOfRows(inSection: section) else { return tableView.reloadData() }
+        tableView.reloadSections(IndexSet(integer: section), with: animation)
     }
     func push(_ vc: UIViewController) { navigationController?.pushViewController(vc, animated: true) }
 }
@@ -3514,33 +3613,46 @@ final class SettingsVC: FormVC {
     }
 
     override func build() -> [FormSection] {
-        let styles = ["Match iPhone", "Light", "Dark"]
-        var out: [FormSection] = [
-            FormSection(header: "Who it's for", footer: "Apps rated higher are hidden from the list and won't open from a link or a file.", rows: [
-                Row(title: "Open apps rated up to", value: Settings.age, icon: tile("person.2.fill", .systemGreen)) { [weak self] in self?.push(AgeVC()) },
+        [
+            settingsSection(from: self),
+            FormSection(rows: [
+                Row(title: "About Krate", icon: tile("info", .kAccent), id: "row:about") { [weak self] in self?.push(AboutVC()) },
             ]),
-            FormSection(header: "Safety", rows: [
-                Row(title: "Blocked makers", value: Settings.blocked.isEmpty ? "None" : "\(Settings.blocked.count)",
-                    icon: tile("hand.raised.fill", .systemRed)) { [weak self] in self?.push(BlockedVC()) },
-                Row(title: "Reports you've sent", value: Settings.reports.isEmpty ? "None" : "\(Settings.reports.count)",
-                    icon: tile("exclamationmark.bubble.fill", .systemOrange)) { [weak self] in self?.push(ReportsVC()) },
-            ]),
-            FormSection(header: "Apps", footer: "What each app may use, and what it keeps on this iPhone.", rows: [
-                Row(title: "Permissions and storage", icon: tile("externaldrive.fill", .systemBlue)) { [weak self] in self?.push(AppsDataVC()) },
-                Row(title: "Camera, microphone and more", detail: "Krate's own access, in iPhone Settings", icon: tile("camera.fill", .systemGray), kind: .link) {
-                    openWeb(UIApplication.openSettingsURLString)
-                },
-            ]),
-            FormSection(header: "Appearance", rows: styles.enumerated().map { i, word in
-                Row(title: word, kind: .check(Settings.appearance == i)) { [weak self] in
+        ]
+    }
+}
+
+/// Account's and Library's Settings: the four pages, each a real one.
+@MainActor func settingsSection(from vc: FormVC, header: String? = nil) -> FormSection {
+    FormSection(header: header, rows: [
+        Row(title: "General", icon: tile("gearshape.fill", .systemGray), id: "row:general") { [weak vc] in vc?.push(GeneralVC()) },
+        Row(title: "Apps and permissions", icon: tile("lock.shield.fill", .systemBlue), id: "row:permissions") { [weak vc] in vc?.push(AppsDataVC()) },
+        Row(title: "Storage", icon: tile("internaldrive.fill", .systemGray), id: "row:storage") { [weak vc] in vc?.push(StorageVC()) },
+        Row(title: "Content and safety", value: Settings.age, icon: tile("figure.and.child.holdinghands", .systemGreen), id: "row:safety") { [weak vc] in
+            vc?.push(SafetyVC())
+        },
+    ])
+}
+
+/// General: how Krate looks, and, once switched on, the testing hub.
+final class GeneralVC: FormVC {
+    override func viewDidLoad() {
+        title = "General"
+        super.viewDidLoad()
+    }
+
+    override func build() -> [FormSection] {
+        let styles = ["System", "Light", "Dark"]
+        var out = [
+            FormSection(header: "Appearance", footer: "System follows your iPhone's Light and Dark setting.", rows: styles.enumerated().map { i, word in
+                Row(title: word, kind: .check(Settings.appearance == i), id: "row:look-\(word.lowercased())") { [weak self] in
                     Settings.appearance = i
-                    applyAppearance()
-                    self?.reload()
+                    UIView.transition(with: self?.view.window ?? UIView(), duration: Motion.off ? 0 : 0.3, options: .transitionCrossDissolve) {
+                        applyAppearance()
+                    }
+                    self?.reload(section: 0)
                 }
             }),
-            FormSection(rows: [
-                Row(title: "About Krate", icon: tile("info", .kAccent)) { [weak self] in self?.push(AboutVC()) },
-            ]),
         ]
         if Settings.testing {
             out.append(FormSection(header: "Testing", footer: "For trying Krate against another hub. Everyday use never needs this.", rows: [
@@ -3574,6 +3686,76 @@ final class SettingsVC: FormVC {
         })
         a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         present(a, animated: true)
+    }
+}
+
+/// Content and safety (guideline 4.7): who the apps are for, the makers
+/// blocked, the reports sent.
+final class SafetyVC: FormVC {
+    override func viewDidLoad() {
+        title = "Content and safety"
+        super.viewDidLoad()
+    }
+    override func build() -> [FormSection] {
+        [
+            FormSection(header: "Who it's for", footer: "Apps rated higher are hidden from the list and won't open from a link or a file.", rows: [
+                Row(title: "Open apps rated up to", value: Settings.age, icon: tile("person.2.fill", .systemGreen), id: "row:age") { [weak self] in self?.push(AgeVC()) },
+            ]),
+            FormSection(header: "Safety", footer: "Block a maker or report an app from its page, or from Krate's menu while it's open.", rows: [
+                Row(title: "Blocked makers", value: Settings.blocked.isEmpty ? "None" : "\(Settings.blocked.count)",
+                    icon: tile("hand.raised.fill", .systemRed), id: "row:blocked") { [weak self] in self?.push(BlockedVC()) },
+                Row(title: "Reports you've sent", value: Settings.reports.isEmpty ? "None" : "\(Settings.reports.count)",
+                    icon: tile("exclamationmark.bubble.fill", .systemOrange), id: "row:reports") { [weak self] in self?.push(ReportsVC()) },
+            ]),
+        ]
+    }
+}
+
+/// Storage: what each app keeps on this iPhone, measured, with Clear.
+final class StorageVC: FormVC {
+    var used: [String: Int] = [:]
+    var measuring = true
+
+    override func viewDidLoad() {
+        title = "Storage"
+        super.viewDidLoad()
+        measure()
+    }
+
+    func measure() {
+        measuring = true
+        let stores = Settings.library.compactMap(\.store)
+        Task {
+            for s in stores { used[s] = await DataTool.shared.usage(store: s) }
+            measuring = false
+            reload()
+        }
+    }
+
+    override func build() -> [FormSection] {
+        let list = Settings.library
+        if list.isEmpty {
+            return [FormSection(footer: "Apps you open keep their settings, saved work and files here. Nothing is kept yet.",
+                                rows: [Row(title: "No apps opened on this iPhone yet", kind: .info)])]
+        }
+        let total = list.compactMap { $0.store.flatMap { used[$0] } }.reduce(0, +)
+        let totalWords = measuring ? "Measuring\u{2026}" : (total == 0 ? "Nothing" : bytesWords(total))
+        let rows = list.map { o -> Row in
+            let size: String
+            if let s = o.store {
+                size = used[s].map { $0 == 0 ? "Nothing" : bytesWords($0) } ?? (measuring ? "\u{2026}" : "Can't measure")
+            } else {
+                size = "Nothing"
+            }
+            return Row(title: o.app.name, value: size, icon: appTile(o.app.hash), kind: o.store == nil ? .info : .nav) { [weak self] in
+                guard let self, o.store != nil else { return }
+                confirmClearData(o, from: self) { [weak self] in self?.measure(); self?.reload() }
+            }
+        }
+        return [
+            FormSection(rows: [Row(title: "Used by apps", value: totalWords, icon: tile("internaldrive.fill", .systemGray), kind: .info, id: "row:total")]),
+            FormSection(header: "Apps", footer: "Tap an app to clear what it keeps on this iPhone: its settings, saved work and files.", rows: rows),
+        ]
     }
 }
 
@@ -3637,27 +3819,36 @@ final class ReportsVC: FormVC {
 
 final class AppsDataVC: FormVC {
     override func viewDidLoad() {
-        title = "Permissions and storage"
+        title = "Apps and permissions"
         super.viewDidLoad()
     }
     override func build() -> [FormSection] {
         let list = Settings.library
-        if list.isEmpty { return [FormSection(rows: [Row(title: "No apps opened on this iPhone yet", kind: .info)])] }
-        return [FormSection(footer: "Krate asks before an app uses anything, every time it opens.", rows: list.map { o in
+        let iphone = FormSection(header: "Krate on this iPhone", footer: "An app can use your camera, microphone or location only if Krate may, and only after you say yes to the app.", rows: [
+            Row(title: "Camera, microphone and more", icon: tile("camera.fill", .systemGray), kind: .link, id: "row:iphone") {
+                openWeb(UIApplication.openSettingsURLString)
+            },
+        ])
+        if list.isEmpty {
+            return [FormSection(header: "Apps", footer: "Each app you open shows up here, with what you allowed it.",
+                                rows: [Row(title: "No apps opened on this iPhone yet", kind: .info)]), iphone]
+        }
+        return [FormSection(header: "Apps", footer: "Krate asks before an app uses anything, every time it opens. Reset an app's permissions to forget what you allowed.", rows: list.map { o in
             Row(title: o.app.name, detail: o.allowed.map { $0.isEmpty ? "Asked for nothing" : "Allowed: \($0.joined(separator: ", "))" } ?? "Not opened yet",
                 icon: appTile(o.app.hash)) { [weak self] in self?.push(AppDataVC(opened: o)) }
-        })]
+        }), iphone]
     }
 }
 
-/// An app's 30 point tile for a list row: its own icon once fetched, the
-/// Krate document before and without one.
-@MainActor func appTile(_ hash: String) -> UIImage {
-    let s: CGFloat = 30
+/// An app's tile for a list row (29 points, as Settings' icons; larger
+/// for Your apps): its own icon once fetched, the Krate document before
+/// and without one.
+@MainActor func appTile(_ hash: String, side: CGFloat = 29) -> UIImage {
+    let s = side
     return UIGraphicsImageRenderer(size: CGSize(width: s, height: s)).image { _ in
         let r = CGRect(x: 0, y: 0, width: s, height: s)
         if let own = Pics.cached("icon", hash) {
-            UIBezierPath(roundedRect: r, cornerRadius: 7.5).addClip()
+            UIBezierPath(roundedRect: r, cornerRadius: s * 0.225).addClip()
             own.draw(in: r)
         } else {
             docIcon.draw(in: r)
@@ -3886,16 +4077,58 @@ final class Account: NSObject, ASWebAuthenticationPresentationContextProviding {
         MainActor.assumeIsolated { Router.tabs?.view.window ?? ASPresentationAnchor() }
     }
 
-    /// An emailed sign-in link. Its link opens in Safari and comes back here.
+    static let offline = "Krate can't reach the internet. Check Wi-Fi or mobile data."
+
+    /// An emailed sign-in: a six-digit code to type here (or that iOS fills
+    /// in from Mail), and a link that works too.
     func email(_ address: String) async -> String? {
         do {
             _ = try await Hub.json("/login/email", method: "POST", body: ["email": address, "from": "phone", "nonce": newNonce()])
             return nil
         } catch HubError.offline {
-            return "Krate can't reach the internet. Check Wi-Fi or mobile data."
+            return Account.offline
         } catch HubError.status(_, let o) {
             return o["message"] as? String ?? "That email didn't work. Check it and try again."
         } catch { return "That email didn't work. Check it and try again." }
+    }
+
+    /// The emailed code, checked by the hub, which answers the session.
+    func code(_ address: String, _ code: String) async -> String? {
+        await answer("/login/email/code", ["email": address, "code": code], or: "That code didn't work. Send a new one.")
+    }
+
+    /// Sign in with Apple's own sheet: its token, and the nonce behind the
+    /// hash Apple signed into it.
+    func apple(token: String, nonce: String, name: String) async -> String? {
+        await answer("/login/apple/native", ["identity_token": token, "nonce": nonce, "name": name], or: "Apple didn't confirm the sign-in. Try again.")
+    }
+
+    /// A door that answers the session as JSON: nil when signed in, or the
+    /// words to show.
+    private func answer(_ path: String, _ body: [String: Any], or fallback: String) async -> String? {
+        do {
+            let (_, o) = try await Hub.json(path, method: "POST", body: body)
+            guard let token = o["token"] as? String, !token.isEmpty else { return fallback }
+            finish(token: token, login: o["login"] as? String ?? "", name: o["name"] as? String ?? "", avatar: o["avatar_url"] as? String ?? "")
+            return nil
+        } catch HubError.offline {
+            return Account.offline
+        } catch HubError.status(_, let o) {
+            return o["message"] as? String ?? fallback
+        } catch { return fallback }
+    }
+
+    /// Signed in: the token to the Keychain, the person to Settings, and
+    /// every screen told.
+    func finish(token: String, login: String, name: String, avatar: String) {
+        Keychain.set(token)
+        me = ["name": name, "login": login, "avatar_url": avatar]
+        Settings.d.set(Date().timeIntervalSince1970, forKey: "signedInAt")
+        print("signin: signed in as \(login)")
+        DispatchQueue.main.async {
+            Settings.post(.kAccount)
+            if Router.tabs?.selectedIndex != 3 { Router.tabs?.selectedIndex = 3 }
+        }
     }
 
     /// krate-player://signed-in#token=...&nonce=...: only with a nonce this
@@ -3912,15 +4145,7 @@ final class Account: NSObject, ASWebAuthenticationPresentationContextProviding {
         }
         pending.remove(at: i)
         Settings.d.set(pending, forKey: "nonces")
-        Keychain.set(token)
-        me = ["name": field("name") ?? "", "login": field("login") ?? "", "avatar_url": field("avatar_url") ?? ""]
-        Settings.d.set(Date().timeIntervalSince1970, forKey: "signedInAt")
-        print("signin: signed in as \(field("login") ?? "")")
-        DispatchQueue.main.async {
-            Settings.post(.kAccount)
-            if Router.top is AccountVC || Router.tabs?.selectedIndex == 3 { return }
-            Router.tabs?.selectedIndex = 3
-        }
+        finish(token: token, login: field("login") ?? "", name: field("name") ?? "", avatar: field("avatar_url") ?? "")
         return true
     }
 
@@ -3954,72 +4179,98 @@ final class Account: NSObject, ASWebAuthenticationPresentationContextProviding {
     }
 }
 
-/// One full-width sign-in button beside Sign in with Apple: the same
-/// height and corners, a raised fill with a hairline.
+/// A way in beside Sign in with Apple: Studio's outline button, its
+/// provider's mark at one size, as Apple's button draws its own.
 @MainActor func signInButton(_ title: String, image: String?, id: String, action: @escaping () -> Void) -> UIButton {
-    var c = UIButton.Configuration.filled()
-    c.title = title
-    c.baseBackgroundColor = .kPanel
-    c.baseForegroundColor = .label
-    c.cornerStyle = .fixed
-    c.background.cornerRadius = 12
-    c.background.strokeColor = .separator
-    c.background.strokeWidth = 1
-    c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
-        var a = a
-        a.font = kFont(.headline, .semibold)
-        return a
-    }
-    // Each provider's mark at one size, as Apple's button draws its own.
+    var mark: UIImage?
     if let image {
-        c.image = UIImage(systemName: image, withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium))
+        let side: CGFloat = 17
+        mark = UIImage(systemName: image, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
             ?? UIImage(named: image).map { r in
-                UIGraphicsImageRenderer(size: CGSize(width: 18, height: 18)).image { _ in r.draw(in: CGRect(x: 0, y: 0, width: 18, height: 18)) }
+                UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in r.draw(in: CGRect(x: 0, y: 0, width: side, height: side)) }
                     .withRenderingMode(.alwaysTemplate)
             }
-        c.imagePadding = 10
     }
-    let b = UIButton(configuration: c, primaryAction: UIAction { _ in action() })
-    b.titleLabel?.adjustsFontForContentSizeCategory = true
-    b.accessibilityIdentifier = id
-    b.heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
-    return b
+    return studioButton(title, primary: false, image: mark, id: id, action: action)
+}
+
+/// The one filled button of a sign-in step: Studio's dark pill, idle grey
+/// until the step can go on.
+@MainActor func primaryButton(_ title: String, id: String, action: @escaping () -> Void) -> UIButton {
+    studioButton(title, primary: true, id: id, action: action)
+}
+
+/// A field in a sign-in step: 50 points, Studio's field (--surface-2
+/// inside the strong hairline, 12 point corners), 16 points in.
+@MainActor func entryField(_ placeholder: String, id: String) -> UITextField {
+    let f = UITextField()
+    f.placeholder = placeholder
+    f.font = kFont(.body)
+    f.adjustsFontForContentSizeCategory = true
+    f.textColor = .label
+    f.backgroundColor = .kSurface2
+    f.layer.cornerRadius = Theme.radius
+    f.layer.cornerCurve = .continuous
+    f.layer.borderWidth = 1
+    f.layer.borderColor = UIColor.kLineStrong.cgColor
+    f.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (f: UITextField, _: UITraitCollection) in
+        f.layer.borderColor = UIColor.kLineStrong.resolvedColor(with: f.traitCollection).cgColor
+    }
+    f.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 16, height: 10))
+    f.leftViewMode = .always
+    f.clearButtonMode = .whileEditing
+    f.heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
+    f.accessibilityLabel = placeholder
+    f.accessibilityIdentifier = id
+    return f
 }
 
 /// The ways in: Sign in with Apple, then email, then GitHub, each full
-/// width. Guideline 4.8: GitHub is offered only beside Apple.
+/// width, 12 points apart. Guideline 4.8: GitHub is offered only beside
+/// Apple.
 final class SignInButtons: UIStackView {
-    let said = label("", .footnote, color: .kInk2, align: .center)
+    let said = label("", .footnote, color: .kDanger, align: .center)
     var ways: [String: Bool]?
+    /// Continue with email. In the sign-in sheet it pushes the email step;
+    /// anywhere else (the first run) the sheet opens on that step.
+    var onEmail: (() -> Void)?
+    /// The buttons changed height (the ways arrived): the sheet refits.
+    var onChange: (() -> Void)?
 
     init() {
         super.init(frame: .zero)
         axis = .vertical
         spacing = 12
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: SignInButtons, _: UITraitCollection) in self.build() }
+        ways = Account.shared.ways
         build()
-        Task {
-            ways = await Account.shared.loadWays()
-            build()
+        if ways == nil {
+            Task {
+                ways = await Account.shared.loadWays() ?? [:]
+                build()
+            }
         }
     }
     required init(coder: NSCoder) { fatalError() }
 
     func build() {
         arrangedSubviews.forEach { $0.removeFromSuperview() }
+        defer { onChange?() }
         guard let w = ways else {
-            if Account.shared.ways == nil && ways == nil {
-                let spin = UIActivityIndicatorView(style: .medium)
-                spin.startAnimating()
-                spin.heightAnchor.constraint(equalToConstant: 50).isActive = true
-                addArrangedSubview(spin)
-            }
+            // Three rows' worth, so nothing jumps when the buttons land.
+            let spin = UIActivityIndicatorView(style: .medium)
+            spin.startAnimating()
+            spin.heightAnchor.constraint(equalToConstant: 174).isActive = true
+            spin.accessibilityLabel = "Loading the ways to sign in"
+            addArrangedSubview(spin)
             return
         }
         if w.isEmpty {
             said.text = "Krate can't reach the internet right now. Check Wi-Fi or mobile data."
+            said.textColor = .secondaryLabel
+            said.isHidden = false
             addArrangedSubview(said)
-            addArrangedSubview(signInButton("Try again", image: "arrow.clockwise", id: "tap:retry") { [weak self] in
+            addArrangedSubview(signInButton("Try again", image: "arrow.clockwise", id: "tap:sheet-retry") { [weak self] in
                 Account.shared.ways = nil
                 self?.ways = nil
                 self?.build()
@@ -4028,27 +4279,41 @@ final class SignInButtons: UIStackView {
             return
         }
         if w["apple"] == true {
-            let apple = ASAuthorizationAppleIDButton(type: .continue, style: traitCollection.userInterfaceStyle == .dark ? .white : .black)
-            apple.cornerRadius = 12
-            apple.accessibilityIdentifier = "tap:apple"
-            apple.heightAnchor.constraint(equalToConstant: 50).isActive = true
-            apple.addAction(UIAction { [weak self] _ in self?.go("apple") }, for: .touchUpInside)
+            // Apple's button drawn to its guidelines (the logo, "Sign in
+            // with Apple", black, or white in dark mode; a pill is one of
+            // its allowed shapes) in Studio's pill and type, as the buttons
+            // under it: ASAuthorizationAppleIDButton sizes its title with
+            // its height, about 22 points at 50.
+            var c = UIButton.Configuration.filled()
+            c.title = "Sign in with Apple"
+            c.image = UIImage(systemName: "apple.logo", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium))
+            c.imagePadding = 8
+            c.baseBackgroundColor = .pair(.black, .white)
+            c.baseForegroundColor = .pair(.white, .black)
+            c.cornerStyle = .capsule
+            c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
+                var a = a
+                a.font = kFont(.headline, .medium)
+                return a
+            }
+            c.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 18, bottom: 14, trailing: 18)
+            let apple = UIButton(configuration: c, primaryAction: UIAction { [weak self] _ in self?.go("apple") })
+            apple.titleLabel?.adjustsFontForContentSizeCategory = true
+            apple.accessibilityIdentifier = "tap:sheet-apple"
+            apple.heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
             addArrangedSubview(apple)
         }
         if w["email"] == true {
-            addArrangedSubview(signInButton("Continue with email", image: "envelope", id: "tap:email") { [weak self] in
-                guard let host = self?.owner() else { return }
-                let nav = UINavigationController(rootViewController: EmailSignInVC())
-                if let sheet = nav.sheetPresentationController {
-                    sheet.detents = [.medium(), .large()]
-                    sheet.prefersGrabberVisible = true
-                }
-                host.present(nav, animated: true)
+            addArrangedSubview(signInButton("Continue with email", image: "envelope.fill", id: "tap:sheet-email") { [weak self] in
+                guard let self else { return }
+                if let onEmail = self.onEmail { return onEmail() }
+                presentSignIn(from: self.owner(), email: true)
             })
         }
         if w["apple"] == true && w["github"] == true {
-            addArrangedSubview(signInButton("Continue with GitHub", image: "GitHubMark", id: "tap:github") { [weak self] in self?.go("github") })
+            addArrangedSubview(signInButton("Continue with GitHub", image: "GitHubMark", id: "tap:sheet-github") { [weak self] in self?.go("github") })
         }
+        said.textColor = .kDanger
         said.isHidden = true
         addArrangedSubview(said)
     }
@@ -4059,13 +4324,75 @@ final class SignInButtons: UIStackView {
         return nil
     }
 
+    func show(_ problem: String?) {
+        guard let problem, !problem.isEmpty else { return }
+        said.text = problem
+        said.textColor = .kDanger
+        said.isHidden = false
+        onChange?()
+        UINotificationFeedbackGenerator().notificationOccurred(.error)
+        UIAccessibility.post(notification: .announcement, argument: problem)
+    }
+
     func go(_ way: String) {
         said.isHidden = true
-        Account.shared.start(way) { [weak self] problem in
-            guard let self, let problem, !problem.isEmpty else { return }
-            self.said.text = problem
-            self.said.isHidden = false
-            UIAccessibility.post(notification: .announcement, argument: problem)
+        if way == "apple" {
+            AppleSignIn.shared.start { [weak self] problem in self?.show(problem) }
+        } else {
+            Account.shared.start(way) { [weak self] problem in self?.show(problem) }
+        }
+    }
+}
+
+/// Sign in with Apple in the system's own sheet (ASAuthorizationController).
+/// The hub checks Apple's token (/login/apple/native). Where the system
+/// sheet cannot run -- no Apple ID on this device, or a build without the
+/// capability -- the hub's own Apple page opens in the sign-in sheet.
+final class AppleSignIn: NSObject, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
+    static let shared = AppleSignIn()
+    var raw = ""
+    var done: ((String?) -> Void)?
+
+    @MainActor func start(_ done: @escaping (String?) -> Void) {
+        self.done = done
+        raw = (0..<32).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
+        let r = ASAuthorizationAppleIDProvider().createRequest()
+        r.requestedScopes = [.fullName, .email]
+        r.nonce = SHA256.hash(data: Data(raw.utf8)).map { String(format: "%02x", $0) }.joined()
+        let c = ASAuthorizationController(authorizationRequests: [r])
+        c.delegate = self
+        c.presentationContextProvider = self
+        c.performRequests()
+    }
+
+    func finish(_ problem: String?) {
+        let d = done
+        done = nil
+        DispatchQueue.main.async { d?(problem) }
+    }
+
+    func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
+        MainActor.assumeIsolated { Router.top?.view.window ?? Router.tabs?.view.window ?? ASPresentationAnchor() }
+    }
+
+    func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization a: ASAuthorization) {
+        guard let cred = a.credential as? ASAuthorizationAppleIDCredential, let t = cred.identityToken,
+              let token = String(data: t, encoding: .utf8) else { return finish("Apple didn't confirm the sign-in. Try again.") }
+        let name = cred.fullName.map { PersonNameComponentsFormatter().string(from: $0) } ?? ""
+        let raw = self.raw
+        Task {
+            let problem = await Account.shared.apple(token: token, nonce: raw, name: name)
+            finish(problem)
+        }
+    }
+
+    func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
+        if (error as? ASAuthorizationError)?.code == .canceled { return finish("") }
+        print("signin: apple's sheet said \((error as NSError).code), using the hub's Apple page")
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                Account.shared.start("apple") { problem in self.finish(problem) }
+            }
         }
     }
 }
@@ -4082,8 +4409,8 @@ final class SignInButtons: UIStackView {
     let p = NSMutableParagraphStyle()
     p.alignment = .center
     let plain: [NSAttributedString.Key: Any] = [.font: kFont(.footnote), .foregroundColor: UIColor.secondaryLabel, .paragraphStyle: p]
-    let s = NSMutableAttributedString(string: "The first time you sign in makes your account. By continuing you agree to Krate's ", attributes: plain)
-    s.append(NSAttributedString(string: "Terms", attributes: plain.merging([.link: URL(string: "https://krate.tech/terms/")!]) { $1 }))
+    let s = NSMutableAttributedString(string: "By continuing you agree to Krate's ", attributes: plain)
+    s.append(NSAttributedString(string: "Terms of Use", attributes: plain.merging([.link: URL(string: "https://krate.tech/terms/")!]) { $1 }))
     s.append(NSAttributedString(string: " and ", attributes: plain))
     s.append(NSAttributedString(string: "Privacy Policy", attributes: plain.merging([.link: URL(string: "https://krate.tech/privacy/")!]) { $1 }))
     s.append(NSAttributedString(string: ".", attributes: plain))
@@ -4093,174 +4420,648 @@ final class SignInButtons: UIStackView {
     return fine
 }
 
-/// The signed-out top of Account, and of "Sign in again": the mark, a
-/// headline, one line on what an account gives, the ways in, the small
-/// print. Laid out on the side margin, like the list under it.
-final class SignInHero: UIView {
-    let all: UIStackView
-    var lead: NSLayoutConstraint!
-    var trail: NSLayoutConstraint!
+/// Open the sign-in sheet: from Account, the first run, or (`again`) the
+/// delete page, which wants a fresh sign-in. `email` opens on that step.
+@MainActor func presentSignIn(from host: UIViewController? = nil, again: Bool = false, email: Bool = false) {
+    let nav = SignInNav(again: again)
+    if email { nav.pushViewController(EmailStepVC(), animated: false) }
+    (host ?? Router.top)?.present(nav, animated: true)
+}
 
-    init(title: String, words: String) {
-        let mark = UIImageView(image: UIImage(named: "KrateMark"))
-        mark.contentMode = .scaleAspectFit
-        mark.heightAnchor.constraint(equalToConstant: 64).isActive = true
-        mark.isAccessibilityElement = false
-        let t = label(title, .title2, .bold, align: .center)
-        t.accessibilityTraits = .header
-        t.accessibilityIdentifier = "hero:title"
-        let w = label(words, .subheadline, color: .secondaryLabel, align: .center)
-        all = stack([mark, t, w, SignInButtons(), finePrint()], spacing: 8)
-        all.setCustomSpacing(16, after: mark)
-        all.setCustomSpacing(24, after: w)
-        all.setCustomSpacing(16, after: all.arrangedSubviews[3])
-        super.init(frame: .zero)
-        addSubview(all)
-        all.translatesAutoresizingMaskIntoConstraints = false
-        lead = all.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16)
-        trail = all.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16)
-        NSLayoutConstraint.activate([
-            all.topAnchor.constraint(equalTo: topAnchor, constant: 24),
-            all.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
-            lead, trail,
-        ])
+extension Notification.Name {
+    /// The sign-in sheet has gone, after its done mark.
+    static let kSheetGone = Notification.Name("krate.sheet-gone")
+}
+
+/// The sign-in sheet: a page sheet with a grabber, fitted to the ways in
+/// and growing to full height for the email steps. When a sign-in lands,
+/// it shows Studio's done mark with a success tap, then closes itself.
+final class SignInNav: UINavigationController, UINavigationControllerDelegate {
+    static let fit = UISheetPresentationController.Detent.Identifier("fit")
+    static var showing = false
+    let start: SignInVC
+    var finished = false
+
+    init(again: Bool) {
+        start = SignInVC(again: again)
+        super.init(rootViewController: start)
+        modalPresentationStyle = .pageSheet
+        delegate = self
+        let look = UINavigationBarAppearance()
+        look.configureWithTransparentBackground()
+        navigationBar.standardAppearance = look
+        navigationBar.scrollEdgeAppearance = look
+        navigationBar.tintColor = .kAccent
+        if let sheet = sheetPresentationController {
+            // The sheet's height is the sign-in's own (medium would cut the
+            // fine print on a small iPhone), then the full height.
+            sheet.detents = [.custom(identifier: SignInNav.fit) { [weak self] ctx in
+                min(ctx.maximumDetentValue, self?.start.fitHeight ?? ctx.maximumDetentValue * 0.6)
+            }, .large()]
+            sheet.prefersGrabberVisible = true
+            sheet.prefersScrollingExpandsWhenScrolledToEdge = false
+        }
+        start.buttons.onChange = { [weak self] in self?.refit() }
+        NotificationCenter.default.addObserver(forName: .kAccount, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if Account.shared.signedIn { self?.done() } }
+        }
     }
     required init?(coder: NSCoder) { nil }
-    override func layoutSubviews() {
-        let m = sideMargin(bounds.width)
-        lead.constant = m
-        trail.constant = -m
-        super.layoutSubviews()
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        SignInNav.showing = true
+    }
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        SignInNav.showing = false
+        NotificationCenter.default.post(name: .kSheetGone, object: nil)
+    }
+
+    func refit() {
+        guard let sheet = sheetPresentationController else { return }
+        sheet.animateChanges { sheet.invalidateDetents() }
+    }
+
+    func navigationController(_ n: UINavigationController, willShow vc: UIViewController, animated: Bool) {
+        guard let sheet = sheetPresentationController else { return }
+        let tall = vc !== start
+        let want: UISheetPresentationController.Detent.Identifier = tall ? .large : SignInNav.fit
+        if sheet.selectedDetentIdentifier != want {
+            sheet.animateChanges { sheet.selectedDetentIdentifier = want }
+        }
+    }
+
+    /// krLgPop and krLgTick in the sheet, a success tap, then it closes.
+    func done() {
+        guard !finished else { return }
+        finished = true
+        view.endEditing(true)
+        // The page and its bar fade out under the mark, rather than a
+        // painted cover: a sheet at its smaller height is glass, and a
+        // cover in the system background let the page show through it.
+        let cover = UIView()
+        cover.backgroundColor = .clear
+        cover.accessibilityIdentifier = "sheet:done"
+        let page = topViewController?.view
+        UIView.animate(withDuration: 0.2) {
+            page?.alpha = 0
+            self.navigationBar.alpha = 0
+        }
+        let mark = doneMark(side: 64)
+        let me = Account.shared.me ?? [:]
+        let who = [me["name"], me["email"], me["login"]].compactMap { $0 as? String }.first { !$0.isEmpty } ?? ""
+        let t = label("You're signed in", .title2, .bold, align: .center)
+        t.accessibilityTraits = .header
+        let w = label(who, .subheadline, color: .secondaryLabel, lines: 1, align: .center)
+        w.isHidden = who.isEmpty
+        let s = stack([mark, t, w], spacing: 4, align: .center)
+        s.setCustomSpacing(16, after: mark)
+        cover.addSubview(s)
+        view.addSubview(cover)
+        cover.frame = view.bounds
+        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        s.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            s.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
+            s.centerYAnchor.constraint(equalTo: cover.safeAreaLayoutGuide.centerYAnchor),
+            s.widthAnchor.constraint(lessThanOrEqualTo: cover.widthAnchor, constant: -40),
+        ])
+        Motion.lgIn(t, delay: 0.25)
+        Motion.lgIn(w, delay: 0.32)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        UIAccessibility.post(notification: .screenChanged, argument: t)
+        if Shots.screen == "signin-done" { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { [weak self] in self?.dismiss(animated: true) }
     }
 }
 
-/// "Continue with email", in a sheet: the address, then "check your email".
-final class EmailSignInVC: UIViewController, UITextFieldDelegate {
-    let field = UITextField()
-    let said = label("", .footnote, color: .kDanger)
-    let content = UIStackView()
-    var send: UIButton!
+/// The sheet's first page: Krate's mark, one title and one line, the ways
+/// in, the small print. On a 20 point margin, buttons 12 points apart.
+final class SignInVC: UIViewController {
+    let again: Bool
+    let scroll = UIScrollView()
+    let column = UIStackView()
+    let mark = StackMark(side: 56)
+    let buttons = SignInButtons()
+    var stacked = false
+
+    init(again: Bool) {
+        self.again = again
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    /// The height the sheet needs to show all of it, under its bar.
+    var fitHeight: CGFloat {
+        let width = max(view.bounds.width, 320) - 40
+        let need = column.systemLayoutSizeFitting(CGSize(width: width, height: 0), withHorizontalFittingPriority: .required,
+                                                  verticalFittingPriority: .fittingSizeLevel).height
+        let bar = navigationController?.navigationBar.frame.height ?? 44
+        return (bar + 8 + need + 24).rounded(.up)
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .kBg
-        title = "Continue with email"
-        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
-        content.axis = .vertical
-        content.spacing = 12
-        view.addSubview(content)
-        content.translatesAutoresizingMaskIntoConstraints = false
-        let m = view.directionalLayoutMargins.leading
+        view.backgroundColor = .systemBackground
+        navigationItem.backButtonDisplayMode = .minimal
+        let close = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+        close.accessibilityIdentifier = "tap:sheet-close"
+        navigationItem.rightBarButtonItem = close
+        mark.accessibilityIdentifier = "sheet:mark"
+        let t = label(again ? "Sign in again" : "Sign in or create an account", .title2, .bold, align: .center)
+        t.accessibilityTraits = .header
+        t.accessibilityIdentifier = "sheet:title"
+        let w = label(again ? "For your safety, Krate asks you to sign in again before your account is deleted."
+                            : "Publish your apps and keep your library on every device.",
+                      .subheadline, color: .secondaryLabel, align: .center)
+        w.accessibilityIdentifier = "sheet:words"
+        buttons.accessibilityIdentifier = "sheet:buttons"
+        buttons.onEmail = { [weak self] in self?.navigationController?.pushViewController(EmailStepVC(), animated: true) }
+        let fine = finePrint()
+        for v in [mark, t, w, buttons, fine] as [UIView] { column.addArrangedSubview(v) }
+        column.axis = .vertical
+        column.alignment = .fill
+        column.spacing = 8
+        column.setCustomSpacing(16, after: mark)
+        column.setCustomSpacing(24, after: w)
+        column.setCustomSpacing(16, after: buttons)
+        // The mark is 56 points wide in a full-width column: centre it.
+        let markRow = UIView()
+        column.insertArrangedSubview(markRow, at: 0)
+        column.removeArrangedSubview(mark)
+        markRow.addSubview(mark)
+        mark.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            content.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
-            content.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
+            mark.topAnchor.constraint(equalTo: markRow.topAnchor), mark.bottomAnchor.constraint(equalTo: markRow.bottomAnchor),
+            mark.centerXAnchor.constraint(equalTo: markRow.centerXAnchor),
         ])
-        _ = m
-        ask()
-        NotificationCenter.default.addObserver(forName: .kAccount, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.dismiss(animated: true) }
+        column.setCustomSpacing(16, after: markRow)
+        view.addSubview(scroll)
+        scroll.addSubview(column)
+        scroll.alwaysBounceVertical = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        column.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: view.topAnchor), scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 8),
+            column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
+            column.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 20),
+            column.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -20),
+        ])
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: SignInVC, _: UITraitCollection) in
+            (self.navigationController as? SignInNav)?.refit()
         }
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if !field.isHidden && field.superview != nil { field.becomeFirstResponder() }
-    }
-
-    func ask() {
-        content.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let words = label("We'll email you a link. Open it on this iPhone and you're signed in.", .subheadline, color: .secondaryLabel)
-        field.placeholder = "Email address"
-        field.keyboardType = .emailAddress
-        field.textContentType = .emailAddress
-        field.autocapitalizationType = .none
-        field.autocorrectionType = .no
-        field.returnKeyType = .send
-        field.delegate = self
-        field.font = kFont(.body)
-        field.adjustsFontForContentSizeCategory = true
-        field.backgroundColor = .kPanel
-        field.layer.cornerRadius = 12
-        field.layer.cornerCurve = .continuous
-        field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 14, height: 10))
-        field.leftViewMode = .always
-        field.heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
-        field.accessibilityLabel = "Email address"
-        field.accessibilityIdentifier = "email:field"
-        send = button("Send link", .filled) { [weak self] in self?.sendLink() }
-        send.accessibilityIdentifier = "tap:send"
-        send.configuration?.cornerStyle = .fixed
-        send.configuration?.background.cornerRadius = 12
-        said.isHidden = true
-        for v in [words, field, said, send!] as [UIView] { content.addArrangedSubview(v) }
-        content.setCustomSpacing(16, after: words)
-    }
-
-    func textFieldShouldReturn(_ f: UITextField) -> Bool {
-        sendLink()
-        return true
-    }
-
-    func sendLink() {
-        let address = (field.text ?? "").trimmingCharacters(in: .whitespaces)
-        guard address.contains("@"), address.contains(".") else {
-            said.text = "Type your email address, like name@example.com."
-            said.isHidden = false
-            return
+        if !stacked {
+            stacked = true
+            mark.stackIn()
         }
-        send.configuration?.showsActivityIndicator = true
-        send.isEnabled = false
-        Task {
-            let problem = await Account.shared.email(address)
-            send.configuration?.showsActivityIndicator = false
-            send.isEnabled = true
-            if let problem {
-                said.text = problem
-                said.isHidden = false
-                return
-            }
-            sent(address)
-        }
-    }
-
-    func sent(_ address: String) {
-        field.resignFirstResponder()
-        content.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let glyph = UIImageView(image: UIImage(systemName: "envelope.badge", withConfiguration: UIImage.SymbolConfiguration(pointSize: 44, weight: .regular)))
-        glyph.tintColor = .kAccent
-        glyph.contentMode = .center
-        let t = label("Check your email", .title2, .bold, align: .center)
-        t.accessibilityTraits = .header
-        let w = label("We sent a link to \(address). Open it on this iPhone and you're signed in.", .body, color: .secondaryLabel, align: .center)
-        let mail = button("Open Mail", .filled) { if let u = URL(string: "message://") { UIApplication.shared.open(u) } }
-        mail.configuration?.cornerStyle = .fixed
-        mail.configuration?.background.cornerRadius = 12
-        let again = button("Use a different email", .plain) { [weak self] in self?.ask() }
-        for v in [glyph, t, w, mail, again] as [UIView] { content.addArrangedSubview(v) }
-        content.setCustomSpacing(16, after: glyph)
-        content.setCustomSpacing(24, after: w)
-        UIAccessibility.post(notification: .screenChanged, argument: t)
     }
 }
 
-final class AccountVC: FormVC {
-    var mine: [[String: Any]]?
-    var appsProblem = false
+/// The email step: one field with the keyboard up, then Continue.
+final class EmailStepVC: UIViewController, UITextFieldDelegate {
+    let field = entryField("Email address", id: "email:field")
+    let said = label("", .footnote, color: .kDanger)
+    var go: UIButton!
 
     override func viewDidLoad() {
-        title = "Account"
         super.viewDidLoad()
-        navigationItem.largeTitleDisplayMode = .never
-        NotificationCenter.default.addObserver(forName: .kAccount, object: nil, queue: .main) { [weak self] _ in
+        view.backgroundColor = .systemBackground
+        navigationItem.backButtonDisplayMode = .minimal
+        let close = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+        navigationItem.rightBarButtonItem = close
+        let t = label("Continue with email", .title2, .bold)
+        t.accessibilityTraits = .header
+        t.accessibilityIdentifier = "sheet:title"
+        let w = label("We'll email you a 6-digit code. If you're new to Krate, this makes your account.", .subheadline, color: .secondaryLabel)
+        field.keyboardType = .emailAddress
+        field.textContentType = .username
+        field.autocapitalizationType = .none
+        field.autocorrectionType = .no
+        field.spellCheckingType = .no
+        field.returnKeyType = .continue
+        field.delegate = self
+        field.text = Settings.d.string(forKey: "lastEmail")
+        field.addAction(UIAction { [weak self] _ in self?.said.isHidden = true }, for: .editingChanged)
+        said.isHidden = true
+        said.accessibilityIdentifier = "sheet:problem"
+        go = primaryButton("Continue", id: "tap:sheet-continue") { [weak self] in self?.send() }
+        let column = stack([t, w, field, said, go], spacing: 8)
+        column.setCustomSpacing(24, after: w)
+        column.setCustomSpacing(16, after: field)
+        column.setCustomSpacing(16, after: said)
+        view.addSubview(column)
+        column.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            column.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            column.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+            column.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+        ])
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if Shots.screen?.hasPrefix("signin-") != true || Shots.screen == "signin-email" { field.becomeFirstResponder() }
+    }
+
+    func textFieldShouldReturn(_ f: UITextField) -> Bool {
+        send()
+        return true
+    }
+
+    func problem(_ words: String) {
+        said.text = words
+        said.isHidden = false
+        Motion.shake(field)
+        UINotificationFeedbackGenerator().notificationOccurred(.error)
+        UIAccessibility.post(notification: .announcement, argument: words)
+    }
+
+    func send() {
+        let address = (field.text ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+        guard address.range(of: #"^[^@\s]+@[^@\s]+\.[^@\s]+$"#, options: .regularExpression) != nil else {
+            return problem("Type your email address, like name@example.com.")
+        }
+        busy(true)
+        Task {
+            let problem = await Account.shared.email(address)
+            busy(false)
+            if let problem { return self.problem(problem) }
+            Settings.d.set(address, forKey: "lastEmail")
+            navigationController?.pushViewController(CodeStepVC(email: address), animated: true)
+        }
+    }
+
+    func busy(_ on: Bool) {
+        go.configuration?.showsActivityIndicator = on
+        go.isEnabled = !on
+        field.isEnabled = !on
+    }
+}
+
+/// The code step: one field that iOS fills in from Mail (oneTimeCode), a
+/// resend with its countdown, and what went wrong in plain words.
+final class CodeStepVC: UIViewController, UITextFieldDelegate {
+    let email: String
+    let field = UITextField()
+    let said = label("", .footnote, color: .kDanger)
+    var go: UIButton!
+    var resend: UIButton!
+    var wait = 30
+    var timer: Timer?
+    var checking = false
+
+    init(email: String) {
+        self.email = email
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        navigationItem.backButtonDisplayMode = .minimal
+        navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+        let t = label("Check your email", .title2, .bold)
+        t.accessibilityTraits = .header
+        t.accessibilityIdentifier = "sheet:title"
+        let w = UILabel()
+        w.numberOfLines = 0
+        w.adjustsFontForContentSizeCategory = true
+        let words = NSMutableAttributedString(string: "Enter the 6-digit code we sent to ", attributes: [.font: kFont(.subheadline), .foregroundColor: UIColor.secondaryLabel])
+        words.append(NSAttributedString(string: email, attributes: [.font: kFont(.subheadline, .semibold), .foregroundColor: UIColor.label]))
+        words.append(NSAttributedString(string: ".", attributes: [.font: kFont(.subheadline), .foregroundColor: UIColor.secondaryLabel]))
+        w.attributedText = words
+        field.textContentType = .oneTimeCode
+        field.keyboardType = .numberPad
+        field.textAlignment = .center
+        field.font = UIFontMetrics(forTextStyle: .title1).scaledFont(for: .monospacedDigitSystemFont(ofSize: 28, weight: .semibold), maximumPointSize: 44)
+        field.adjustsFontForContentSizeCategory = true
+        var a = field.defaultTextAttributes
+        a[.kern] = 8
+        field.defaultTextAttributes = a
+        field.attributedPlaceholder = NSAttributedString(string: "000000", attributes: [.foregroundColor: UIColor.tertiaryLabel, .kern: 8,
+                                                                                         .font: field.font as Any])
+        field.backgroundColor = .kSurface2
+        field.layer.cornerRadius = Theme.radius
+        field.layer.cornerCurve = .continuous
+        field.layer.borderWidth = 1
+        field.layer.borderColor = UIColor.kLineStrong.cgColor
+        field.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (f: UITextField, _: UITraitCollection) in
+            f.layer.borderColor = UIColor.kLineStrong.resolvedColor(with: f.traitCollection).cgColor
+        }
+        field.heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
+        field.accessibilityLabel = "6-digit code"
+        field.accessibilityIdentifier = "code:field"
+        field.delegate = self
+        field.addAction(UIAction { [weak self] _ in self?.typed() }, for: .editingChanged)
+        said.isHidden = true
+        said.accessibilityIdentifier = "sheet:problem"
+        go = primaryButton("Continue", id: "tap:sheet-verify") { [weak self] in self?.check() }
+        go.isEnabled = false
+        var rc = UIButton.Configuration.plain()
+        rc.baseForegroundColor = .kAccent
+        rc.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
+            var a = a
+            a.font = kFont(.subheadline, .semibold)
+            return a
+        }
+        rc.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0)
+        resend = UIButton(configuration: rc, primaryAction: UIAction { [weak self] _ in self?.sendAgain() })
+        resend.accessibilityIdentifier = "tap:sheet-resend"
+        resend.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        resend.titleLabel?.adjustsFontForContentSizeCategory = true
+        let column = stack([t, w, field, said, go, resend], spacing: 8)
+        column.setCustomSpacing(24, after: w)
+        column.setCustomSpacing(16, after: field)
+        column.setCustomSpacing(16, after: said)
+        view.addSubview(column)
+        column.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            column.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            column.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+            column.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+        ])
+        countDown()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        field.becomeFirstResponder()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isMovingFromParent { timer?.invalidate() }
+    }
+
+    func countDown() {
+        wait = 30
+        paintResend()
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in
             MainActor.assumeIsolated {
-                self?.mine = nil
-                self?.header()
-                self?.reload()
-                self?.refresh()
+                guard let self else { return t.invalidate() }
+                self.wait -= 1
+                self.paintResend()
+                if self.wait <= 0 { t.invalidate() }
             }
         }
-        header()
+    }
+
+    func paintResend() {
+        let title = wait > 0 ? "Send a new code in 0:\(String(format: "%02d", wait))" : "Send a new code"
+        UIView.performWithoutAnimation {
+            resend.configuration?.title = title
+            resend.layoutIfNeeded()
+        }
+        resend.isEnabled = wait <= 0
+        resend.accessibilityLabel = wait > 0 ? "Send a new code, in \(wait) seconds" : "Send a new code"
+    }
+
+    func textField(_ f: UITextField, shouldChangeCharactersIn range: NSRange, replacementString s: String) -> Bool {
+        // Digits only; a pasted "123 456" or "Code: 123456" keeps its digits.
+        let now = (f.text ?? "") as NSString
+        let next = now.replacingCharacters(in: range, with: s).filter(\.isNumber)
+        f.text = String(next.prefix(6))
+        typed()
+        return false
+    }
+
+    func typed() {
+        let digits = field.text ?? ""
+        said.isHidden = true
+        go.isEnabled = digits.count == 6 && !checking
+        if digits.count == 6 && !checking { check() }
+    }
+
+    func problem(_ words: String) {
+        said.text = words
+        said.isHidden = false
+        Motion.shake(field)
+        UINotificationFeedbackGenerator().notificationOccurred(.error)
+        UIAccessibility.post(notification: .announcement, argument: words)
+    }
+
+    func check() {
+        let digits = field.text ?? ""
+        guard digits.count == 6, !checking else { return }
+        checking = true
+        go.configuration?.showsActivityIndicator = true
+        go.isEnabled = false
+        Task {
+            let problem = await Account.shared.code(email, digits)
+            checking = false
+            go.configuration?.showsActivityIndicator = false
+            guard let problem else { return } // signed in: the sheet shows its done mark
+            field.text = ""
+            go.isEnabled = false
+            self.problem(problem)
+        }
+    }
+
+    func sendAgain() {
+        resend.isEnabled = false
+        resend.configuration?.showsActivityIndicator = true
+        Task {
+            let problem = await Account.shared.email(email)
+            resend.configuration?.showsActivityIndicator = false
+            if let problem {
+                self.problem(problem)
+                wait = 0
+                paintResend()
+                return
+            }
+            field.text = ""
+            said.isHidden = true
+            toast("A new code is on its way", in: view)
+            countDown()
+        }
+    }
+
+    /// For the proof pictures: the code step as it looks after a wrong code.
+    func showWrong() {
+        field.text = "481"
+        problem("That code isn't right. Check the email and try again.")
+    }
+}
+
+// MARK: - The Account tab
+
+/// A round picture: the person's initials on a gradient of their colour.
+@MainActor func initialsAvatar(_ name: String, side: CGFloat) -> UIImage {
+    let words = name.split(whereSeparator: { $0 == " " || $0 == "." || $0 == "_" || $0 == "-" }).filter { !$0.isEmpty }
+    let letters = String((words.count > 1 ? [words[0].first, words[1].first] : [words.first?.first]).compactMap { $0 }).uppercased()
+    let base = paletteColor(name)
+    return UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { ctx in
+        let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                           colors: [base.withAlphaComponent(0.72).cgColor, base.cgColor] as CFArray, locations: [0, 1])!
+        ctx.cgContext.drawLinearGradient(g, start: .zero, end: CGPoint(x: side, y: side), options: [])
+        let font = UIFont.systemFont(ofSize: side * (letters.count > 1 ? 0.38 : 0.44), weight: .semibold)
+        let a: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.white]
+        let shown = letters.isEmpty ? "K" : letters
+        let size = (shown as NSString).size(withAttributes: a)
+        (shown as NSString).draw(at: CGPoint(x: (side - size.width) / 2, y: (side - size.height) / 2), withAttributes: a)
+    }
+}
+
+/// Who is signed in, in words: a name, a handle only when it says
+/// something new, an email.
+struct Who {
+    var name: String
+    var handle: String?
+    var email: String?
+    var avatar: URL?
+
+    @MainActor static var now: Who {
+        let me = Account.shared.me ?? [:]
+        let login = (me["login"] as? String).flatMap { $0.isEmpty || $0.contains("@") ? nil : $0 }
+        let email = (me["email"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let name = (me["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? login ?? email?.components(separatedBy: "@").first ?? "You"
+        // An email sign-up's login is its address's first half, already shown.
+        let local = email?.components(separatedBy: "@").first?.lowercased()
+        let handle = login.flatMap { $0.lowercased() == name.lowercased() || $0.lowercased() == local ? nil : $0 }
+        let avatar = (me["avatar_url"] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) }
+        return Who(name: name, handle: handle, email: email, avatar: avatar)
+    }
+}
+
+/// The person's picture: their GitHub one once it loads, their initials
+/// on a gradient until then and without one.
+@MainActor func avatarView(_ who: Who, side: CGFloat) -> UIImageView {
+    let v = UIImageView(image: initialsAvatar(who.name, side: side * 3))
+    v.contentMode = .scaleAspectFill
+    v.clipsToBounds = true
+    v.layer.cornerRadius = side / 2
+    v.isAccessibilityElement = false
+    v.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([v.widthAnchor.constraint(equalToConstant: side), v.heightAnchor.constraint(equalToConstant: side)])
+    if let u = who.avatar {
+        Task { if let (d, _) = try? await URLSession.shared.data(from: u), let img = UIImage(data: d) { v.image = img } }
+    }
+    return v
+}
+
+/// The card at the top of Account: a round picture, a title and a line,
+/// a chevron. Signed out it opens the sign-in sheet; signed in, Profile.
+final class AccountCard: UITableViewCell {
+    let row = UIStackView()
+    init(picture: UIView, title: String, words: String, id: String) {
+        super.init(style: .default, reuseIdentifier: nil)
+        backgroundColor = .kPanel
+        accessoryType = .disclosureIndicator
+        accessibilityIdentifier = id
+        let t = label(title, .title3, .semibold)
+        t.accessibilityIdentifier = id + ":title"
+        let w = label(words, .subheadline, color: .secondaryLabel)
+        let text = stack([t, w], spacing: 2)
+        picture.setContentHuggingPriority(.required, for: .horizontal)
+        picture.setContentCompressionResistancePriority(.required, for: .horizontal)
+        for v in [picture, text] { row.addArrangedSubview(v) }
+        row.spacing = 16
+        row.alignment = .center
+        contentView.addSubview(row)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
+            row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -12),
+            row.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
+        ])
+        isAccessibilityElement = true
+        accessibilityLabel = title
+        accessibilityValue = words
+        accessibilityTraits = .button
+        layout()
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: AccountCard, _: UITraitCollection) in self.layout() }
+    }
+    required init?(coder: NSCoder) { nil }
+    /// At the accessibility text sizes the words go under the picture.
+    func layout() {
+        let big = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        row.axis = big ? .vertical : .horizontal
+        row.alignment = big ? .leading : .center
+    }
+}
+
+/// The signed-out picture: a person on a soft tint of the accent.
+@MainActor func personDisc(side: CGFloat) -> UIView {
+    let disc = UIView()
+    disc.backgroundColor = .kAccentSoft
+    disc.layer.cornerRadius = side / 2
+    let g = UIImageView(image: UIImage(systemName: "person.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: side * 0.42, weight: .medium)))
+    g.tintColor = .kAccent
+    g.contentMode = .center
+    disc.addSubview(g)
+    disc.isAccessibilityElement = false
+    for v in [disc, g] { v.translatesAutoresizingMaskIntoConstraints = false }
+    NSLayoutConstraint.activate([
+        disc.widthAnchor.constraint(equalToConstant: side), disc.heightAnchor.constraint(equalToConstant: side),
+        g.centerXAnchor.constraint(equalTo: disc.centerXAnchor), g.centerYAnchor.constraint(equalTo: disc.centerYAnchor),
+    ])
+    return disc
+}
+
+final class AccountVC: FormVC {
+    var brand: BrandBar!
+    var mine: [[String: Any]]?
+    var appsProblem = false
+    var shownSignedIn = Account.shared.signedIn
+    /// Signed in while the sign-in sheet was up: the change plays once it
+    /// has gone, where it can be seen.
+    var pending = false
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        brand = BrandBar(self, title: "Account", mark: false, account: false)
+        // A grouped list leaves 35 points over its first card when it has no
+        // header; the card sits closer under the title, as Home's search does.
+        let top = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: 8))
+        top.heightAnchor.constraint(equalToConstant: 8).isActive = true
+        tableView.tableHeaderView = top
+        NotificationCenter.default.addObserver(forName: .kAccount, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.changed() }
+        }
+        NotificationCenter.default.addObserver(forName: .kSheetGone, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if self?.pending == true { self?.changed() } }
+        }
+        refresh()
+    }
+
+    override func scrollViewDidScroll(_ s: UIScrollView) { brand.scrolled(s) }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        brand.align()
+    }
+
+    /// Signed in or out: the list crossfades into its other state and the
+    /// card at the top springs in.
+    func changed() {
+        let now = Account.shared.signedIn
+        if now != shownSignedIn && SignInNav.showing {
+            pending = true
+            return
+        }
+        pending = false
+        if now != shownSignedIn {
+            shownSignedIn = now
+            mine = nil
+            appsProblem = false
+            sections = build()
+            UIView.transition(with: tableView, duration: Motion.off ? 0 : 0.35, options: [.transitionCrossDissolve, .allowUserInteraction]) {
+                self.tableView.reloadData()
+            }
+            tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
+            if let card = tableView.cellForRow(at: IndexPath(row: 0, section: 0)) { Motion.pop(card.contentView, delay: 0.1, seconds: 0.5) }
+        } else {
+            reload()
+        }
         refresh()
     }
 
@@ -4269,98 +5070,82 @@ final class AccountVC: FormVC {
         Task {
             let ok = await Account.shared.refresh()
             if ok == false { toast("Your sign-in ended. Sign in again.") }
-            header()
             if Account.shared.signedIn {
                 do {
                     let (_, o) = try await Hub.json("/my/apps", signed: true)
                     mine = o["apps"] as? [[String: Any]] ?? []
                     appsProblem = false
+                    for a in mine ?? [] where (a["icon_own"] as? Bool) == true {
+                        if let h = a["hash"] as? String, Pics.cached("icon", h) == nil {
+                            Task { if await Pics.get("icon", h) != nil { self.reload() } }
+                        }
+                    }
                 } catch { appsProblem = true }
             }
             reload()
         }
     }
 
-    func header() {
-        if !Account.shared.signedIn {
-            tableView.tableHeaderView = SignInHero(title: "Your Krate account",
-                                                   words: "Publish your apps and keep them with you on every device. You don't need an account to open apps.")
-        } else {
-            let me = Account.shared.me ?? [:]
-            let login = (me["login"] as? String).flatMap { $0.isEmpty || $0.contains("@") ? nil : $0 }
-            let email = (me["email"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            let name = (me["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? login ?? email?.components(separatedBy: "@").first ?? "You"
-            let avatar = UIImageView(image: monogram(name, side: 176))
-            avatar.layer.cornerRadius = 44
-            avatar.clipsToBounds = true
-            avatar.contentMode = .scaleAspectFill
-            avatar.accessibilityIdentifier = "profile:avatar"
-            NSLayoutConstraint.activate([avatar.widthAnchor.constraint(equalToConstant: 88), avatar.heightAnchor.constraint(equalToConstant: 88)])
-            if let s = me["avatar_url"] as? String, let u = URL(string: s), !s.isEmpty {
-                Task { if let (d, _) = try? await URLSession.shared.data(from: u), let img = UIImage(data: d) { avatar.image = img } }
-            }
-            let n = label(name, .title2, .bold, lines: 1, align: .center)
-            n.accessibilityIdentifier = "profile:name"
-            var views: [UIView] = [avatar, n]
-            // A handle only when it says something new: an email sign-up's
-            // login is its address's first half, already shown.
-            let local = email?.components(separatedBy: "@").first?.lowercased()
-            if let login, login.lowercased() != name.lowercased(), login.lowercased() != local {
-                views.append(label("@\(login)", .subheadline, color: .secondaryLabel, lines: 1, align: .center))
-            }
-            if let email { views.append(label(email, .subheadline, color: .secondaryLabel, lines: 1, align: .center)) }
-            let s = stack(views, spacing: 2, align: .center)
-            s.setCustomSpacing(12, after: avatar)
-            s.setCustomSpacing(4, after: n)
-            let h = UIView()
-            h.addSubview(s)
-            s.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                s.topAnchor.constraint(equalTo: h.topAnchor, constant: 16), s.bottomAnchor.constraint(equalTo: h.bottomAnchor, constant: -8),
-                s.leadingAnchor.constraint(equalTo: h.layoutMarginsGuide.leadingAnchor), s.trailingAnchor.constraint(equalTo: h.layoutMarginsGuide.trailingAnchor),
-            ])
-            tableView.tableHeaderView = h
-        }
-        view.setNeedsLayout()
-    }
-
     override func build() -> [FormSection] {
-        let help = FormSection(rows: [
-            Row(title: "Settings", icon: tile("gearshape.fill", .systemGray)) { [weak self] in self?.push(SettingsVC()) },
-            Row(title: "Help and support", icon: tile("questionmark", .systemGreen), kind: .link) { openWeb("https://krate.tech/contact/") },
+        let help = FormSection(header: "Help", rows: [
+            Row(title: "Help and support", icon: tile("questionmark", .systemGreen), kind: .link, id: "row:help") { openWeb("https://krate.tech/faq/") },
+            Row(title: "Report a problem", icon: tile("exclamationmark.bubble.fill", .systemOrange), id: "row:problem") { [weak self] in
+                self?.present(ProblemNav(), animated: true)
+            },
         ])
-        let about = FormSection(rows: [
-            Row(title: "About Krate", icon: tile("info", .kAccent)) { [weak self] in self?.push(AboutVC()) },
-            Row(title: "Privacy Policy", icon: tile("hand.raised.fill", .systemBlue), kind: .link) { openWeb("https://krate.tech/privacy/") },
-            Row(title: "Terms of Use", icon: tile("doc.text.fill", .systemGray), kind: .link) { openWeb("https://krate.tech/terms/") },
+        let about = FormSection(header: "About", rows: [
+            Row(title: "About Krate", icon: tile("info", .kAccent), id: "row:about") { [weak self] in self?.push(AboutVC()) },
+            Row(title: "Privacy Policy", icon: tile("hand.raised.fill", .systemBlue), kind: .link, id: "row:privacy") { openWeb("https://krate.tech/privacy/") },
+            Row(title: "Terms of Use", icon: tile("doc.text.fill", .systemGray), kind: .link, id: "row:terms") { openWeb("https://krate.tech/terms/") },
         ])
-        guard Account.shared.signedIn else { return [help, about] }
+        let settings = settingsSection(from: self, header: "Settings")
+        guard Account.shared.signedIn else {
+            let card = Row(title: "Sign in to Krate", id: "account:signin", action: { [weak self] in presentSignIn(from: self) }, cell: CellBox {
+                AccountCard(picture: personDisc(side: 60), title: "Sign in to Krate",
+                            words: "Publish apps and keep your library on every device", id: "account:signin")
+            })
+            return [FormSection(footer: "You don't need an account to open apps.", rows: [card]), settings, help, about]
+        }
+        let who = Who.now
+        let profile = Row(title: who.name, id: "account:profile", action: { [weak self] in self?.push(ProfileVC()) }, cell: CellBox {
+            AccountCard(picture: avatarView(who, side: 64), title: who.name, words: who.email ?? who.handle.map { "@\($0)" } ?? "Your Krate account",
+                        id: "account:profile")
+        })
         var apps: [Row]
         if appsProblem {
-            apps = [Row(title: "Your apps didn't load", detail: "Tap to try again", kind: .button) { [weak self] in self?.refresh() }]
+            apps = [Row(title: "Your apps didn't load", detail: "Tap to try again", kind: .button, id: "row:apps-retry") { [weak self] in self?.refresh() }]
         } else if let mine {
             apps = mine.map { a in
                 let name = a["name"] as? String ?? "App"
                 let hash = a["hash"] as? String ?? ""
-                let link = AppInfo(hash: hash, name: name, summary: "", author: "").link
-                let short = link.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "")
-                let shown = short.count > 30 ? String(short.prefix(30)) + "\u{2026}" : short
-                let unlisted = (a["unlisted"] as? Bool) == true ? "Unlisted \u{00B7} " : ""
-                return Row(title: name, detail: unlisted + shown, icon: appTile(hash)) { [weak self] in self?.mineActions(a) }
+                let unlisted = (a["unlisted"] as? Bool) == true
+                return Row(title: name, detail: (unlisted ? "Unlisted \u{00B7} " : "") + publishedWords(a["published"]),
+                           icon: appTile(hash, side: 40)) { [weak self] in self?.mineActions(a) }
             }
-            if apps.isEmpty { apps = [Row(title: "No apps yet", kind: .info)] }
+            if apps.isEmpty {
+                apps = [Row(title: "No apps yet", detail: "Make an app at krate.tech on a computer and publish it. It shows up here, with its link.",
+                            icon: tile("plus.square.dashed", .systemGray), kind: .info, id: "row:apps-empty")]
+            }
         } else {
-            apps = [Row(title: "Loading your apps\u{2026}", kind: .info)]
+            apps = [Row(title: "Loading your apps\u{2026}", kind: .info, id: "row:apps-loading")]
         }
-        let count = mine.map { $0.isEmpty ? "" : " (\($0.count))" } ?? ""
+        let count = mine.map { $0.isEmpty ? "" : " \u{00B7} \($0.count)" } ?? ""
         return [
-            FormSection(header: "Your apps\(count)", footer: mine?.isEmpty == true ? "Make an app at krate.tech on a computer and publish it. It shows up here, with its link." : nil, rows: apps),
+            FormSection(rows: [profile]),
+            FormSection(header: "Your apps\(count)", rows: apps),
+            settings,
             help,
             about,
-            FormSection(rows: [Row(title: "Sign out", kind: .button, centered: true) { [weak self] in self?.confirmSignOut() }]),
+            FormSection(rows: [Row(title: "Sign out", kind: .danger, centered: true, id: "row:signout") { [weak self] in self?.confirmSignOut() }]),
             FormSection(footer: "Deletes your Krate account and what's in it. You'll see exactly what goes before anything is deleted.",
-                        rows: [Row(title: "Delete account", kind: .danger, centered: true) { [weak self] in self?.confirmDelete() }]),
+                        rows: [Row(title: "Delete account", kind: .danger, centered: true, id: "row:delete") { [weak self] in self?.push(DeleteAccountVC()) }]),
         ]
+    }
+
+    func publishedWords(_ v: Any?) -> String {
+        guard let n = (v as? NSNumber)?.doubleValue, n > 0 else { return "Published" }
+        let when = Date(timeIntervalSince1970: n > 1e11 ? n / 1000 : n)
+        return "Published \(when.formatted(date: .abbreviated, time: .omitted))"
     }
 
     func mineActions(_ a: [String: Any]) {
@@ -4387,56 +5172,264 @@ final class AccountVC: FormVC {
     }
 
     func confirmSignOut() {
-        let a = UIAlertController(title: "Sign out of Krate?", message: "Apps still open without an account.", preferredStyle: .alert)
+        let a = UIAlertController(title: nil, message: "You'll stay signed in on your other devices. Apps still open without an account.",
+                                  preferredStyle: .actionSheet)
         a.addAction(UIAlertAction(title: "Sign out", style: .destructive) { _ in
             Task { await Account.shared.signOut(); toast("Signed out") }
         })
         a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        present(a, animated: true)
-    }
-
-    func confirmDelete() {
-        let a = UIAlertController(title: "Delete your Krate account?",
-                                  message: "Next you'll see exactly what is deleted and what stays. Nothing is deleted until you confirm.",
-                                  preferredStyle: .actionSheet)
-        a.addAction(UIAlertAction(title: "Continue", style: .destructive) { [weak self] _ in self?.push(DeleteAccountVC()) })
-        a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        a.popoverPresentationController?.sourceView = view
+        // The question rises from the row that asked it, as iOS 26 anchors
+        // an action sheet to its source.
+        let row = tableView.visibleCells.first { $0.accessibilityIdentifier == "row:signout" }
+        a.popoverPresentationController?.sourceView = row ?? view
+        if row == nil { a.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.maxY - 120, width: 0, height: 0) }
         present(a, animated: true)
     }
 }
 
-/// A sign-in asked again, in a sheet: for deleting an account, which wants
-/// a fresh sign-in.
-final class SignInSheetVC: UIViewController {
+/// Profile: the person's picture and name, what the account knows, and
+/// every way it can be signed in to.
+final class ProfileVC: FormVC {
+    var ways: [[String: Any]]?
+    var waysProblem = false
+
     override func viewDidLoad() {
+        title = "Profile"
         super.viewDidLoad()
-        view.backgroundColor = .kBg
-        title = "Sign in again"
-        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
-        let scroll = UIScrollView()
-        let hero = SignInHero(title: "Sign in again", words: "For your safety, Krate asks you to sign in again before your account is deleted.")
-        view.addSubview(scroll)
-        scroll.addSubview(hero)
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        hero.translatesAutoresizingMaskIntoConstraints = false
+        let who = Who.now
+        let avatar = avatarView(who, side: 88)
+        avatar.accessibilityIdentifier = "profile:avatar"
+        let n = label(who.name, .title2, .bold, align: .center)
+        n.accessibilityIdentifier = "profile:name"
+        n.accessibilityTraits = .header
+        var views: [UIView] = [avatar, n]
+        if let e = who.email ?? who.handle.map({ "@\($0)" }) { views.append(label(e, .subheadline, color: .secondaryLabel, align: .center)) }
+        let s = stack(views, spacing: 4, align: .center)
+        s.setCustomSpacing(16, after: avatar)
+        let h = UIView()
+        h.addSubview(s)
+        s.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: view.topAnchor), scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            hero.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
-            hero.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
-            hero.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
-            hero.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor),
+            s.topAnchor.constraint(equalTo: h.topAnchor, constant: 8), s.bottomAnchor.constraint(equalTo: h.bottomAnchor, constant: -8),
+            s.leadingAnchor.constraint(equalTo: h.layoutMarginsGuide.leadingAnchor), s.trailingAnchor.constraint(equalTo: h.layoutMarginsGuide.trailingAnchor),
         ])
-        NotificationCenter.default.addObserver(forName: .kAccount, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.dismiss(animated: true) }
+        tableView.tableHeaderView = h
+        load()
+    }
+
+    func load() {
+        Task {
+            do {
+                let (_, o) = try await Hub.json("/me/sign-ins", signed: true)
+                ways = o["ways"] as? [[String: Any]] ?? []
+                waysProblem = false
+            } catch { waysProblem = true }
+            reload()
         }
     }
+
+    override func build() -> [FormSection] {
+        let who = Who.now
+        var facts = [Row(title: "Name", value: who.name, kind: .info, id: "row:name")]
+        if let h = who.handle { facts.append(Row(title: "Username", value: "@\(h)", kind: .info, id: "row:handle")) }
+        if let e = who.email { facts.append(Row(title: "Email", value: e, kind: .info, id: "row:email")) }
+        let words = ["github": "GitHub", "google": "Google", "apple": "Apple", "email": "Email"]
+        let icons: [String: UIImage] = [
+            "github": tile(image: UIImage(named: "GitHubMark"), .pair(UIColor(hex: 0x24292f), UIColor(hex: 0x3a3f45)), inner: 17),
+            "google": tile("g.circle.fill", .systemRed),
+            "apple": tile("apple.logo", .pair(.black, UIColor(hex: 0x3a3a3c))),
+            "email": tile("envelope.fill", .systemBlue),
+        ]
+        var rows: [Row]
+        if waysProblem {
+            rows = [Row(title: "These didn't load", detail: "Tap to try again", kind: .button) { [weak self] in self?.load() }]
+        } else if let ways {
+            rows = ways.map { w in
+                let kind = w["kind"] as? String ?? ""
+                let label = (w["label"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                return Row(title: words[kind] ?? kind.capitalized, value: label, icon: icons[kind], kind: .info, id: "row:way-\(kind)")
+            }
+        } else {
+            rows = [Row(title: "Loading\u{2026}", kind: .info)]
+        }
+        var out = [
+            FormSection(header: "Account", rows: facts),
+            FormSection(header: "Ways to sign in", footer: "Any of these opens this same account, on this iPhone, the web and Studio.", rows: rows + [
+                Row(title: "Add or remove a way", icon: tile("person.badge.key.fill", .systemIndigo), kind: .link, id: "row:manage") {
+                    openWeb("https://krate.tech/account/")
+                },
+            ]),
+        ]
+        let at = Settings.d.double(forKey: "signedInAt")
+        if at > 0 {
+            out.append(FormSection(rows: [Row(title: "Signed in on this iPhone", value: Date(timeIntervalSince1970: at).formatted(date: .abbreviated, time: .omitted),
+                                              kind: .info, id: "row:since")]))
+        }
+        return out
+    }
 }
 
-/// Delete the account, inside the app (guideline 5.1.1(v)): what goes and
-/// what stays, a choice for the apps, the phrase typed, then the hub's
-/// own deletion (cloud/worker/src/account-delete.js).
+/// Report a problem: what it's about, what happened, and (signed out) an
+/// address to answer. It lands in Krate's support desk (/support/new),
+/// the same as the contact page, and the answer comes by email.
+final class ProblemNav: UINavigationController {
+    init() {
+        super.init(rootViewController: ProblemVC())
+        modalPresentationStyle = .pageSheet
+        sheetPresentationController?.detents = [.large()]
+        sheetPresentationController?.prefersGrabberVisible = true
+    }
+    required init?(coder: NSCoder) { nil }
+}
+
+/// A grouped cell holding one view (a field, a text area) on the margins.
+@MainActor func holderCell(_ v: UIView, height: CGFloat? = nil) -> UITableViewCell {
+    let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
+    cell.backgroundColor = .kPanel
+    cell.selectionStyle = .none
+    cell.contentView.addSubview(v)
+    v.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+        v.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: 4),
+        v.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -4),
+        v.leadingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.leadingAnchor),
+        v.trailingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.trailingAnchor),
+    ])
+    if let height { v.heightAnchor.constraint(greaterThanOrEqualToConstant: height).isActive = true }
+    return cell
+}
+
+final class ProblemVC: FormVC, UITextViewDelegate {
+    let kinds = ["Something doesn't work", "Signing in", "An app on Krate", "Something else"]
+    var kind = 0
+    let words = UITextView()
+    let hint = label("What happened, and what you expected", .body, color: .placeholderText)
+    let email = UITextField()
+    var send: UIBarButtonItem!
+
+    override func viewDidLoad() {
+        title = "Report a problem"
+        super.viewDidLoad()
+        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+        send = UIBarButtonItem(title: "Send", primaryAction: UIAction { [weak self] _ in self?.submit() })
+        send.style = .done
+        send.isEnabled = false
+        navigationItem.rightBarButtonItem = send
+        words.font = kFont(.body)
+        words.adjustsFontForContentSizeCategory = true
+        words.backgroundColor = .clear
+        words.textColor = .label
+        words.textContainerInset = UIEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
+        words.textContainer.lineFragmentPadding = 0
+        words.isScrollEnabled = false
+        words.delegate = self
+        words.accessibilityLabel = "What happened"
+        words.accessibilityIdentifier = "problem:words"
+        words.addSubview(hint)
+        hint.translatesAutoresizingMaskIntoConstraints = false
+        hint.isAccessibilityElement = false
+        NSLayoutConstraint.activate([hint.topAnchor.constraint(equalTo: words.topAnchor, constant: 8),
+                                     hint.leadingAnchor.constraint(equalTo: words.leadingAnchor),
+                                     hint.widthAnchor.constraint(equalTo: words.widthAnchor)])
+        email.placeholder = "Your email"
+        email.font = kFont(.body)
+        email.adjustsFontForContentSizeCategory = true
+        email.keyboardType = .emailAddress
+        email.textContentType = .emailAddress
+        email.autocapitalizationType = .none
+        email.autocorrectionType = .no
+        email.accessibilityIdentifier = "problem:email"
+        email.addAction(UIAction { [weak self] _ in self?.check() }, for: .editingChanged)
+        tableView.keyboardDismissMode = .interactive
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if Shots.screen != "problem" { words.becomeFirstResponder() }
+    }
+
+    func textViewDidChange(_ t: UITextView) {
+        hint.isHidden = !t.text.isEmpty
+        check()
+        // The text area grows with what is typed.
+        UIView.performWithoutAnimation { tableView.performBatchUpdates(nil) }
+    }
+
+    func check() {
+        let said = !words.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let reach = Account.shared.signedIn || (email.text ?? "").range(of: #"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$"#, options: .regularExpression) != nil
+        send.isEnabled = said && reach
+    }
+
+    override func build() -> [FormSection] {
+        var out = [
+            FormSection(header: "What's it about?", rows: kinds.enumerated().map { i, k in
+                Row(title: k, kind: .check(kind == i), id: "row:kind-\(i)") { [weak self] in
+                    self?.kind = i
+                    self?.reload(section: 0)
+                }
+            }),
+            FormSection(header: "What happened", footer: "Krate adds this iPhone's model, its iOS version and Krate's version, to help find the problem.",
+                        rows: [Row(title: "", id: "row:words", cell: CellBox { [unowned self] in holderCell(self.words, height: 132) })]),
+        ]
+        if !Account.shared.signedIn {
+            out.append(FormSection(header: "Where to answer", footer: "Krate writes back to this address.",
+                                   rows: [Row(title: "", id: "row:email", cell: CellBox { [unowned self] in holderCell(self.email, height: 44) })]))
+        }
+        return out
+    }
+
+    func submit() {
+        view.endEditing(true)
+        send.isEnabled = false
+        let spin = UIActivityIndicatorView(style: .medium)
+        spin.startAnimating()
+        navigationItem.rightBarButtonItem = UIBarButtonItem(customView: spin)
+        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let device = "\(UIDevice.current.model), iOS \(UIDevice.current.systemVersion), Krate \(v)"
+        var body: [String: Any] = ["subject": "iPhone: \(kinds[kind])", "text": "\(words.text.trimmingCharacters(in: .whitespacesAndNewlines))\n\n-- \(device)"]
+        if !Account.shared.signedIn { body["email"] = (email.text ?? "").trimmingCharacters(in: .whitespaces) }
+        Task {
+            do {
+                _ = try await Hub.json("/support/new", method: "POST", body: body, signed: true)
+                thanks()
+            } catch {
+                navigationItem.rightBarButtonItem = send
+                check()
+                var words = "Nothing was sent. Try again in a moment."
+                if case HubError.offline = error { words = "Nothing was sent. Check Wi-Fi or mobile data, then try again." }
+                if case HubError.status(_, let o) = error, let m = o["message"] as? String { words = m }
+                Router.say("Your report didn't send", words)
+            }
+        }
+    }
+
+    func thanks() {
+        let cover = UIView()
+        cover.backgroundColor = .kBg
+        let mark = doneMark(side: 64)
+        let t = label("Thanks, it's sent", .title2, .bold, align: .center)
+        t.accessibilityTraits = .header
+        let w = label("Krate reads every report and writes back by email.", .subheadline, color: .secondaryLabel, align: .center)
+        let s = stack([mark, t, w], spacing: 4, align: .center)
+        s.setCustomSpacing(16, after: mark)
+        cover.addSubview(s)
+        let host: UIView = navigationController?.view ?? view
+        host.addSubview(cover)
+        cover.frame = host.bounds
+        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        s.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            s.centerXAnchor.constraint(equalTo: cover.centerXAnchor), s.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
+            s.widthAnchor.constraint(lessThanOrEqualTo: cover.widthAnchor, constant: -40),
+        ])
+        Motion.lgIn(t, delay: 0.25)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        UIAccessibility.post(notification: .screenChanged, argument: t)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in self?.dismiss(animated: true) }
+    }
+}
+
 extension UIScrollView {
     /// Keeps the field being typed in, and the button under it, above the
     /// keyboard: the scroll view shrinks with the keyboard but does not move
@@ -4483,173 +5476,152 @@ func typingView(in v: UIView) -> UIView? {
     return nil
 }
 
-final class DeleteAccountVC: UIViewController, UITextFieldDelegate {
-    let content = UIStackView()
+/// Delete the account, inside the app (guideline 5.1.1(v)): what goes and
+/// what stays, a choice for the apps, the phrase typed, then the hub's
+/// own deletion (cloud/worker/src/account-delete.js, GET and POST
+/// /me/delete).
+final class DeleteAccountVC: FormVC, UITextFieldDelegate {
     var preview: [String: Any]?
+    var failed: (String, String)?
     var removeApps = true
+    var deleting = false
     let field = UITextField()
-    var deleteButton: UIButton!
     var phrase = "delete my account"
 
     override func viewDidLoad() {
-        super.viewDidLoad()
         title = "Delete account"
-        view.backgroundColor = .kBg
-        navigationItem.largeTitleDisplayMode = .never
-        let scroll = UIScrollView()
-        scroll.keyboardDismissMode = .interactive
-        scroll.followsKeyboard()
-        view.addSubview(scroll)
-        content.axis = .vertical
-        content.spacing = 12
-        scroll.addSubview(content)
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        content.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: view.topAnchor), scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            content.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 12),
-            content.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -32),
-            content.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 20),
-            content.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -20),
-        ])
-        NotificationCenter.default.addObserver(forName: .kAccount, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.load() }
-        }
-        load()
-    }
-
-    func load() {
-        content.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let spin = UIActivityIndicatorView(style: .medium)
-        spin.startAnimating()
-        content.addArrangedSubview(spin)
-        Task {
-            do {
-                let (_, o) = try await Hub.json("/me/delete", signed: true)
-                preview = o
-                build()
-            } catch HubError.offline {
-                problem("Krate can't reach the internet", "Check Wi-Fi or mobile data, then try again.")
-            } catch HubError.status(401, _) {
-                Account.shared.forget()
-                navigationController?.popViewController(animated: true)
-            } catch {
-                problem("This page didn't load", "Try again in a moment.")
-            }
-        }
-    }
-
-    func problem(_ title: String, _ words: String) {
-        content.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        content.addArrangedSubview(label(title, .title3, .bold))
-        content.addArrangedSubview(label(words, .body, color: .kInk2))
-        content.addArrangedSubview(button("Try again", .filled) { [weak self] in self?.load() })
-    }
-
-    func bullets(_ title: String, _ lines: [String], symbol: String, tint: UIColor) -> UIView {
-        let box = Panel(radius: 16)
-        let t = label(title, .headline, .semibold)
-        t.accessibilityTraits = .header
-        var rows: [UIView] = [t]
-        for l in lines {
-            let g = UIImageView(image: UIImage(systemName: symbol))
-            g.tintColor = tint
-            g.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .subheadline)
-            g.setContentHuggingPriority(.required, for: .horizontal)
-            g.setContentCompressionResistancePriority(.required, for: .horizontal)
-            let r = stack([g, label(l, .subheadline, color: .kInk2)], axis: .horizontal, spacing: 10, align: .firstBaseline)
-            rows.append(r)
-        }
-        let s = stack(rows, spacing: 8)
-        box.addSubview(s)
-        s.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            s.topAnchor.constraint(equalTo: box.topAnchor, constant: 14), s.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -14),
-            s.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 16), s.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -16),
-        ])
-        return box
-    }
-
-    func build() {
-        guard let p = preview else { return }
-        content.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        phrase = p["confirm_phrase"] as? String ?? phrase
-        let head = label("Delete your Krate account", .title2, .bold)
-        head.accessibilityTraits = .header
-        content.addArrangedSubview(head)
-        content.addArrangedSubview(label("This deletes your account for good. It can't be undone.", .body, color: .kInk2))
-        let fresh = (p["fresh"] as? Bool) ?? false
-        if !fresh {
-            let box = Panel(radius: 16, color: .kAccentSoft)
-            box.layer.borderWidth = 0
-            let s = stack([label("Sign in again first", .headline, .semibold),
-                           label("For your safety, Krate asks you to sign in again before deleting. It only takes a moment.", .subheadline, color: .kInk2),
-                           button("Sign in again", .filled, big: true) { [weak self] in
-                               self?.present(UINavigationController(rootViewController: SignInSheetVC()), animated: true)
-                           }], spacing: 8)
-            box.addSubview(s)
-            s.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                s.topAnchor.constraint(equalTo: box.topAnchor, constant: 14), s.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -14),
-                s.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 16), s.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -16),
-            ])
-            content.addArrangedSubview(box)
-        }
-        content.addArrangedSubview(bullets("What's deleted", p["deletes"] as? [String] ?? [], symbol: "xmark.circle.fill", tint: .kDanger))
-        if let stays = p["stays"] as? [String], !stays.isEmpty {
-            content.addArrangedSubview(bullets("What stays", stays, symbol: "circle.fill", tint: .kInk3))
-        }
-        let apps = p["apps"] as? [[String: Any]] ?? []
-        if !apps.isEmpty {
-            content.addArrangedSubview(label("Your \(apps.count == 1 ? "app" : "\(apps.count) apps")", .headline, .semibold))
-            let choice = UISegmentedControl(items: ["Remove them", "Keep them at their links"])
-            choice.selectedSegmentIndex = removeApps ? 0 : 1
-            choice.addAction(UIAction { [weak self, weak choice] _ in
-                self?.removeApps = choice?.selectedSegmentIndex == 0
-                self?.build()
-            }, for: .valueChanged)
-            content.addArrangedSubview(choice)
-            content.addArrangedSubview(label(removeApps ? "Their links stop working, and they're taken off Krate."
-                                                 : (p["keep_apps_means"] as? String ?? "They stay at their links, with your name on them."),
-                                             .footnote, color: .kInk2))
-        }
-        if let blocked = p["blocked"] as? [String: Any] {
-            content.addArrangedSubview(label(blocked["message"] as? String ?? "An organisation you own needs another owner first.", .body, color: .kDanger))
-        }
-        if let sub = p["subscription"] as? [String: Any], let m = sub["message"] as? String {
-            content.addArrangedSubview(label(m, .body, color: .kInk2))
-        }
-        content.setCustomSpacing(22, after: content.arrangedSubviews.last!)
-        content.addArrangedSubview(label("To confirm, type \u{201C}\(phrase)\u{201D}", .subheadline, .semibold, color: .kInk2))
-        field.placeholder = phrase
+        super.viewDidLoad()
+        tableView.keyboardDismissMode = .interactive
         field.autocapitalizationType = .none
         field.autocorrectionType = .no
         field.spellCheckingType = .no
         field.returnKeyType = .done
         field.delegate = self
         field.font = kFont(.body)
-        field.backgroundColor = .kPanel
-        field.textColor = .kInk
-        field.layer.cornerRadius = 12
-        field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 14, height: 10))
-        field.leftViewMode = .always
-        field.heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
-        field.accessibilityLabel = "Type \(phrase) to confirm"
-        field.addAction(UIAction { [weak self] _ in self?.check() }, for: .editingChanged)
-        field.isEnabled = fresh
-        content.addArrangedSubview(field)
-        deleteButton = button("Delete my account", .danger) { [weak self] in self?.delete() }
-        content.addArrangedSubview(deleteButton)
-        check()
+        field.adjustsFontForContentSizeCategory = true
+        field.textColor = .label
+        field.accessibilityIdentifier = "delete:field"
+        field.addAction(UIAction { [weak self] _ in self?.typed() }, for: .editingChanged)
+        NotificationCenter.default.addObserver(forName: .kAccount, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if Account.shared.signedIn { self?.load() } }
+        }
+        load()
     }
 
-    func check() {
-        let fresh = (preview?["fresh"] as? Bool) ?? false
-        let typed = (field.text ?? "").trimmingCharacters(in: .whitespaces).lowercased() == phrase
-        // JSON null arrives as NSNull, not nil: only a real answer blocks.
-        let blocked = preview?["blocked"] as? [String: Any]
-        deleteButton?.isEnabled = fresh && typed && blocked == nil
+    func load() {
+        preview = nil
+        failed = nil
+        reload()
+        Task {
+            do {
+                let (_, o) = try await Hub.json("/me/delete", signed: true)
+                preview = o
+                phrase = o["confirm_phrase"] as? String ?? phrase
+                header()
+            } catch HubError.offline {
+                failed = ("Krate can't reach the internet", "Check Wi-Fi or mobile data, then try again.")
+            } catch HubError.status(401, _) {
+                Account.shared.forget()
+                navigationController?.popViewController(animated: true)
+                return
+            } catch {
+                failed = ("This page didn't load", "Try again in a moment.")
+            }
+            reload()
+        }
+    }
+
+    /// A red disc with a bin, the headline, and the one plain warning.
+    func header() {
+        let disc = UIView()
+        disc.backgroundColor = UIColor.kDanger.withAlphaComponent(0.14)
+        disc.layer.cornerRadius = 32
+        let g = UIImageView(image: UIImage(systemName: "trash.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 26, weight: .semibold)))
+        g.tintColor = .kDanger
+        disc.addSubview(g)
+        for v in [disc, g] { v.translatesAutoresizingMaskIntoConstraints = false }
+        NSLayoutConstraint.activate([
+            disc.widthAnchor.constraint(equalToConstant: 64), disc.heightAnchor.constraint(equalToConstant: 64),
+            g.centerXAnchor.constraint(equalTo: disc.centerXAnchor), g.centerYAnchor.constraint(equalTo: disc.centerYAnchor),
+        ])
+        disc.isAccessibilityElement = false
+        let t = label("Delete your Krate account", .title2, .bold, align: .center)
+        t.accessibilityTraits = .header
+        t.accessibilityIdentifier = "delete:title"
+        let w = label("This deletes your account for good. It can't be undone.", .subheadline, color: .secondaryLabel, align: .center)
+        let s = stack([disc, t, w], spacing: 4, align: .center)
+        s.setCustomSpacing(16, after: disc)
+        let h = UIView()
+        h.addSubview(s)
+        s.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            s.topAnchor.constraint(equalTo: h.topAnchor, constant: 8), s.bottomAnchor.constraint(equalTo: h.bottomAnchor, constant: -8),
+            s.leadingAnchor.constraint(equalTo: h.layoutMarginsGuide.leadingAnchor), s.trailingAnchor.constraint(equalTo: h.layoutMarginsGuide.trailingAnchor),
+        ])
+        tableView.tableHeaderView = h
+        view.setNeedsLayout()
+    }
+
+    var fresh: Bool { (preview?["fresh"] as? Bool) ?? false }
+    /// JSON null arrives as NSNull, not nil: only a real answer blocks.
+    var blocked: [String: Any]? { preview?["blocked"] as? [String: Any] }
+    var typedRight: Bool { (field.text ?? "").trimmingCharacters(in: .whitespaces).lowercased() == phrase }
+
+    override func build() -> [FormSection] {
+        if let (t, w) = failed {
+            return [FormSection(rows: [
+                Row(title: t, detail: w, kind: .info),
+                Row(title: "Try again", kind: .button, id: "row:retry") { [weak self] in self?.load() },
+            ])]
+        }
+        guard let p = preview else {
+            return [FormSection(rows: [Row(title: "Loading what's in your account\u{2026}", kind: .info, id: "row:loading")])]
+        }
+        let gone = tile("xmark", .kDanger)
+        let kept = tile("checkmark", .systemGray)
+        var out: [FormSection] = []
+        if !fresh {
+            out.append(FormSection(header: "Sign in again first", footer: "For your safety, Krate asks you to sign in again before deleting. It only takes a moment.", rows: [
+                Row(title: "Sign in again", icon: tile("person.crop.circle.badge.checkmark", .kAccent), kind: .button, id: "row:again") { [weak self] in
+                    presentSignIn(from: self, again: true)
+                },
+            ]))
+        }
+        out.append(FormSection(header: "What's deleted", rows: (p["deletes"] as? [String] ?? []).map { Row(title: $0, icon: gone, kind: .info) }))
+        if let stays = p["stays"] as? [String], !stays.isEmpty {
+            out.append(FormSection(header: "What stays", rows: stays.map { Row(title: $0, icon: kept, kind: .info) }))
+        }
+        let apps = p["apps"] as? [[String: Any]] ?? []
+        if !apps.isEmpty {
+            out.append(FormSection(header: "Your \(apps.count == 1 ? "app" : "\(apps.count) apps")",
+                                   footer: removeApps ? "Their links stop working, and they're taken off Krate."
+                                       : (p["keep_apps_means"] as? String ?? "They stay at their links, with your name on them."),
+                                   rows: [
+                                       Row(title: "Remove them", kind: .check(removeApps), id: "row:apps-remove") { [weak self] in self?.choose(true) },
+                                       Row(title: "Keep them at their links", kind: .check(!removeApps), id: "row:apps-keep") { [weak self] in self?.choose(false) },
+                                   ]))
+        }
+        var notes: [Row] = []
+        if let b = blocked { notes.append(Row(title: b["message"] as? String ?? "An organisation you own needs another owner first.", kind: .danger)) }
+        if let sub = p["subscription"] as? [String: Any], let m = sub["message"] as? String { notes.append(Row(title: m, kind: .info)) }
+        if !notes.isEmpty { out.append(FormSection(rows: notes)) }
+        field.placeholder = phrase
+        field.accessibilityLabel = "Type \(phrase) to confirm"
+        field.isEnabled = fresh && !deleting
+        out.append(FormSection(header: "To confirm, type \u{201C}\(phrase)\u{201D}",
+                               rows: [Row(title: "", id: "row:phrase", cell: CellBox { [unowned self] in holderCell(self.field, height: 44) })]))
+        out.append(FormSection(rows: [Row(title: deleting ? "Deleting\u{2026}" : "Delete my account", kind: .danger, centered: true, id: "tap:delete",
+                                          enabled: fresh && typedRight && blocked == nil && !deleting) { [weak self] in self?.delete() }]))
+        return out
+    }
+
+    func choose(_ remove: Bool) {
+        removeApps = remove
+        if let i = sections.firstIndex(where: { $0.header?.hasPrefix("Your ") == true }) { reload(section: i) }
+    }
+
+    func typed() {
+        reload(section: sections.count - 1)
     }
 
     func textFieldShouldReturn(_ f: UITextField) -> Bool {
@@ -4658,9 +5630,9 @@ final class DeleteAccountVC: UIViewController, UITextFieldDelegate {
     }
 
     func delete(resume: String? = nil) {
-        deleteButton.configuration?.showsActivityIndicator = true
-        deleteButton.isEnabled = false
+        deleting = true
         field.resignFirstResponder()
+        reload()
         Task {
             var body: [String: Any] = ["confirm": phrase, "apps": removeApps ? "remove" : "keep"]
             if let resume { body = ["resume": resume] }
@@ -4670,25 +5642,27 @@ final class DeleteAccountVC: UIViewController, UITextFieldDelegate {
                 print("delete: done")
                 Account.shared.forget()
                 navigationController?.popToRootViewController(animated: true)
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
                 Router.say("Your account is deleted", (o["github_note"] as? String) ?? "Everything listed is gone. Apps still open on this iPhone without an account.")
             } catch HubError.status(403, _) {
-                deleteButton.configuration?.showsActivityIndicator = false
-                present(UINavigationController(rootViewController: SignInSheetVC()), animated: true)
+                deleting = false
+                reload()
+                presentSignIn(from: self, again: true)
             } catch HubError.status(_, let o) {
-                deleteButton.configuration?.showsActivityIndicator = false
+                deleting = false
+                reload()
                 if let key = o["resume"] as? String {
                     Router.say("Deleting stopped part of the way", o["message"] as? String ?? "Tap Delete again to finish.", actions: [
-                        UIAlertAction(title: "Finish deleting", style: .destructive) { [weak self] _ in self?.delete(resume: key) },
+                        UIAlertAction(title: "Finish deleting", style: .destructive) { _ in self.delete(resume: key) },
                         UIAlertAction(title: "Cancel", style: .cancel),
                     ])
                 } else {
                     Router.say("Your account wasn't deleted", o["message"] as? String ?? "Try again in a moment.")
                 }
-                check()
             } catch {
-                deleteButton.configuration?.showsActivityIndicator = false
+                deleting = false
+                reload()
                 Router.say("Krate can't reach the internet", "Nothing was deleted. Check Wi-Fi or mobile data, then try again.")
-                check()
             }
         }
     }
@@ -5560,6 +6534,84 @@ final class SD: UIResponder, UIWindowSceneDelegate {
             case "about": nav(3)?.pushViewController(AboutVC(), animated: false)
             case "licences": nav(3)?.pushViewController(LicencesVC(), animated: false)
             case "delete": nav(3)?.pushViewController(DeleteAccountVC(), animated: false)
+            case "profile": nav(3)?.pushViewController(ProfileVC(), animated: false)
+            case "general": nav(3)?.pushViewController(GeneralVC(), animated: false)
+            case "permissions": nav(3)?.pushViewController(AppsDataVC(), animated: false)
+            case "storage": nav(3)?.pushViewController(StorageVC(), animated: false)
+            case "safety": nav(3)?.pushViewController(SafetyVC(), animated: false)
+            case "problem": _ = nav(3); tabs.present(ProblemNav(), animated: false)
+            case "signout":
+                _ = nav(3)
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                if let vc = (tabs.selectedViewController as? UINavigationController)?.viewControllers.first as? AccountVC {
+                    // Scrolled to the row, as a person would be to tap it.
+                    let last = vc.tableView.numberOfSections - 2
+                    if last >= 0 { vc.tableView.scrollToRow(at: IndexPath(row: 0, section: last), at: .middle, animated: false) }
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    vc.confirmSignOut()
+                }
+            case "signin", "signin-again": _ = nav(3); presentSignIn(from: tabs, again: s == "signin-again")
+            case "signin-email": _ = nav(3); presentSignIn(from: tabs, email: true)
+            case "signin-code", "signin-wrong":
+                _ = nav(3)
+                let sheet = SignInNav(again: false)
+                let step = CodeStepVC(email: Settings.d.string(forKey: "lastEmail") ?? "you@example.com")
+                sheet.pushViewController(EmailStepVC(), animated: false)
+                sheet.pushViewController(step, animated: false)
+                tabs.present(sheet, animated: false)
+                if s == "signin-wrong" {
+                    try? await Task.sleep(nanoseconds: 900_000_000)
+                    step.showWrong()
+                }
+            case "roundtrip":
+                // The email sign-in as typed, for the local-hub proof: the
+                // address into the field, Continue, then the code the hub
+                // mailed (read from the file hub-local.mjs catches mail in),
+                // typed digit by digit. Each step prints a line to wait on.
+                _ = nav(3)
+                presentSignIn(from: tabs, email: true)
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                let arg = { (k: String) -> String? in CommandLine.arguments.firstIndex(of: k).flatMap { $0 + 1 < CommandLine.arguments.count ? CommandLine.arguments[$0 + 1] : nil } }
+                guard let sheet = tabs.presentedViewController as? SignInNav, let step = sheet.topViewController as? EmailStepVC else { print("proof: no email step"); break }
+                step.field.text = ""
+                for ch in arg("-email") ?? "you@example.com" { step.field.insertText(String(ch)); try? await Task.sleep(nanoseconds: 40_000_000) }
+                print("proof: email typed")
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                step.send()
+                var code: CodeStepVC?
+                for _ in 0..<50 where code == nil {
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                    code = sheet.topViewController as? CodeStepVC
+                }
+                guard let code else { print("proof: no code step"); break }
+                print("proof: code step")
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                let mailed = (try? String(contentsOfFile: arg("-codefile") ?? "", encoding: .utf8)) ?? ""
+                guard let digits = mailed.split(separator: "\n").last(where: { $0.hasPrefix("code ") })?.dropFirst(5) else { print("proof: no code mailed"); break }
+                if CommandLine.arguments.contains("-wrongfirst") {
+                    for ch in String(digits.reversed()) { code.field.insertText(String(ch)); try? await Task.sleep(nanoseconds: 60_000_000) }
+                    print("proof: wrong code typed")
+                    try? await Task.sleep(nanoseconds: 2_500_000_000)
+                }
+                for ch in digits { code.field.insertText(String(ch)); try? await Task.sleep(nanoseconds: 60_000_000) }
+                print("proof: code typed")
+            case "delete-go":
+                // The whole delete, for the local-hub proof: the phrase
+                // typed, a shot's pause, then the button's own action.
+                let vc = DeleteAccountVC()
+                nav(3)?.pushViewController(vc, animated: false)
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                for ch in vc.phrase { vc.field.insertText(String(ch)); try? await Task.sleep(nanoseconds: 30_000_000) }
+                vc.field.resignFirstResponder()
+                print("proof: phrase typed")
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                vc.delete()
+            case "signin-done":
+                _ = nav(3)
+                let sheet = SignInNav(again: false)
+                tabs.present(sheet, animated: false)
+                try? await Task.sleep(nanoseconds: 900_000_000)
+                sheet.done()
             case "page":
                 if let first = try? await Hub.list().first { nav(0)?.pushViewController(AppPageVC(app: first), animated: false) }
             case "report":
@@ -5572,6 +6624,15 @@ final class SD: UIResponder, UIWindowSceneDelegate {
             case "run":
                 if let app = sample { Router.run(app) }
             default: break
+            }
+            // -bottom: the page scrolled to its end, to see that its last
+            // row clears the tab bar.
+            if CommandLine.arguments.contains("-bottom") {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                if let t = ((tabs.selectedViewController as? UINavigationController)?.topViewController as? UITableViewController)?.tableView {
+                    let end = max(-t.adjustedContentInset.top, t.contentSize.height + t.adjustedContentInset.bottom - t.bounds.height)
+                    t.setContentOffset(CGPoint(x: 0, y: end), animated: false)
+                }
             }
             if CommandLine.arguments.contains("-measure") {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -5621,6 +6682,16 @@ final class SD: UIResponder, UIWindowSceneDelegate {
             for s in v.subviews { walk(s) }
         }
         walk(w)
+        // The tab bar, and, on a list scrolled to its end, its last row:
+        // the check fails a row that ends behind the bar.
+        if let tabs = Router.tabs, tabs.presentedViewController == nil, !tabs.tabBar.isHidden {
+            out.append("tabbar \(box(tabs.tabBar.convert(tabs.tabBar.bounds, to: w)))")
+            if let t = ((tabs.selectedViewController as? UINavigationController)?.topViewController as? UITableViewController)?.tableView,
+               t.contentOffset.y >= t.contentSize.height + t.adjustedContentInset.bottom - t.bounds.height - 1,
+               let last = t.visibleCells.max(by: { $0.frame.maxY < $1.frame.maxY }) {
+                out.append("lastrow \(box(last.convert(last.bounds, to: w)))")
+            }
+        }
         if CommandLine.arguments.contains("-bar"), let bar = (Router.tabs?.selectedViewController as? UINavigationController)?.navigationBar {
             func dump(_ v: UIView, _ d: Int) {
                 out.append("bar \(String(repeating: ". ", count: d))\(type(of: v)) \(box(v.convert(v.bounds, to: w))) \((v as? UILabel)?.text ?? "")")

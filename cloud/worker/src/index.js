@@ -629,6 +629,14 @@ export default {
       if (request.method === "GET" && pathname === "/login/email/verify") {
         return noteStep(env, "signin", "email-done", emailVerify(url, env, request));
       }
+      // The phone Player's own doors (IC-1015): the emailed code, and Sign
+      // in with Apple from the system's sheet. Each answers JSON.
+      if (request.method === "POST" && pathname === "/login/email/code") {
+        return cors(await noteStep(env, "signin", "email-code", emailCode(request, env)));
+      }
+      if (request.method === "POST" && pathname === "/login/apple/native") {
+        return cors(await noteStep(env, "signin", "apple-native", appleNative(request, env)));
+      }
       if (request.method === "POST" && pathname === "/auth/start") {
         return cors(await noteStep(env, "signin", "desktop-start", authStart(env)));
       }
@@ -5039,7 +5047,17 @@ async function sendLinkMail(env, email, userId) {
 ///   - the button still reads as a button (colour on the cell and anchor),
 ///   - the full URL is visible as text, so it can be copied,
 ///   - the logo has alt text that says the product's name.
-function signInEmailHtml(link) {
+function signInEmailHtml(link, code = "") {
+  if (code) {
+    return emailHtml({
+      title: "Sign in to Krate",
+      preheader: `Your Krate sign-in code is ${code}.`,
+      heading: `Your code is ${code}`,
+      blocks: ["Type it in Krate on your phone. Or press the button on the phone to sign in. The code and the link work once and expire in 15 minutes."],
+      button: { label: "Sign in to Krate", url: link },
+      note: ["If you did not ask to sign in, nothing has happened and you can ignore this email."],
+    });
+  }
   return emailHtml({
     title: "Sign in to Krate",
     preheader: "Your sign-in link works once, for 15 minutes.",
@@ -5061,12 +5079,20 @@ async function emailStart(request, env) {
     return text("That does not look like an email address.", 400);
   }
   const token = crypto.randomUUID().replaceAll("-", "");
+  const address = email.toLowerCase();
   await env.APPS.put(
     `email:${token}`,
-    JSON.stringify({ email: email.toLowerCase(), ...signInStart(from, nonce, appNonce) }),
+    JSON.stringify({ email: address, ...signInStart(from, nonce, appNonce) }),
     { expirationTtl: 900 },
   );
   const link = `${env.PUBLIC_BASE}/login/email/verify?t=${token}`;
+  // The phone Player also gets a six-digit code (IC-1015): the person
+  // stays in the app and types it, or iOS fills it in from Mail. The link
+  // in the same mail still works. A new mail replaces the code before it.
+  const code = from === "phone" ? phoneCode() : "";
+  if (code) {
+    await env.APPS.put(`emailcode:${address}`, JSON.stringify({ token, code, tries: 0 }), { expirationTtl: 900 });
+  }
   const sent = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
@@ -5076,13 +5102,16 @@ async function emailStart(request, env) {
     body: JSON.stringify({
       from: "Krate <login@krate.tech>",
       to: [email],
-      subject: "Sign in to Krate",
+      // The code leads the subject so iOS offers it above the keyboard.
+      subject: code ? `${code} is your Krate sign-in code` : "Sign in to Krate",
       // Both parts, always. `text` is not a fallback nobody sees: plenty of
       // clients are set to plain text, and a mail with only HTML is the one
       // that lands in spam. The link is spelled out in both, so the mail
       // works even when images and styles are stripped.
-      text: `Click to sign in to Krate:\n\n${link}\n\nThe link works once and expires in 15 minutes. If you did not ask for this, ignore it.`,
-      html: signInEmailHtml(link),
+      text: code
+        ? `Your Krate sign-in code is ${code}\n\nType it in Krate on your phone, or open this link on it:\n\n${link}\n\nThe code and the link work once and expire in 15 minutes. If you did not ask for this, ignore it.`
+        : `Click to sign in to Krate:\n\n${link}\n\nThe link works once and expires in 15 minutes. If you did not ask for this, ignore it.`,
+      html: signInEmailHtml(link, code),
     }),
   });
   if (!sent.ok) {
@@ -5138,6 +5167,89 @@ async function emailVerify(url, env, request) {
   const user = await ensureUser(env, "email", record.email, { email: record.email, verified_email: record.email });
   const start = signInStart(record.from, record.nonce, record.app_nonce);
   return deliver(start, user, await newSession(env, user.id, { kind: "email", label: sessionLabel(request && request.headers.get("user-agent"), start.from) }));
+}
+
+/// Six digits, evenly drawn.
+function phoneCode() {
+  const n = new Uint32Array(1);
+  do crypto.getRandomValues(n); while (n[0] >= 4294000000);
+  return String(n[0] % 1000000).padStart(6, "0");
+}
+
+/// Five wrong codes and that code is spent.
+const CODE_TRIES = 5;
+
+/// The phone Player's emailed code (IC-1015): POST /login/email/code
+/// {email, code} -> the session, as JSON, straight to the app that asked.
+/// No page and no redirect are involved, so nothing can hand the session
+/// to anyone but the caller, and the K-909 nonce has nothing to guard.
+/// The code is the mail's own: it proves the inbox exactly as the link
+/// does, and using one spends the other.
+async function emailCode(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const address = String(body.email || "").trim().toLowerCase();
+  const typed = String(body.code || "").replace(/\s+/g, "");
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address) || !/^\d{6}$/.test(typed)) {
+    return json({ error: "code", message: "Type the 6-digit code from the email." }, 400);
+  }
+  const key = `emailcode:${address}`;
+  const held = JSON.parse((await env.APPS.get(key)) || "null");
+  const linked = held ? await env.APPS.get(`email:${held.token}`) : null;
+  if (!held || !linked) {
+    if (held) await env.APPS.delete(key);
+    return json({ error: "expired", message: "That code has expired or was already used. Send a new one." }, 410);
+  }
+  if (typed !== held.code) {
+    const tries = (held.tries || 0) + 1;
+    if (tries >= CODE_TRIES) {
+      await env.APPS.delete(key);
+      return json({ error: "tries", message: "That was the wrong code too many times. Send a new one." }, 429);
+    }
+    await env.APPS.put(key, JSON.stringify({ ...held, tries }), { expirationTtl: 900 });
+    return json({ error: "wrong", message: "That code isn't right. Check the email and try again.", left: CODE_TRIES - tries }, 400);
+  }
+  await env.APPS.delete(key);
+  await env.APPS.delete(`email:${held.token}`);
+  const user = await ensureUser(env, "email", address, { email: address, verified_email: address });
+  const token = await newSession(env, user.id, { kind: "email", label: sessionLabel(request.headers.get("user-agent"), "phone") });
+  return json({ token, login: user.login || "", name: user.name || "", avatar_url: user.avatar_url || "" });
+}
+
+/// The bundle ids whose own Sign in with Apple the hub accepts: the
+/// Player's. APPLE_APP_IDS (comma separated) replaces the list.
+const APPLE_APP_IDS = ["tech.krate.player"];
+
+/// Sign in with Apple from inside the phone Player (IC-996, IC-1015): the
+/// system's own sheet, no web page. POST /login/apple/native
+/// {identity_token, nonce, name} -> the session, as JSON.
+///
+/// The Player made a random nonce, gave Apple its SHA-256, and sends the
+/// nonce itself here. The token says the hash, so a token lifted from
+/// somewhere else, without the nonce behind it, signs nobody in. Apple
+/// names the person only on the first sign-in, so the Player passes the
+/// name on beside the token.
+async function appleNative(request, env) {
+  if (!env.APPLE_CLIENT_ID) return json({ error: "not-configured", message: "Sign in with Apple is not switched on here yet." }, 503);
+  const body = await request.json().catch(() => ({}));
+  const nonce = String(body.nonce || "");
+  if (!/^[A-Za-z0-9_-]{16,128}$/.test(nonce)) return json({ error: "nonce", message: "Signing in didn't finish. Try again." }, 400);
+  const hashed = await sha256Hex(new TextEncoder().encode(nonce));
+  const audiences = env.APPLE_APP_IDS
+    ? String(env.APPLE_APP_IDS).split(",").map((s) => s.trim()).filter(Boolean)
+    : APPLE_APP_IDS;
+  const claims = await verifyAppleIdToken(env, String(body.identity_token || ""), hashed, env.__appleKeys, { audiences });
+  if (!claims) return json({ error: "token", message: "Apple didn't confirm this sign-in. Try again." }, 401);
+  const verified = claims.email_verified === true || claims.email_verified === "true";
+  const email = claims.email ? String(claims.email).toLowerCase() : "";
+  const name = String(body.name || "").trim().slice(0, 80);
+  const user = await ensureUser(env, "apple", claims.sub, {
+    email: verified && email ? email : undefined,
+    verified_email: verified && email ? email : undefined,
+    unverified_email: verified ? undefined : email || undefined,
+    name,
+  });
+  const token = await newSession(env, user.id, { kind: "apple", label: sessionLabel(request.headers.get("user-agent"), "phone") });
+  return json({ token, login: user.login || "", name: user.name || "", avatar_url: user.avatar_url || "" });
 }
 
 // --------------------------------------------------------------- web sign-in

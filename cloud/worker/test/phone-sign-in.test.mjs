@@ -120,3 +120,112 @@ test("a phone Player's sessions are listed as Krate on that phone", () => {
   assert.match(sessionLabel(PLAYER_UA, "phone"), /Krate/);
   assert.match(sessionLabel(PLAYER_UA, "phone"), /iPhone/);
 });
+
+// The emailed code (IC-1015): the person stays in the Player and types the
+// six digits, or iOS fills them in from Mail.
+const codeOf = () => mailed.subject.match(/^(\d{6}) is your Krate sign-in code$/)?.[1];
+
+test("the phone's email carries a code that signs in once, from the app", async () => {
+  const sent = await go("POST", "/login/email", { body: { email: "Code@Example.com", from: "phone", nonce: NONCE } });
+  assert.strictEqual(sent.status, 200, await sent.text());
+  const code = codeOf();
+  assert.match(code || "", /^\d{6}$/, `the subject leads with the code: ${mailed.subject}`);
+  assert.ok(mailed.text.includes(code) && mailed.html.includes(code), "both parts say the code");
+  assert.match(mailed.text, /https:\/\/hub\.test\/login\/email\/verify\?t=/, "and the link still rides along");
+
+  const res = await go("POST", "/login/email/code", { body: { email: "code@example.com", code } });
+  const done = await res.json();
+  assert.strictEqual(res.status, 200, JSON.stringify(done));
+  assert.match(done.token, /^krs_/, "a Krate session, answered straight to the app");
+  const me = await (await go("GET", "/me", { token: done.token })).json();
+  assert.strictEqual(me.user.email, "code@example.com");
+
+  const again = await go("POST", "/login/email/code", { body: { email: "code@example.com", code } });
+  assert.strictEqual(again.status, 410, "a code works once");
+  const link = new URL(mailed.text.match(/https:\/\/\S+/)[0]);
+  const used = await go("GET", link.pathname + link.search);
+  assert.ok(!String(used.headers.get("location") || "").includes("token="), "and using it spends the link too");
+});
+
+test("wrong codes are told apart, and five of them spend the code", async () => {
+  await go("POST", "/login/email", { body: { email: "tries@example.com", from: "phone", nonce: NONCE } });
+  const code = codeOf();
+  const wrong = String((Number(code) + 1) % 1000000).padStart(6, "0");
+  for (let i = 1; i < 5; i++) {
+    const r = await go("POST", "/login/email/code", { body: { email: "tries@example.com", code: wrong } });
+    const said = await r.json();
+    assert.strictEqual(r.status, 400);
+    assert.match(said.message, /isn't right/);
+    assert.strictEqual(said.left, 5 - i);
+  }
+  const fifth = await go("POST", "/login/email/code", { body: { email: "tries@example.com", code: wrong } });
+  assert.strictEqual(fifth.status, 429);
+  const late = await go("POST", "/login/email/code", { body: { email: "tries@example.com", code } });
+  assert.strictEqual(late.status, 410, "the right code is no good once it is spent");
+  const junk = await go("POST", "/login/email/code", { body: { email: "tries@example.com", code: "12ab" } });
+  assert.strictEqual(junk.status, 400);
+});
+
+test("a new email replaces the code before it", async () => {
+  await go("POST", "/login/email", { body: { email: "twice@example.com", from: "phone", nonce: NONCE } });
+  const first = codeOf();
+  await go("POST", "/login/email", { body: { email: "twice@example.com", from: "phone", nonce: NONCE } });
+  const second = codeOf();
+  if (first !== second) {
+    const old = await go("POST", "/login/email/code", { body: { email: "twice@example.com", code: first } });
+    assert.strictEqual(old.status, 400, "the first code no longer signs in");
+  }
+  const ok = await go("POST", "/login/email/code", { body: { email: "twice@example.com", code: second } });
+  assert.strictEqual(ok.status, 200);
+});
+
+test("the web's email has no code; only the phone's does", async () => {
+  await go("POST", "/login/email", { body: { email: "web@example.com", from: "web", nonce: NONCE } });
+  assert.strictEqual(mailed.subject, "Sign in to Krate");
+  const r = await go("POST", "/login/email/code", { body: { email: "web@example.com", code: "000000" } });
+  assert.strictEqual(r.status, 410, "no code was made, so none can be guessed");
+});
+
+// Sign in with Apple from the system's own sheet (IC-996, IC-1015).
+test("Apple's native token signs in only with the nonce behind it, for the Player's bundle", async () => {
+  const { generateKeyPairSync, createSign, createHash } = await import("node:crypto");
+  const appleEnv = orgEnv({ PUBLIC_BASE: "https://hub.test", APPLE_CLIENT_ID: "tech.krate.signin" });
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  appleEnv.__appleKeys = async () => [{ ...publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256", use: "sig" }];
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const tokenFor = (claims, key = privateKey) => {
+    const head = b64({ alg: "RS256", kid: "k1" });
+    const body = b64(claims);
+    return `${head}.${body}.${createSign("RSA-SHA256").update(`${head}.${body}`).sign(key).toString("base64url")}`;
+  };
+  const raw = "phone-nonce-0123456789abcdef";
+  const hashed = createHash("sha256").update(raw).digest("hex");
+  const claims = { iss: "https://appleid.apple.com", aud: "tech.krate.player", exp: Math.floor(Date.now() / 1000) + 600, sub: "apple-phone-1", nonce: hashed, email: "p@privaterelay.appleid.com", email_verified: true };
+  const ask = (body) => worker.fetch(
+    new Request("https://hub.test/login/apple/native", { method: "POST", headers: { "content-type": "application/json", "user-agent": PLAYER_UA }, body: JSON.stringify(body) }),
+    appleEnv, { waitUntil() {} },
+  );
+
+  const noNonce = await ask({ identity_token: tokenFor(claims), nonce: "another-nonce-0123456789" });
+  assert.strictEqual(noNonce.status, 401, "a token without its nonce signs nobody in");
+  const web = await ask({ identity_token: tokenFor({ ...claims, aud: "tech.krate.signin" }), nonce: raw });
+  assert.strictEqual(web.status, 401, "a token for the website's Services ID is not the app's");
+  const forged = await ask({ identity_token: tokenFor(claims, generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey), nonce: raw });
+  assert.strictEqual(forged.status, 401, "a token Apple never signed");
+
+  const ok = await ask({ identity_token: tokenFor(claims), nonce: raw, name: "Ada Lovelace" });
+  const done = await ok.json();
+  assert.strictEqual(ok.status, 200, JSON.stringify(done));
+  assert.match(done.token, /^krs_/);
+  assert.strictEqual(done.name, "Ada Lovelace", "the name Apple gives once is kept");
+  const user = JSON.parse(appleEnv._kv.get(`user:${appleEnv._kv.get(`session:${done.token}`)}`));
+  assert.deepEqual(user.ways.map((w) => w.kind), ["apple"]);
+
+  // The same Apple ID again is the same account, with no name this time.
+  const back = await (await ask({ identity_token: tokenFor(claims), nonce: raw })).json();
+  assert.strictEqual(appleEnv._kv.get(`session:${back.token}`), appleEnv._kv.get(`session:${done.token}`));
+
+  const off = orgEnv({ PUBLIC_BASE: "https://hub.test" });
+  const closed = await worker.fetch(new Request("https://hub.test/login/apple/native", { method: "POST", body: "{}" }), off, { waitUntil() {} });
+  assert.strictEqual(closed.status, 503, "hidden until the hub has Apple's Services ID");
+});

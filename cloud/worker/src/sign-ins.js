@@ -250,8 +250,11 @@ function b64urlToBytes(s) {
   return Uint8Array.from(bin, (c) => c.charCodeAt(0));
 }
 
-/// Check an Apple ID token. Answers its claims, or null.
-export async function verifyAppleIdToken(env, idToken, expectedNonce, fetchKeys = defaultAppleKeys) {
+/// Check an Apple ID token. Answers its claims, or null. `audiences` names
+/// whom it may be for: the web's Services ID (APPLE_CLIENT_ID) unless the
+/// caller says otherwise, as the phone Player's own sign-in does with its
+/// app's bundle id (appleNative in index.js).
+export async function verifyAppleIdToken(env, idToken, expectedNonce, fetchKeys = defaultAppleKeys, { audiences } = {}) {
   const parts = String(idToken || "").split(".");
   if (parts.length !== 3) return null;
   let header;
@@ -276,7 +279,8 @@ export async function verifyAppleIdToken(env, idToken, expectedNonce, fetchKeys 
   if (!ok) return null;
   const now = Math.floor(Date.now() / 1000);
   if (claims.iss !== APPLE_ISSUER) return null;
-  if (claims.aud !== env.APPLE_CLIENT_ID) return null;
+  const allowed = Array.isArray(audiences) && audiences.length ? audiences : [env.APPLE_CLIENT_ID];
+  if (!claims.aud || !allowed.includes(claims.aud)) return null;
   if (!Number.isFinite(claims.exp) || claims.exp < now) return null;
   if (!expectedNonce || claims.nonce !== expectedNonce) return null;
   if (!claims.sub) return null;
