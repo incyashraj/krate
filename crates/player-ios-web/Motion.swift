@@ -54,7 +54,10 @@ extension Motion {
         c.addAction(UIAction { [weak v] _ in if let v { held(v, true) } }, for: [.touchDown, .touchDragEnter])
         c.addAction(UIAction { [weak v] _ in if let v { held(v, false) } },
                     for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
-        if haptic { c.addAction(UIAction { _ in Haptic.tap() }, for: .primaryActionTriggered) }
+        // On touch up, never on primaryActionTriggered: a control's own
+        // events stay as its code set them (the store tour asks which one a
+        // button answers to, and a handler here would change the answer).
+        if haptic { c.addAction(UIAction { _ in Haptic.tap() }, for: .touchUpInside) }
     }
 
     /// Buttons a system configuration made (an empty or offline state's
@@ -87,14 +90,19 @@ extension Motion {
         }
         placed.sort { a, b in abs(a.at.minY - b.at.minY) > 4 ? a.at.minY < b.at.minY : a.at.minX < b.at.minX }
         let shown = placed.map { $0.view }
-        for (i, v) in shown.enumerated() {
-            let delay = Double(min(i, 7)) * step
-            v.alpha = 0
-            if off {
-                run(fade, ease, delay: delay) { v.alpha = 1 }
-            } else {
-                v.transform = CGAffineTransform(translationX: 0, y: 14)
-                run(enter, ease, delay: delay) { v.alpha = 1; v.transform = .identity }
+        print("arrive: \(shown.count) of \(views.count)\(ghost == nil ? "" : ", skeleton fading")")
+        // The starting place is set outside any animation already running
+        // (a tab's own crossfade calls viewIsAppearing inside one), and the
+        // rise starts on the next turn of the run loop, after it.
+        UIView.performWithoutAnimation {
+            for v in shown {
+                v.alpha = 0
+                if !off { v.transform = CGAffineTransform(translationX: 0, y: 14) }
+            }
+        }
+        DispatchQueue.main.async {
+            for (i, v) in shown.enumerated() {
+                run(off ? fade : enter, ease, delay: Double(min(i, 7)) * step) { v.alpha = 1; v.transform = .identity }
             }
         }
     }
@@ -124,8 +132,7 @@ extension Motion {
             run(fade, ease, delay: delay) { v.alpha = 1 }
             return
         }
-        v.alpha = 0
-        v.transform = moved(0, -4, 0.96)
+        UIView.performWithoutAnimation { v.alpha = 0; v.transform = moved(0, -4, 0.96) }
         run(enter, spring, delay: delay) { v.alpha = 1; v.transform = .identity }
     }
 
@@ -136,8 +143,7 @@ extension Motion {
             run(fade, ease, delay: delay) { v.alpha = 1 }
             return
         }
-        v.alpha = 0
-        v.transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
+        UIView.performWithoutAnimation { v.alpha = 0; v.transform = CGAffineTransform(scaleX: 0.6, y: 0.6) }
         run(enter, spring, delay: delay) { v.alpha = 1; v.transform = .identity }
     }
 
@@ -163,32 +169,33 @@ extension Motion {
 
     /// Try again's arrow turns while the retry is out; one turn is 0.8 s.
     static let turn: CFTimeInterval = 0.8
+    /// The symbol a button draws (a configured button keeps its own image
+    /// view, which `imageView` does not always hand back).
+    static func symbol(in v: UIView) -> UIImageView? {
+        if let i = v as? UIImageView, i.image?.isSymbolImage == true { return i }
+        for s in v.subviews { if let i = symbol(in: s) { return i } }
+        return nil
+    }
+    /// The arrows turning now. A configured button redraws its image view
+    /// when its press lets go, which drops the view's animations: the turn
+    /// is kept here and put back, in step, until the retry answers.
+    static var turns: [ObjectIdentifier: Turn] = [:]
     static func spin(_ v: UIView?) {
-        guard let v, !off, v.layer.animation(forKey: "spin") == nil else { return }
-        let a = CABasicAnimation(keyPath: "transform.rotation.z")
-        a.fromValue = 0
-        a.toValue = CGFloat.pi * 2
-        a.duration = turn
-        a.repeatCount = .infinity
-        a.beginTime = v.layer.convertTime(CACurrentMediaTime(), from: nil)
-        a.timingFunction = CAMediaTimingFunction(name: .linear)
-        v.layer.add(a, forKey: "spin")
+        guard let v, !off, turns[ObjectIdentifier(v)] == nil else { return }
+        let t = Turn(v)
+        turns[ObjectIdentifier(v)] = t
+        t.add(.infinity)
     }
     /// The retry answered: the arrow finishes the turn it is on, at least
     /// one, and stops upright.
     static func stopSpin(in v: UIView) {
-        if let a = v.layer.animation(forKey: "spin") as? CABasicAnimation, a.repeatCount == .infinity {
-            let now = v.layer.convertTime(CACurrentMediaTime(), from: nil)
-            let turns = max(1, ((now - a.beginTime) / turn).rounded(.up))
-            let b = a.copy() as! CABasicAnimation
-            b.repeatCount = Float(turns)
-            v.layer.add(b, forKey: "spin")
+        if let t = turns.removeValue(forKey: ObjectIdentifier(v)) {
+            t.add(Float(max(1, ((CACurrentMediaTime() - t.begin) / turn).rounded(.up))))
         }
         for s in v.subviews { stopSpin(in: s) }
     }
     static func spinning(_ v: UIView) -> Bool {
-        if let a = v.layer.animation(forKey: "spin"), a.repeatCount == .infinity { return true }
-        return v.subviews.contains { spinning($0) }
+        turns[ObjectIdentifier(v)] != nil || v.subviews.contains { spinning($0) }
     }
 
     // MARK: tabs
@@ -197,13 +204,17 @@ extension Motion {
     /// symbol bounce).
     static func tab(_ tabs: UITabBarController) {
         Haptic.pick()
-        guard !off, let icon = tabIcon(tabs, tabs.selectedIndex) else { return }
-        icon.addSymbolEffect(.bounce, options: .nonRepeating)
+        // -nobounce: the proof's control film, the bar as the system draws it.
+        guard !off, !CommandLine.arguments.contains("-nobounce") else { return }
+        // iOS 26 draws each icon twice, once under the glass lens in the
+        // selected colour and once outside it: both bounce together.
+        for icon in tabIcons(tabs, tabs.selectedIndex) { icon.addSymbolEffect(.bounce, options: .nonRepeating) }
     }
 
     /// The selected tab's drawn symbol: the bar's symbol images, the one
     /// nearest the tab's share of the bar's width.
-    static func tabIcon(_ tabs: UITabBarController, _ index: Int) -> UIImageView? {
+    static func tabIcon(_ tabs: UITabBarController, _ index: Int) -> UIImageView? { tabIcons(tabs, index).last }
+    static func tabIcons(_ tabs: UITabBarController, _ index: Int) -> [UIImageView] {
         let bar = tabs.tabBar
         var icons: [UIImageView] = []
         func walk(_ v: UIView) {
@@ -223,9 +234,8 @@ extension Motion {
             if x - lastX > 12 { groups.append([iv]) } else { groups[groups.count - 1].append(iv) }
             lastX = x
         }
-        guard groups.count == n, index < n else { return nil }
-        // The topmost of a place: the one drawn last.
-        return groups[index].last
+        guard groups.count == n, index < n else { return [] }
+        return groups[index]
     }
 }
 
@@ -273,11 +283,13 @@ extension Motion {
             for p in cv.indexPathsForVisibleItems {
                 guard let id = ds.itemIdentifier(for: p), !seen.contains(AnyHashable(id)),
                       let c = cv.cellForItem(at: p), !(c is StatusCell) else { continue }
-                fresh.append(c)
+                // The cell's content, not the cell: the list sets each
+                // cell's own alpha and transform on every layout pass.
+                fresh.append(c.contentView)
                 if let s = ds.sectionIdentifier(for: p.section), !seenSections.contains(AnyHashable(s)) { freshSections.insert(p.section) }
             }
             for p in cv.indexPathsForVisibleSupplementaryElements(ofKind: UICollectionView.elementKindSectionHeader) where freshSections.contains(p.section) {
-                if let h = cv.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader, at: p) { fresh.append(h) }
+                if let h = cv.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader, at: p) { fresh.append(contentsOf: h.subviews) }
             }
         }
         let snap = ds.snapshot()
@@ -407,10 +419,18 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
         tabs.delegate?.tabBarController?(tabs, didSelect: vc)
     }
     /// A finger down on a control, held, then lifted off it.
-    static func hold(_ c: UIControl?, _ s: Double = 0.35, fire: Bool = false) async {
+    /// What a press did, read off the screen's own layer: its drawn scale.
+    static func scale(_ v: UIView?, _ what: String) {
+        let t = v?.layer.presentation()?.transform ?? CATransform3DIdentity
+        print(String(format: "motion: pressed %@ drawn at %.3f", what, sqrt(t.m11 * t.m11 + t.m12 * t.m12)))
+    }
+    static func hold(_ c: UIControl?, _ s: Double = 0.35, fire: Bool = false, what: String = "button") async {
         guard let c else { print("motion: no control"); return }
         c.sendActions(for: .touchDown)
-        await wait(s)
+        await wait(min(s, 0.3))
+        print("motion: holding \(what)")
+        await wait(max(0, s - 0.3))
+        scale(c, what)
         if fire {
             c.sendActions(for: .touchUpInside)
             c.sendActions(for: .primaryActionTriggered)
@@ -418,11 +438,19 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
             c.sendActions(for: .touchCancel)
         }
     }
-    static func holdCell(_ c: UICollectionViewCell?, _ s: Double = 0.35) async {
+    static func holdCell(_ c: UICollectionViewCell?, _ s: Double = 0.35, what: String) async {
         guard let c else { print("motion: no cell"); return }
+        print("motion: resting \(what)")
+        await wait(1.0)
         c.isHighlighted = true
-        await wait(s)
+        await wait(0.3)
+        print("motion: holding \(what)")
+        await wait(max(0, s - 0.3))
+        let pressed = (c as? HeroCell)?.card ?? (c as? ChipCell)?.pill ?? c.contentView
+        scale(pressed, what)
         c.isHighlighted = false
+        await wait(0.45)
+        scale(pressed, what + " let go")
     }
     static func find<T: UIView>(_ t: T.Type, in v: UIView?, _ ok: (T) -> Bool = { _ in true }) -> T? {
         guard let v else { return nil }
@@ -438,6 +466,17 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
         switch name {
         case "home":
             await wait(3)
+        case "tabdump":
+            await wait(1.5)
+            pick(tabs, 1)
+            await wait(0.6)
+            func dump(_ v: UIView, _ d: Int) {
+                let f = v.convert(v.bounds, to: tabs.tabBar)
+                let img = (v as? UIImageView)?.image
+                print("tabdump: \(String(repeating: ". ", count: d))\(type(of: v)) \(Int(f.minX)) \(Int(f.minY)) \(Int(f.width))x\(Int(f.height)) a\(String(format: "%.2f", v.alpha))\(v.isHidden ? " hidden" : "")\(img.map { " symbol \($0.isSymbolImage)" } ?? "")")
+                for s in v.subviews { dump(s, d + 1) }
+            }
+            dump(tabs.tabBar, 0)
         case "tabs":
             await wait(1.5)
             for i in [1, 2, 3, 0] {
@@ -453,16 +492,16 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
             pick(tabs, 1)
             await wait(3)
             let cv = collection(nav(tabs)?.topViewController)
-            await holdCell(cv?.visibleCells.first { $0 is ChipCell } as? UICollectionViewCell, 0.5)
-            await wait(0.5)
-            await holdCell(cv?.visibleCells.first { $0 is HeroCell } as? UICollectionViewCell, 0.5)
-            await wait(0.5)
-            await hold((cv?.visibleCells.first { $0 is HeroCell } as? HeroCell)?.open, 0.5)
+            await holdCell(cv?.visibleCells.first { $0 is ChipCell }, 1.6, what: "chip")
+            await wait(0.3)
+            await holdCell(cv?.visibleCells.first { $0 is HeroCell }, 1.6, what: "hero card")
+            await wait(0.3)
+            await hold((cv?.visibleCells.first { $0 is HeroCell } as? HeroCell)?.open, 1.6, what: "Open pill")
             await wait(0.5)
             if let cv, let s = (0..<cv.numberOfSections).first(where: { cv.numberOfItems(inSection: $0) > 0 && cv.cellForItem(at: IndexPath(item: 0, section: $0)) is AppRowCell }) {
                 cv.scrollToItem(at: IndexPath(item: 0, section: s), at: .centeredVertically, animated: true)
                 await wait(0.8)
-                await holdCell(cv.cellForItem(at: IndexPath(item: 0, section: s)), 0.5)
+                await holdCell(cv.cellForItem(at: IndexPath(item: 0, section: s)), 1.6, what: "shelf row")
             }
             await wait(1)
         case let n where n.hasPrefix("open:") || n.hasPrefix("page:") || n.hasPrefix("gallery:") || n.hasPrefix("toast:"):
@@ -541,7 +580,13 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
             let retry = find(UIButton.self, in: cv) { $0.configuration?.title == "Try again" }
             print("motion: retry \(retry != nil)")
             await hold(retry, 0.25, fire: true)
-            await wait(3)
+            for _ in 0..<8 {
+                await wait(0.12)
+                let arrow = retry.flatMap { Motion.symbol(in: $0) }
+                let r = arrow?.layer.presentation()?.value(forKeyPath: "transform.rotation.z") as? CGFloat
+                print(String(format: "motion: arrow at %.2f turns, spinning %@, in window %@", (r ?? 0) / (2 * .pi), arrow?.layer.animation(forKey: "spin") != nil ? "yes" : "no", retry?.window != nil ? "yes" : "no"))
+            }
+            await wait(2)
         case "library":
             let all = (try? await Hub.list()) ?? []
             Settings.library = all.prefix(4).enumerated().map { Opened(app: $1, at: Date().addingTimeInterval(Double(-$0 * 3600)), store: nil, allowed: nil) }
@@ -575,9 +620,14 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
             if name == "fps-store" { pick(tabs, 1) }
             await wait(4)
             guard let cv = collection(nav(tabs)?.topViewController) else { print("fps: no list"); break }
-            let r = await FrameClock.scroll(cv, seconds: 4)
-            print(String(format: "fps: %@ %.1f frames a second over %.1f s, %d of %d frames late (over 1.5 frames), worst %.1f ms",
-                         name, r.fps, r.seconds, r.late, r.frames, r.worst * 1000))
+            // The first pass meets every card for the first time (pictures
+            // still decoding); the second is the page as it is used after.
+            for pass in ["first", "again"] {
+                let r = await FrameClock.scroll(cv, seconds: 4)
+                print(String(format: "fps: %@ %@ %.1f frames a second over %.1f s, %d of %d frames late (over 1.5 frames), worst %.1f ms",
+                             name, pass, r.fps, r.seconds, r.late, r.frames, r.worst * 1000))
+                await wait(0.5)
+            }
         default:
             print("motion: unknown \(name)")
         }
@@ -630,6 +680,39 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
             link = nil
             finished?.resume()
             finished = nil
+        }
+    }
+}
+
+/// A retry that failed again: the offline card stays where it is (no
+/// rebuild, which would cut the arrow off mid-turn) and its arrow finishes
+/// the turn it is on.
+@MainActor func retryFailed(_ cv: UICollectionView) {
+    for c in cv.visibleCells { if let c = c as? StatusCell { Motion.stopSpin(in: c.contentView) } }
+}
+
+/// One arrow's turning, from the moment Try again was pressed.
+@MainActor final class Turn: NSObject, CAAnimationDelegate {
+    weak var view: UIView?
+    let begin = CACurrentMediaTime()
+    init(_ v: UIView) { view = v }
+    func add(_ count: Float) {
+        guard let v = view else { return }
+        let a = CABasicAnimation(keyPath: "transform.rotation.z")
+        a.fromValue = 0
+        a.toValue = CGFloat.pi * 2
+        a.duration = Motion.turn
+        a.repeatCount = count
+        a.beginTime = v.layer.convertTime(begin, from: nil)
+        a.timingFunction = CAMediaTimingFunction(name: .linear)
+        if count == .infinity { a.delegate = self }
+        v.layer.add(a, forKey: "spin")
+    }
+    nonisolated func animationDidStop(_ anim: CAAnimation, finished: Bool) {
+        MainActor.assumeIsolated {
+            // Dropped while the retry is still out: back on, in step.
+            guard let v = view, Motion.turns[ObjectIdentifier(v)] === self else { return }
+            DispatchQueue.main.async { if Motion.turns[ObjectIdentifier(v)] === self, v.layer.animation(forKey: "spin") == nil { self.add(.infinity) } }
         }
     }
 }

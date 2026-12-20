@@ -880,6 +880,7 @@ final class StoreVC: UIViewController, UICollectionViewDelegate, UISearchResults
     func reload() {
         // Offline, the card stays while Try again's arrow turns.
         if sections.isEmpty && load != .offline { load = .loading; apply() }
+        let was = load
         Task {
             do {
                 let (s, c) = try await Hub.front()
@@ -890,6 +891,7 @@ final class StoreVC: UIViewController, UICollectionViewDelegate, UISearchResults
                 if sections.isEmpty { load = .offline }
             }
             cv.refreshControl?.endRefreshing()
+            if was == .offline && load == .offline { return retryFailed(cv) }
             arrival.hold(cv)
             // Every row and card is rebuilt: a shelf's apps may have changed.
             var snap = ds.snapshot()
@@ -1155,12 +1157,14 @@ final class AppListVC: UIViewController, UICollectionViewDelegate {
     }
 
     func reload() {
+        let was = offline
         Task {
             do {
                 apps = try await Hub.shelf(category: category)
                 offline = false
             } catch { offline = apps.isEmpty }
             cv.refreshControl?.endRefreshing()
+            if was && offline { return retryFailed(cv) }
             arrival.hold(cv)
             var snap = ds.snapshot()
             snap.deleteAllItems()
@@ -1285,6 +1289,7 @@ final class MakerVC: UIViewController, UICollectionViewDelegate {
     }
 
     func reload() {
+        let was = offline
         Task {
             do {
                 let (m, list) = try await Hub.maker(maker.id)
@@ -1294,6 +1299,7 @@ final class MakerVC: UIViewController, UICollectionViewDelegate {
             } catch { offline = apps.isEmpty }
             paint()
             cv.refreshControl?.endRefreshing()
+            if was && offline { return retryFailed(cv) }
             arrival.hold(cv)
             var snap = ds.snapshot()
             snap.deleteAllItems()

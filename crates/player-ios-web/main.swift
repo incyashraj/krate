@@ -918,7 +918,8 @@ final class StatusCell: UICollectionViewCell {
     c.button = b
     // The arrow turns while the retry is out (StatusCell stops it).
     c.buttonProperties.primaryAction = UIAction { a in
-        Motion.spin((a.sender as? UIButton)?.imageView)
+        let arrow = (a.sender as? UIView).flatMap { Motion.symbol(in: $0) }
+        Motion.spin(arrow)
         retry()
     }
     return c
@@ -2594,7 +2595,7 @@ final class LibraryVC: UITableViewController {
         guard !arrived, !items.isEmpty else { return }
         arrived = true
         tableView.layoutIfNeeded()
-        Motion.cascade(tableView.visibleCells)
+        Motion.cascade(tableView.visibleCells.map(\.contentView))
     }
 
     override func viewDidLoad() {
