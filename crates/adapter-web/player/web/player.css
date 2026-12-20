@@ -305,10 +305,12 @@ body.immersive.peek .bar .brand img { visibility: hidden; }
 .in-player .rows li i { width: 22px; height: 22px; margin-top: 1px; }
 .in-player .rows li span em { font-size: 14px; }
 .in-player .perm .note { font-size: 14px; }
-.in-player .row-acts { flex-direction: column-reverse; gap: 6px; margin-top: 14px; }
-.in-player .row-acts .btn { width: 100%; height: 50px; font-size: 17px; font-weight: 600; border-radius: 14px; }
-.in-player .row-acts .btn.dark { color: #fff; background: var(--accent); }
-.in-player .row-acts .btn.ghost { box-shadow: none; color: var(--accent); }
+.in-player .row-acts { flex-direction: column-reverse; gap: 10px; margin-top: 16px; }
+/* The phone Players' own buttons (IC-1018): Studio's dark pill to allow,
+   its outline pill to cancel, 50 points tall as the native sheets are. */
+.in-player .row-acts .btn { width: 100%; height: 50px; font-size: 17px; font-weight: 500; border-radius: 999px; }
+.in-player .row-acts .btn.dark { color: var(--btn-ink); background: var(--btn); }
+.in-player .row-acts .btn.ghost { color: var(--ink); background: var(--s1); box-shadow: inset 0 0 0 1px var(--line-2); }
 .in-player #consent .fine { margin-top: 8px; font-size: 13px; }
 @keyframes kp-rise { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .in-player #consent { animation: none; } }

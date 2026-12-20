@@ -50,7 +50,7 @@ EOF
 fi
 # shellcheck disable=SC2086
 xcrun -sdk "$SDK" swiftc -O -target "$TARGET" -o "$OUT/KratePlayer" $LINK \
-  crates/player-ios-web/main.swift crates/player-ios-web/Onboarding.swift 2>&1 | grep -v "^$" || true
+  crates/player-ios-web/main.swift crates/player-ios-web/Store.swift crates/player-ios-web/Onboarding.swift 2>&1 | grep -v "^$" || true
 [ -x "$OUT/KratePlayer" ] || { echo "error: the Swift build failed" >&2; exit 1; }
 
 # The same plist, icon and document types as the native Player, then what

@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		A10000000000000000000001 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* main.swift */; };
+		A10000000000000000000009 /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000009 /* Store.swift */; };
 		A10000000000000000000002 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* Assets.xcassets */; };
 		A10000000000000000000003 /* KrateMark.png in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* KrateMark.png */; };
 		B10000000000000000000001 /* Onboarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000001 /* Onboarding.swift */; };
@@ -15,6 +16,7 @@
 
 /* Begin PBXFileReference section */
 		A20000000000000000000001 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = main.swift; path = ../main.swift; sourceTree = SOURCE_ROOT; };
+		A20000000000000000000009 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Store.swift; path = ../Store.swift; sourceTree = SOURCE_ROOT; };
 		A20000000000000000000002 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = ../../player-ios/icons/Assets.xcassets; sourceTree = SOURCE_ROOT; };
 		A20000000000000000000003 /* KrateMark.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = KrateMark.png; sourceTree = SOURCE_ROOT; };
 		A20000000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = SOURCE_ROOT; };
@@ -38,6 +40,7 @@
 			isa = PBXGroup;
 			children = (
 				A20000000000000000000001 /* main.swift */,
+				A20000000000000000000009 /* Store.swift */,
 				B20000000000000000000001 /* Onboarding.swift */,
 				A20000000000000000000002 /* Assets.xcassets */,
 				A20000000000000000000003 /* KrateMark.png */,
@@ -126,6 +129,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000001 /* main.swift in Sources */,
+				A10000000000000000000009 /* Store.swift in Sources */,
 				B10000000000000000000001 /* Onboarding.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -1351,7 +1351,7 @@ final class OnboardingVC: UIViewController {
 /// (the same as the Account tab's): the card only places it. `refit` is
 /// called when its height changes, so the card follows.
 @MainActor func obSignInWays(refit: @escaping () -> Void) -> UIView {
-    let b = SignInButtons()
+    let b = SignInButtons.make()
     b.onChange = refit
     return b
 }
