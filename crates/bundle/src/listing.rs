@@ -13,6 +13,86 @@
 //! for, and what cannot be known from that stays blank for the maker.
 
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
+
+/// The publish screen, once for every door (IC-1015): the questions and
+/// their hints, the categories, the age rule and the one table from a
+/// capability to the plain line a person reads about their data. Desktop
+/// Studio and web Studio render it (studio/ui/publish-screen.json is this
+/// file, held equal by a test), the CLI prints it, and this module answers
+/// from it, so no door can say a question, a shelf or a data line another
+/// does not.
+pub const SCREEN_JSON: &str = include_str!("publish-screen.json");
+
+/// [`SCREEN_JSON`], read.
+#[derive(Debug, Deserialize)]
+pub struct Screen {
+    pub v: u32,
+    pub card: Card,
+    pub owner_ai: String,
+    pub owner_hand: String,
+    pub blank: String,
+    pub missing: String,
+    pub who: Group,
+    pub questions: Vec<Question>,
+    /// In order: the first question answered yes sets the rating.
+    pub ratings: Vec<(String, String)>,
+    pub rating_none: String,
+    pub category: CategoryGroup,
+    /// Shelf id and the word a person reads, in the order shown.
+    pub categories: Vec<(String, String)>,
+    pub summary: Words,
+    pub data_title: String,
+    pub data_hint: String,
+    pub data_none: String,
+    /// The line for a capability this table does not know yet, with
+    /// `{capability}` for its name: a new capability never breaks a screen.
+    pub data_fallback: String,
+    /// A capability (or its `module.` prefix, or `module.action:resource`)
+    /// to its line, or `null` for one that touches no data. The longest
+    /// matching key wins.
+    pub data: Vec<(String, Option<String>)>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Card {
+    pub title: String,
+    pub listed: String,
+    pub link_only: String,
+    pub not_yet: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Group {
+    pub title: String,
+    pub hint: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CategoryGroup {
+    pub title: String,
+    pub hint: String,
+    pub pick: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Question {
+    pub key: String,
+    pub words: String,
+    pub hint: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Words {
+    pub words: String,
+    pub hint: String,
+}
+
+/// The publish screen, read once.
+pub fn screen() -> &'static Screen {
+    static SCREEN: OnceLock<Screen> = OnceLock::new();
+    SCREEN.get_or_init(|| serde_json::from_str(SCREEN_JSON).expect("publish-screen.json is valid"))
+}
 
 /// The listing's extension group name, owned by `krate`.
 pub const LISTING_NAME: &str = "listing";
@@ -94,40 +174,59 @@ impl Listing {
     /// The age rating the four answers give, or `None` while any is
     /// unanswered. The hub computes the same from the same answers.
     pub fn rating(&self) -> Option<&'static str> {
-        let a = &self.age;
-        let (scary, adult, strangers, money) = (a.scary?, a.adult?, a.strangers?, a.money?);
-        Some(if money {
-            "18+"
-        } else if adult {
-            "16+"
-        } else if strangers {
-            "13+"
-        } else if scary {
-            "9+"
-        } else {
-            "4+"
-        })
+        let screen = screen();
+        if screen
+            .questions
+            .iter()
+            .any(|q| self.answer(&q.key).is_none())
+        {
+            return None;
+        }
+        Some(
+            screen
+                .ratings
+                .iter()
+                .find(|(key, _)| self.answer(key) == Some(true))
+                .map_or(screen.rating_none.as_str(), |(_, age)| age.as_str()),
+        )
+    }
+
+    /// One of the four answers, by the screen's key.
+    pub fn answer(&self, key: &str) -> Option<bool> {
+        match key {
+            "scary" => self.age.scary,
+            "adult" => self.age.adult,
+            "strangers" => self.age.strangers,
+            "money" => self.age.money,
+            _ => None,
+        }
+    }
+
+    /// Set one of the four answers, by the screen's key.
+    pub fn set_answer(&mut self, key: &str, yes: bool) {
+        match key {
+            "scary" => self.age.scary = Some(yes),
+            "adult" => self.age.adult = Some(yes),
+            "strangers" => self.age.strangers = Some(yes),
+            "money" => self.age.money = Some(yes),
+            _ => {}
+        }
     }
 
     /// What is still for the maker to answer, in the screen's own words.
-    pub fn unanswered(&self) -> Vec<&'static str> {
-        let a = &self.age;
-        let mut left = Vec::new();
-        for (answer, words) in [
-            (a.scary, "scary or violent"),
-            (a.adult, "adult themes"),
-            (a.strangers, "chat with strangers"),
-            (a.money, "real-money spending"),
-        ] {
-            if answer.is_none() {
-                left.push(words);
-            }
-        }
+    pub fn unanswered(&self) -> Vec<String> {
+        let screen = screen();
+        let mut left: Vec<String> = screen
+            .questions
+            .iter()
+            .filter(|q| self.answer(&q.key).is_none())
+            .map(|q| q.words.to_lowercase())
+            .collect();
         if self.category.is_none() {
-            left.push("category");
+            left.push(screen.category.title.to_lowercase());
         }
         if self.summary.as_deref().is_none_or(|s| s.trim().is_empty()) {
-            left.push("one line about it");
+            left.push(screen.summary.words.to_lowercase());
         }
         left
     }
@@ -159,12 +258,13 @@ impl Listing {
             self.age.money = Some(false);
         }
         if self.data.is_empty() {
-            self.data = manifest
-                .capabilities
-                .iter()
-                .filter_map(|c| data_line(&c.cap, &c.rationale))
-                .take(DATA_LINES_MAX)
-                .collect();
+            for c in &manifest.capabilities {
+                if let Some(line) = data_line(&c.cap, &c.rationale) {
+                    if !self.data.contains(&line) && self.data.len() < DATA_LINES_MAX {
+                        self.data.push(line);
+                    }
+                }
+            }
         }
         self
     }
@@ -201,27 +301,36 @@ impl Listing {
     }
 }
 
-/// One data-use line for a permission that touches a person's data, in the
-/// permission sheet's words, or `None` for one that does not.
+/// The line the screen's table gives a capability: `Some(None)` for one
+/// that touches no data, `None` for one the table does not know.
+pub fn data_words(cap: &str) -> Option<Option<&'static str>> {
+    screen()
+        .data
+        .iter()
+        .filter(|(key, _)| {
+            cap == key
+                || (key.ends_with('.') && cap.starts_with(key.as_str()))
+                || cap
+                    .strip_prefix(key.as_str())
+                    .is_some_and(|rest| rest.starts_with(':'))
+        })
+        .max_by_key(|(key, _)| key.len())
+        .map(|(_, line)| line.as_deref())
+}
+
+/// One data-use line for a permission, in the screen's words with the
+/// app's own reason after it, or `None` for one that touches no data. A
+/// capability the table does not know yet still gets a line, "Uses <it>".
 fn data_line(cap: &str, rationale: &str) -> Option<String> {
-    let what = [
-        ("audio.capture", "Uses the microphone"),
-        ("camera", "Uses the camera"),
-        ("location", "Uses your location"),
-        ("contacts", "Reads your contacts"),
-        ("photos", "Uses your photos"),
-        ("net.", "Sends data over the internet"),
-        ("store.shared", "Shares data with the people you invite"),
-        ("store.", "Keeps data on this device"),
-        ("fs.", "Keeps data on this device"),
-        ("ui.clipboard", "Uses the clipboard"),
-    ]
-    .iter()
-    .find(|(prefix, _)| cap.starts_with(prefix))
-    .map(|(_, words)| *words)?;
+    let what = match data_words(cap) {
+        Some(line) => line?.to_string(),
+        None => screen()
+            .data_fallback
+            .replace("{capability}", cap.split(':').next().unwrap_or(cap)),
+    };
     let why = rationale.trim().trim_end_matches('.');
     let line = if why.is_empty() {
-        what.to_string()
+        what
     } else {
         let mut chars = why.chars();
         let first = chars.next().map(|c| c.to_lowercase().collect::<String>());
@@ -300,9 +409,10 @@ mod tests {
                 "Uses the microphone: talk to the others in the house".to_string(),
             ]
         );
-        assert!(l.unanswered().contains(&"scary or violent"));
-        assert!(l.unanswered().contains(&"category"));
-        assert!(!l.unanswered().contains(&"chat with strangers"));
+        let left = l.unanswered();
+        assert!(left.iter().any(|w| w == "scary or violent"));
+        assert!(left.iter().any(|w| w == "category"));
+        assert!(!left.iter().any(|w| w == "chat with strangers"));
     }
 
     #[test]
@@ -339,6 +449,65 @@ mod tests {
         let l = given.prefilled(&m);
         assert_eq!(l.age.strangers, Some(false));
         assert_eq!(l.data, vec!["Sends your moves to the room".to_string()]);
+    }
+
+    #[test]
+    fn every_capability_krate_knows_has_a_line_or_says_it_touches_no_data() {
+        for spec in krate_manifest::supported_capability_specs() {
+            let cap = spec.name();
+            assert!(
+                data_words(&cap).is_some(),
+                "{cap} is not in publish-screen.json's data table: give it a line, or null"
+            );
+        }
+        // And one no table knows yet still reads as something.
+        assert_eq!(
+            data_line("teleport.self", ""),
+            Some("Uses teleport.self".to_string())
+        );
+        assert_eq!(
+            data_line("ui.dialog:file-open", ""),
+            Some("Opens or saves the files you pick".into())
+        );
+        assert_eq!(data_line("ui.dialog:message", ""), None);
+        assert_eq!(
+            data_line("device.printer", "Print labels"),
+            Some("Prints on your printers: print labels".into())
+        );
+        assert_eq!(data_line("ui.window:create", "A window"), None);
+    }
+
+    #[test]
+    fn the_screen_agrees_with_the_rules() {
+        let screen = screen();
+        let shelves: Vec<&str> = screen
+            .categories
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect();
+        assert_eq!(shelves, CATEGORIES, "one list of shelves");
+        let keys: Vec<&str> = screen.questions.iter().map(|q| q.key.as_str()).collect();
+        assert_eq!(keys, ["scary", "adult", "strangers", "money"]);
+        for q in &screen.questions {
+            assert!(!q.hint.is_empty(), "{} has a hint", q.key);
+        }
+    }
+
+    /// Studio's interface (desktop and web) reads its own copy of the
+    /// screen, beside its files. `KRATE_BLESS=1` writes it.
+    #[test]
+    fn studios_copy_of_the_screen_is_this_one() {
+        let copy = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../studio/ui/publish-screen.json");
+        if std::env::var_os("KRATE_BLESS").is_some() {
+            std::fs::write(&copy, SCREEN_JSON).expect("write studio/ui/publish-screen.json");
+        }
+        let got = std::fs::read_to_string(&copy).unwrap_or_default();
+        assert!(
+            got == SCREEN_JSON,
+            "studio/ui/publish-screen.json is not crates/bundle/src/publish-screen.json: \
+             KRATE_BLESS=1 cargo test -p krate-bundle studios_copy"
+        );
     }
 
     #[test]

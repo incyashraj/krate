@@ -1127,6 +1127,30 @@ async function webAppVersions(path) {
  * learn. Deflate uses the browser's own DecompressionStream -- no library,
  * nothing to keep up to date.
  */
+/* The publish screen (IC-1015): studio/ui/publish-screen.json, which the
+ * sheet reads too; asked once. */
+let publishScreenAsked = null;
+function publishScreen() {
+  if (!publishScreenAsked) {
+    publishScreenAsked = fetch("publish-screen.json")
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .catch((err) => { publishScreenAsked = null; throw err; });
+  }
+  return publishScreenAsked;
+}
+/* A permission's data line from the screen's table: the longest key that
+ * matches wins, null means it touches no data, and one the table does not
+ * know yet still reads as something ("Uses teleport.self"). */
+function dataWords(screen, cap) {
+  let best = null;
+  for (const [key, line] of screen.data) {
+    const hit = cap === key || (key.endsWith(".") && cap.startsWith(key)) || cap.startsWith(key + ":");
+    if (hit && (!best || key.length > best[0].length)) best = [key, line];
+  }
+  if (best) return best[1];
+  return screen.data_fallback.replace("{capability}", cap.split(":")[0]);
+}
+
 function zipU16(b, i) { return b[i] | (b[i + 1] << 8); }
 function zipU32(b, i) { return (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0; }
 
@@ -2312,17 +2336,18 @@ const COMMANDS = {
     if (typeof age.strangers !== "boolean" && (rooms || voice)) age.strangers = true;
     // Taking real money needs the internet; an app with no network cannot.
     if (typeof age.money !== "boolean" && !asks.some((c) => c.startsWith("net."))) age.money = false;
-    const words = [
-      ["audio.capture", "Uses the microphone"], ["camera", "Uses the camera"],
-      ["location", "Uses your location"], ["contacts", "Reads your contacts"],
-      ["photos", "Uses your photos"], ["net.", "Sends data over the internet"],
-      ["store.shared", "Shares data with the people you invite"], ["store.", "Keeps data on this device"],
-      ["fs.", "Keeps data on this device"], ["ui.clipboard", "Uses the clipboard"],
-    ];
+    // The one table from a permission to its data line, the same file the
+    // sheet and the CLI read (studio/ui/publish-screen.json, here beside
+    // this page as /app/publish-screen.json).
+    const screen = await publishScreen();
     const data = Array.isArray(listing.data) && listing.data.length
       ? listing.data
-      : [...new Set(asks.map((c) => (words.find(([p]) => c.startsWith(p)) || [])[1]).filter(Boolean))];
-    return { listing: { v: 1, ...listing, age, data } };
+      : [...new Set(asks.map((c) => dataWords(screen, c)).filter(Boolean))].slice(0, 12);
+    return {
+      listing: { v: 1, ...listing, age, data },
+      source: Object.keys(listing).length ? "app" : "prefilled",
+      asks,
+    };
   },
 
   /* An app's published versions, when this person has published it. */

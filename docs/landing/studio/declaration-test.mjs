@@ -37,6 +37,8 @@ function world(asks) {
     const bridge = { token: "t", jobResult: { asks: ${JSON.stringify(asks)} } };
     function currentWebApp() { return { url: "built://app.krate", name: "app.krate" }; }
     async function fileFetchError(r) { return new Error("fetch " + r.status); }
+    ${fn("publishScreen").replace("function publishScreen", "let publishScreenAsked = null;\nfunction publishScreen")}
+    ${fn("dataWords")}
     ${line("zipU16")}${line("zipU32")}
     ${fn("zipEntries")}
     ${fn("zipRead")}
@@ -49,8 +51,11 @@ function world(asks) {
 const listing = { v: 1, category: "games", summary: "Hide from the Keeper with friends", data: ["Uses the microphone for voice chat"], age: { scary: true, adult: false, strangers: true, money: false } };
 const sent = [];
 let bundle = null;
+// The sheet's own file, beside the page, as the tab serves it.
+const SCREEN = readFileSync("studio/ui/publish-screen.json", "utf8");
 globalThis.fetch = async (url, opts = {}) => {
   if (url === "built://app.krate") return new Response(bundle);
+  if (url === "publish-screen.json") return new Response(SCREEN);
   sent.push({ url, headers: opts.headers || {} });
   return new Response(JSON.stringify({ id: "v1", url: "https://hub.test/a/v1", phone: { listed: true, age: "13+" } }));
 };
@@ -65,6 +70,7 @@ globalThis.fetch = async (url, opts = {}) => {
   check(got.listing.category === "games" && got.listing.summary === listing.summary, "the build's declaration comes back for the sheet");
   check(got.listing.age.scary === true && got.listing.age.strangers === true && got.listing.age.money === false, "with its four answers");
   check(got.listing.data[0] === "Uses the microphone for voice chat", "and its data lines");
+  check(got.source === "app", "said to be the app's own (Krate's AI wrote it)");
 
   const out = await w.publishWebApp({ path: "app.krate", name: "Hush", listing: got.listing }, "t");
   const pub = sent.find((s) => s.url === "https://hub.test/publish");
@@ -81,6 +87,18 @@ globalThis.fetch = async (url, opts = {}) => {
   check(got.listing.age.strangers === true, "one that plays in hub rooms is prefilled: chat with strangers");
   check(!("scary" in got.listing.age) && !("money" in got.listing.age), "what nothing says stays blank for the maker");
   check(got.listing.data.includes("Sends data over the internet") && got.listing.data.includes("Keeps data on this device"), "data lines come from what it asks for");
+  check(!got.listing.data.some((l) => /window/i.test(l)), "a permission that touches no data gives no line");
+  check(got.source === "prefilled", "said to be prefilled, so the sheet says who filled it in");
+}
+
+{
+  // A capability no table knows yet still reads as something, and the
+  // screen does not break.
+  const w = world(["ui.window:create", "teleport.self", "device.printer:*"]);
+  bundle = w.zipWrite([["manifest.toml", new TextEncoder().encode("[app]\n")]]);
+  const got = await w.cmds.publish_declaration({ path: "app.krate" });
+  check(got.listing.data.includes("Uses teleport.self"), "an unknown capability falls back to its name");
+  check(got.listing.data.includes("Prints on your printers"), "printing has its line");
 }
 
 if (bad) {

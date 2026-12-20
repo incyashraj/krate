@@ -1,0 +1,85 @@
+{
+  "v": 1,
+  "card": {
+    "title": "How people will see it",
+    "listed": "In the gallery and on phones",
+    "link_only": "Only for people with the link",
+    "not_yet": "In the gallery and on phones once it is rated"
+  },
+  "owner_ai": "Krate's AI filled these in. Check them: you are publishing this app, so these answers are yours.",
+  "owner_hand": "Krate filled in what it could from what the app asks for. You are publishing this app, so these answers are yours.",
+  "blank": "needs your answer",
+  "missing": "Answer {what} to publish",
+  "who": {
+    "title": "Who it's for",
+    "hint": "Four questions set the age rating phones show."
+  },
+  "questions": [
+    { "key": "scary", "words": "Scary or violent", "hint": "Fighting, horror, blood, or weapons used on people." },
+    { "key": "adult", "words": "Adult themes", "hint": "Sex, drugs, alcohol or gambling, shown or talked about." },
+    { "key": "strangers", "words": "Chat with strangers", "hint": "People who don't know each other can talk, play or share." },
+    { "key": "money", "words": "Real-money spending", "hint": "It takes payments or sells anything for real money." }
+  ],
+  "ratings": [["money", "18+"], ["adult", "16+"], ["strangers", "13+"], ["scary", "9+"]],
+  "rating_none": "4+",
+  "category": {
+    "title": "Category",
+    "hint": "The shelf it sits on in the gallery and on phones.",
+    "pick": "Pick one"
+  },
+  "categories": [
+    ["games", "Games"],
+    ["productivity", "Productivity"],
+    ["tools", "Tools"],
+    ["media", "Media"],
+    ["learning", "Learning"],
+    ["apps", "Other"]
+  ],
+  "summary": {
+    "words": "One line about it",
+    "hint": "What it does, in plain words."
+  },
+  "data_title": "What it does with your data",
+  "data_hint": "Made from what the app asks permission for. Change any line that reads wrong.",
+  "data_none": "It touches none of your data.",
+  "data_fallback": "Uses {capability}",
+  "data": [
+    ["io.", null],
+    ["time.", null],
+    ["locale.", null],
+    ["memory.", null],
+    ["random.", null],
+    ["gfx.", null],
+    ["ui.window", null],
+    ["ui.menu", null],
+    ["ui.tray", null],
+    ["ui.notify", null],
+    ["ui.open-url", null],
+    ["ui.dialog:message", null],
+    ["ui.dialog:confirm", null],
+    ["ui.dialog", "Opens or saves the files you pick"],
+    ["ui.dropzone", "Opens the files you drop on it"],
+    ["ui.clipboard", "Uses the clipboard"],
+    ["audio.playback", null],
+    ["audio.capture", "Uses the microphone"],
+    ["camera.", "Uses the camera"],
+    ["location.", "Uses your location"],
+    ["contacts.", "Reads your contacts"],
+    ["photos.add", "Adds pictures to your photos"],
+    ["photos.", "Uses your photos"],
+    ["bluetooth.", "Connects to Bluetooth devices near you"],
+    ["device.serial", "Talks to devices plugged into this computer"],
+    ["device.printer", "Prints on your printers"],
+    ["device.", "Talks to devices connected to this computer"],
+    ["net.listen", "Lets other devices on your network connect to it"],
+    ["net.", "Sends data over the internet"],
+    ["store.shared", "Shares data with the people you invite"],
+    ["store.group", "Shares data with the people you invite"],
+    ["store.org", "Shares data inside your organisation"],
+    ["store.secret", "Keeps sign-in keys on this device, encrypted"],
+    ["store.", "Keeps data on this device"],
+    ["fs.", "Keeps data on this device"],
+    ["process.terminal", null],
+    ["process.run", "Runs programs on this computer"]
+  ]
+}

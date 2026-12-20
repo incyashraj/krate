@@ -1945,6 +1945,14 @@ body:not(.light) .kr-way.on { background: var(--surface-2); }
 .kr-shp { margin: 0 0 12px; font-size: 13px; line-height: 1.55; color: var(--ink-2); }
 .kr-shacts { display: flex; flex-wrap: wrap; gap: 8px; }
 .kr-shst { margin: 10px 0 0; font-size: 12.5px; color: var(--ink-3); min-height: 1em; }
+/* The declaration in one line under Publish: a link to the whole sheet,
+   orange while an answer is still missing (IC-1015). */
+.kr-decl { align-self: flex-start; margin: 0; padding: 6px 0; border: 0; background: none; font: 500 12.5px var(--sans); color: var(--accent); text-align: left; cursor: pointer; min-height: 32px; }
+.kr-decl:hover { text-decoration: underline; text-underline-offset: 3px; }
+.kr-decl:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.kr-decl.is-missing { color: var(--orange); }
+.kr-decl[hidden] { display: none; }
+@media (max-width: 860px) { .kr-decl { min-height: 44px; } }
 .kr-sherr { margin: 10px 0 0; font-size: 12.5px; color: var(--danger); }
 .kr-new { margin-top: 14px; padding: 12px 14px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--line); }
 .kr-new b { display: block; font: 500 13.5px var(--sans); color: var(--ink); }

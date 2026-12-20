@@ -9931,10 +9931,6 @@ struct Attachments<'a> {
     listing: Option<&'a str>,
 }
 
-/// The line every publish screen shows over the declaration (IC-1015).
-const DECLARATION_OWNER_LINE: &str = "Krate's AI filled these in. Check them -- you are \
-publishing this app, so these answers are yours.";
-
 /// The declaration an app is published with: what it says about itself
 /// (listing.toml, carried in the bundle), prefilled from what it asks for.
 fn declaration_of(opened: &krate_bundle::OpenBundle) -> Result<krate_bundle::Listing> {
@@ -9944,61 +9940,181 @@ fn declaration_of(opened: &krate_bundle::OpenBundle) -> Result<krate_bundle::Lis
     Ok(own.unwrap_or_default().prefilled(opened.manifest()))
 }
 
+/// Whether the app carries its own declaration (Krate's AI wrote one), so
+/// the screen says who filled the answers in.
+fn declaration_is_the_apps(opened: &krate_bundle::OpenBundle) -> bool {
+    matches!(opened.listing(), Ok(Some(_)))
+}
+
+/// The line over the declaration on every publish screen (IC-1015).
+fn declaration_owner_line(the_apps: bool) -> &'static str {
+    let screen = krate_bundle::listing::screen();
+    if the_apps {
+        &screen.owner_ai
+    } else {
+        &screen.owner_hand
+    }
+}
+
 /// `krate publish --declaration`: the prefilled declaration as JSON, for a
 /// publish screen to show before anything is sent.
 fn print_declaration(bundle: &Path) -> Result<u8> {
     let opened = krate_bundle::open(bundle)
         .map_err(|err| anyhow::anyhow!(err.user_message().unwrap_or_else(|| err.to_string())))?;
     let listing = declaration_of(&opened)?;
+    let the_apps = declaration_is_the_apps(&opened);
     println!(
         "{}",
         serde_json::json!({
             "listing": listing,
             "rating": listing.rating(),
             "unanswered": listing.unanswered(),
-            "line": DECLARATION_OWNER_LINE,
+            "line": declaration_owner_line(the_apps),
+            "source": if the_apps { "app" } else { "prefilled" },
+            "asks": opened.manifest().capabilities.iter().map(|c| c.cap.clone()).collect::<Vec<_>>(),
         })
     );
     Ok(0)
 }
 
-/// The declaration, as a person reads it before publishing from a terminal.
-fn declaration_words(listing: &krate_bundle::Listing) -> String {
-    let yes_no = |a: Option<bool>| match a {
-        Some(true) => "yes",
-        Some(false) => "no",
-        None => "not answered",
+/// The publish screen in a terminal (IC-1015): the same groups, in the
+/// same order and words, as Studio's sheet -- the card, the owner line, who
+/// it's for with its age, the category, what it does with your data.
+fn declaration_words(
+    listing: &krate_bundle::Listing,
+    name: &str,
+    unlisted: bool,
+    the_apps: bool,
+) -> String {
+    let screen = krate_bundle::listing::screen();
+    let blank = &screen.blank;
+    let mut out = format!("{}\n", screen.card.title);
+    let summary = listing
+        .summary
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(blank);
+    out.push_str(&format!("  {name}\n  {summary}\n"));
+    let where_ = if unlisted {
+        &screen.card.link_only
+    } else if listing.rating().is_some() {
+        &screen.card.listed
+    } else {
+        &screen.card.not_yet
     };
-    let age = &listing.age;
-    let mut out = String::from("What this app says about itself:\n");
-    out.push_str(&format!(
-        "  Who it's for: scary or violent {}, adult themes {}, chat with strangers {}, real-money spending {}",
-        yes_no(age.scary),
-        yes_no(age.adult),
-        yes_no(age.strangers),
-        yes_no(age.money)
-    ));
+    out.push_str(&format!("  {where_}\n\n"));
+    out.push_str(&format!("{}\n\n", declaration_owner_line(the_apps)));
     match listing.rating() {
-        Some(rating) => out.push_str(&format!(" -- rated {rating}\n")),
-        None => out.push('\n'),
+        Some(age) => out.push_str(&format!("{}: rated {age}\n", screen.who.title)),
+        None => out.push_str(&format!("{}\n", screen.who.title)),
     }
-    out.push_str(&format!(
-        "  What it is: {} -- {}\n",
-        listing.category.as_deref().unwrap_or("no category"),
-        listing
-            .summary
-            .as_deref()
-            .unwrap_or("no one-line description")
-    ));
+    let width = screen
+        .questions
+        .iter()
+        .map(|q| q.words.chars().count())
+        .max()
+        .unwrap_or(0);
+    for q in &screen.questions {
+        let said = match listing.answer(&q.key) {
+            Some(true) => "yes",
+            Some(false) => "no",
+            None => blank.as_str(),
+        };
+        out.push_str(&format!("  {:width$}  {said}\n", q.words));
+    }
+    let shelf = listing
+        .category
+        .as_deref()
+        .map(|id| {
+            screen
+                .categories
+                .iter()
+                .find(|(c, _)| c == id)
+                .map_or(id, |(_, words)| words.as_str())
+        })
+        .unwrap_or(blank);
+    out.push_str(&format!("{}: {shelf}\n", screen.category.title));
+    out.push_str(&format!("{}\n", screen.data_title));
     if listing.data.is_empty() {
-        out.push_str("  Your data: it touches none\n");
+        out.push_str(&format!("  {}\n", screen.data_none));
     } else {
         for line in &listing.data {
-            out.push_str(&format!("  Your data: {line}\n"));
+            out.push_str(&format!("  {line}\n"));
         }
     }
-    out.push_str(&format!("  {DECLARATION_OWNER_LINE}\n"));
     out
+}
+
+/// Ask a person at a terminal for every answer the declaration still
+/// needs, in the screen's words. Nothing is asked behind a pipe.
+fn ask_declaration_blanks(listing: &mut krate_bundle::Listing) -> Result<()> {
+    use std::io::{BufRead, Write};
+    let screen = krate_bundle::listing::screen();
+    let stdin = io::stdin();
+    let ask = |question: &str| -> Result<String> {
+        print!("{question} ");
+        io::stdout().flush()?;
+        let mut line = String::new();
+        if stdin.lock().read_line(&mut line)? == 0 {
+            anyhow::bail!("the declaration is not finished, so nothing was published");
+        }
+        Ok(line.trim().to_string())
+    };
+    for q in &screen.questions {
+        while listing.answer(&q.key).is_none() {
+            match ask(&format!("{}? {} [y/n]", q.words, q.hint))?
+                .to_lowercase()
+                .as_str()
+            {
+                "y" | "yes" => listing.set_answer(&q.key, true),
+                "n" | "no" => listing.set_answer(&q.key, false),
+                _ => {}
+            }
+        }
+    }
+    if listing.category.is_none() {
+        let choices: Vec<String> = screen
+            .categories
+            .iter()
+            .enumerate()
+            .map(|(i, (_, words))| format!("{} {words}", i + 1))
+            .collect();
+        while listing.category.is_none() {
+            let got = ask(&format!(
+                "{}? {} {} [1-{}]",
+                screen.category.title,
+                screen.category.hint,
+                choices.join(", "),
+                choices.len()
+            ))?;
+            if let Some((id, _)) = got
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| n.checked_sub(1))
+                .and_then(|i| screen.categories.get(i))
+            {
+                listing.category = Some(id.clone());
+            }
+        }
+    }
+    while listing
+        .summary
+        .as_deref()
+        .is_none_or(|s| s.trim().is_empty())
+    {
+        let got = ask(&format!(
+            "{}? {}",
+            screen.summary.words, screen.summary.hint
+        ))?;
+        if !got.is_empty() {
+            listing.summary = Some(
+                got.chars()
+                    .take(krate_bundle::listing::SUMMARY_MAX)
+                    .collect(),
+            );
+        }
+    }
+    Ok(())
 }
 
 /// The publish door takes one request of at most this; a bigger app goes
@@ -10164,8 +10280,37 @@ fn publish_bundle(
             })?,
         None => declaration_of(&opened)?,
     };
+    let mut listing = listing;
     if attachments.listing.is_none() {
-        print!("{}", declaration_words(&listing));
+        // The one-line description given here is the card's line too.
+        if listing.summary.is_none() {
+            listing.summary = description
+                .map(str::trim)
+                .filter(|d| !d.is_empty())
+                .map(|d| d.chars().take(krate_bundle::listing::SUMMARY_MAX).collect());
+        }
+        let the_apps = declaration_is_the_apps(&opened);
+        print!(
+            "{}",
+            declaration_words(&listing, &app_name, unlisted, the_apps)
+        );
+        use std::io::IsTerminal;
+        if !listing.unanswered().is_empty() {
+            if io::stdin().is_terminal() && io::stdout().is_terminal() {
+                ask_declaration_blanks(&mut listing)?;
+                println!(
+                    "{}: rated {}",
+                    krate_bundle::listing::screen().who.title,
+                    listing.rating().unwrap_or("?")
+                );
+            } else {
+                println!(
+                    "Still {}: {}. The link works; the app goes on phones once these are answered.",
+                    krate_bundle::listing::screen().blank,
+                    listing.unanswered().join(", ")
+                );
+            }
+        }
     }
     request = request.set(
         "X-Krate-Listing",
@@ -35348,6 +35493,48 @@ mod storage_identity_tests {
 #[cfg(test)]
 mod link_note_tests {
     use super::*;
+
+    #[test]
+    fn the_terminal_publish_screen_has_the_sheets_groups_in_its_order() {
+        let mut l = krate_bundle::Listing::default();
+        l.age.strangers = Some(true);
+        l.data = vec!["Uses the microphone: talk to the others".into()];
+        let words = declaration_words(&l, "Hush", false, false);
+        let at = |needle: &str| {
+            words
+                .find(needle)
+                .unwrap_or_else(|| panic!("{needle:?} missing from:\n{words}"))
+        };
+        // The card, the owner line, who it's for, category, data: in order.
+        assert!(at("How people will see it") < at("Hush"));
+        assert!(at("Hush") < at("You are publishing this app"));
+        assert!(at("You are publishing this app") < at("Who it's for"));
+        assert!(at("Who it's for") < at("Category"));
+        assert!(at("Category") < at("What it does with your data"));
+        assert!(words.contains("Chat with strangers  yes"), "{words}");
+        assert!(
+            words.contains("Scary or violent     needs your answer"),
+            "{words}"
+        );
+        assert!(words.contains("Category: needs your answer"), "{words}");
+        assert!(
+            words.contains("In the gallery and on phones once it is rated"),
+            "{words}"
+        );
+        assert!(!words.contains(" -- "), "no dashes in what a person reads");
+        // Every answer in: the age and where it is listed.
+        for key in ["scary", "adult", "money"] {
+            l.set_answer(key, false);
+        }
+        l.category = Some("games".into());
+        l.summary = Some("Hide from the Keeper".into());
+        let words = declaration_words(&l, "Hush", false, true);
+        assert!(words.contains("Who it's for: rated 13+"), "{words}");
+        assert!(words.contains("Category: Games"), "{words}");
+        assert!(words.contains("In the gallery and on phones"), "{words}");
+        assert!(words.contains("Krate's AI filled these in"), "{words}");
+        assert!(!words.contains("needs your answer"), "{words}");
+    }
 
     #[test]
     fn check_app_names_what_listing_toml_leaves_unanswered() {

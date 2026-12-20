@@ -1882,6 +1882,14 @@
         await publishFromSheet();
       } catch (e) { /* app.js says why in the publish sheet's note */ }
       linking = false;
+      // An answer is still blank: app.js opened the publish sheet with it
+      // marked; this menu steps aside for it.
+      if (window.__krPubNeeds) {
+        window.__krPubAgain = null;
+        delete b.dataset.busy; b.classList.remove("busy"); q(".kr-lb", b).textContent = makeLabel();
+        closeShare(); if (sheet) sheet.classList.remove("hidden");
+        return;
+      }
       const url = linkOf();
       if (url) { window.__krPubAgain = null; settled(); paintLink(url, true); toast(updatedWords() || "Link made and copied", true); return; }
       // Waiting on the sign-in popup, already open over this pane; the old
@@ -1984,6 +1992,7 @@
         <label>One line about it<input class="kr-field" data-d maxlength="140" placeholder="What it does, in a sentence"></label>
         <div class="kr-tog"><span>List it in the gallery<small>Off: only people with the link can find it.</small></span><button type="button" class="sw on" role="switch" aria-checked="true" aria-label="List it in the gallery" data-l></button></div>
         <div class="kr-shacts"><button type="button" class="btn kr-dark" data-pub>${ico("globe")}<span>${esc(pubLabel())}</span></button><button type="button" class="btn kr-ghost" data-more>Add a picture or a logo</button></div>
+        <button type="button" class="kr-decl" data-decl hidden></button>
         <p class="kr-shst" data-plan${planOf() && planOf().update ? "" : " hidden"}>${esc((planOf() && planOf().update && planOf().sub) || "")}</p>
         <p class="kr-sherr" hidden></p></div>`;
     const n = q("[data-n]", pane), d = q("[data-d]", pane), l = q("[data-l]", pane), go = q("[data-pub]", pane), err = q(".kr-sherr", pane);
@@ -1994,6 +2003,20 @@
       if (pn) pn.value = n.value; if (pd) pd.value = d.value; if (pl) pl.checked = l.classList.contains("on");
     };
     q("[data-more]", pane).addEventListener("click", () => { handOver(); closeShare(); if (sheet) sheet.classList.remove("hidden"); });
+    // The declaration, said in one line, one press from the whole sheet:
+    // "Rated 13+, Games, 3 lines about your data. Check the answers".
+    const declBtn = q("[data-decl]", pane);
+    declBtn.addEventListener("click", () => { handOver(); closeShare(); if (sheet) sheet.classList.remove("hidden"); });
+    Promise.resolve(typeof pubState !== "undefined" ? pubState.declReady : null).catch(() => {}).then(() => {
+      try {
+        // The app's own one line lands with its declaration, after this
+        // pane was drawn: fill it in unless they have started typing.
+        const pd = $("pubDesc");
+        if (pd && !d.value.trim() && pd.value.trim()) d.value = pd.value;
+        declBtn.textContent = declSummaryWords(); declBtn.hidden = !declBtn.textContent;
+        declBtn.classList.toggle("is-missing", declMissing().some((w) => w !== "a name"));
+      } catch (e) {}
+    });
     go.addEventListener("click", async () => {
       if (go.dataset.busy) return;
       if (!n.value.trim()) { n.focus(); err.textContent = "Give it a name first."; err.hidden = false; return; }
@@ -2022,6 +2045,13 @@
       try { await publishFromSheet(); } catch (e) {}
       linking = false;
       cancelAnimationFrame(raf); clearTimeout(upT);
+      if (window.__krPubNeeds) {
+        window.__krPubAgain = null;
+        ring.remove(); frm.hidden = false;
+        delete go.dataset.busy; q("span", go).textContent = pubLabel();
+        closeShare(); if (sheet) sheet.classList.remove("hidden");
+        return;
+      }
       if (linkOf() && !($("pubSignin") && !$("pubSignin").classList.contains("hidden"))) {
         bar.style.transition = "transform .4s var(--ease)"; bar.style.transform = "scaleX(1)";
         await new Promise((r) => setTimeout(r, reduce ? 0 : 420));

@@ -1938,19 +1938,6 @@ img.cloud-icon { object-fit: cover; }
   color: var(--text); font: inherit; font-size: 13.5px; outline: none;
 }
 .pub-label input:focus { border-color: var(--line-strong); }
-.pub-media { display: flex; gap: 14px; margin: 4px 0 16px; }
-.pub-slot { flex: 1; min-width: 0; }
-.pub-slot-icon { flex: 0 0 158px; }
-.pub-opt { color: var(--ghost); text-transform: none; letter-spacing: 0; }
-.pub-preview {
-  margin: 6px 0 8px; border: 1px solid var(--line); border-radius: 10px;
-  background: var(--panel); overflow: hidden;
-  aspect-ratio: 16 / 10; display: grid; place-items: center;
-  color: var(--ghost); font-size: 11.5px; text-align: center; padding: 0 10px;
-}
-.pub-preview img { width: 100%; height: 100%; object-fit: cover; padding: 0; }
-.pub-preview-icon { aspect-ratio: 1; width: 96px; border-radius: 22px; }
-.pub-preview-icon img { object-fit: cover; }
 
 /* ---- the conversation gate's voice ------------------------------------- */
 
@@ -4513,12 +4500,6 @@ body.side-resizing .shelf { transition: none; }
   .sheet .row,
   .sheet .actions { flex-wrap: wrap; gap: 8px; }
 
-  /* The publish sheet's side-by-side slots stack. The container is
-     .pub-media: the screenshot slot beside the icon slot, which at this
-     width left each 125px. */
-  .pub-media { flex-direction: column; }
-  .pub-slot, .pub-slot-icon { flex: 1 1 auto; width: 100%; min-width: 0; }
-  .pub-preview-icon { width: 96px; }
 }
 
 /* ---- the settings and AI sheets, on a phone ---------------------------
@@ -5414,39 +5395,132 @@ button.inbox-row:hover { border-color: var(--line-strong); }
   .inbox-bubble { max-width: 94%; }
 }
 
-/* The declaration on the publish sheet (IC-1015): always visible, prefilled. */
-.pub-decl { border: 1px solid var(--line); border-radius: var(--radius-md, 12px); padding: 12px 14px; margin: 10px 0 14px; display: grid; gap: 8px; }
-.pub-decl-owner { margin: 0; font-size: 13px; color: var(--muted); }
-.pub-decl-age { font-weight: 600; color: var(--text); margin-left: 6px; }
-.pub-decl-qs { display: grid; gap: 6px; }
-.pub-decl-q { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; }
-.pub-decl-q .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
-.pub-decl-q .seg button { border: 0; background: transparent; padding: 4px 12px; font: inherit; font-size: 13px; color: var(--text); cursor: pointer; }
-.pub-decl-q .seg button[aria-pressed="true"] { background: var(--text); color: var(--bg); }
-/* The category and data-use fields look like every other field on the
-   sheet: the same border, panel, radius and type as Name (redesign.css's
-   `.sheet select` / `.sheet textarea` give all three the same skin). The
-   select draws its own chevron so it is not the platform's grey control;
-   the selector outranks that skin's `background` shorthand, which would
-   otherwise wipe the chevron. */
-.pub-decl textarea, .pub-decl select {
-  display: block; width: 100%; box-sizing: border-box; margin-top: 5px;
-  padding: 8px 11px; font: inherit; font-size: 13.5px; outline: none;
+/* The publish screen (IC-1015): the card as people will see it, then the
+   declaration in three groups. Tokens only (redesign.css's surface, ink,
+   hair and accent), so it follows light and dark. It scrolls whole: nothing
+   in the sheet is squeezed to fit. */
+.sheet.sheet-publish { width: min(560px, 92%); max-width: none; }
+.sheet-publish > * { flex-shrink: 0; }
+#pubForm > * { flex-shrink: 0; }
+.pub-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.pub-group-title { margin: 0; font-size: 13px; font-weight: 500; color: var(--ink); letter-spacing: -0.01em; }
+.pub-group-hint { margin: 2px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-3); }
+.pub-group-head { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+
+/* The card. */
+.pub-card {
+  border-radius: var(--radius-card); background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--hair); padding: 14px; display: grid; gap: 12px;
 }
-.pub-decl textarea { resize: vertical; min-height: 76px; line-height: 1.5; }
-.sheet-publish .pub-decl select {
-  -webkit-appearance: none; appearance: none; cursor: pointer;
-  min-height: 37px; padding-right: 34px;
+.pub-card-face { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
+.pub-card-icon {
+  flex: 0 0 56px; width: 56px; height: 56px; border: 0; padding: 0; cursor: pointer;
+  border-radius: 14px; overflow: hidden; display: grid; place-items: center;
+  background: var(--accent-soft); color: var(--accent); font: 600 22px var(--sans);
+  box-shadow: inset 0 0 0 1px var(--hair);
+}
+.pub-card-icon img { width: 100%; height: 100%; object-fit: cover; }
+.pub-card-icon:focus-visible, .pub-card-shot:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pub-card-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.pub-card-field { display: block; min-width: 0; }
+.sheet .pub-card input.pub-card-name, .sheet .pub-card textarea.pub-card-line {
+  display: block; width: 100%; box-sizing: border-box; margin: 0;
+  background: transparent; box-shadow: none; border-radius: 8px; padding: 3px 6px; margin-left: -6px;
+  color: var(--ink); font-family: var(--sans);
+}
+.sheet .pub-card input.pub-card-name { font-size: 16px; font-weight: 500; letter-spacing: -0.015em; }
+.sheet .pub-card textarea.pub-card-line { font-size: 13px; line-height: 1.45; color: var(--ink-2); resize: none; overflow: hidden; min-height: 0; }
+.sheet .pub-card input.pub-card-name:hover, .sheet .pub-card textarea.pub-card-line:hover { background: var(--hover); }
+.sheet .pub-card input.pub-card-name:focus, .sheet .pub-card textarea.pub-card-line:focus {
+  background: var(--surface); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 40%, var(--hair));
+}
+.pub-card-shot {
+  display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9; border: 0; padding: 0 16px;
+  border-radius: 12px; overflow: hidden; cursor: pointer; background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--hair); color: var(--ink-3); font: 12.5px var(--sans); text-align: center;
+}
+.pub-card-shot:hover { color: var(--ink-2); }
+.pub-card-shot img { width: 100%; height: 100%; object-fit: cover; }
+.pub-card-shot:has(img:not(.hidden)) { padding: 0; }
+.pub-card-where { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
+.pub-where { font-size: 12.5px; color: var(--ink-2); }
+#pubForm .pub-card .pub-list-row { margin: 0; font-size: 13px; color: var(--ink); }
+#pubForm .pub-card .pub-list-row small { color: var(--ink-3); }
+
+/* The declaration. */
+.pub-decl { display: grid; gap: 18px; margin: 18px 0 4px; }
+.pub-decl-owner {
+  margin: 0; padding: 10px 12px; border-radius: 12px; font-size: 13px; line-height: 1.5;
+  color: var(--ink-2); background: var(--accent-soft);
+}
+.pub-group { display: grid; gap: 8px; }
+.pub-age {
+  font-size: 12px; font-weight: 600; color: var(--ink); padding: 2px 8px;
+  border-radius: var(--radius-pill); background: var(--surface-3);
+}
+.pub-blank {
+  font-size: 11.5px; font-weight: 500; color: var(--orange); padding: 1px 8px; justify-self: start;
+  border-radius: var(--radius-pill); background: color-mix(in srgb, var(--orange) 14%, transparent);
+}
+.pub-qs { display: grid; gap: 2px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--hair); padding: 4px 0; }
+.pub-q { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; }
+.pub-q + .pub-q { box-shadow: 0 -1px 0 var(--hair); }
+.pub-q-text { display: grid; gap: 1px; min-width: 0; justify-items: start; }
+.pub-q-words { font-size: 13.5px; color: var(--ink); }
+.pub-q-hint { font-size: 12px; line-height: 1.45; color: var(--ink-3); }
+.pub-q .pub-blank { margin-top: 3px; }
+.pub-seg { flex: 0 0 auto; display: inline-flex; padding: 2px; border-radius: var(--radius-pill); background: var(--surface-3); }
+.pub-seg button {
+  border: 0; background: transparent; padding: 5px 13px; border-radius: var(--radius-pill);
+  font: 500 12.5px var(--sans); color: var(--ink-2); cursor: pointer; transition: background 0.15s, color 0.15s;
+}
+.pub-seg button:hover { color: var(--ink); }
+.pub-seg button[aria-pressed="true"] { background: var(--btn); color: var(--btn-ink); }
+.pub-q.is-blank .pub-seg { box-shadow: 0 0 0 1px color-mix(in srgb, var(--orange) 50%, transparent); }
+
+.pub-select { position: relative; }
+.sheet-publish .pub-select select {
+  display: block; width: 100%; box-sizing: border-box; min-height: 38px; padding: 8px 36px 8px 12px;
+  font: 13.5px var(--sans); -webkit-appearance: none; appearance: none; cursor: pointer;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%23999' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right 12px center;
 }
-/* A phone's finger target, as every other sheet control has below 860px. */
-@media (max-width: 860px) { .sheet-publish .pub-decl select { min-height: 44px; } }
-.pub-decl .pub-label { margin-bottom: 0; }
-/* The gallery tick's hint keeps the same space below it as every field. */
-#pubForm .pub-list-row { margin-bottom: 16px; }
-/* The sheet scrolls; nothing in it is squeezed to fit (a flex column would
-   otherwise shrink the declaration until its fields overlap). */
-.sheet-publish > * { flex-shrink: 0; }
-.pub-decl-left { margin: 0; font-size: 12px; color: var(--muted); }
-.pub-decl-left:empty { display: none; }
+.sheet-publish .pub-select select.is-blank { color: var(--ink-3); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--orange) 50%, transparent); }
+.sheet-publish .pub-select select option { color: var(--ink); }
+
+.pub-data { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.pub-data li { display: flex; align-items: flex-start; gap: 6px; }
+.sheet-publish .pub-data textarea {
+  flex: 1; min-width: 0; box-sizing: border-box; min-height: 36px; padding: 8px 11px;
+  font: 13px/1.45 var(--sans); resize: none; overflow: hidden; display: block;
+}
+.pub-data-x {
+  flex: 0 0 30px; width: 30px; height: 30px; border: 0; border-radius: 9px; cursor: pointer;
+  background: transparent; color: var(--ink-3); font-size: 17px; line-height: 1;
+}
+.pub-data-x:hover { background: var(--hover); color: var(--ink); }
+.pub-data-none { margin: 0; font-size: 13px; color: var(--ink-2); }
+.pub-data-add {
+  justify-self: start; border: 0; background: transparent; padding: 4px 0; cursor: pointer;
+  font: 500 12.5px var(--sans); color: var(--accent);
+}
+.pub-data-add:disabled { color: var(--ink-4); cursor: default; }
+
+.pub-actions { margin-top: 14px; }
+.sheet .btn.btn-primary:disabled { opacity: 0.45; cursor: default; }
+.pub-missing { margin: 18px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--orange); }
+.pub-missing:empty { display: none; }
+
+/* A phone: every control a finger's width, the questions' answers under
+   their words when the line is narrow. */
+@media (max-width: 860px) {
+  .sheet-publish .pub-select select { min-height: 44px; }
+  .pub-seg button { min-height: 40px; padding: 0 16px; }
+  .sheet-publish .pub-data textarea { min-height: 44px; padding-top: 12px; padding-bottom: 12px; }
+  .pub-data-x { flex-basis: 44px; width: 44px; height: 44px; }
+  .pub-data-add { min-height: 44px; }
+}
+@media (max-width: 420px) {
+  .pub-q { flex-direction: column; align-items: stretch; gap: 8px; }
+  .pub-seg { align-self: flex-start; }
+}

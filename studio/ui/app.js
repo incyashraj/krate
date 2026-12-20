@@ -5994,7 +5994,7 @@ function paintPublishPlan(app) {
       if (head) head.textContent = "Publish update";
       if (sub) sub.textContent = plan.sub;
     }
-    if (!$("pubGo").disabled) $("pubGo").textContent = pubGoLabel();
+    if (!$("pubGo").dataset.busy) $("pubGo").textContent = pubGoLabel();
     return plan;
   });
 }
@@ -6746,57 +6746,198 @@ function askMakeCurrent(li, line, v, onChange) {
 }
 /* ---- end of an app's versions ---- */
 
-/* ---- the declaration (IC-1015) -----------------------------------------
+/* ---- the publish screen (IC-1015) ----------------------------------------
  *
- * Who it is for, what it is and what it does with a person's data, shown
- * on the publish sheet always, prefilled: by Krate's AI for an app it made
- * (listing.toml, carried in the bundle), from the app's permissions for one
- * made by hand. Publishing is the confirmation; nothing else is asked. An
- * unanswered question still publishes the link and keeps it off phones.
+ * One layout for every door: the app's card as people will see it, then the
+ * declaration -- who it's for, its category, what it does with a person's
+ * data. Every word, the shelves and the one table from a permission to its
+ * data line are publish-screen.json, the same file the CLI prints from
+ * (crates/bundle/src/publish-screen.json; a test holds the two equal). The
+ * answers are prefilled: by Krate's AI for an app it made (listing.toml,
+ * carried in the bundle), from the app's permissions for one made by hand.
+ * A blank says "needs your answer", and Publish waits until there are none.
  */
-const DECL_QUESTIONS = [
-  ["scary", "Scary or violent"],
-  ["adult", "Adult themes"],
-  ["strangers", "Chat with strangers"],
-  ["money", "Real-money spending"],
-];
-const declState = { age: {} };
-function declRating(age) {
-  if (!DECL_QUESTIONS.every(([k]) => typeof age[k] === "boolean")) return "";
-  return age.money ? "18+" : age.adult ? "16+" : age.strangers ? "13+" : age.scary ? "9+" : "4+";
+const decl = { screen: null, asked: null, age: {}, source: "prefilled", ready: null };
+function loadPublishScreen() {
+  if (decl.screen) return Promise.resolve(decl.screen);
+  if (!decl.asked) {
+    decl.asked = fetch("publish-screen.json")
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((screen) => (decl.screen = screen))
+      .catch((err) => { decl.asked = null; throw err; });
+  }
+  return decl.asked;
 }
-function renderDecl() {
+function declRating(age) {
+  const s = decl.screen;
+  if (!s || !s.questions.every((q) => typeof age[q.key] === "boolean")) return "";
+  const hit = s.ratings.find(([key]) => age[key] === true);
+  return hit ? hit[1] : s.rating_none;
+}
+/* "a", "a and b", "a, b and c". */
+function andWords(list) {
+  return list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
+}
+function declMissing() {
+  const s = decl.screen;
+  if (!s) return ["the questions, which did not load"];
+  const left = [];
+  if (!$("pubName").value.trim()) left.push("a name");
+  if (!$("pubDesc").value.trim()) left.push(s.summary.words.toLowerCase());
+  for (const q of s.questions) if (typeof decl.age[q.key] !== "boolean") left.push(q.words.toLowerCase());
+  if (!$("pubCategory").value) left.push(s.category.title.toLowerCase());
+  return left;
+}
+function blankTag(el, blank) {
+  el.textContent = decl.screen ? decl.screen.blank : "";
+  el.classList.toggle("hidden", !blank);
+}
+function renderQuestions() {
+  const s = decl.screen;
   const box = $("pubAgeQs");
   box.textContent = "";
-  for (const [key, words] of DECL_QUESTIONS) {
+  for (const q of s.questions) {
+    const answered = typeof decl.age[q.key] === "boolean";
     const row = document.createElement("div");
-    row.className = "pub-decl-q";
-    const label = document.createElement("span");
-    label.textContent = words;
+    row.className = "pub-q" + (answered ? "" : " is-blank");
+    const text = document.createElement("div");
+    text.className = "pub-q-text";
+    const words = document.createElement("span");
+    words.className = "pub-q-words";
+    words.id = `pubQ-${q.key}`;
+    words.textContent = q.words;
+    const hint = document.createElement("span");
+    hint.className = "pub-q-hint";
+    hint.textContent = q.hint;
+    text.append(words, hint);
+    if (!answered) {
+      const tag = document.createElement("span");
+      tag.className = "pub-blank";
+      tag.textContent = s.blank;
+      text.append(tag);
+    }
     const seg = document.createElement("span");
-    seg.className = "seg";
-    for (const [value, text] of [[true, "Yes"], [false, "No"]]) {
+    seg.className = "pub-seg";
+    seg.setAttribute("role", "group");
+    seg.setAttribute("aria-labelledby", words.id);
+    for (const [value, label] of [[true, "Yes"], [false, "No"]]) {
       const b = document.createElement("button");
       b.type = "button";
-      b.textContent = text;
-      b.setAttribute("aria-pressed", String(declState.age[key] === value));
-      b.addEventListener("click", () => { declState.age[key] = value; renderDecl(); });
+      b.textContent = label;
+      b.setAttribute("aria-pressed", String(decl.age[q.key] === value));
+      b.addEventListener("click", () => { decl.age[q.key] = value; renderDecl(); });
       seg.appendChild(b);
     }
-    row.append(label, seg);
+    row.append(text, seg);
     box.appendChild(row);
   }
-  const rating = declRating(declState.age);
-  $("pubAge").textContent = rating ? `Rated ${rating}` : "";
-  const left = DECL_QUESTIONS.filter(([k]) => typeof declState.age[k] !== "boolean").map(([, w]) => w.toLowerCase());
-  if (!$("pubCategory").value) left.push("category");
-  $("pubDeclLeft").textContent = left.length
-    ? `Still to answer for phones: ${left.join(", ")}. The link works either way.`
-    : "";
+}
+function dataLines() {
+  return [...$("pubData").querySelectorAll("textarea")].map((i) => i.value.trim()).filter(Boolean).slice(0, 12);
+}
+/* A line of text that wraps and grows with what it holds, never a
+ * newline: the card's one line and each data line. */
+function growLine(el) {
+  el.value = el.value.replace(/\s*\n\s*/g, " ");
+  el.style.height = "auto";
+  if (el.scrollHeight) el.style.height = `${el.scrollHeight}px`;
+}
+function addDataLine(text, focus) {
+  const li = document.createElement("li");
+  const input = document.createElement("textarea");
+  input.rows = 1;
+  input.maxLength = 160;
+  input.addEventListener("input", () => growLine(input));
+  input.spellcheck = false;
+  input.value = text || "";
+  input.setAttribute("aria-label", "What it does with your data");
+  const x = document.createElement("button");
+  x.type = "button";
+  x.className = "pub-data-x";
+  x.setAttribute("aria-label", "Remove this line");
+  x.textContent = "×";
+  x.addEventListener("click", () => { li.remove(); paintDataNone(); });
+  li.append(input, x);
+  $("pubData").appendChild(li);
+  growLine(input);
+  paintDataNone();
+  if (focus) input.focus();
+}
+function paintDataNone() {
+  const none = !$("pubData").children.length;
+  $("pubDataNone").classList.toggle("hidden", !none);
+  $("pubDataAdd").disabled = $("pubData").children.length >= 12;
+}
+/* Where the card is shown, said on the card. */
+function paintWhere() {
+  const s = decl.screen;
+  if (!s) return;
+  const rating = declRating(decl.age);
+  const listed = $("pubListed").checked;
+  $("pubWhere").textContent = !listed ? s.card.link_only
+    : rating ? `${s.card.listed}, rated ${rating}` : s.card.not_yet;
+}
+function paintMonogram() {
+  const name = $("pubName").value.trim();
+  $("pubIconNone").textContent = (name.match(/[\p{L}\p{N}]/u) || ["K"])[0].toUpperCase();
+}
+function renderDecl() {
+  const s = decl.screen;
+  if (!s) return;
+  $("pubCardTitle").textContent = s.card.title;
+  $("pubOwner").textContent = decl.source === "app" ? s.owner_ai : s.owner_hand;
+  $("pubWhoTitle").textContent = s.who.title;
+  $("pubWhoHint").textContent = s.who.hint;
+  $("pubCatTitle").textContent = s.category.title;
+  $("pubCatHint").textContent = s.category.hint;
+  $("pubDataTitle").textContent = s.data_title;
+  $("pubDataHint").textContent = s.data_hint;
+  $("pubDataNone").textContent = s.data_none;
+  const sel = $("pubCategory");
+  if (sel.options.length !== s.categories.length + 1) {
+    const keep = sel.value;
+    sel.textContent = "";
+    const pick = new Option(s.category.pick, "");
+    pick.disabled = true;
+    sel.add(pick);
+    for (const [id, words] of s.categories) sel.add(new Option(words, id));
+    sel.value = keep;
+  }
+  renderQuestions();
+  const rating = declRating(decl.age);
+  $("pubAge").textContent = rating;
+  $("pubAge").classList.toggle("hidden", !rating);
+  blankTag($("pubCatBlank"), !sel.value);
+  sel.classList.toggle("is-blank", !sel.value);
+  blankTag($("pubDescBlank"), !$("pubDesc").value.trim());
+  paintWhere();
+  paintMonogram();
+  paintPublishReady();
+}
+/* Publish waits for every answer, and says which are left. */
+function paintPublishReady() {
+  const go = $("pubGo");
+  if (go.dataset.busy) return;
+  const left = declMissing();
+  go.disabled = left.length > 0;
+  $("pubMissing").textContent = left.length && decl.screen
+    ? decl.screen.missing.replace("{what}", andWords(left))
+    : left.length ? "The publish questions did not load. Close this and open it again." : "";
+}
+/* The declaration in one line, for a door that shows less than the sheet:
+ * "Rated 13+, Games, 3 lines about your data. Check the answers". */
+function declSummaryWords() {
+  const s = decl.screen;
+  if (!s) return "";
+  const left = declMissing().filter((w) => w !== "a name");
+  if (left.length) return s.missing.replace("{what}", andWords(left));
+  const shelf = (s.categories.find(([id]) => id === $("pubCategory").value) || [])[1] || "";
+  const n = dataLines().length;
+  const data = n ? `${n} ${n === 1 ? "line" : "lines"} about your data` : s.data_none.replace(/\.$/, "").replace(/^./, (c) => c.toLowerCase());
+  return `Rated ${declRating(decl.age)}, ${shelf}, ${data}. Check the answers`;
 }
 function declarationFromSheet() {
-  const data = $("pubData").value.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 12);
-  const out = { v: 1, age: { ...declState.age }, data };
+  const out = { v: 1, age: { ...decl.age }, data: dataLines() };
   const category = $("pubCategory").value;
   if (category) out.category = category;
   const summary = $("pubDesc").value.trim();
@@ -6804,24 +6945,54 @@ function declarationFromSheet() {
   return out;
 }
 async function fillDeclaration(app) {
-  declState.age = {};
+  decl.age = {};
+  decl.source = "prefilled";
   $("pubCategory").value = "";
-  $("pubData").value = "";
-  renderDecl();
+  $("pubData").textContent = "";
+  let got = null;
   try {
-    const got = await invoke("publish_declaration", { path: app.path });
-    const l = (got && got.listing) || {};
-    declState.age = { ...(l.age || {}) };
-    if (l.category) $("pubCategory").value = l.category;
-    if (Array.isArray(l.data)) $("pubData").value = l.data.join("\n");
-    // The AI's own one line wins over the plan's first sentence.
-    if (l.summary) $("pubDesc").value = clip(l.summary, 140);
+    [, got] = await Promise.all([loadPublishScreen(), invoke("publish_declaration", { path: app.path })]);
   } catch (err) {
     invoke("dbg_log", { line: "declaration: " + clip(err, 300) }).catch(() => {});
+    try { await loadPublishScreen(); } catch (e) {}
   }
+  const l = (got && got.listing) || {};
+  decl.age = { ...(l.age || {}) };
+  decl.source = got && got.source === "app" ? "app" : (got && !got.source && l.category ? "app" : "prefilled");
   renderDecl();
+  if (l.category) $("pubCategory").value = l.category;
+  for (const line of Array.isArray(l.data) ? l.data : []) addDataLine(line);
+  paintDataNone();
+  // The AI's own one line wins over the plan's first sentence.
+  if (l.summary) $("pubDesc").value = clip(l.summary, 140);
+  renderDecl();
+  for (const el of $("publishSheet").querySelectorAll("#pubDesc, .pub-data textarea")) growLine(el);
 }
 $("pubCategory").addEventListener("change", renderDecl);
+$("pubDataAdd").addEventListener("click", () => addDataLine("", true));
+for (const id of ["pubName", "pubDesc"]) $(id).addEventListener("input", renderDecl);
+$("pubDesc").addEventListener("input", () => growLine($("pubDesc")));
+// Grown once the sheet is on screen (a hidden textarea measures nothing),
+// and again whenever the window changes width, which rewraps every line.
+function regrowPublishLines() {
+  if ($("publishSheet").classList.contains("hidden")) return;
+  // Reading scrollHeight lays the sheet out, so this needs no frame wait
+  // (a frame never comes while the window is in the background).
+  for (const el of $("publishSheet").querySelectorAll("#pubDesc, .pub-data textarea")) growLine(el);
+}
+new MutationObserver(regrowPublishLines).observe($("publishSheet"), { attributes: true, attributeFilter: ["class"] });
+// The sheet's own width, not the window's: it narrows with the window, a
+// split view or a zoom, and a resize event does not come for all of them.
+if (window.ResizeObserver) {
+  let lastW = 0;
+  new ResizeObserver(([entry]) => {
+    const w = Math.round(entry.contentRect.width);
+    if (w && w !== lastW) { lastW = w; regrowPublishLines(); }
+  }).observe(document.querySelector(".sheet-publish"));
+} else {
+  window.addEventListener("resize", regrowPublishLines);
+}
+$("pubListed").addEventListener("change", paintWhere);
 
 function openPublishSheet() {
   const app = currentApp();
@@ -6859,7 +7030,7 @@ function openPublishSheet() {
   // One sentence, not the whole plan: this is a card in a gallery.
   const firstSentence = fromPlan.split(/(?<=[.!?])\s+/)[0] || fromPlan;
   $("pubDesc").value = clip(firstSentence || firstAsk, 140);
-  fillDeclaration(app);
+  pubState.declReady = fillDeclaration(app);
   const shotImg = $("pubShotImg");
   const noShot = () => {
     shotImg.classList.add("hidden");
@@ -6885,8 +7056,9 @@ function openPublishSheet() {
   $("pubIconImg").classList.add("hidden");
   $("pubIconNone").classList.remove("hidden");
   $("pubNote").textContent = "";
-  $("pubGo").disabled = false;
+  delete $("pubGo").dataset.busy;
   $("pubGo").textContent = "Publish";
+  paintPublishReady();
   paintPublishPlan(app);
   $("publishSheet").classList.remove("hidden");
 }
@@ -6930,8 +7102,9 @@ function showPubSignin(why) {
   $("pubCodeWrap").classList.add("hidden");
   $("pubSigninErr").classList.add("hidden");
   if (why) $("pubSigninWhy").textContent = why;
-  $("pubGo").disabled = false;
+  delete $("pubGo").dataset.busy;
   $("pubGo").textContent = pubGoLabel();
+  paintPublishReady();
 }
 function pubSigninDone() {
   state.loginSurface = "gate";
@@ -6987,6 +7160,16 @@ $("pubSigninCode").addEventListener("click", () => {
 async function publishFromSheet() {
   const app = currentApp();
   if (!app) return;
+  // The answers first: every blank is the maker's to fill, so a publish
+  // with one left shows the sheet with it marked instead of going out.
+  window.__krPubNeeds = false;
+  try { await pubState.declReady; } catch (e) {}
+  if (declMissing().length) {
+    window.__krPubNeeds = true;
+    paintPublishReady();
+    $("publishSheet").classList.remove("hidden");
+    return;
+  }
   // Publishing needs an account; find out BEFORE the engine does. The
   // engine behind a pipe cannot show anyone a code.
   if (!(state.account && state.account.signed_in)) {
@@ -6998,6 +7181,7 @@ async function publishFromSheet() {
     if (!ok) { showPubSignin(); return; }
   }
   $("pubGo").disabled = true;
+  $("pubGo").dataset.busy = "1";
   $("pubGo").textContent = pubState.plan && pubState.plan.update ? "Updating…" : "Publishing…";
   $("pubNote").textContent = "";
   try {
@@ -7021,6 +7205,7 @@ async function publishFromSheet() {
     // listed), so this is never turned back to false.
     if ($("pubListed").checked) state.session.result.listed = true;
     state.lastPublish = out;
+    delete $("pubGo").dataset.busy;
     forgetVersions(app);
     $("publishSheet").classList.add("hidden");
     // Copied at once; it stays one press away under Share.
@@ -7038,8 +7223,9 @@ async function publishFromSheet() {
       return;
     }
     $("pubNote").textContent = publishWords(err);
-    $("pubGo").disabled = false;
+    delete $("pubGo").dataset.busy;
     $("pubGo").textContent = pubGoLabel();
+    paintPublishReady();
   }
 }
 
@@ -9524,8 +9710,10 @@ async function mockInvoke(cmd, args) {
       return null;
     // What the AI wrote in the app's listing.toml (IC-1015): all four
     // answered, as the authoring pack asks and check-app holds it to.
+    // A preview can hand in another app's (window.__mockDecl), as
+    // `krate publish --declaration` printed it.
     case "publish_declaration":
-      return { listing: { v: 1, category: "productivity", summary: "Tick off daily habits and see your streaks",
+      return window.__mockDecl || { source: "app", listing: { v: 1, category: "productivity", summary: "Tick off daily habits and see your streaks",
         data: ["Keeps your habits on this device"], age: { scary: false, adult: false, strangers: false, money: false } } };
     default:
       return;
