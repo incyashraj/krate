@@ -237,18 +237,15 @@ final class StorePages {
         return t;
     }
 
-    /** The picks' card: the app's colour, its phone picture, then its row. */
+    /** The picks' card: its own picture blurred behind its phone picture, then its row. */
     static FrameLayout hero(final Page p, final JSONObject a, int width) {
         Context c = p.c;
         FrameLayout card = new FrameLayout(c);
         card.setBackground(Ui.outlined(Ui.surface(), 20, Ui.lineStrong()));
         card.setClipToOutline(true);
         LinearLayout col = Ui.column(c);
-        int colour = Ui.paletteColour(a.optString("name"));
-        GradientDrawable wash = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[] {Ui.withAlpha(colour, Ui.dark ? 0.55f : 0.9f), Ui.withAlpha(colour, Ui.dark ? 0.22f : 0.45f)});
         FrameLayout top = new FrameLayout(c);
-        top.setBackground(wash);
+        Backdrop.behind(top, a);
         int washH = Ui.dp(212);
         JSONObject shot = firstShot(a, true);
         if (shot != null) {
@@ -1036,12 +1033,11 @@ final class StorePages {
                 bleed(this, g);
             }
             if (phone.isEmpty() && desk.isEmpty()) {
-                // No pictures yet: the app's colour with its icon, not a hole.
+                // No pictures yet: its icon, blurred behind itself, not a hole.
                 FrameLayout cover = new FrameLayout(c);
-                int colour = Ui.paletteColour(a.optString("name"));
-                cover.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                        new int[] {Ui.withAlpha(colour, Ui.dark ? 0.5f : 0.85f), Ui.withAlpha(colour, Ui.dark ? 0.2f : 0.4f)}));
-                ((GradientDrawable) cover.getBackground()).setCornerRadius(Ui.dp(20));
+                cover.setBackground(Ui.round(Ui.surface2(), 20));
+                cover.setClipToOutline(true);
+                Backdrop.behind(cover, a);
                 FrameLayout ic = Page.icon(c, hash(a), 88);
                 ic.setElevation(Ui.dp(8));
                 cover.addView(ic, new FrameLayout.LayoutParams(Ui.dp(88), Ui.dp(88), Gravity.CENTER));
