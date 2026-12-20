@@ -386,6 +386,7 @@ fn settings_round_trip_a_folder_with_spaces_and_unicode() {
         out_dir: out.display().to_string(),
         agent: "codex".to_string(),
         keep_prompt: None,
+        ai_icon: None,
     })
     .expect("save settings");
     let back = settings_get();
@@ -429,6 +430,7 @@ fn the_old_documents_default_is_moved_out_and_saved() {
             .to_string(),
         agent: "gemini".to_string(),
         keep_prompt: None,
+        ai_icon: None,
     })
     .unwrap();
     let s = settings_get();
@@ -451,6 +453,7 @@ fn a_folder_the_person_chose_inside_documents_is_kept() {
         out_dir: mine.display().to_string(),
         agent: "claude".to_string(),
         keep_prompt: None,
+        ai_icon: None,
     })
     .unwrap();
     assert_eq!(PathBuf::from(settings_get().out_dir), mine);
@@ -470,6 +473,138 @@ fn settings_set_says_so_when_the_file_cannot_be_replaced_and_leaves_no_litter() 
         .filter(|n| n.ends_with(".tmp"))
         .collect();
     assert!(litter.is_empty(), "staging left behind: {litter:?}");
+}
+
+/* ---- the app's icon (IC-1017) ------------------------------------------ */
+
+/// A .krate-shaped zip holding `entries`, for the icon readers.
+fn icon_bundle(dir: &Path, entries: &[(&str, &[u8])]) -> PathBuf {
+    use std::io::Write;
+    let path = dir.join("app.krate");
+    let file = std::fs::File::create(&path).unwrap();
+    let mut zip = zip::ZipWriter::new(file);
+    for (name, bytes) in entries {
+        zip.start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap();
+    path
+}
+
+const PNG_HEAD: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x02\0\0\0\x02\0";
+
+#[test]
+fn an_apps_icon_is_read_from_the_bundle_drawn_first_and_none_is_none() {
+    let t = TestHome::new();
+    let drawn = [PNG_HEAD, b"drawn"].concat();
+    let shipped = [PNG_HEAD, b"shipped"].concat();
+    let both = icon_bundle(
+        &t.home(),
+        &[
+            ("assets/icon.png", &shipped),
+            ("ext/krate/icon/icon.png", &drawn),
+        ],
+    );
+    let answer = icon_answer(&both);
+    assert_eq!(answer["own"], true);
+    let b64 = answer["icon"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("data:image/png;base64,")
+        .unwrap();
+    assert_eq!(
+        base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .unwrap(),
+        drawn,
+        "the drawn or chosen icon wins over a shipped assets/icon.png"
+    );
+    let none = icon_bundle(&t.home(), &[("manifest.toml", b"[app]")]);
+    assert_eq!(
+        icon_answer(&none),
+        serde_json::json!({ "own": false, "icon": "" })
+    );
+    let not_png = icon_bundle(&t.home(), &[("ext/krate/icon/icon.png", b"GIF89a")]);
+    assert_eq!(
+        icon_answer(&not_png)["own"],
+        false,
+        "a picture that is not a PNG is no icon"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn make_another_asks_the_engine_with_the_chosen_ai_and_use_my_own_hands_it_the_picture() {
+    let t = TestHome::new();
+    settings_set(Settings {
+        out_dir: t.home().display().to_string(),
+        agent: "codex".to_string(),
+        keep_prompt: None,
+        ai_icon: Some(false),
+    })
+    .unwrap();
+    let app = icon_bundle(&t.home(), &[("ext/krate/icon/icon.png", PNG_HEAD)]);
+    // The stub keeps what it was handed, so the test can see the picture.
+    t.engine(r#"for a in "$@"; do case "$a" in *.png) cp "$a" "$(dirname "$0")/handed.png";; esac; done; exit 0"#);
+    let answer = tauri::async_runtime::block_on(icon_remake(app.display().to_string())).unwrap();
+    assert_eq!(answer["own"], true);
+    assert_eq!(
+        t.args(),
+        vec![
+            "icon",
+            &app.display().to_string(),
+            "--remake",
+            "--agent",
+            "codex"
+        ]
+    );
+    let picture = format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(PNG_HEAD)
+    );
+    tauri::async_runtime::block_on(icon_use(app.display().to_string(), picture)).unwrap();
+    assert_eq!(t.args()[..3], ["icon", &app.display().to_string(), "--use"]);
+    assert_eq!(
+        std::fs::read(t.root().join("engine/handed.png")).unwrap(),
+        PNG_HEAD
+    );
+    assert!(tauri::async_runtime::block_on(icon_use(
+        app.display().to_string(),
+        "data:text/plain,hi".into()
+    ))
+    .is_err());
+    tauri::async_runtime::block_on(icon_clear(app.display().to_string())).unwrap();
+    assert_eq!(
+        t.args(),
+        vec!["icon", &app.display().to_string(), "--clear"]
+    );
+    // A refusal is the engine's own words, not "something went wrong".
+    t.engine("echo 'Error: app.krate is signed by someone else, so its icon is theirs to change' >&2; exit 1");
+    let err = tauri::async_runtime::block_on(icon_clear(app.display().to_string())).unwrap_err();
+    assert!(err.contains("signed by someone else"), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn turning_off_ai_icons_reaches_the_engine_and_survives_a_save_that_omits_it() {
+    let _t = TestHome::new();
+    settings_set(Settings {
+        ai_icon: Some(false),
+        ..Settings::default()
+    })
+    .unwrap();
+    // Folder-and-AI screens save without the field.
+    settings_set(Settings::default()).unwrap();
+    assert_eq!(settings_get().ai_icon, Some(false));
+    let mut cmd = Command::new("true");
+    studio_build(&mut cmd);
+    let set: Vec<_> = cmd
+        .get_envs()
+        .filter(|(k, _)| *k == "KRATE_AI_ICON")
+        .map(|(_, v)| v.map(|v| v.to_string_lossy().to_string()))
+        .collect();
+    assert_eq!(set, vec![Some("0".to_string())]);
 }
 
 /* ---- first run ---------------------------------------------------------- */
@@ -1133,7 +1268,7 @@ fn opening_or_revealing_a_missing_app_refuses_before_anything_opens() {
     assert_eq!(reveal(gone.clone()).unwrap_err(), said);
     assert_eq!(block(diagnose_app(gone.clone())).unwrap_err(), said);
     assert_eq!(
-        block(publish(gone.clone(), None, None, None, None, None)).unwrap_err(),
+        block(publish(gone.clone(), None, None, None, None, None, None)).unwrap_err(),
         said
     );
     assert_eq!(block(make_card(gone.clone())).unwrap_err(), said);
@@ -1661,6 +1796,7 @@ fn ide_projects_lists_only_real_projects_in_the_apps_folder_and_the_recent_list(
         out_dir: out.display().to_string(),
         agent: "claude".into(),
         keep_prompt: None,
+        ai_icon: None,
     })
     .unwrap();
     let root = out.join("Projects");
@@ -2212,7 +2348,7 @@ mod with_engine {
         assert_eq!(block(report_collect("1".into())).unwrap_err(), missing);
         assert_eq!(block(diagnose_app(app.clone())).unwrap_err(), missing);
         assert_eq!(
-            block(publish(app.clone(), None, None, None, None, None)).unwrap_err(),
+            block(publish(app.clone(), None, None, None, None, None, None)).unwrap_err(),
             missing
         );
         assert_eq!(block(app_info(app.clone())).unwrap_err(), missing);
@@ -2564,6 +2700,7 @@ echo '   '"#,
             None,
             Some(String::new()),
             Some(true),
+            None,
         ))
         .unwrap();
         assert_eq!(link["url"], "https://krate.tech/r/abc123");
@@ -2593,12 +2730,12 @@ echo '   '"#,
         let path = app.display().to_string();
         t.engine("echo 'error: sign in first' >&2; exit 1");
         assert_eq!(
-            block(publish(path.clone(), None, None, None, None, None)).unwrap_err(),
+            block(publish(path.clone(), None, None, None, None, None, None)).unwrap_err(),
             "error: sign in first"
         );
         t.engine("echo 'done'");
         assert_eq!(
-            block(publish(path, None, None, None, None, None)).unwrap_err(),
+            block(publish(path, None, None, None, None, None, None)).unwrap_err(),
             "published, but no link came back"
         );
     }
@@ -2617,7 +2754,7 @@ echo '   '"#,
              echo '  krate run https://hub.example/a/v0123456789a'; \
              echo '  this version alone, unchanged by later updates: https://hub.example/a/abcdef012345'",
         );
-        let out = block(publish(path.clone(), None, None, None, None, None)).unwrap();
+        let out = block(publish(path.clone(), None, None, None, None, None, None)).unwrap();
         assert_eq!(
             out["url"], "https://hub.example/a/v0123456789a",
             "the app's link, not the note's"
@@ -2629,7 +2766,7 @@ echo '   '"#,
         t.engine(
             "echo 'Published (v1). Anyone can run it with:'; echo '  krate run https://hub.example/a/v0123456789a'",
         );
-        let out = block(publish(path, None, None, None, None, None)).unwrap();
+        let out = block(publish(path, None, None, None, None, None, None)).unwrap();
         assert_eq!(
             (out["version"].as_u64(), out["updated"].as_bool()),
             (Some(1), Some(false))

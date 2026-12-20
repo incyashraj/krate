@@ -42,6 +42,10 @@ The build tool checks for all three before it does anything else, and a missing
 one fails immediately. Give the person the full contents of each, in its own
 fenced code block, labelled with its filename.
 
+**Draw the app's icon as a fourth file, `icon.svg`,** beside `manifest.toml`.
+It is small and it is how the app is shown everywhere; "The app's icon" below
+says what makes a good one.
+
 **Never invent a capability name.** The manifest may only declare names from the
 capability table below. Anything else is refused when the app is packed. If the
 app needs something not in that table, say so in plain words instead of guessing
@@ -1550,6 +1554,33 @@ This section is for a piece -- a game, a toy, a visualiser, a demo. The DECORATI
 **Give things room.** Cramped is a common reason a generated app looks wrong: 16-24px of padding inside a card, 12-16px between rows, and a clear margin around the window edge. On a tool, spend that budget on row spacing rather than on padding around a shrinking grid.
 
 **Pick three colours and stop.** A dark background, one bright accent for the thing you want clicked, and one ink colour for text. Every extra hue makes it look less designed, not more.
+
+## The app's icon
+
+Every app gets its own icon, and you draw it now, in this same pass. Write `icon.svg` beside `manifest.toml`. Krate paints it into the icon the app wears everywhere: the dock and the Start menu, a phone's home screen, its card on Krate Cloud and the picture in a shared link.
+
+What makes a good small icon:
+
+- One simple, bold symbol of what the app does: a drop for a watering reminder, a tick in a ring for a habit tracker, two cards for a card game. Not a scene, not a collage, not the app's screen shrunk down.
+- A full-bleed background in the app's own colours: a filled rect over the whole 512 x 512 canvas. No transparent corners, no border, no rounded corners of your own -- phones and docks round or mask the corners themselves.
+- No text, letters or numbers, no thin lines, no tiny detail. It has to read at 29 px, the smallest a phone shows it. Strokes 24 units wide or more; at most three colours besides the background.
+- The symbol centred inside the middle 320 x 320, a 96-unit margin on every side, so a circle or rounded mask never cuts it.
+- Plain shapes only: rect, circle, ellipse, path, polygon, line, g, and a linearGradient or radialGradient if it needs one. No <text>, no <image>, no links, no scripts, no style sheets, no filters.
+- viewBox="0 0 512 512", under 8 KB.
+
+A habit tracker:
+
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="#0f766e"/><circle cx="256" cy="256" r="148" fill="none" stroke="#99f6e4" stroke-width="36"/><path d="M190 262l46 46 88-100" fill="none" stroke="#ffffff" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/></svg>
+
+A plant watering reminder:
+
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="#14532d"/><path d="M256 104c-62 84-114 148-114 210a114 114 0 0 0 228 0c0-62-52-126-114-210z" fill="#4ade80"/><path d="M204 318a52 52 0 0 0 52 52" fill="none" stroke="#dcfce7" stroke-width="26" stroke-linecap="round"/></svg>
+
+A card game:
+
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="#7f1d1d"/><rect x="140" y="156" width="150" height="210" rx="22" fill="#fde68a" transform="rotate(-12 215 261)"/><rect x="222" y="146" width="150" height="210" rx="22" fill="#ffffff" transform="rotate(10 297 251)"/><path d="M297 206l36 45-36 45-36-45z" fill="#dc2626"/></svg>
+
+If the person attached a logo or a picture for the icon, copy it to `assets/icon.png` and write no icon.svg. When you change an app later, leave icon.svg as it is unless the person asked for a new icon.
 
 ## Making a window that actually works
 

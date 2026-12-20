@@ -241,11 +241,14 @@ async function index(env, path, body) {
 
 /// Put an app on the index, or take it off when it no longer passes. Keyed
 /// by the app's own link, so a new version replaces its row.
-export async function indexPut(env, { url, hash, meta, phone }) {
+export async function indexPut(env, { url, hash, meta, phone, icon }) {
   const row = phone.listed
     ? {
         url,
         hash,
+        // The icon a Player shows beside the name (IC-1017): always an
+        // address, the app's own or the Krate document icon.
+        ...(icon || {}),
         name: String(meta.name || "Untitled app").slice(0, 80),
         summary: phone.listing.summary,
         category: phone.listing.category,

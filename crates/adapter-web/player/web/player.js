@@ -797,7 +797,7 @@ async function resolveLine() {
 /// Make the page addable to a home screen as the app: its name, its icon,
 /// and for an organisation's app the address that always opens the version
 /// the team released last.
-async function installable(name, slug, appId) {
+async function installable(name, slug, appId, iconHref) {
   const id = String(appId || '').toLowerCase();
   const line = LINE || (await lineOf);
   const base = slug && /^[a-z0-9][a-z0-9._-]{0,127}$/.test(id) ? `/run/org/${slug}/${id}` : line ? `/run/${line}` : `/run/${HASH}`;
@@ -812,28 +812,61 @@ async function installable(name, slug, appId) {
   meta.content = name;
   report.install = { base, name };
   // An iPhone takes its home screen picture from here, not the manifest:
-  // the same initial on the same colour the hub draws (web-player.js).
+  // the app's own icon (IC-1017), else the Krate document icon on white, as
+  // the hub serves it (web-player.js).
   try {
-    await document.fonts.load('600 100px Geist');
+    const img = new Image();
+    img.src = iconHref || '/player/krate-document-icon.png';
+    await img.decode();
     const c = document.createElement('canvas');
     c.width = c.height = 180;
     const g = c.getContext('2d');
-    g.fillStyle = colourOf(base);
+    g.fillStyle = '#ffffff';
     g.fillRect(0, 0, 180, 180);
-    g.fillStyle = '#fff';
-    g.font = '600 100px Geist, -apple-system, BlinkMacSystemFont, sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    const m = /[\p{L}\p{N}]/u.exec(name);
-    g.fillText(m ? m[0].toLocaleUpperCase() : 'K', 90, 96);
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(img, 0, 0, 180, 180);
     link('apple-touch-icon', c.toDataURL('image/png'));
   } catch { /* the page still works; the home screen takes a picture of it */ }
 }
-const ICON_COLOURS = ['#3d6df0', '#22a35a', '#b7791f', '#7c4dff', '#e5484d', '#0f9d9a', '#d6409f', '#52525b'];
-function colourOf(text) {
-  let h = 5381;
-  for (const c of text) h = ((h * 33) ^ c.charCodeAt(0)) >>> 0;
-  return ICON_COLOURS[h % ICON_COLOURS.length];
+
+/// The icon a bundle carries (IC-1017), as an object URL, or null: the one
+/// Krate's AI drew or the maker chose (ext/krate/icon/icon.png), else one
+/// shipped by hand (assets/icon.png). Read from the zip's own directory; a
+/// deflated entry goes through the browser's DecompressionStream.
+async function iconOfBundle(bundle) {
+  const b = bundle instanceof Uint8Array ? bundle : new Uint8Array(bundle);
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let end = -1;
+  for (let i = b.length - 22; i >= Math.max(0, b.length - 22 - 65535); i--) {
+    if (v.getUint32(i, true) === 0x06054b50) { end = i; break; }
+  }
+  if (end < 0) return null;
+  const count = v.getUint16(end + 10, true);
+  let at = v.getUint32(end + 16, true);
+  const found = new Map();
+  const dec = new TextDecoder();
+  for (let n = 0; n < count && at + 46 <= b.length; n++) {
+    if (v.getUint32(at, true) !== 0x02014b50) break;
+    const method = v.getUint16(at + 10, true);
+    const size = v.getUint32(at + 20, true);
+    const nameLen = v.getUint16(at + 28, true);
+    const skip = nameLen + v.getUint16(at + 30, true) + v.getUint16(at + 32, true);
+    const local = v.getUint32(at + 42, true);
+    const name = dec.decode(b.subarray(at + 46, at + 46 + nameLen));
+    if (name === 'ext/krate/icon/icon.png' || name === 'assets/icon.png') found.set(name, { method, size, local });
+    at += 46 + skip;
+  }
+  const entry = found.get('ext/krate/icon/icon.png') || found.get('assets/icon.png');
+  if (!entry || entry.size > 512 * 1024 || v.getUint32(entry.local, true) !== 0x04034b50) return null;
+  const start = entry.local + 30 + v.getUint16(entry.local + 26, true) + v.getUint16(entry.local + 28, true);
+  const raw = b.slice(start, start + entry.size);
+  let png;
+  if (entry.method === 0) png = raw;
+  else if (entry.method === 8 && typeof DecompressionStream === 'function') {
+    png = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+  } else return null;
+  if (png.length < 24 || png[0] !== 0x89 || png[1] !== 0x50 || png[2] !== 0x4e || png[3] !== 0x47) return null;
+  return URL.createObjectURL(new Blob([png], { type: 'image/png' }));
 }
 
 /// The tab can run an app: it is cross-origin isolated (the shared memory
@@ -1191,6 +1224,13 @@ async function openChecked(buf, { told, validatorModule, playerModule, me }) {
   if ((meta.imports || []).some((n) => /^krate:speech\/synthesis(@|$)/.test(n))) primeSpeech();
   document.title = `${name} - Krate`;
   $('whoName').textContent = name;
+  // The app's own icon beside its name (IC-1017), read from the bundle this
+  // page already holds, so a team's private app and a file opened here wear
+  // theirs too. None: the Krate document icon.
+  const appIcon = await iconOfBundle(bundle).catch(() => null);
+  const iconHref = appIcon || '/player/krate-document-icon.png';
+  $('whoIcon').src = iconHref;
+  $('whoIcon').hidden = false;
   const release = sig === 'valid' && j.release;
   const from = FILE ? ', from a file' : '';
   $('whoSig').textContent = (release ? signedLine(release.namespace) : 'Not signed') + from;
@@ -1206,7 +1246,7 @@ async function openChecked(buf, { told, validatorModule, playerModule, me }) {
   madeWith(report.private || Boolean(sig === 'valid' && j.org_mark));
   // A file has no address to keep on a home screen; the page stays the
   // Player that opens files.
-  if (!FILE) installable(name, sig === 'valid' ? j.org_mark : null, app.id).then(offerKrate, () => {});
+  if (!FILE) installable(name, sig === 'valid' ? j.org_mark : null, app.id, iconHref).then(offerKrate, () => {});
   else offerKrate();
 
   // ---- consent: the desktop's words, the tab's reach

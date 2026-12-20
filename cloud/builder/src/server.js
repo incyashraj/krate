@@ -806,7 +806,7 @@ function killTree(proc, signal) {
  * the same command the desktop runs, so a change made in a tab and a change
  * made in Studio cannot come out different. `revise` names the finished job
  * it starts from: { parentId, source, change, caseId, name }. */
-async function startBuild({ request, token, account, device, revise = null, shape = "", attachments = [], byok = false, port = null, lease }) {
+async function startBuild({ request, token, account, device, revise = null, shape = "", attachments = [], byok = false, port = null, noIcon = false, lease }) {
   // 128 random bits. The id appears in URLs and is all a page holds, so it
   // must not be guessable -- the truncated UUID this used to be was the only
   // thing between anyone on the internet and another person's app file.
@@ -908,7 +908,7 @@ async function startBuild({ request, token, account, device, revise = null, shap
     ? ["port", "--prepare", port.work, "--agent", AGENT, "--yes", "--to", output, "--transcript", transcript, "--", port.source]
     : revise
     ? ["revise", "--agent", AGENT, "--output", output, ...attachArgs, "--", revise.source, revise.change]
-    : ["create", "--output", output, "--agent", AGENT, "--transcript", transcript, ...attachArgs, "--", request];
+    : ["create", "--output", output, "--agent", AGENT, "--transcript", transcript, ...(noIcon ? ["--no-icon"] : []), ...attachArgs, "--", request];
   if (port) job.port = { work: port.work, name: port.name || "" };
   // The engine needs the model key and nothing of the service's own: the
   // secret that lets this service fetch a person's key stays here. The key
@@ -1046,6 +1046,8 @@ async function startBuild({ request, token, account, device, revise = null, shap
       job.stage = "done";
       job.line = "taking its picture";
       job.shot = await takeShot(output, shotPath, job.lease);
+      // The icon the AI drew with it (IC-1017), or the Krate document icon.
+      const icon = await iconRun(job.lease, output, []);
       // The engine's own record of the build: what the app asks the
       // person for (the done card shows it, as Studio does on a desktop)
       // and, when the app is not what was asked, the reason.
@@ -1105,6 +1107,8 @@ async function startBuild({ request, token, account, device, revise = null, shap
         size: prettySize(info.size),
         asks,
         shot: job.shot,
+        icon: icon.ok ? icon.icon : null,
+        icon_own: icon.ok ? icon.own : false,
         // "off-request": the engine's verdict that the app does not serve
         // the request, with its reason; null when the app was accepted.
         verdict: offRequest ? "off-request" : ported ? "ported" : checkNote ? "check" : null,
@@ -1598,6 +1602,38 @@ async function planRequest(request, theirKey = null, attachments = [], lease) {
   });
 }
 
+/* `krate icon <file> <args>` (IC-1017): show, remake, use or clear the
+ * app's icon in place. Answers { ok, own, icon } or { ok: false, message }.
+ * Nothing here can fail a build: a build whose icon cannot be read still
+ * goes out, wearing the Krate document icon. */
+async function iconRun(lease, file, args, key = null) {
+  return new Promise((resolve) => {
+    let out = "";
+    let err = "";
+    let proc;
+    try {
+      proc = lease.spawn(KRATE, ["icon", file, ...args], { key, detached: GROUP });
+    } catch (e) {
+      return resolve({ ok: false, message: `could not run the engine: ${e.message}` });
+    }
+    const killer = setTimeout(() => killTree(proc, "SIGKILL"), PLAN_TIMEOUT_MS);
+    proc.stdout.on("data", (b) => { out += b.toString(); });
+    proc.stderr.on("data", (b) => { err = (err + b.toString()).slice(-4000); });
+    proc.on("error", (e) => { clearTimeout(killer); resolve({ ok: false, message: `could not run the engine: ${e.message}` }); });
+    proc.on("close", (code) => {
+      clearTimeout(killer);
+      const spend = spendFromLines(err.split("\n"));
+      if (code !== 0) return resolve({ ok: false, spend, message: plainFailure(err || "the icon could not be changed") });
+      try {
+        const answer = JSON.parse(out.trim().split("\n").pop());
+        resolve({ ok: true, spend, own: Boolean(answer.own), icon: String(answer.icon || "") });
+      } catch (e) {
+        resolve({ ok: false, spend, message: "the icon step answered with something that is not an icon" });
+      }
+    });
+  });
+}
+
 /* Run the finished app once, headless, and keep the frame. A build with no
  * picture is still a build -- the app is the product -- so a failure here
  * is swallowed rather than allowed to fail the job. */
@@ -2004,6 +2040,8 @@ const server = createServer(async (req, res) => {
         job = await startBuild({
           request, token, account: allowed.account, device, shape,
           attachments: body.attachments, byok: Boolean(allowed.byok), lease,
+          // "Make an icon for new apps" turned off in the person's Studio.
+          noIcon: body.icon === false,
         });
       } catch (err) {
         // The slot is ours until a job owns it; a start that threw must
@@ -2232,6 +2270,84 @@ const server = createServer(async (req, res) => {
       return res.end(answer.text);
     }
 
+    // The app's icon (IC-1017): "make another" (one small request to the
+    // same AI), the person's own picture (a square PNG the page cropped),
+    // or none. The file changes in place and is signed again as the
+    // account; nothing is rebuilt.
+    if (req.method === "POST" && url.pathname.endsWith("/icon") && url.pathname.startsWith("/build/")) {
+      const id = url.pathname.split("/")[2];
+      const body = await readBody(req);
+      const account = await resolveAccount(token);
+      if (!account) return send(res, 401, "Sign in first.");
+      const job = jobs.get(id);
+      if (!job || job.account !== account) {
+        if (job) await audit({ action: "denied", account, job: id });
+        return send(res, 404, "no such build");
+      }
+      if (job.state !== "done" || !job.result) return send(res, 409, "Make the app first.");
+      const bytes = await resultBytes(job);
+      if (!bytes) return send(res, 404, "not ready");
+      const remake = body.remake === true;
+      const picture = typeof body.picture === "string" ? body.picture : "";
+      if (!remake && !picture && body.clear !== true) return send(res, 400, "Say which icon.");
+      let theirs = null;
+      if (remake) {
+        theirs = API_AGENTS[AGENT] ? await ownKey(token, AGENT) : null;
+        const off = authoringOff();
+        if (off && !theirs) return json(res, 503, { wall: true, download: true, message: off });
+        // A new drawing is one small call; it shares the planning ceiling.
+        if (!theirs) {
+          if (!planBudgetLeft()) return send(res, 429, "Drawing is resting for today. Keep this icon, or use your own picture.");
+          const room = planAllowance(account);
+          if (!room.ok) return send(res, 429, `That is a lot of icons in one hour. Try again in ${room.minutes} minute${room.minutes === 1 ? "" : "s"}, or use your own picture.`);
+          await savePlans();
+        }
+      }
+      let png = null;
+      if (picture) {
+        const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(picture);
+        if (!m) return send(res, 400, "Pick a PNG, JPG or SVG picture.");
+        png = Buffer.from(m[1], "base64");
+        if (png.length > 4 * 1024 * 1024) return send(res, 413, "That picture is too big.");
+      }
+      const lease = await sandbox.lease();
+      if (!lease) return send(res, 503, BUSY);
+      let answer;
+      try {
+        const holding = await lease.scratch("krate-icon-");
+        const file = join(holding, "app.krate");
+        await writeFile(file, bytes);
+        const args = remake ? ["--remake", "--agent", AGENT] : picture ? ["--use", join(holding, "picture.png")] : ["--clear"];
+        if (png) await writeFile(join(holding, "picture.png"), png);
+        await lease.handOver(holding);
+        answer = await iconRun(lease, file, args, remake ? agentKey(theirs) : null);
+        if (answer.ok) {
+          // The old signature no longer covers the new icon: the hub signs
+          // it again as the account, as it did when it was made.
+          const changed = await readFile(file);
+          const signed = await signedAsTheAccount(token, changed);
+          job.result.bytes = signed || changed;
+          job.result.size = prettySize(job.result.bytes.length);
+          job.result.icon = answer.icon;
+          job.result.icon_own = answer.own;
+          await persistResultBytes(job);
+          await persistJob(job);
+        }
+        await rm(holding, { recursive: true, force: true }).catch(() => {});
+      } finally {
+        await lease.release();
+      }
+      const usd = answer.spend ? answer.spend.usd : 0;
+      if (remake && !theirs && usd > 0) {
+        rollPlanDay();
+        planSpend.usd += usd;
+        await savePlans();
+      }
+      await audit({ action: "icon", account, job: id, how: remake ? "remake" : picture ? "own" : "clear", ok: answer.ok, usd, paid_by: theirs ? "own" : "krate" });
+      if (!answer.ok) return send(res, 502, answer.message);
+      return json(res, 200, { own: answer.own, icon: answer.icon, size: job.result.size });
+    }
+
     if (req.method === "POST" && url.pathname.endsWith("/revise") && url.pathname.startsWith("/build/")) {
       const id = url.pathname.split("/")[2];
       const body = await readBody(req);
@@ -2421,7 +2537,10 @@ const server = createServer(async (req, res) => {
           // neither could ever download an app.
           download: `/build/${job.id}/file`,
           shot: job.result.shot,
-          download: `/build/${job.id}/file`,
+          // The app's icon as a data URL (IC-1017): its own, or the Krate
+          // document icon when icon_own is false.
+          icon: job.result.icon || null,
+          icon_own: Boolean(job.result.icon_own),
         },
       });
     }

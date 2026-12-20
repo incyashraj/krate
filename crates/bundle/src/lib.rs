@@ -366,6 +366,174 @@ pub fn read_listing(bundle_path: &Path) -> Result<Option<Listing>> {
     })
 }
 
+/// An app's icon (IC-1017): a declared extension group `ext/krate/icon/`
+/// holding one square PNG. An extension rather than an asset because an
+/// icon is how the app is SHOWN, not what it is: like the listing it is
+/// left out of the execution identity, so a new icon is never a new app
+/// and changing it needs no rebuild -- only a new signature, which covers
+/// it like everything else.
+pub const ICON_NAME: &str = "icon";
+/// The one entry the icon group holds.
+pub const ICON_ENTRY: &str = "ext/krate/icon/icon.png";
+/// The icon an app may ship by hand, the convention from before IC-1017.
+/// Read after [`ICON_ENTRY`], so a drawn or chosen icon wins over it.
+pub const ASSET_ICON_ENTRY: &str = "assets/icon.png";
+/// The largest icon a bundle carries. The hub's door takes the same.
+pub const ICON_MAX_BYTES: usize = 512 * 1024;
+
+/// Whether `bytes` read as an icon: a PNG under [`ICON_MAX_BYTES`], square.
+pub fn check_icon_png(bytes: &[u8]) -> std::result::Result<(), String> {
+    if bytes.len() > ICON_MAX_BYTES {
+        return Err(format!(
+            "is {} KB, over the {} KB an icon may be",
+            bytes.len() / 1024,
+            ICON_MAX_BYTES / 1024
+        ));
+    }
+    if bytes.len() < 24 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" || &bytes[12..16] != b"IHDR" {
+        return Err("is not a PNG".to_string());
+    }
+    let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+    if width == 0 || width != height {
+        return Err(format!("is {width}x{height}, and an icon is square"));
+    }
+    Ok(())
+}
+
+/// Put an app's icon into a bundle in place, replacing any earlier one. A
+/// signature the bundle carried no longer covers it afterwards; sign it
+/// again.
+pub fn add_icon(bundle_path: &Path, png: &[u8]) -> Result<()> {
+    check_icon_png(png).map_err(|detail| BundleError::DamagedExtensions {
+        detail: format!("the icon ({ICON_ENTRY}) {detail}"),
+    })?;
+    put_krate_extension(bundle_path, ICON_NAME, ICON_ENTRY, png)
+}
+
+/// Take an app's icon out of a bundle in place: it then shows the Krate
+/// document icon everywhere. Nothing to do for a bundle without one.
+pub fn remove_icon(bundle_path: &Path) -> Result<()> {
+    let source = fs::read(bundle_path).map_err(|err| io_err(bundle_path, err))?;
+    let Some(written) = drop_krate_extension_bytes(&source, ICON_NAME)? else {
+        return Ok(());
+    };
+    let temporary = bundle_path.with_extension("krate.marking");
+    fs::write(&temporary, &written).map_err(|err| io_err(&temporary, err))?;
+    fs::rename(&temporary, bundle_path).map_err(|err| io_err(bundle_path, err))?;
+    Ok(())
+}
+
+/// The icon a bundle on disk carries, read without unpacking it: its drawn
+/// or chosen icon, else the `assets/icon.png` it ships by hand, else
+/// `None` (every surface then shows the Krate document icon). A file that
+/// is not a square PNG reads as no icon rather than as an error: an icon
+/// never stops an app from opening.
+pub fn read_icon(bundle_path: &Path) -> Result<Option<Vec<u8>>> {
+    with_limits(LOCAL_LIMITS, || {
+        let file = File::open(bundle_path).map_err(|err| io_err(bundle_path, err))?;
+        let mut archive = ZipArchive::new(file)?;
+        Ok(icon_in_archive(&mut archive))
+    })
+}
+
+/// [`read_icon`] on a bundle held in memory.
+pub fn read_icon_bytes(bundle: &[u8]) -> Option<Vec<u8>> {
+    let mut archive = ZipArchive::new(io::Cursor::new(bundle)).ok()?;
+    icon_in_archive(&mut archive)
+}
+
+/// Only the drawn or chosen icon (the extension), never `assets/icon.png`:
+/// what a rebuild carries forward.
+pub fn read_drawn_icon(bundle_path: &Path) -> Option<Vec<u8>> {
+    let file = File::open(bundle_path).ok()?;
+    let mut archive = ZipArchive::new(file).ok()?;
+    entry_bytes(&mut archive, ICON_ENTRY, ICON_MAX_BYTES).filter(|b| check_icon_png(b).is_ok())
+}
+
+/// One named entry of a bundle on disk, up to `max` bytes, or `None`.
+pub fn read_entry(bundle_path: &Path, name: &str, max: usize) -> Option<Vec<u8>> {
+    let file = File::open(bundle_path).ok()?;
+    let mut archive = ZipArchive::new(file).ok()?;
+    entry_bytes(&mut archive, name, max)
+}
+
+fn icon_in_archive<R: Read + io::Seek>(archive: &mut ZipArchive<R>) -> Option<Vec<u8>> {
+    [ICON_ENTRY, ASSET_ICON_ENTRY].iter().find_map(|name| {
+        entry_bytes(archive, name, ICON_MAX_BYTES).filter(|b| check_icon_png(b).is_ok())
+    })
+}
+
+fn entry_bytes<R: Read + io::Seek>(
+    archive: &mut ZipArchive<R>,
+    name: &str,
+    max: usize,
+) -> Option<Vec<u8>> {
+    let entry = archive.by_name(name).ok()?;
+    if entry.size() > max as u64 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    entry.take(max as u64 + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() <= max).then_some(bytes)
+}
+
+/// The archive without the `krate`-owned group `group`, undeclared, or
+/// `None` when it never carried that group.
+fn drop_krate_extension_bytes(source: &[u8], group: &str) -> Result<Option<Vec<u8>>> {
+    let mut archive = ZipArchive::new(io::Cursor::new(source))?;
+    let prefix = format!("{EXTENSION_PREFIX}{ORG_MARK_OWNER}/{group}/");
+    let mut kept: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut declared: Option<ExtensionsRecord> = None;
+    let mut found = false;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index)?;
+        let name = entry.name()?.to_string();
+        let mut body = Vec::new();
+        entry
+            .read_to_end(&mut body)
+            .map_err(|err| BundleError::Io {
+                path: PathBuf::from(&name),
+                source: err,
+            })?;
+        if name == EXTENSIONS_ENTRY {
+            let record: ExtensionsRecord =
+                serde_json::from_slice(&body).map_err(|err| BundleError::DamagedExtensions {
+                    detail: err.to_string(),
+                })?;
+            declared = Some(record);
+            continue;
+        }
+        if name.starts_with(&prefix) {
+            found = true;
+            continue;
+        }
+        kept.push((name, body));
+    }
+    let Some(mut record) = declared else {
+        return Ok(None);
+    };
+    let before = record.extensions.len();
+    record
+        .extensions
+        .retain(|e| !(e.owner == ORG_MARK_OWNER && e.name == group));
+    if !found && record.extensions.len() == before {
+        return Ok(None);
+    }
+    let mut writer = DeterministicZip::new(Vec::new());
+    for (name, body) in &kept {
+        writer.add(name, body).map_err(in_memory)?;
+    }
+    if !record.extensions.is_empty() {
+        let declaration = serde_json::to_vec_pretty(&record)
+            .map_err(|err| BundleError::Manifest(format!("{EXTENSIONS_ENTRY}: {err}")))?;
+        writer
+            .add(EXTENSIONS_ENTRY, &declaration)
+            .map_err(in_memory)?;
+    }
+    writer.finish().map_err(in_memory).map(Some)
+}
+
 /// Put one entry of a `krate`-owned extension group into a bundle in place:
 /// `ext/krate/<name>/...`, declared in `extensions.json` beside whatever
 /// else it declares. Any earlier copy of that group is replaced.
@@ -11495,6 +11663,74 @@ required = true
             prompt: prompt.map(str::to_string),
             revisions: 0,
         }
+    }
+
+    /// A square PNG of `side` pixels, for the icon tests: just the header a
+    /// reader checks, which is all the bundle side looks at.
+    fn icon_png(side: u32) -> Vec<u8> {
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        png.extend_from_slice(&side.to_be_bytes());
+        png.extend_from_slice(&side.to_be_bytes());
+        png.extend_from_slice(&[8, 6, 0, 0, 0]);
+        png
+    }
+
+    /// An app's icon (IC-1017) goes in as a declared extension, reads back
+    /// ahead of a hand-shipped assets/icon.png, leaves what runs unchanged,
+    /// survives a new signature, and comes out again cleanly.
+    #[test]
+    fn the_icon_is_kept_beside_the_app_and_never_changes_what_runs() {
+        let dir = TempDir::new().expect("tempdir");
+        let manifest = write_temp(dir.path(), "manifest.toml", MANIFEST.as_bytes());
+        let component = write_temp(dir.path(), "code.wasm", MINIMAL_COMPONENT);
+        let path = dir.path().join("app.krate");
+        pack(&manifest, &component, &path).expect("pack");
+        let before = open(&path).expect("open").digest().expect("digest");
+        assert_eq!(read_icon(&path).expect("read"), None, "none by default");
+
+        assert!(add_icon(&path, b"not a png").is_err(), "a PNG or nothing");
+        assert!(add_icon(&path, &icon_png(0)).is_err());
+        let mut wide = icon_png(512);
+        wide[20..24].copy_from_slice(&256u32.to_be_bytes());
+        assert!(add_icon(&path, &wide).is_err(), "an icon is square");
+
+        add_icon(&path, &icon_png(512)).expect("icon");
+        add_icon(&path, &icon_png(256)).expect("a second replaces the first");
+        add_org_mark(&path, "acme").expect("another group beside it");
+        assert_eq!(read_icon(&path).expect("read"), Some(icon_png(256)));
+        assert_eq!(
+            read_icon_bytes(&fs::read(&path).unwrap()),
+            Some(icon_png(256))
+        );
+        assert_eq!(read_drawn_icon(&path), Some(icon_png(256)));
+        let opened = open(&path).expect("opens with an icon");
+        assert_eq!(opened.digest().expect("digest"), before, "the same app");
+        assert!(opened.extension_path(ORG_MARK_OWNER, ICON_NAME).is_some());
+        drop(opened);
+        judge_bytes(&fs::read(&path).unwrap(), HUB_MAX_EXPANDED_BYTES).expect("the hub takes it");
+
+        let key = signing::SigningKey::from_pkcs8(&signing::SigningKey::generate_pkcs8().unwrap())
+            .unwrap();
+        sign_bundle(&path, &key, "acme/expenses", "0.1.0", 1_760_000_400).expect("sign");
+        add_icon(&path, &icon_png(512)).expect("a new icon after signing");
+        sign_bundle(&path, &key, "acme/expenses", "0.1.0", 1_760_000_500).expect("sign again");
+        assert!(open(&path)
+            .expect("open")
+            .signature_verdict()
+            .unwrap()
+            .unwrap()
+            .is_genuinely_signed());
+
+        remove_icon(&path).expect("remove");
+        remove_icon(&path).expect("removing twice is nothing");
+        assert_eq!(read_icon(&path).expect("read"), None);
+        let opened = open(&path).expect("opens without it");
+        assert_eq!(
+            opened.org_mark().expect("mark"),
+            Some("acme".into()),
+            "the rest stays"
+        );
+        assert!(opened.extension_path(ORG_MARK_OWNER, ICON_NAME).is_none());
     }
 
     /// The build record goes in as a declared extension, reads back, is

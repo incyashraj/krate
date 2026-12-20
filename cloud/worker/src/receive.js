@@ -115,6 +115,10 @@ export async function linkCard(env, hash, { privateOrg = null } = {}) {
   let image = card;
   let alt = "Made with Krate";
   let large = { width: 1200, height: 630 };
+  let summary = false;
+  // The app's icon (IC-1017): the tab's icon always, and the card's picture
+  // when it has no screenshot. A private app names nothing, icon included.
+  let icon = `${base}/player/krate-document-icon.png`;
   if (privateOrg) {
     title = "A private app";
     description = "Shared with a team on Krate. Open the link and sign in with the account the team invited.";
@@ -127,10 +131,18 @@ export async function linkCard(env, hash, { privateOrg = null } = {}) {
     }
     title = line(meta.name, 80) || "A Krate app";
     description = cardDescription(title, meta.description, await opensIn(env, hash));
+    const ownIcon = await env.BUNDLES.head(`icon:${hash}`);
+    if (ownIcon) icon = `${base}/icon/${hash}`;
     if (await env.BUNDLES.head(`shot:${hash}`)) {
       image = `${base}/shot/${hash}`;
       alt = `${title}, a Krate app`;
       large = null;
+    } else if (ownIcon) {
+      // A square icon is shown small beside the words, as an app is.
+      image = icon;
+      alt = `${title}, a Krate app`;
+      large = null;
+      summary = true;
     }
   }
   const tags = [
@@ -142,12 +154,14 @@ export async function linkCard(env, hash, { privateOrg = null } = {}) {
     `<meta property="og:image" content="${esc(image)}">`,
     ...(large ? [`<meta property="og:image:width" content="${large.width}">`, `<meta property="og:image:height" content="${large.height}">`] : []),
     `<meta property="og:image:alt" content="${esc(alt)}">`,
-    `<meta name="twitter:card" content="summary_large_image">`,
+    `<meta name="twitter:card" content="${summary ? "summary" : "summary_large_image"}">`,
     `<meta name="twitter:title" content="${esc(title)}">`,
     `<meta name="twitter:description" content="${esc(description)}">`,
     `<meta name="twitter:image" content="${esc(image)}">`,
     `<meta name="description" content="${esc(description)}">`,
     `<link rel="canonical" href="${esc(link)}">`,
+    `<link rel="icon" href="${esc(icon)}">`,
+    `<link rel="apple-touch-icon" href="${esc(icon)}">`,
   ];
   const html = `<!doctype html>
 <html lang="en">

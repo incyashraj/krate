@@ -93,6 +93,14 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # encode the composed picture that the bundle bytes ride behind. Same
 # version as the runtime's encoder so the lockfile stays single.
 png = "0.18.1"
+# An app's icon (IC-1017): the AI draws icon.svg and the build paints it
+# into the PNG every surface shows. Pure Rust, so it works on a fresh
+# machine with no system tools; no text or raster-image features, because an
+# icon is shapes (the pack says so) and fonts would add megabytes.
+resvg = { version = "0.51", default-features = false }
+# A maker's own picture for the icon may be a photo.
+zune-core = "0.5"
+zune-jpeg = "0.5"
 
 # The native consent window is macOS-only today (P3-OPEN-01). Gated by target
 # so the AppKit crate never enters Linux or Windows CLI builds; those platforms

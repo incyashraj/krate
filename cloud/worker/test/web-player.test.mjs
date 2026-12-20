@@ -173,16 +173,13 @@ test("a company app can go on a home screen as itself: its manifest, its icon, a
     [m.id, m.start_url, m.scope, m.display, m.name, m.short_name],
     ["/run/org/acme/dev.acme.inspections", "/run/org/acme/dev.acme.inspections", "/run/", "standalone", "Site inspectionsb", "Site"],
   );
-  assert.ok(m.icons.some((i) => i.type === "image/png" && i.src === "/player/krate-app-icon.png"));
-  const svgIcon = m.icons.find((i) => i.type === "image/svg+xml");
-  const icon = await get(svgIcon.src);
-  assert.strictEqual(icon.status, 200);
-  assert.match(icon.headers.get("content-type"), /image\/svg\+xml/);
-  const svg = await icon.text();
-  assert.match(svg, />S<\/text><\/svg>$/, "the name's initial");
-  // A name cannot write into the icon.
-  const evil = await (await get(`/run/${hash}/icon.svg?name=${encodeURIComponent("\"/><script>1</script>")}`)).text();
-  assert.ok(!evil.includes("<script"), evil);
+  // A team's app is never given a public icon: it wears the Krate document
+  // icon on a home screen, never a letter (IC-1017).
+  assert.deepStrictEqual(m.icons, [{ src: "/player/krate-document-icon.png", sizes: "1024x1024", type: "image/png", purpose: "any" }]);
+  // The letter icon a home screen kept before now sends it to the real one.
+  const old = await get(`/run/${hash}/icon.svg?name=${encodeURIComponent("\"/><script>1</script>")}`);
+  assert.strictEqual(old.status, 301);
+  assert.strictEqual(old.headers.get("location"), `/run/${hash}/icon.png`);
   const one = await (await get(`/run/${hash}/app.webmanifest`)).json();
   assert.deepStrictEqual([one.start_url, one.name], [`/run/${hash}`, "Krate app"]);
 });

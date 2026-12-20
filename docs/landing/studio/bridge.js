@@ -1330,6 +1330,29 @@ async function appContentsOf(path) {
   return out;
 }
 
+/* What this browser keeps of Studio's settings: only "Make an icon for new
+ * apps" (IC-1017), on unless turned off. */
+function webSettings() {
+  let v = null;
+  try { v = localStorage.getItem("krate-ai-icon"); } catch (e) {}
+  return { ai_icon: v !== "0" };
+}
+
+/* Icons changed on this page, by build id, so a card drawn before the
+ * session saves shows the new one. */
+const webIcons = new Map();
+
+/* Ask the build service to change an app's icon, and answer as the desktop
+ * does: { own, icon }. */
+async function webIcon(path, body) {
+  const id = jobIdOf(path);
+  if (!id) return refuse("This app was not made on this page, so its icon is changed in Studio on your computer.");
+  const answer = await builder(`/build/${id}/icon`, { method: "POST", body: JSON.stringify(body) });
+  const icon = answer && answer.own ? String(answer.icon || "") : "";
+  webIcons.set(id, icon);
+  return { own: Boolean(icon), icon };
+}
+
 /* The build id inside an app's URL, `${BUILDER}/build/<id>/file`. */
 function jobIdOf(path) {
   const m = String(path || "").match(/\/build\/([0-9a-f]{32})\/file$/);
@@ -1407,6 +1430,8 @@ function resultFromJob(job) {
     size: job.result.size,
     asks: job.result.asks || [],
     shot: job.result.shot || "",
+    // The app's own icon (IC-1017); empty when it wears the Krate icon.
+    icon: job.result.icon_own ? job.result.icon || "" : "",
     // The build service's request verdict, in the desktop's own
     // field names, so the one done card reads both.
     verdict: job.result.verdict || null,
@@ -2056,6 +2081,9 @@ const COMMANDS = {
           // The bytes, not the names: the build service writes them back
           // to disk and hands the engine `--attach <file>` for each.
           attachments: attachmentsFor(attachments),
+          // "Make an icon for new apps" (IC-1017), from this browser.
+          // Read in place: some tests lift this method out on its own.
+          ...((() => { try { return localStorage.getItem("krate-ai-icon") === "0"; } catch (e) { return false; } })() ? { icon: false } : {}),
         }),
       });
     } catch (err) {
@@ -2658,8 +2686,23 @@ const COMMANDS = {
     return [{ name: "krate", label: "Krate AI", state: "working", detail: "", remedy: null }];
   },
   async refresh_agents() { return COMMANDS.agents(); },
-  async settings_get() { return { out_dir: "", agent: "krate" }; },
-  async settings_set() {},
+  async settings_get() { return { out_dir: "", agent: "krate", ...webSettings() }; },
+  async settings_set({ settings } = {}) {
+    // Only what a browser can keep: "Make an icon for new apps" (IC-1017).
+    if (settings && typeof settings.ai_icon === "boolean") {
+      try { localStorage.setItem("krate-ai-icon", settings.ai_icon ? "1" : "0"); } catch (e) {}
+    }
+  },
+  /* The app's icon (IC-1017). The build service changes the file in place
+   * and signs it again as the account; the page gets back the new icon. */
+  async app_icon({ path } = {}) {
+    const id = jobIdOf(path);
+    const own = id ? webIcons.get(id) : "";
+    return { own: Boolean(own), icon: own || "" };
+  },
+  async icon_remake({ path } = {}) { return webIcon(path, { remake: true }); },
+  async icon_use({ path, picture } = {}) { return webIcon(path, { picture }); },
+  async icon_clear({ path } = {}) { return webIcon(path, { clear: true }); },
   // A tab has no ~/.krate and no first run to remember: there is nothing
   // to install, no agent to choose, and the name comes from the account.
   // So the answer is a constant, and marking it is a no-op.

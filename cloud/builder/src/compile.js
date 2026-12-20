@@ -33,7 +33,8 @@ const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
  * app is made of fits here, and anything else -- build.rs, .cargo/,
  * rust-toolchain.toml, target/ -- is a way to change what the build does
  * rather than what the app is. */
-const TOP_FILES = new Set(["Cargo.toml", "Cargo.lock", "manifest.toml", "krate-check.toml"]);
+// icon.svg: the app's icon, drawn by the AI that wrote it (IC-1017).
+const TOP_FILES = new Set(["Cargo.toml", "Cargo.lock", "manifest.toml", "krate-check.toml", "icon.svg"]);
 const TOP_DIRS = new Set(["src", "assets"]);
 
 /* The words for the files people most often send by mistake, so the answer

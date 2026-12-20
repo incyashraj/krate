@@ -127,7 +127,7 @@ for a in "$@"; do
   if [ -n "$seen_dd" ]; then continue; fi
   case "$a" in
     --) seen_dd=1;;
-    --output|--agent|--transcript|--attach|--shoot|--auto-grant|--yes) ;;
+    --output|--agent|--transcript|--attach|--shoot|--auto-grant|--yes|--use|--remake|--clear) ;;
     -*) echo "error: unexpected argument '$a' found" >&2; exit 2;;
   esac
 done
@@ -194,6 +194,18 @@ if [ "$1" = "create" ]; then
   case "$*" in *OFFREQ*)
     [ -n "$transcript" ] && printf '{"ok":false,"verdict":"built a working, permission-gated .krate, but it does not serve the request: asked for a timer, built the starter"}' > "$transcript"
     exit 6;;
+  esac
+  exit 0
+fi
+# icon <file> [--use <png> | --remake --agent <a> | --clear] (IC-1017):
+# the file changes in place and the answer names the icon it wears now.
+if [ "$1" = "icon" ]; then
+  file="$2"
+  case "$3" in
+    --use) printf -- '-own' >> "$file"; echo '{"icon":"data:image/png;base64,T1dO","own":true}';;
+    --remake) printf -- '-drawn' >> "$file"; echo 'krate-spend: {"usd": 0.0123, "model": "claude-opus-5", "rounds": 1}' >&2; echo '{"icon":"data:image/png;base64,TkVX","own":true}';;
+    --clear) echo '{"icon":"data:image/png;base64,RE9D","own":false}';;
+    *) echo '{"icon":"data:image/png;base64,RE9D","own":false}';;
   esac
   exit 0
 fi
@@ -697,6 +709,29 @@ assert.match(lost.error, /restarted/i, "and says the machine restarted");
 
 // Ownership survives the restart too.
 assert.strictEqual((await get(`/build/${jobId}`, asBob)).status, 404, "ownership survives restart");
+
+/* ---- the app's icon (IC-1017) -------------------------------------------- */
+// A finished build names the icon it wears: here the engine says none of
+// its own, so the Krate document icon, and the page shows that.
+const iconed = JSON.parse((await get(`/build/${jobId}`, asAlice)).body);
+assert.strictEqual(iconed.result.icon, "data:image/png;base64,RE9D", "the build's icon reaches the page");
+assert.strictEqual(iconed.result.icon_own, false);
+// Only its maker changes it.
+assert.strictEqual((await post(`/build/${jobId}/icon`, { picture: "data:image/png;base64,iVBORw0KGgo=" }, asBob)).status, 404);
+assert.strictEqual((await post(`/build/${jobId}/icon`, {}, asAlice)).status, 400, "say which icon");
+assert.strictEqual((await post(`/build/${jobId}/icon`, { picture: "data:image/jpeg;base64,/9j/" }, asAlice)).status, 400, "the page sends a PNG it cropped");
+// "Use my own picture": the file itself changes, nothing is rebuilt.
+const own = await post(`/build/${jobId}/icon`, { picture: "data:image/png;base64,iVBORw0KGgo=" }, asAlice);
+assert.strictEqual(own.status, 200, own.body);
+assert.deepStrictEqual([JSON.parse(own.body).own, JSON.parse(own.body).icon], [true, "data:image/png;base64,T1dO"]);
+assert.strictEqual((await get(`/build/${jobId}/file`, asAlice)).body, "not-a-real-bundle-own", "the icon is in the file");
+// "Make another": one small request to the same AI.
+const again = await post(`/build/${jobId}/icon`, { remake: true }, asAlice);
+assert.strictEqual(again.status, 200, again.body);
+assert.strictEqual(JSON.parse(again.body).icon, "data:image/png;base64,TkVX");
+assert.strictEqual((await get(`/build/${jobId}/file`, asAlice)).body, "not-a-real-bundle-own-drawn");
+const after = JSON.parse((await get(`/build/${jobId}`, asAlice)).body);
+assert.strictEqual(after.result.icon, "data:image/png;base64,TkVX", "a later look sees the new icon");
 
 /* ---- expiry -------------------------------------------------------------- */
 builder.kill("SIGKILL");

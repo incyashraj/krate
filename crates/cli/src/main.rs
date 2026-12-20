@@ -22,6 +22,7 @@ mod agent_provider;
 mod api_author;
 mod api_key;
 mod apk_proof;
+mod app_icon;
 mod audit;
 mod authoring_context;
 mod engine_sweep;
@@ -1247,6 +1248,49 @@ enum Command {
         /// saying what it said.
         #[arg(long)]
         keep_prompt: bool,
+
+        /// Make no icon for this app. Without it the AI draws one in the same
+        /// pass (icon.svg) and the app wears it everywhere; with it the app
+        /// shows the Krate document icon until you give it one with
+        /// `krate icon --use`.
+        #[arg(long)]
+        no_icon: bool,
+    },
+
+    /// Show or change an app's icon, in place, without rebuilding it.
+    ///
+    /// With no change it says which icon the app wears. `--remake` asks the
+    /// same AI that made the app for another drawing: one small request.
+    /// `--use` takes your own PNG, JPG or SVG, cropped square. `--clear`
+    /// takes the icon away, and the app shows the Krate document icon.
+    /// Prints {"own": bool, "icon": "data:image/png;base64,..."}.
+    Icon {
+        /// The app.
+        bundle: PathBuf,
+
+        /// Ask the AI for another icon.
+        #[arg(long, conflicts_with_all = ["use_picture", "draw", "clear"])]
+        remake: bool,
+
+        /// Which AI draws it, for --remake. Same names as `krate create --agent`.
+        #[arg(long, requires = "remake")]
+        agent: Option<String>,
+
+        /// Use this picture (PNG, JPG or SVG) as the icon.
+        #[arg(long = "use", value_name = "PICTURE", conflicts_with_all = ["draw", "clear"])]
+        use_picture: Option<PathBuf>,
+
+        /// Use this drawing (an icon.svg) as the icon.
+        #[arg(long, value_name = "SVG", conflicts_with = "clear")]
+        draw: Option<PathBuf>,
+
+        /// Take the icon away.
+        #[arg(long)]
+        clear: bool,
+
+        /// Also write the icon the app wears to this PNG.
+        #[arg(long, value_name = "PNG")]
+        export: Option<PathBuf>,
     },
 
     /// Analyze an existing source project and explain how it can become a
@@ -2522,8 +2566,13 @@ fn run() -> Result<u8> {
             json,
             force,
             keep_prompt,
+            no_icon,
         } => {
             KEEP_PROMPT.store(keep_prompt, std::sync::atomic::Ordering::Relaxed);
+            if no_icon {
+                // Every child (the author agent, check-app) reads it there.
+                std::env::set_var("KRATE_AI_ICON", "0");
+            }
             let provider = build_provider(author_cmd.as_deref(), agent.as_deref());
             // Attachments go through the ordinary create, with every flag
             // the caller gave: the separate path they used ignored
@@ -2641,6 +2690,32 @@ fn run() -> Result<u8> {
             })
         }
         Command::Mcp => mcp::serve().map(|()| 0),
+        Command::Icon {
+            bundle,
+            remake,
+            agent,
+            use_picture,
+            draw,
+            clear,
+            export,
+        } => {
+            let change = if remake {
+                app_icon::Change::Remake {
+                    agent: agent.as_deref(),
+                }
+            } else if let Some(picture) = use_picture.as_deref() {
+                app_icon::Change::Use(picture)
+            } else if let Some(svg) = draw.as_deref() {
+                app_icon::Change::Draw(svg)
+            } else if clear {
+                app_icon::Change::Clear
+            } else {
+                app_icon::Change::Show
+            };
+            app_icon::command(&bundle, change, export.as_deref(), &|agent, prompt| {
+                ask_ai_once(agent, prompt, "draw")
+            })
+        }
         Command::Launch { bundle } => launch_app(&bundle),
         Command::Install {
             bundle,
@@ -5899,6 +5974,7 @@ fn revise_cli(
                 out,
                 attachments,
                 derived_from.clone(),
+                Some(bundle),
             ) {
                 // The verdict, already printed: exit 6, not an error (K-896).
                 if err.downcast_ref::<ChangeNotApplied>().is_some() {
@@ -6003,7 +6079,7 @@ fn revise_project_dir(
     ));
     copy_project(project, &copy)?;
     println!("==> changing the project in a working copy");
-    let result = revise_app_for_tui(&copy, change, provider, out, attachments, None);
+    let result = revise_app_for_tui(&copy, change, provider, out, attachments, None, None);
     let _ = fs::remove_dir_all(&copy);
     match result {
         Ok(()) => {
@@ -6058,7 +6134,15 @@ pub(crate) fn revise_app_for_tui_watched(
     // (K-310).
     let _claim = claim_destination(output)?;
     set_progress_sink(Some(std::sync::Arc::clone(progress)));
-    let result = revise_app_for_tui(source, change, provider, output, attachments, derived_from);
+    let result = revise_app_for_tui(
+        source,
+        change,
+        provider,
+        output,
+        attachments,
+        derived_from,
+        None,
+    );
     set_progress_sink(None);
     result
 }
@@ -6076,6 +6160,9 @@ pub(crate) fn derived_from_of(bundle: &Path) -> Option<krate_bundle::DerivedFrom
     krate_bundle::derived_from_record(bundle, at).ok()
 }
 
+/// `changed_from` is the app being changed when the result goes somewhere
+/// else (`krate revise --output`, the build service); `None` when it
+/// replaces `output` in place.
 pub(crate) fn revise_app_for_tui(
     source: &Path,
     change: &str,
@@ -6083,6 +6170,7 @@ pub(crate) fn revise_app_for_tui(
     output: &Path,
     attachments: &[PathBuf],
     derived_from: Option<krate_bundle::DerivedFrom>,
+    changed_from: Option<&Path>,
 ) -> Result<()> {
     // The change is authored in the app's own directory, so an attachment
     // goes in beside the code the same way it does for a new app.
@@ -6131,7 +6219,7 @@ pub(crate) fn revise_app_for_tui(
         derived_from,
         attachments: Vec::new(),
         provider: Some(provider.name().to_string()),
-        changed_from: Some(output.to_path_buf()),
+        changed_from: Some(changed_from.unwrap_or(output).to_path_buf()),
     })?;
     if code == 0 {
         remember_app(output);
@@ -8058,6 +8146,9 @@ fn pack_bundle(
     .with_context(|| format!("could not pack {}", output.display()))?;
     if let Some(dir) = &source {
         embed_listing(output, dir);
+        if let Some(line) = app_icon::report(&app_icon::embed(output, dir, None)) {
+            println!("{line}");
+        }
     }
     if needs_entry_rewrite {
         let _ = fs::remove_file(&rewritten);
@@ -12129,19 +12220,6 @@ fn explain_command(question: &str, agent: Option<&str>) -> Result<u8> {
     if question.trim().is_empty() {
         anyhow::bail!("ask a question");
     }
-    let api_vendor = agent.and_then(api_key::ApiVendor::parse);
-    let provider = match agent {
-        _ if api_vendor.is_some() => agent_provider::PROVIDERS[0],
-        Some(name) => resolve_agent(name)?,
-        None => agent_provider::first_installed().ok_or_else(|| {
-            anyhow::anyhow!("no AI is installed to ask; run `krate ai` to see the options")
-        })?,
-    };
-    // The organisation's `[studio]`, with the provider now known (IC-949).
-    fleet::ai_build(Some(match (api_vendor, agent) {
-        (Some(_), Some(name)) => name,
-        _ => provider.name(),
-    }))?;
     let reference =
         sdk_reference::render_reference(&sdk_reference::parse_sdk(sdk_reference::GUEST_SDK_SOURCE));
     let prompt = format!(
@@ -12156,17 +12234,43 @@ fn explain_command(question: &str, agent: Option<&str>) -> Result<u8> {
          {{\"answer\": \"your answer as plain text; it may contain newlines and `code`\"}}\n\n\
          The question:\n\n{question}\n\n{reference}"
     );
+    let (text, name) = ask_ai_once_named(agent, &prompt, "explain")?;
+    println!("{}", explain_answer(&text, &name)?);
+    Ok(0)
+}
+
+/// One question to an AI, one answer back, nothing changed: the way `plan`
+/// and `explain` ask -- a scratch folder, a two-minute limit, the
+/// provider's one-shot form or the API. `label` names the scratch folder.
+pub(crate) fn ask_ai_once(agent: Option<&str>, prompt: &str, label: &str) -> Result<String> {
+    ask_ai_once_named(agent, prompt, label).map(|(text, _)| text)
+}
+
+fn ask_ai_once_named(agent: Option<&str>, prompt: &str, label: &str) -> Result<(String, String)> {
+    let api_vendor = agent.and_then(api_key::ApiVendor::parse);
+    let provider = match agent {
+        _ if api_vendor.is_some() => agent_provider::PROVIDERS[0],
+        Some(name) => resolve_agent(name)?,
+        None => agent_provider::first_installed().ok_or_else(|| {
+            anyhow::anyhow!("no AI is installed to ask; run `krate ai` to see the options")
+        })?,
+    };
+    // The organisation's `[studio]`, with the provider now known (IC-949).
+    fleet::ai_build(Some(match (api_vendor, agent) {
+        (Some(_), Some(name)) => name,
+        _ => provider.name(),
+    }))?;
     let text = if let Some(vendor) = api_vendor {
-        api_author::ask_once(vendor, &prompt)?
+        api_author::ask_once(vendor, prompt)?
     } else {
         let program = agent_provider::which_on_path(provider.program())
             .unwrap_or_else(|| PathBuf::from(provider.program()));
         let mut command = ProcessCommand::new(program);
         agent_provider::with_tool_path(&mut command);
-        command.args(provider.plan_args(&prompt));
+        command.args(provider.plan_args(prompt));
         provider.configure(&mut command);
         agent_provider::with_sign_in(provider.name(), &mut command);
-        let scratch = std::env::temp_dir().join(format!("krate-explain-{}", std::process::id()));
+        let scratch = std::env::temp_dir().join(format!("krate-{label}-{}", std::process::id()));
         let _ = fs::create_dir_all(&scratch);
         command.current_dir(&scratch);
         command.stdout(std::process::Stdio::piped());
@@ -12193,8 +12297,7 @@ fn explain_command(question: &str, agent: Option<&str>) -> Result<u8> {
             String::from_utf8_lossy(&output.stderr)
         )
     };
-    println!("{}", explain_answer(&text, provider.name())?);
-    Ok(0)
+    Ok((text, provider.name().to_string()))
 }
 
 /// The answer an AI gave, as {"answer": "..."}: the JSON it was asked for
@@ -13057,6 +13160,11 @@ fn create_krate(req: CreateRequest) -> Result<u8> {
     //
     // A sibling rather than a temp dir, because the rename at the end has to
     // be atomic and a rename across filesystems is not.
+    // The maker turned AI icons off: a drawing the AI made anyway is not
+    // theirs, and does not ship (IC-1017).
+    if req.changed_from.is_none() && !app_icon::ai_icons_on() {
+        let _ = fs::remove_file(app_dir.join(app_icon::ICON_SVG));
+    }
     let mut staged = StagedOutput::beside(&req.output)?;
     let size = krate_bundle::pack_with_lineage(
         &packed_manifest,
@@ -13080,6 +13188,14 @@ fn create_krate(req: CreateRequest) -> Result<u8> {
         req.changed_from.as_deref(),
     )?;
     embed_listing(staged.path(), &app_dir);
+    // The app's icon, drawn in the same pass (IC-1017), signed with the rest.
+    let icon = app_icon::embed(staged.path(), &app_dir, req.changed_from.as_deref());
+    if let Some(line) = app_icon::report(&icon) {
+        if !req.json {
+            println!("==> {line}");
+        }
+        steps.push(serde_json::json!({"step": "icon", "detail": line}));
+    }
     steps.push(serde_json::json!({"step": "pack", "detail": format!("{} bytes", size)}));
     // Signed as its maker, here, before anything judges it (IC-983): the
     // bytes every check below runs on are the bytes that go out, and the
@@ -13190,9 +13306,19 @@ fn create_krate(req: CreateRequest) -> Result<u8> {
     // was thrown away. What a revision must prove is that the app's own
     // source changed and that it still builds, runs and stays behind its
     // wall -- the steps above. A revision that changed nothing is refused.
-    if let Some(before) = source_fingerprint_of_bundle(&req.output) {
-        let changed = before != source_fingerprint(&app_dir);
-        let detail = if changed {
+    // The app this changes: the file itself when the change lands in place,
+    // else the one it was made from (`--output`, the build service). Read
+    // from `req.output` alone, a change written elsewhere was never compared
+    // and fell back to the word check K-915 retired.
+    let changed_from = req.changed_from.as_deref().unwrap_or(&req.output);
+    if let Some(before) = source_fingerprint_of_bundle(changed_from) {
+        let code_changed = before != source_fingerprint(&app_dir);
+        // A change that only redrew the icon is a change too (IC-1017).
+        let icon_changed = app_icon::redrawn(&app_dir, changed_from);
+        let changed = code_changed || icon_changed;
+        let detail = if !code_changed && icon_changed {
+            "the app's icon changed, and the app still builds and runs".to_string()
+        } else if changed {
             "the app's code changed, and it still builds and runs".to_string()
         } else {
             "the app's code is the same as before -- nothing was changed".to_string()
@@ -13740,6 +13866,10 @@ How to work:\n\
    have not changed, it answers at once), so run it when you are done rather\n\
    than after every edit. Do not stop until it prints OK.\n\
 \n\
+A change to the app's icon is a change to icon.svg beside manifest.toml (the\n\
+rules are under \"The app's icon\" in KRATE_AUTHORING.md); otherwise leave\n\
+icon.svg as it is.\n\
+\n\
 Keep the same crate name, the same package name, and the same manifest unless\n\
 the change genuinely needs a new capability, or the failure above is in the\n\
 manifest. Changing them otherwise breaks the app's\n\
@@ -13943,6 +14073,9 @@ clicks, mouse position and key input all arrive through krate:ui/events;\n\
 windows resize; the camera streams real frames; net.http reaches the\n\
 internet. KRATE_AUTHORING.md is the authority, not your prior."
     );
+    // The icon, drawn in this same pass (IC-1017): said here and not only in
+    // the pack, because an inlined run never opens the pack.
+    prompt.push_str(&app_icon::author_prompt_line());
     if inline {
         // The essentials ride inside this very prompt: zero read round-trips
         // for the patterns, the rules, the catalog, and the model app. Only
@@ -14383,6 +14516,9 @@ fn run_provider_author(
     // or another .rs file is a change (K-949). The same fingerprint a
     // revision is compared by (comments aside, bindings left out).
     let starter_lib = source_fingerprint(Path::new(app_dir));
+    // The icon is not code (IC-1017): a fresh app that is only an icon is
+    // still the starter, but a change that redraws the icon is a change.
+    let icon_before = fs::read(Path::new(app_dir).join(app_icon::ICON_SVG)).ok();
     let file = fs::File::create(&transcript).ok();
 
     // Resolve to a full path the same way the readiness probe does, so an
@@ -15027,7 +15163,9 @@ fn run_provider_author(
         }
     }
     let lib_after = source_fingerprint(Path::new(app_dir));
-    if lib_after == starter_lib {
+    let icon_redrawn = request.starts_with(CHANGE_MARKER)
+        && fs::read(Path::new(app_dir).join(app_icon::ICON_SVG)).ok() != icon_before;
+    if lib_after == starter_lib && !icon_redrawn {
         // An untouched app usually means the agent explained instead of
         // writing -- but it is also exactly what an agent leaves behind when
         // every one of its tool calls failed. Codex with a broken Windows
@@ -19569,8 +19707,9 @@ fn run_component_inner(request: RunRequest) -> Result<u8> {
     // present as their calculator, the way a native app does. One process per
     // opened document already, so the identity is safe to set per process.
     //
-    // The icon is the bundle's own `assets/icon.png` when it ships one;
-    // otherwise the app keeps the Krate mark, which is the honest fallback.
+    // The icon is the app's own (drawn, chosen, or `assets/icon.png`) when
+    // it has one; otherwise the Krate document icon (IC-1017), the same one
+    // every other surface shows for an app with none.
     #[cfg(target_os = "macos")]
     {
         // Only GUI apps have a dock tile to name; a CLI app has no window and
@@ -19583,14 +19722,9 @@ fn run_component_inner(request: RunRequest) -> Result<u8> {
         }) {
             let icon = bundle
                 .as_ref()
-                .and_then(|bundle| bundle.assets_path().map(Path::to_path_buf))
-                .map(|assets| assets.join("icon.png"))
-                .filter(|path| path.is_file())
-                .and_then(|path| std::fs::read(path).ok())
-                // No icon of its own: the Krate mark, never the generic
-                // exec page. NSImage decodes .icns bytes as readily as PNG.
-                .or_else(|| krate_icon_source().and_then(|p| std::fs::read(p).ok()));
-            krate_adapter_macos::set_process_identity(&manifest.app.name, icon.as_deref());
+                .and_then(app_icon::opened_icon)
+                .unwrap_or_else(|| app_icon::DOC_ICON_PNG.to_vec());
+            krate_adapter_macos::set_process_identity(&manifest.app.name, Some(&icon));
         }
     }
 
@@ -19601,19 +19735,16 @@ fn run_component_inner(request: RunRequest) -> Result<u8> {
     // all show the app, not a generic square.
     #[cfg(target_os = "linux")]
     if let Some(manifest) = manifest {
-        if let Some(icon) = bundle
+        let icon = bundle
             .as_ref()
-            .and_then(|bundle| bundle.assets_path().map(Path::to_path_buf))
-            .map(|assets| assets.join("icon.png"))
-            .filter(|path| path.is_file())
-        {
-            let dest = std::env::temp_dir().join(format!(
-                "krate-icon-{}.png",
-                manifest.app.id.replace(['/', ':'], "-")
-            ));
-            if fs::copy(&icon, &dest).is_ok() {
-                std::env::set_var("KRATE_WINDOW_ICON", &dest);
-            }
+            .and_then(app_icon::opened_icon)
+            .unwrap_or_else(|| app_icon::DOC_ICON_PNG.to_vec());
+        let dest = std::env::temp_dir().join(format!(
+            "krate-icon-{}.png",
+            manifest.app.id.replace(['/', ':'], "-")
+        ));
+        if fs::write(&dest, &icon).is_ok() {
+            std::env::set_var("KRATE_WINDOW_ICON", &dest);
         }
     }
 
@@ -21625,21 +21756,23 @@ fn install_bundle(bundle_path: &Path, prefix: &Path) -> Result<PathBuf> {
     // The app's own artwork when it ships one, so Finder and the dock show the
     // app rather than the Krate mark.
     //
-    // When it ships none, fall back to Krate's own icon rather than leaving
+    // When it has none, the Krate document icon (IC-1017) rather than leaving
     // CFBundleIconFile unset: an app with no icon gets the blank sheet of
-    // paper, which reads as broken. The Krate mark says "this is a Krate app",
-    // which is true and looks deliberate.
-    let icon_name = opened
-        .assets_path()
-        .map(|assets| assets.join("icon.png"))
-        .filter(|path| path.is_file())
-        .and_then(|icon| write_icns(&icon, &resources.join("AppIcon.icns")).ok())
+    // paper, which reads as broken, and every other surface shows the Krate
+    // document icon for an app with none.
+    let icon_png =
+        app_icon::opened_icon(&opened).unwrap_or_else(|| app_icon::DOC_ICON_PNG.to_vec());
+    let icon_file = resources.join(".AppIcon.png");
+    let icon_name = fs::write(&icon_file, &icon_png)
+        .ok()
+        .and_then(|()| write_icns(&icon_file, &resources.join("AppIcon.icns")).ok())
         .map(|()| "AppIcon")
         .or_else(|| {
             krate_icon_source()
                 .and_then(|source| fs::copy(source, resources.join("AppIcon.icns")).ok())
                 .map(|_| "AppIcon")
         });
+    let _ = fs::remove_file(&icon_file);
 
     let icon_entry = icon_name
         .map(|icon| format!("    <key>CFBundleIconFile</key>\n    <string>{icon}</string>\n"))
@@ -21833,21 +21966,12 @@ fn install_app(bundle_path: &Path, prefix: Option<&Path>, dry_run: bool) -> Resu
     fs::copy(bundle_path, staging.join("app.krate"))
         .with_context(|| format!("copying the app into {}", staging.display()))?;
 
-    // The app's own icon when it ships one, the Krate mark otherwise; the
-    // desktop entry takes an absolute path, so no theme install is needed.
-    let mut have_icon = false;
-    if let Some(icon) = opened
-        .assets_path()
-        .map(|assets| assets.join("icon.png"))
-        .filter(|path| path.is_file())
-    {
-        have_icon = fs::copy(&icon, staging.join("icon.png")).is_ok();
-    }
-    if !have_icon {
-        if let Some(mark) = krate_icon_png_source() {
-            have_icon = fs::copy(mark, staging.join("icon.png")).is_ok();
-        }
-    }
+    // The app's own icon when it has one, the Krate document icon otherwise
+    // (IC-1017); the desktop entry takes an absolute path, so no theme
+    // install is needed.
+    let icon_png =
+        app_icon::opened_icon(&opened).unwrap_or_else(|| app_icon::DOC_ICON_PNG.to_vec());
+    let have_icon = fs::write(staging.join("icon.png"), &icon_png).is_ok();
     publish_staged(&staging, &app_dir, &apps.join(format!(".{slug}.replaced")))?;
     let payload = app_dir.join("app.krate");
     let icon_path = app_dir.join("icon.png");
@@ -21936,12 +22060,10 @@ fn install_app(bundle_path: &Path, prefix: Option<&Path>, dry_run: bool) -> Resu
     fs::create_dir_all(&staging)?;
     fs::copy(bundle_path, staging.join("app.krate"))
         .with_context(|| format!("copying the app into {}", staging.display()))?;
-    let have_icon = opened
-        .assets_path()
-        .map(|assets| assets.join("icon.png"))
-        .and_then(|icon| fs::read(icon).ok())
-        .and_then(|png| ico_from_png(&png))
-        .is_some_and(|ico| fs::write(staging.join("app.ico"), ico).is_ok());
+    let have_icon =
+        Some(app_icon::opened_icon(&opened).unwrap_or_else(|| app_icon::DOC_ICON_PNG.to_vec()))
+            .and_then(|png| ico_from_png(&png))
+            .is_some_and(|ico| fs::write(staging.join("app.ico"), ico).is_ok());
     publish_staged(
         &staging,
         &app_dir,
@@ -22404,17 +22526,6 @@ mod desktop_entry_tests {
             String::from_utf8_lossy(&out.stderr)
         );
     }
-}
-
-/// The Krate mark as a PNG, for Linux launcher entries.
-#[cfg(target_os = "linux")]
-fn krate_icon_png_source() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    ["../share/krate/krate-app-icon.png", "krate-app-icon.png"]
-        .into_iter()
-        .map(|rel| dir.join(rel))
-        .find(|p| p.is_file())
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]

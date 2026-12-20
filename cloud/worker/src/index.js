@@ -42,6 +42,7 @@ import { mailInvite } from "./org-mail.js";
 import { tellPublished, tellMade } from "./mail.js";
 import { emailHtml } from "./mail-layout.js";
 import { bytesReader, zipListing, zipEntry, asText } from "./code-changes.js";
+import { storeIconFrom, iconOf, isIconPng, docIcon } from "./app-icon.js";
 import { newsMail, wantsNews, unsubscribeRoute, meMailRoute } from "./mail-prefs.js";
 import { announceRoute, deskMailApi, deskMailScript, DESK_MAIL_STYLE, runQueuedAnnouncements, renderAnnouncement } from "./mail-announce.js";
 import { refusalsExhausted, noteRefusal, isRefusal, rateLimitedAnswer } from "./org-limits.js";
@@ -1778,6 +1779,8 @@ async function admitJudged(env, { identity, judgement, hash, size, fields, store
     version_url: `${base}/a/${short}`,
     full_url: `${base}/a/${hash}`,
     id: hash,
+    // The icon it wears everywhere (IC-1017), taken from the bytes.
+    ...(await iconOf(env, base, hash)),
     ...(line ? { line: line.id, version: line.n, updated: line.n > 1 } : {}),
     // The receipt: what the store holds, read back, not what was sent.
     stored: { size: stored.size, sha256: stored.sha256 },
@@ -1813,7 +1816,7 @@ async function admitJudged(env, { identity, judgement, hash, size, fields, store
   // under the app's own link so a new version replaces its row.
   if (meta.phone) {
     try {
-      await indexPut(env, { url: result.url, hash, meta, phone: meta.phone });
+      await indexPut(env, { url: result.url, hash, meta, phone: meta.phone, icon: await iconOf(env, base, hash) });
     } catch (_) {
       // A quota day: the app is live at its link; the next publish lists it.
     }
@@ -2810,6 +2813,7 @@ async function putIcon(request, hash, env) {
   if (!(body[0] === 0x89 && body[1] === 0x50 && body[2] === 0x4e && body[3] === 0x47)) {
     return text("that is not a PNG", 422);
   }
+  if (!isIconPng(body)) return text("an icon is square", 422);
   await env.BUNDLES.put(`icon:${hash}`, body, {
     httpMetadata: { contentType: "image/png" },
   });
@@ -3092,6 +3096,8 @@ async function mobileLanding(hash, env, via = "-") {
   const shot = (await env.BUNDLES.head(`shot:${hash}`))
     ? `${base}/shot/${hash}`
     : null;
+  // The app's icon above its name (IC-1017), or the Krate document icon.
+  const { icon } = await iconOf(env, base, hash);
   const esc = (s) =>
     s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -3101,6 +3107,8 @@ async function mobileLanding(hash, env, via = "-") {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(name)} -- a Krate app</title>
+<link rel="icon" href="${esc(icon)}">
+<link rel="apple-touch-icon" href="${esc(icon)}">
 <style>
   body { margin: 0; background: #0a0a0a; color: #fff; font-family: -apple-system, system-ui, sans-serif;
          min-height: 100vh; display: flex; align-items: center; justify-content: center;
@@ -3109,6 +3117,7 @@ async function mobileLanding(hash, env, via = "-") {
   .card { border: 1px solid #1f2228; border-radius: 16px; background: #0f1012; overflow: hidden;
           margin-bottom: 20px; box-shadow: 0 20px 60px rgba(0,0,0,0.5); }
   .card img { width: 100%; display: block; }
+  .icon { display: block; width: 76px; height: 76px; border-radius: 18px; margin: 0 auto 14px; object-fit: cover; }
   h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; margin: 0 0 4px; }
   .by { color: rgba(255,255,255,0.45); font-size: 14px; margin: 0 0 18px; }
   p { color: rgba(255,255,255,0.6); font-size: 15px; line-height: 1.55; margin: 0 0 24px; }
@@ -3123,6 +3132,7 @@ async function mobileLanding(hash, env, via = "-") {
 <body>
 <main>
   ${shot ? `<div class="card"><img src="${shot}" alt=""></div>` : ""}
+  <img class="icon" src="${esc(icon)}" alt="" width="76" height="76">
   <h1>${esc(name)}</h1>
   ${author ? `<p class="by">by ${esc(author)}</p>` : ""}
   ${await newerVersionLine(env, hash, base)}
@@ -3213,6 +3223,7 @@ function mcpDeps(env) {
       const found = await findListing(ref, env);
       if (found && found.row && !found.row.unlisted) {
         found.shot = (await env.BUNDLES.head(`shot:${found.hash}`)) ? `${base}/shot/${found.hash}` : null;
+        Object.assign(found, await iconOf(env, base, found.hash));
       }
       return found;
     },
@@ -3250,6 +3261,8 @@ async function meta(ref, env) {
     id: hash,
     url: `${base}/a/${hash}`,
     shot: shot ? `${base}/shot/${hash}` : null,
+    // Its own icon, else the Krate document icon: always an address.
+    ...(await iconOf(env, base, hash)),
     meta: {
       name: m.name,
       description: m.description,
@@ -3469,7 +3482,10 @@ async function list(env, url) {
         ]);
         return [id, {
           shot: shot ? `${base}/shot/${id}` : null,
-          icon: icon ? `${base}/icon/${id}` : null,
+          // Always an address (IC-1017): the app's own icon, else the Krate
+          // document icon, so no surface draws a blank or a letter.
+          icon: icon ? `${base}/icon/${id}` : docIcon(base),
+          icon_own: Boolean(icon),
         }];
       }),
     ),
@@ -6260,6 +6276,10 @@ async function storeBundle(env, hash, body, customMetadata) {
         "sent); nothing was published",
     };
   }
+  // The icon the bundle carries, beside it (IC-1017). Never for an
+  // organisation's candidate: /icon/<hash> is public, and a private app's
+  // digest must not answer there.
+  if (!customMetadata) await storeIconFrom(env, hash, body);
   return { size: stored.size, sha256: storedSha };
 }
 
@@ -6445,6 +6465,12 @@ async function developerRoute(request, url, login, env) {
         ? unknownDeveloperPage(login)
         : json({ error: "no such developer", login }, 404);
     }
+    if (wantsPage) {
+      const base = (env.PUBLIC_BASE || "").replace(/\/$/, "");
+      await Promise.all(apps.map(async (app) => {
+        app.icon = (await iconOf(env, base, app.current)).icon;
+      }));
+    }
     return wantsPage
       ? developerPage(login, apps, env)
       : json({
@@ -6494,7 +6520,8 @@ async function developerRoute(request, url, login, env) {
     });
   }
   const meta = await appMeta(env, channel.current);
-  return appPage(login, channel, meta, env);
+  const { icon } = await iconOf(env, base, channel.current);
+  return appPage(login, channel, { ...(meta || {}), icon }, env);
 }
 
 /// Every app this developer has published, newest first.
@@ -6651,6 +6678,8 @@ h1 { font-size:26px; margin:0 0 6px; letter-spacing:-0.01em; }
 .shot { width:132px; height:88px; flex:none; border-radius:10px;
   border:1px solid var(--line); object-fit:cover; object-position:top center;
   background:rgba(255,255,255,0.04); }
+.icon { width:56px; height:56px; flex:none; border-radius:13px; object-fit:cover; }
+.icon.big { width:84px; height:84px; border-radius:19px; margin:0 0 14px; }
 .app h2 { font-size:16px; margin:0 0 4px; font-weight:560; }
 .app p { margin:0 0 6px; color:var(--muted); font-size:13.5px; }
 .meta { color:var(--faint); font-size:12px; }
@@ -6723,10 +6752,9 @@ function developerPage(login, apps, env) {
         .map((app) => {
           const size = app.meta && app.meta.size ? `${Math.round(app.meta.size / 1024)} KB` : "";
           const desc = escapeForHtml(plainDescription(app.meta && app.meta.description));
-          const shot = app.meta && app.meta.shot
-            ? `<img class="shot" src="${base}/shot/${escapeForHtml(app.current)}" alt="${escapeForHtml(app.name)}" loading="lazy" />`
-            : `<div class="shot"></div>`;
-          return `<div class="app">${shot}<div>
+          // The app's own icon, else the Krate document icon (IC-1017).
+          const icon = `<img class="icon" src="${escapeForHtml(app.icon || docIcon(base))}" alt="" loading="lazy" />`;
+          return `<div class="app">${icon}<div>
             <h2><a href="${escapeForHtml(app.href || `/${app.slug}`)}">${escapeForHtml(app.name)}</a></h2>
             ${desc ? `<p>${desc}</p>` : ""}
             <div class="meta">${size}${size ? " &middot; " : ""}runs on Mac, Windows and Linux</div>
@@ -6759,7 +6787,8 @@ function appPage(login, channel, meta, env) {
   const desc = plainDescription(meta && meta.description);
   return htmlPage(
     `${channel.name || channel.slug} by ${login}`,
-    `<h1>${escapeForHtml(channel.name || channel.slug)}</h1>
+    `<img class="icon big" src="${escapeForHtml((meta && meta.icon) || docIcon(base))}" alt="" />
+     <h1>${escapeForHtml(channel.name || channel.slug)}</h1>
      <p class="sub">by <a href="/">${escapeForHtml(login)}</a>${size ? ` &middot; ${size}` : ""} &middot; runs on Mac, Windows and Linux</p>
      ${shot}
      ${desc ? `<p>${escapeForHtml(desc)}</p>` : ""}
@@ -8059,7 +8088,11 @@ async function myApps(request, env) {
     }
   }
   out.sort((a, b) => b.published - a.published);
-  return json({ apps: out.slice(0, 50) });
+  const base = (env.PUBLIC_BASE || "").replace(/\/$/, "");
+  const apps = await Promise.all(
+    out.slice(0, 50).map(async (app) => ({ ...app, ...(await iconOf(env, base, app.hash)) })),
+  );
+  return json({ apps });
 }
 
 // The claim comes from the NEW person's browser right after their first

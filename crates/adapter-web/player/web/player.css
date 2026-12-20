@@ -52,6 +52,7 @@ img { display: block; }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 16px; letter-spacing: -.035em; }
 .who { min-width: 0; flex: 1; display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--ink-2); }
 .who #whoName { font-weight: 500; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.who .appic { flex: none; width: 26px; height: 26px; border-radius: 7px; object-fit: cover; box-shadow: 0 0 0 1px var(--line); }
 .who .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 4px var(--green-soft); }
 .who .sig { flex: none; font-size: 12.5px; color: var(--ink-3); }
 .acts { margin-left: auto; display: flex; gap: 6px; }

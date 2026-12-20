@@ -634,14 +634,24 @@ struct Settings {
     /// app's build record, not only its fingerprint. Off unless chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     keep_prompt: Option<bool>,
+    /// "Make an icon for new apps" (IC-1017): the AI draws each new app's
+    /// icon in the same pass. On unless turned off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ai_icon: Option<bool>,
 }
 
 /// Studio's mark on what it builds (IC-954): the engine's build record says
 /// "krate studio", and keeps the request when the person chose to.
 fn studio_build(cmd: &mut Command) {
     cmd.env("KRATE_BUILT_BY", "studio");
-    if settings_get().keep_prompt == Some(true) {
+    let settings = settings_get();
+    if settings.keep_prompt == Some(true) {
         cmd.arg("--keep-prompt");
+    }
+    // The engine and the AI it drives read this; a change keeps the icon
+    // the app already has either way.
+    if settings.ai_icon == Some(false) {
+        cmd.env("KRATE_AI_ICON", "0");
     }
 }
 
@@ -662,6 +672,7 @@ impl Default for Settings {
             out_dir: dirs_home().join("Krate Apps").display().to_string(),
             agent: "claude".to_string(),
             keep_prompt: None,
+            ai_icon: None,
         }
     }
 }
@@ -701,11 +712,15 @@ fn settings_set(settings: Settings) -> Result<(), String> {
     let mut settings = settings;
     // A screen that saves only the folder and the AI leaves the person's
     // "Keep the request with the app" choice as it was.
+    let stored = std::fs::read_to_string(studio_dir().join("settings.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Settings>(&text).ok());
     if settings.keep_prompt.is_none() {
-        settings.keep_prompt = std::fs::read_to_string(studio_dir().join("settings.json"))
-            .ok()
-            .and_then(|text| serde_json::from_str::<Settings>(&text).ok())
-            .and_then(|stored| stored.keep_prompt);
+        settings.keep_prompt = stored.as_ref().and_then(|stored| stored.keep_prompt);
+    }
+    // And "Make an icon for new apps" the same way.
+    if settings.ai_icon.is_none() {
+        settings.ai_icon = stored.as_ref().and_then(|stored| stored.ai_icon);
     }
     let body = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
     write_private_atomic(&studio_dir().join("settings.json"), body.as_bytes())
@@ -1401,6 +1416,123 @@ async fn read_image(path: String) -> Result<String, String> {
     ))
 }
 
+/* ---- the app's icon (IC-1017) ------------------------------------------ */
+
+/// The icon a .krate carries, as a data URL: the one its AI drew or its
+/// maker chose, else the `assets/icon.png` it ships. `None` for an app with
+/// none, which every surface shows as the Krate document icon.
+fn bundle_icon(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    let mut archive = zip::ZipArchive::new(file).ok()?;
+    for name in ["ext/krate/icon/icon.png", "assets/icon.png"] {
+        let Ok(entry) = archive.by_name(name) else {
+            continue;
+        };
+        if entry.size() > 512 * 1024 {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        if entry.take(512 * 1024).read_to_end(&mut bytes).is_ok()
+            && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        {
+            return Some(format!(
+                "data:image/png;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(bytes)
+            ));
+        }
+    }
+    None
+}
+
+/// `{own, icon}`: whether the app wears its own icon, and that icon as a
+/// data URL ("" when it wears the Krate document icon).
+fn icon_answer(path: &Path) -> serde_json::Value {
+    let icon = bundle_icon(path).unwrap_or_default();
+    serde_json::json!({ "own": !icon.is_empty(), "icon": icon })
+}
+
+/// Run `krate icon <path> <args>`: the engine changes the icon in place and
+/// signs the app again; Studio only asks.
+fn run_icon(path: &Path, args: &[&std::ffi::OsStr]) -> Result<serde_json::Value, String> {
+    let engine = engine()?;
+    let out = silent_cmd(&engine)
+        .current_dir(studio_dir())
+        .arg("icon")
+        .arg(path)
+        .args(args)
+        .output()
+        .map_err(|err| format!("could not run the Krate engine: {err}"))?;
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr);
+        let line = said
+            .lines()
+            .map(|l| l.trim().trim_start_matches("Error:").trim())
+            .find(|l| !l.is_empty())
+            .unwrap_or("the icon could not be changed");
+        return Err(line.to_string());
+    }
+    Ok(icon_answer(path))
+}
+
+#[tauri::command]
+async fn app_icon(path: String) -> Result<serde_json::Value, String> {
+    let path = existing(&path)?;
+    Ok(icon_answer(&path))
+}
+
+/// "Make another": the same AI that made the app draws a new icon. One
+/// small request, nothing rebuilt.
+#[tauri::command]
+async fn icon_remake(path: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = existing(&path)?;
+        let agent = settings_get().agent;
+        run_icon(
+            &path,
+            &["--remake".as_ref(), "--agent".as_ref(), agent.as_ref()],
+        )
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+/// "Use my own picture": the picture the person chose, cropped square in
+/// the window, as a PNG data URL.
+#[tauri::command]
+async fn icon_use(path: String, picture: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = existing(&path)?;
+        let b64 = picture
+            .strip_prefix("data:image/png;base64,")
+            .ok_or_else(|| "pick a PNG, JPG or SVG picture".to_string())?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64.trim())
+            .map_err(|_| "that picture could not be read".to_string())?;
+        if bytes.len() > 8 * 1024 * 1024 {
+            return Err("that picture is too big; pick one under 8 MB".to_string());
+        }
+        let staged = studio_dir().join(format!(".icon-{}.png", std::process::id()));
+        std::fs::write(&staged, &bytes).map_err(|err| err.to_string())?;
+        let answer = run_icon(&path, &["--use".as_ref(), staged.as_os_str()]);
+        let _ = std::fs::remove_file(&staged);
+        answer
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+/// No icon: the app wears the Krate document icon.
+#[tauri::command]
+async fn icon_clear(path: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = existing(&path)?;
+        run_icon(&path, &["--clear".as_ref()])
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
 /// A native picker for exactly one PNG, for the publish sheet's screenshot
 /// and logo slots.
 #[tauri::command]
@@ -1585,6 +1717,10 @@ struct CreateResult {
     /// each "asked for / but" pair.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     verdict_detail: Option<String>,
+    /// The app's own icon as a data URL (IC-1017), empty when it has none
+    /// and wears the Krate document icon.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    icon: String,
 }
 
 /// Exit 6 is the engine's own request verdict: the app built, runs, and is
@@ -2441,6 +2577,7 @@ fn run_author(
         size: human_size(bytes),
         asks,
         shot: shoot(engine, out_path).unwrap_or_default(),
+        icon: bundle_icon(out_path).unwrap_or_default(),
         source_dir,
         verdict: if off_request {
             Some("off-request".to_string())
@@ -6567,6 +6704,10 @@ fn main() {
             account_login,
             account_logout,
             app_info,
+            app_icon,
+            icon_remake,
+            icon_use,
+            icon_clear,
             login_browser,
             login_email,
             open_krate,

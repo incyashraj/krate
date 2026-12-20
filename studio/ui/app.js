@@ -1195,7 +1195,10 @@ function renderSessions(sessions) {
     const size = s.result && s.result.size ? ` · ${s.result.size}` : "";
     const hasShot = s.result && s.result.shot;
     card.innerHTML = `<div class="thumb-well${hasShot ? "" : " blank"}"></div>
-      <div class="card-body"><p class="name"></p><p class="meta"></p></div>`;
+      <div class="card-body"><div class="card-txt"><p class="name"></p><p class="meta"></p></div></div>`;
+    // The app's own icon beside its name; the Krate document icon when it
+    // has none (IC-1017).
+    if (s.result && s.result.path) card.querySelector(".card-body").prepend(appIconImg(s.result, "app-ic"));
     const well = card.querySelector(".thumb-well");
     if (hasShot) {
       const img = document.createElement("img");
@@ -1317,6 +1320,7 @@ function openSession(s) {
   // still looking selected -- the rail quietly disagreeing with the screen.
   if (window.__paintDrawerSessions) window.__paintDrawerSessions();
   $("railTitle").textContent = state.session.title;
+  paintAppIcons();
   $("thread").innerHTML = "";
   resetPanel();
   const msgs = state.session.messages;
@@ -2786,6 +2790,7 @@ function finishBuild(result) {
       .catch(() => {});
   }
   built.result = result;
+  settleResultIcon(built);
   const mins = Math.round((Date.now() - state.startedAt) / 60000);
   const version = state.buildVersion || (built.builds || 0) + 1;
   built.builds = version;
@@ -5356,18 +5361,14 @@ function catLabel(id) {
 
 /* Apps have no uploaded logos, so each gets a monogram tile whose colour is
    derived from its own name -- stable across sessions, distinct across apps. */
-function appTile(name) {
-  let h = 0;
-  for (const ch of name) h = (h * 31 + ch.codePointAt(0)) % 360;
-  const tile = document.createElement("span");
-  tile.className = "cloud-icon";
-  tile.style.background =
-    `linear-gradient(135deg, hsl(${h} 42% 30%), hsl(${(h + 40) % 360} 46% 18%))`;
-  const words = name.trim().split(/\s+/);
-  tile.textContent = words.length > 1
-    ? (words[0][0] + words[1][0]).toUpperCase()
-    : clip(name, 2).replace(/^./, (c) => c.toUpperCase());
-  return tile;
+/* What a Krate Cloud app with no icon of its own wears (IC-1017): the Krate
+ * document icon, never a letter. */
+function appTile() {
+  const icon = document.createElement("img");
+  icon.className = "cloud-icon";
+  icon.src = ICON_DOC;
+  icon.alt = "";
+  return icon;
 }
 
 async function openCloud() {
@@ -5464,10 +5465,10 @@ function showCloudApp(app) {
     icon.className = "cloud-icon";
     icon.src = app.icon;
     icon.alt = "";
-    icon.onerror = () => icon.replaceWith(appTile(meta.name || "App"));
+    icon.onerror = () => icon.replaceWith(appTile());
     head.appendChild(icon);
   } else {
-    head.appendChild(appTile(meta.name || "App"));
+    head.appendChild(appTile());
   }
 
   $("detailName").textContent = meta.name || "Untitled app";
@@ -5836,10 +5837,10 @@ function cloudCard(app) {
       icon.className = "cloud-icon";
       icon.src = app.icon;
       icon.alt = "";
-      icon.onerror = () => icon.replaceWith(appTile(meta.name || "App"));
+      icon.onerror = () => icon.replaceWith(appTile());
       head.appendChild(icon);
     } else {
-      head.appendChild(appTile(meta.name || "App"));
+      head.appendChild(appTile());
     }
     const titles = document.createElement("div");
     titles.className = "cloud-titles";
@@ -5937,6 +5938,177 @@ function currentApp() {
   const r = state.session && state.session.result;
   return r && r.path ? r : null;
 }
+
+/* ---- the app's icon (IC-1017) --------------------------------------------
+ * The AI draws each app's icon in the same pass that writes it, and every
+ * place an app appears shows it: the card, the shelf, the session's title,
+ * the done row. An app with no icon wears the Krate document icon, never a
+ * blank or a letter. The maker keeps it, asks for another (one small
+ * request to the same AI), or uses their own picture, cropped square here
+ * and painted into the app by the engine; nothing is rebuilt. */
+const ICON_DOC = "krate-document-icon.png";
+const ICON_KEEP_SIDE = 192;
+
+function appIconSrc(result) {
+  return (result && result.icon) || ICON_DOC;
+}
+
+/* A picture as a square PNG data URL `side` wide: the middle square of it,
+ * so a wide photo is cropped and never squashed. SVG, PNG and JPG alike,
+ * through the browser's own decoder. */
+function squarePicture(src, side) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const w = img.naturalWidth || side, h = img.naturalHeight || side;
+      const crop = Math.min(w, h);
+      const c = document.createElement("canvas");
+      c.width = side; c.height = side;
+      const g = c.getContext("2d");
+      g.imageSmoothingQuality = "high";
+      g.drawImage(img, (w - crop) / 2, (h - crop) / 2, crop, crop, 0, 0, side, side);
+      try { resolve(c.toDataURL("image/png")); } catch (e) { reject(e); }
+    };
+    img.onerror = () => reject(new Error("that picture could not be read; pick a PNG, JPG or SVG"));
+    img.src = src;
+  });
+}
+
+/* The icon a session keeps: a small copy, so sixty sessions stay light. */
+async function keepIcon(session, answer) {
+  if (!session || !session.result) return;
+  // `own: false` is the Krate document icon, which is not kept: every
+  // surface already falls back to it.
+  const big = answer && answer.own !== false ? answer.icon : "";
+  let small = "";
+  if (big) { try { small = await squarePicture(big, ICON_KEEP_SIDE); } catch (e) { small = big; } }
+  session.result.icon = small;
+  session.result.icon_own = Boolean(big);
+  paintAppIcons();
+  persistSession(session);
+}
+
+/* Every icon on screen that belongs to the open session. */
+function paintAppIcons() {
+  const r = state.session && state.session.result;
+  const src = appIconSrc(r);
+  for (const id of ["railIcon", "doneIcon"]) {
+    const el = $(id);
+    if (el && el.getAttribute("src") !== src) el.setAttribute("src", src);
+  }
+  const rail = $("railIcon");
+  if (rail) rail.classList.toggle("hidden", !(r && r.path));
+  document.dispatchEvent(new CustomEvent("kr-icon", { detail: { src } }));
+}
+
+/* A built app arrives with its icon at full size; keep the small copy. */
+function settleResultIcon(session) {
+  const r = session && session.result;
+  if (!r) return;
+  if (r.icon && r.icon.length > 24000) keepIcon(session, { icon: r.icon, own: true });
+  else paintAppIcons();
+}
+
+/* An <img> that shows an app's icon and falls back to the Krate document
+ * icon if its own picture will not load. */
+function appIconImg(result, cls) {
+  const img = document.createElement("img");
+  img.className = cls || "app-ic";
+  img.alt = "";
+  img.decoding = "async";
+  img.src = appIconSrc(result);
+  img.addEventListener("error", () => { if (img.getAttribute("src") !== ICON_DOC) img.src = ICON_DOC; });
+  return img;
+}
+
+/* The icon sheet: what the app wears, and the three choices. */
+let iconSheetBusy = false;
+function openIconSheet(anchor) {
+  const app = currentApp();
+  const session = state.session;
+  if (!app || !session) return;
+  document.querySelectorAll(".kr-icosheet").forEach((n) => n.remove());
+  const sheet = document.createElement("div");
+  sheet.className = "kr-pop kr-icosheet";
+  sheet.setAttribute("role", "dialog");
+  sheet.setAttribute("aria-label", "App icon");
+  sheet.innerHTML =
+    `<div class="kr-ico-top"><img class="kr-ico-big" alt="This app's icon"><div class="kr-ico-txt"><b>App icon</b><span class="kr-ico-why"></span></div></div>` +
+    `<div class="kr-ico-acts"><button type="button" class="btn kr-dark" data-ic="remake">Make another</button>` +
+    `<button type="button" class="btn kr-ghost" data-ic="own">Use my own picture</button>` +
+    `<button type="button" class="btn kr-plain" data-ic="keep">Keep it</button></div>` +
+    `<p class="kr-ico-say" aria-live="polite"></p>` +
+    `<input type="file" accept="image/png,image/jpeg,image/svg+xml,.png,.jpg,.jpeg,.svg" hidden>`;
+  document.body.appendChild(sheet);
+  const big = sheet.querySelector(".kr-ico-big");
+  const why = sheet.querySelector(".kr-ico-why");
+  const say = sheet.querySelector(".kr-ico-say");
+  const file = sheet.querySelector("input[type=file]");
+  const paint = () => {
+    const r = session.result || {};
+    big.src = appIconSrc(r);
+    why.textContent = r.icon_own === false || !r.icon
+      ? "None yet, so it shows the Krate icon. Make one, or use your own picture."
+      : "It shows on the dock, phones, its Krate Cloud card and shared links.";
+  };
+  paint();
+  const place = () => {
+    const box = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
+    const w = sheet.offsetWidth, h = sheet.offsetHeight;
+    if (!box || window.innerWidth < 520) { sheet.classList.add("kr-ico-low"); return; }
+    let left = Math.min(Math.max(12, box.left), window.innerWidth - w - 12);
+    let top = box.bottom + 8;
+    if (top + h > window.innerHeight - 12) top = Math.max(12, box.top - h - 8);
+    sheet.style.left = `${left}px`; sheet.style.top = `${top}px`;
+  };
+  place();
+  const close = () => { sheet.remove(); document.removeEventListener("pointerdown", outside, true); document.removeEventListener("keydown", esc, true); };
+  const outside = (e) => { if (!sheet.contains(e.target) && !iconSheetBusy) close(); };
+  const esc = (e) => { if (e.key === "Escape" && !iconSheetBusy) close(); };
+  setTimeout(() => document.addEventListener("pointerdown", outside, true), 0);
+  document.addEventListener("keydown", esc, true);
+  const busy = (on, words) => {
+    iconSheetBusy = on;
+    sheet.classList.toggle("busy", on);
+    sheet.querySelectorAll("button").forEach((b) => { b.disabled = on; });
+    say.textContent = words || "";
+    place();   // a line said can make it taller; keep it clear of its anchor
+  };
+  const change = async (command, args, working) => {
+    busy(true, working);
+    try {
+      const answer = await invoke(command, { path: app.path, ...args });
+      await keepIcon(session, answer);
+      paint();
+      busy(false, answer && answer.icon ? "Done. Keep it, or make another." : "");
+    } catch (e) {
+      busy(false, String(e && e.message ? e.message : e).replace(/^error:\s*/i, ""));
+    }
+  };
+  sheet.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-ic]");
+    if (!b || iconSheetBusy) return;
+    if (b.dataset.ic === "keep") close();
+    else if (b.dataset.ic === "remake") change("icon_remake", {}, "Drawing another one…");
+    else if (b.dataset.ic === "own") file.click();
+  });
+  file.addEventListener("change", async () => {
+    const picked = file.files && file.files[0];
+    file.value = "";
+    if (!picked) return;
+    if (picked.size > 8 * 1024 * 1024) { say.textContent = "That picture is over 8 MB. Pick a smaller one."; return; }
+    const url = URL.createObjectURL(picked);
+    try {
+      const picture = await squarePicture(url, 512);
+      await change("icon_use", { picture }, "Putting your picture on it…");
+    } catch (e) {
+      say.textContent = String(e && e.message ? e.message : e);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  });
+}
+window.krIconSheet = openIconSheet;
 
 /* Open a specific version, or the current one when nothing is named.
  *
@@ -7053,8 +7225,9 @@ function openPublishSheet() {
   } else {
     noShot();
   }
-  $("pubIconImg").classList.add("hidden");
-  $("pubIconNone").classList.remove("hidden");
+  // The icon the app wears, which the hub takes from the file itself
+  // (IC-1017): the AI's drawing, the maker's picture, or the Krate icon.
+  paintPublishIcon();
   $("pubNote").textContent = "";
   delete $("pubGo").dataset.busy;
   $("pubGo").textContent = "Publish";
@@ -9082,7 +9255,18 @@ document.querySelector('[data-close="publishSheet"]').addEventListener("click", 
   $("pubForm").classList.remove("hidden");
 });
 $("pubShotPick").addEventListener("click", () => pickPublishImage("shot"));
-$("pubIconPick").addEventListener("click", () => pickPublishImage("icon"));
+// The card's icon is the app's own: changing it here changes the app, so
+// the gallery, the phones and every link show the same one (IC-1017).
+$("pubIconPick").addEventListener("click", () => openIconSheet($("pubIconPick")));
+function paintPublishIcon() {
+  const img = $("pubIconImg");
+  img.src = appIconSrc(state.session && state.session.result);
+  img.classList.remove("hidden");
+  $("pubIconNone").classList.add("hidden");
+}
+document.addEventListener("kr-icon", () => {
+  if (!$("publishSheet").classList.contains("hidden")) paintPublishIcon();
+});
 /* Source, from the card and from the sheet. `reveal` shows the folder in
    Finder or Explorer, which is where a developer wants to be: their own
    editor is one keystroke from there, and we do not have to guess which
@@ -9655,9 +9839,21 @@ async function mockInvoke(cmd, args) {
       onLoginStep({ step: "done", login: "you", name: "You" });
       return;
     case "settings_get":
-      return { out_dir: "~/Documents/Krate Apps", agent: "claude" };
+      return { out_dir: "~/Documents/Krate Apps", agent: "claude", ai_icon: true };
     case "settings_set":
       return;
+    // The app's icon (IC-1017), drawn here so the sheet can be worked on.
+    case "app_icon":
+    case "icon_clear":
+      return { own: false, icon: "" };
+    case "icon_remake": {
+      await sleep(900);
+      const hue = Math.floor(Math.random() * 360);
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="hsl(${hue} 55% 32%)"/><circle cx="256" cy="256" r="120" fill="hsl(${(hue + 40) % 360} 90% 80%)"/></svg>`;
+      return { own: true, icon: `data:image/svg+xml;base64,${btoa(svg)}` };
+    }
+    case "icon_use":
+      return { own: true, icon: args.picture };
     // With no backend there is nowhere to keep this, so the mock holds it
     // in memory: the interface can be worked on without the welcome
     // reappearing on every reload, and replaying it still works.
@@ -9905,6 +10101,7 @@ async function renderShelf() {
       .filter(Boolean).join(" · ");
     card.innerHTML = `<span class="shot"></span><b>${escapeHtml(label || session.title || "App")}</b>` +
       (meta ? `<small class="shelf-meta">${escapeHtml(meta)}</small>` : "");
+    if (session.result && session.result.path) card.querySelector("b").prepend(appIconImg(session.result, "app-ic shelf-ic"));
     card.addEventListener("click", () => openSession(session));
     body.appendChild(card);
 
@@ -10405,6 +10602,7 @@ async function loadSettingsPage() {
     const agent = $("setAgent");
     if (agent) agent.textContent = agentLabel();
     paintKeepPrompt(settings.keep_prompt === true);
+    paintAiIcon(settings.ai_icon !== false);
   } catch (e) { /* the page still renders without them */ }
   paintTerminalSetting();
   checkForUpdate();
@@ -10429,6 +10627,27 @@ $("setKeepPrompt")?.addEventListener("click", async () => {
   } catch (e) {
     paintKeepPrompt(!want);
     const hint = $("setKeepHint");
+    if (hint) hint.textContent = `Could not save that: ${String(e && e.message ? e.message : e).replace(/^error:\s*/i, "")}. Press it again.`;
+  }
+});
+
+/* "Make an icon for new apps" (IC-1017): on unless turned off. Saved the
+ * moment it is pressed, and shows what is stored, like the switch above. */
+function paintAiIcon(on) {
+  const sw = $("setAiIcon");
+  if (!sw) return;
+  sw.classList.toggle("on", on);
+  sw.setAttribute("aria-checked", String(on));
+}
+$("setAiIcon")?.addEventListener("click", async () => {
+  const sw = $("setAiIcon");
+  const want = sw.getAttribute("aria-checked") !== "true";
+  try {
+    await invoke("settings_set", { settings: { out_dir: state.outDir, agent: state.agent, ai_icon: want } });
+    paintAiIcon(want);
+  } catch (e) {
+    paintAiIcon(!want);
+    const hint = $("setAiIconHint");
     if (hint) hint.textContent = `Could not save that: ${String(e && e.message ? e.message : e).replace(/^error:\s*/i, "")}. Press it again.`;
   }
 });

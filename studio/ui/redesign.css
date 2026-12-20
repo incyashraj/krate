@@ -2783,7 +2783,10 @@ body:not(.light) .kr-fcard { box-shadow: 0 0 0 1px var(--hair), 0 30px 70px -34p
 .kr-fdone { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 12px 6px 8px 8px; opacity: 0; transform: translateY(8px); pointer-events: none; }
 .kr-forge[data-st="done"] .kr-fmeta { opacity: 0; transform: translateY(-8px); pointer-events: none; }
 .kr-forge[data-st="done"] .kr-fdone { opacity: 1; transform: none; pointer-events: auto; transition-delay: .25s; }
-.kr-dcic { height: 34px; width: auto; flex: none; }
+.kr-dcib { flex: none; padding: 0; border: 0; background: none; border-radius: 10px; cursor: pointer; line-height: 0; transition: transform .2s var(--spring), box-shadow .2s; }
+.kr-dcib:hover { transform: translateY(-1px); box-shadow: 0 0 0 3px var(--hover); }
+.kr-dcib:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.kr-dcic { width: 38px; height: 38px; flex: none; border-radius: 9px; object-fit: cover; }
 .kr-dn { flex: 1; min-width: 0; }
 .kr-dn b { display: block; font-size: 14.5px; font-weight: 500; letter-spacing: -.015em; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kr-dn small { display: flex; margin-top: 1px; font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
@@ -2859,7 +2862,7 @@ body:not(.light) .kr-fstill { background: #2a2016; color: #d6c3b0; }
   .kr-gl { width: 46px; height: 46px; }
   .kr-fmeta { padding: 9px 8px 4px; }
   .kr-fdone { gap: 9px; padding: 9px 4px 6px 6px; }
-  .kr-dcic { height: 28px; }
+  .kr-dcic { width: 32px; height: 32px; border-radius: 8px; }
   .kr-dn small > span:nth-child(n+3) { display: none; }
   .kr-da .btn { height: 30px; padding: 0 11px; }
   .kr-perm { padding: 0 6px 6px 8px; font-size: 12px; }
@@ -3678,3 +3681,36 @@ a[href]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2p
 .wb-send input { flex: 1; min-width: 0; height: 30px; padding: 0 11px; border: 0; border-radius: 999px; font: 12px var(--mono); color: var(--ink); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--hair); outline: none; }
 .wb-send input:focus { box-shadow: inset 0 0 0 1px var(--accent); }
 .wb-send .wb-go { margin: 0; }
+
+/* ---- the app's icon (IC-1017) --------------------------------------------
+ * The icon beside an app's name everywhere it appears, and the small sheet
+ * that keeps it, makes another or takes the maker's own picture. Corners
+ * are rounded here as a phone or a dock rounds them; the icon itself is
+ * full-bleed. */
+.app-ic { flex: none; width: 34px; height: 34px; border-radius: 8px; object-fit: cover; background: var(--hover); }
+.app-card .card-body { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.app-card .card-body .card-txt { flex: 1; min-width: 0; }
+.app-card .card-body .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#viewHome .shelf-card b { display: flex; align-items: center; gap: 7px; min-width: 0; }
+#viewHome .shelf-card b .shelf-ic { width: 18px; height: 18px; border-radius: 5px; }
+#viewSession .sess-title { display: inline-flex; align-items: center; gap: 8px; }
+.rail-icon { flex: none; width: 20px; height: 20px; border-radius: 5px; object-fit: cover; }
+.rail-icon.hidden { display: none; }
+.done-icon { width: 44px; height: 44px; border-radius: 10px; object-fit: cover; }
+.pub-card-icon img { object-fit: cover; }
+
+.kr-icosheet { width: 324px; padding: 16px; }
+.kr-ico-top { display: flex; align-items: center; gap: 14px; }
+.kr-ico-big { flex: none; width: 72px; height: 72px; border-radius: 17px; object-fit: cover; box-shadow: inset 0 0 0 1px var(--hover); transition: opacity .3s, transform .4s var(--spring); }
+.kr-ico-txt { min-width: 0; }
+.kr-ico-txt b { display: block; font-size: 14.5px; font-weight: 500; letter-spacing: -.015em; color: var(--ink); }
+.kr-ico-why { display: block; margin-top: 3px; font-size: 12.5px; line-height: 1.4; color: var(--ink-3); }
+.kr-ico-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 14px; }
+.kr-ico-acts .btn { height: 34px; padding: 0 10px; font-size: 13px; justify-content: center; white-space: nowrap; }
+.kr-ico-acts [data-ic="keep"] { grid-column: 1 / -1; }
+.kr-ico-say { margin: 10px 0 0; min-height: 1em; font-size: 12.5px; color: var(--ink-3); }
+.kr-ico-say:empty { display: none; }
+.kr-icosheet.busy .kr-ico-big { animation: krIcoDraw 1.1s ease-in-out infinite; }
+@keyframes krIcoDraw { 0%, 100% { opacity: 1; transform: none; } 50% { opacity: .55; transform: scale(.94); } }
+.kr-icosheet.kr-ico-low { left: 10px !important; right: 10px; top: auto !important; bottom: 10px; width: auto; }
+@media (prefers-reduced-motion: reduce) { .kr-icosheet.busy .kr-ico-big { animation: none; opacity: .6; } }

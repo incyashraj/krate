@@ -91,8 +91,10 @@ cp cloud/worker/src/transpiler.wasm "$out"/transpiler.wasm
 # that keeps an app's team data registers and holds the key the same way.
 cp docs/landing/kit/org-device.js "$out"/
 cp "$validator" "$out"/validator.wasm
+# krate-document-icon.png: what an app with no icon of its own wears on the
+# hub, the Player and every link (IC-1017).
 cp docs/landing/fonts/geist-var-latin.woff2 docs/landing/krate-mark-3d-96.png docs/landing/krate-favicon.png \
-  docs/landing/krate-app-icon.png "$out"/
+  docs/landing/krate-app-icon.png docs/landing/krate-document-icon.png "$out"/
 
 printf 'wrote %s (%s bytes) and %s:\n' cloud/worker/src/transpiler.wasm \
   "$(wc -c < cloud/worker/src/transpiler.wasm | tr -d ' ')" "$out"

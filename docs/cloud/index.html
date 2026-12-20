@@ -35,6 +35,7 @@
 .appc:hover .shot > img { transform: scale(1.025); }
 .appc .b { padding: 12px 2px 0; }
 .appc .nm { font-size: 15px; font-weight: 500; letter-spacing: -.015em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.appc .nm .ic { display: inline-block; width: 22px; height: 22px; border-radius: 6px; object-fit: cover; vertical-align: -5px; margin: 0 8px 0 0; box-shadow: none; }
 .appc .by { display: flex; align-items: center; gap: 7px; margin-top: 6px; min-width: 0; font-size: 13px; color: var(--ink-3); }
 .appc .by img { width: 18px; height: 18px; flex: none; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 1px var(--hair); }
 /* the size, as the .krate file chip */
@@ -146,7 +147,9 @@
         // small round one is its author. An empty alt read as eighteen
         // unnamed images to a screen reader.
         + '<div class="shot"><img loading="lazy" src="' + esc(a.shot) + '" alt="' + esc(m.name) + '" onerror="this.remove()" /></div>'
-        + '<div class="b"><div class="nm">' + esc(m.name) + '</div>'
+        // The app's icon beside its name (IC-1017); the hub names the Krate
+        // document icon for an app with none.
+        + '<div class="b"><div class="nm"><img class="ic" loading="lazy" src="' + esc(a.icon || "https://hub.krate.tech/player/krate-document-icon.png") + '" alt="" onerror="this.onerror=null;this.src=\'https://hub.krate.tech/player/krate-document-icon.png\'" />' + esc(m.name) + '</div>'
         + '<div class="by">' + (m.avatar_url ? '<img src="' + esc(m.avatar_url) + '" alt="' + esc(m.author || m.author_login || "author") + '" />' : '')
         + esc(m.author || m.author_login || "") + '<span class="kb">' + Math.round((m.size || 0) / 1024) + ' KB</span></div>'
         + '</div></a>';

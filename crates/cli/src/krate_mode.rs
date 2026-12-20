@@ -64,6 +64,8 @@ pub fn generate() -> String {
     // decorative cards, a soft gradient behind somebody's data. People can
     // tell, and they say so.
     out.push_str(authoring_context::design_guidance_section());
+    // The icon the app wears everywhere, drawn in the same pass (IC-1017).
+    out.push_str(&crate::app_icon::pack_section());
     out.push_str(authoring_context::WINDOW_LAYOUT_SECTION);
     out.push_str(&worked_examples_section());
     out.push_str(HANDOFF);
@@ -117,6 +119,10 @@ rest stays the same\". A Krate app directory is exactly:
 The build tool checks for all three before it does anything else, and a missing
 one fails immediately. Give the person the full contents of each, in its own
 fenced code block, labelled with its filename.
+
+**Draw the app's icon as a fourth file, `icon.svg`,** beside `manifest.toml`.
+It is small and it is how the app is shown everywhere; \"The app's icon\" below
+says what makes a good one.
 
 **Never invent a capability name.** The manifest may only declare names from the
 capability table below. Anything else is refused when the app is packed. If the

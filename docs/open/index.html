@@ -34,6 +34,7 @@
 .theirapp #taShot { flex: none; width: 210px; aspect-ratio: 16 / 11; object-fit: cover; object-position: top center; border-radius: 14px; background: var(--s2); box-shadow: 0 0 0 1px var(--hair); }
 .ta-doc { display: none; flex: none; width: auto; height: 74px; margin: 6px 4px 6px 10px; filter: drop-shadow(0 6px 12px rgba(24,24,27,.14)); }
 #taShot[hidden] + .ta-doc { display: block; }
+.ta-doc.own { width: 74px; height: 74px; border-radius: 17px; object-fit: cover; filter: none; box-shadow: 0 0 0 1px var(--hair); }
 .ta-text { min-width: 0; }
 .ta-kicker { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 500; color: var(--green); }
 .ta-kicker::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 4px var(--green-soft); }
@@ -533,6 +534,12 @@ document.querySelectorAll("[data-copy]").forEach(function (b) {
         to.textContent = "Open v" + v.current;
         newer.appendChild(to);
         newer.hidden = false;
+      }
+      // The app's own icon in place of the Krate document icon (IC-1017).
+      if (d.icon_own && /^https:\/\/hub\.krate\.tech\/icon\/[0-9a-f]{64}$/.test(String(d.icon || ""))) {
+        var ic = document.querySelector(".ta-doc");
+        ic.src = d.icon;
+        ic.classList.add("own");
       }
       if (d.shot) {
         var img = document.getElementById("taShot");

@@ -533,6 +533,37 @@ pub(crate) fn sign_if_unsigned(bundle: &Path) -> Result<Signed> {
     })
 }
 
+/// Sign `bundle` in place with the maker's key again after something that
+/// is the maker's to change (its icon, IC-1017) changed, replacing the
+/// signature that no longer covers it. Unsigned stays unsigned: it is
+/// signed when it goes out, as before.
+pub(crate) fn resign(bundle: &Path) -> Result<Signed> {
+    if signing_off() {
+        return Ok(Signed::Off);
+    }
+    let opened = krate_bundle::open(bundle)
+        .map_err(|err| anyhow::anyhow!("could not open {} to sign it: {err}", bundle.display()))?;
+    if matches!(
+        opened.signature_state(),
+        Ok(krate_bundle::SignatureState::Absent)
+    ) {
+        return Ok(Signed::Already);
+    }
+    let app_id = opened.manifest().app.id.clone();
+    let version = opened.manifest().app.version.clone();
+    drop(opened);
+    let maker = load_or_create()?;
+    let signed_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    krate_bundle::sign_bundle(bundle, &maker.key, &app_id, &version, signed_at)
+        .map_err(|err| anyhow::anyhow!("could not sign {}: {err}", bundle.display()))?;
+    Ok(Signed::Now {
+        public: maker.public,
+    })
+}
+
 /// A file about to leave this computer (publish, wrap, card), signed as its
 /// maker first when it is not signed yet. Signed in place, so sharing it
 /// again shares the same bytes; when the file cannot be written (a

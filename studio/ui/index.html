@@ -485,6 +485,7 @@
         <header class="titlebar rail-head">
           <button class="icon-btn" id="backBtn" title="All your apps"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M9.8 3.2L5 8l4.8 4.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <button class="sess-title" id="sessTitleBtn" title="Rename or remove this app" aria-haspopup="menu">
+            <img class="rail-icon hidden" id="railIcon" src="krate-document-icon.png" alt="" />
             <span class="crumb" id="railTitle">New app</span>
             <svg class="chev" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
@@ -648,6 +649,7 @@
               </div>
             </div>
             <div class="done-meta">
+              <img class="done-icon" id="doneIcon" src="krate-document-icon.png" alt="This app's icon" />
               <p class="done-name" id="doneName"></p>
               <p class="done-sub"><span id="doneSize"></span> · runs on Mac, Windows and Linux</p>
               <p class="done-verdict hidden" id="doneVerdict"></p>
@@ -925,6 +927,11 @@
           <div class="set-row">
             <div><div class="lab">Keep the request with the app</div><div class="hint" id="setKeepHint">Every app records which AI made it and when. On: what you asked for goes with it too, for whoever reviews it</div></div>
             <div class="ctl"><button class="sw" id="setKeepPrompt" type="button" role="switch" aria-checked="false" aria-label="Keep the request with the app"></button></div>
+          </div>
+          <!-- IC-1017: the AI draws each new app's icon in the same pass. -->
+          <div class="set-row">
+            <div><div class="lab">Make an icon for new apps</div><div class="hint" id="setAiIconHint">The AI draws one with every new app, at no extra cost. Off: new apps show the Krate icon until you give them one</div></div>
+            <div class="ctl"><button class="sw on" id="setAiIcon" type="button" role="switch" aria-checked="true" aria-label="Make an icon for new apps"></button></div>
           </div>
           </div>
         </div>

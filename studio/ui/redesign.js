@@ -2528,6 +2528,7 @@
       } });
       let label = ""; try { label = agentLabel(); } catch (err) {}
       items.push({ mark: logo(st && st.agent), label: "Change the AI", em: label, run: () => agentPicker(t) });
+      if (a && window.krIconSheet) items.push({ icon: "paint", label: "Change the icon", run: () => window.krIconSheet(t) });
       if (a) items.push({ icon: desktopApp() ? "folder" : "down", label: desktopApp() ? "Show in folder" : "Download the file", run: () => press($("filesSave")) });
       items.push("sep", { icon: "trash", label: "Remove this app", danger: true, keep: true, run: (row) => {
         if (!row.dataset.armed) { row.dataset.armed = "1"; q(".kr-pt", row).firstChild.textContent = "Click again to remove it"; return true; }
@@ -2704,7 +2705,7 @@
           `<div class="kr-flg"><div class="kr-flg-in" tabindex="0" aria-label="What Krate is doing, line by line"></div><button type="button" class="kr-flg-copy">Copy</button></div></div>` +
         `<div class="kr-frows">` +
           `<div class="kr-fmeta"><span class="kr-fst" aria-live="polite"><span></span></span><span class="kr-fmk">${ast}</span><span class="kr-grow"></span><span class="kr-fel"></span></div>` +
-          `<div class="kr-fdone"><img class="kr-dcic" src="krate-doc.png" alt=""><div class="kr-dn"><b></b><small></small></div>` +
+          `<div class="kr-fdone"><button type="button" class="kr-dcib" data-fa="icon" title="Change the app's icon" aria-label="Change the app's icon"><img class="kr-dcic" src="krate-document-icon.png" alt=""></button><div class="kr-dn"><b></b><small></small></div>` +
             `<div class="kr-da"><button type="button" class="btn kr-dark" data-fa="run">${ico("play", "kr-ico")}Run</button><button type="button" class="btn kr-ghost" data-fa="share">${ico("share", "kr-ico")}Share</button><button type="button" class="kr-fmore" data-fa="more" title="More">${ico("more", "kr-ico")}</button></div></div>` +
         `</div>` +
         `<div class="kr-fx kr-fverd"><div><p></p></div></div>` +
@@ -2840,6 +2841,10 @@
       return `${ico("lock", "kr-ico")}<span>${h} <button type="button" data-fa="details">Details</button></span>`;
     }
     function doneRow() {
+      // The app's own icon (IC-1017), the one app.js keeps on #doneIcon.
+      const icon = ($("doneIcon") && $("doneIcon").getAttribute("src")) || "krate-document-icon.png";
+      const dc = q(".kr-dcic", f);
+      if (dc.getAttribute("src") !== icon) dc.setAttribute("src", icon);
       const nm = (($("doneName") || {}).textContent || "").trim();
       q(".kr-dn b", f).textContent = nm || "your-app.krate";
       const ver = ((q(".kr-ver") || {}).textContent || "").trim();
@@ -2954,6 +2959,8 @@
     setInterval(tick, 250);
     ["statePlanning", "stateBuilding", "stateDone", "stateFailed", "stateIdle"].forEach((id) => watch($(id), { attributes: true, attributeFilter: ["class"] }, tick));
     tick();
+    // A new icon (IC-1017) repaints the row without a state change.
+    document.addEventListener("kr-icon", () => { try { doneRow(); } catch (err) {} });
 
     f.addEventListener("click", (e) => {
       const b = e.target.closest("[data-fa]"); if (!b) return;
@@ -2961,6 +2968,7 @@
       if (k === "run") return press($("openBtn"));
       if (k === "share") return press($("barShare"));
       if (k === "stop") return press($("stopBtn"));
+      if (k === "icon") return window.krIconSheet && window.krIconSheet(b);
       if (k === "details") { const t = q('#panelTabs [data-pane="details"]'); return t && t.click(); }
       if (k === "log") { logOn = !logOn; try { localStorage.setItem("kr-forge-details", logOn ? "1" : "0"); } catch (err) {} paintLogBtn(); return; }
       if (k === "more") {

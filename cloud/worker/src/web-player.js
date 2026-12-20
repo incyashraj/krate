@@ -18,6 +18,7 @@
 //    WebKit) -- which the app's blocking worker needs for shared memory.
 
 import * as transpilerImport from "./transpiler.wasm";
+import { currentHash, LINE_ID } from "./lines.js";
 
 /// Which transpiler made a pack; part of its R2 key, so a pack made by
 /// another version is never served as this one's. Must name the version
@@ -180,6 +181,8 @@ const PLAYER_FILES = new Set([
   // The link card a chat shows for an app with no picture of its own, and
   // for a team's private app (receive.js).
   "krate-card.png",
+  // What an app with no icon of its own wears everywhere (IC-1017).
+  "krate-document-icon.png",
 ]);
 
 async function asset(env, url, name, request) {
@@ -200,7 +203,9 @@ async function asset(env, url, name, request) {
       "cache-control": name === "run.html" ? "no-cache" : "public, max-age=300",
       ...ISOLATED,
       // The link card is fetched by chat apps from anywhere, not by this page.
-      ...(name === "krate-card.png" ? { "cross-origin-resource-policy": "cross-origin" } : {}),
+      // The Krate document icon is shown by krate.tech's own pages (the
+      // gallery, Studio in a tab) for an app with no icon (IC-1017).
+      ...(name === "krate-card.png" || name === "krate-document-icon.png" ? { "cross-origin-resource-policy": "cross-origin" } : {}),
       // The file page's service worker answers for /run/file and nothing else.
       ...(name === "file-sw.js" ? { "service-worker-allowed": FILE_PAGE } : {}),
     },
@@ -217,7 +222,7 @@ async function asset(env, url, name, request) {
 /// person has, opened in the page without being sent anywhere. Neither the
 /// line nor `file` is a group of its own, so the groups others read keep
 /// their numbers.
-export const RUN_PATH = /^\/run\/(?:([0-9a-f]{64})|org\/([a-z][a-z0-9-]{1,38})\/([a-z0-9][a-z0-9._-]{0,127})|v[0-9a-f]{11}|file)(?:\/(app\.webmanifest|icon\.svg))?\/?$/;
+export const RUN_PATH = /^\/run\/(?:([0-9a-f]{64})|org\/([a-z][a-z0-9-]{1,38})\/([a-z0-9][a-z0-9._-]{0,127})|v[0-9a-f]{11}|file)(?:\/(app\.webmanifest|icon\.svg|icon\.png))?\/?$/;
 
 /// The Player's page for a .krate file the person has.
 export const FILE_PAGE = "/run/file";
@@ -229,27 +234,44 @@ function appName(raw) {
   return name || "Krate app";
 }
 
-/// The icon's colour: one of the site's own, chosen by the address, so each
-/// app keeps its colour and two apps rarely share one.
-const ICON_COLOURS = ["#3d6df0", "#22a35a", "#b7791f", "#7c4dff", "#e5484d", "#0f9d9a", "#d6409f", "#52525b"];
-function colourOf(text) {
-  let h = 5381;
-  for (const c of text) h = ((h * 33) ^ c.charCodeAt(0)) >>> 0;
-  return ICON_COLOURS[h % ICON_COLOURS.length];
+/// The build an address names, for its icon: a release by its hash, a
+/// line by the build it opens now. A team's app has none here: its icon is
+/// never served from a public address.
+async function hashOfBase(env, base) {
+  const m = /^\/run\/([0-9a-f]{64})$/.exec(base);
+  if (m) return m[1];
+  const line = base.slice("/run/".length);
+  if (LINE_ID.test(line)) return currentHash(env, line).catch(() => null);
+  return null;
 }
 
-/// The letter on the icon: the name's first letter or digit.
-function initialOf(name) {
-  const m = /[\p{L}\p{N}]/u.exec(name);
-  return m ? m[0].toLocaleUpperCase() : "K";
+/// The side of a square PNG, from its header.
+function pngSide(bytes) {
+  if (!bytes || bytes.length < 24) return 0;
+  return ((bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19]) >>> 0;
 }
 
-const escapeXml = (t) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
+/// The icon an address's app wears (IC-1017): its own, kept beside it by
+/// the publish door, else null.
+async function ownIcon(env, base) {
+  const hash = await hashOfBase(env, base);
+  if (!hash || !env.BUNDLES) return null;
+  try {
+    const object = await env.BUNDLES.get(`icon:${hash}`);
+    return object ? new Uint8Array(await object.arrayBuffer()) : null;
+  } catch (_) {
+    return null;
+  }
+}
 
 /// GET /run/<...>/app.webmanifest?name=<name>: what lets a phone (or a
 /// computer's browser) add the app to its home screen as itself -- its name,
 /// its icon, opening on its own without the browser's bar.
-function manifestFor(base, name) {
+async function manifestFor(env, base, name) {
+  // The app's own icon at its real size, else the Krate document icon: a
+  // home screen never shows a letter or a blank (IC-1017).
+  const own = await ownIcon(env, base);
+  const side = pngSide(own);
   const body = {
     id: base,
     name,
@@ -261,10 +283,9 @@ function manifestFor(base, name) {
     display: "standalone",
     background_color: "#fbfbfd",
     theme_color: "#fbfbfd",
-    icons: [
-      { src: `${base}/icon.svg?name=${encodeURIComponent(name)}`, sizes: "any", type: "image/svg+xml", purpose: "any" },
-      { src: "/player/krate-app-icon.png", sizes: "1024x1024", type: "image/png", purpose: "any" },
-    ],
+    icons: own && side
+      ? [{ src: `${base}/icon.png`, sizes: `${side}x${side}`, type: "image/png", purpose: "any" }]
+      : [{ src: "/player/krate-document-icon.png", sizes: "1024x1024", type: "image/png", purpose: "any" }],
   };
   return new Response(JSON.stringify(body), {
     headers: { "content-type": "application/manifest+json; charset=utf-8", "cache-control": "public, max-age=300", ...ISOLATED },
@@ -315,13 +336,18 @@ export async function fileShareFallback(request) {
   return new Response(null, { status: 303, headers: { location: `${FILE_PAGE}?share=lost`, "cache-control": "no-store" } });
 }
 
-/// GET /run/<...>/icon.svg?name=<name>: the app's initial on its colour.
-function iconFor(base, name) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="${colourOf(base)}"/>` +
-    `<text x="256" y="256" dy=".35em" text-anchor="middle" font-family="Geist, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="280" font-weight="600" fill="#fff">${escapeXml(initialOf(name))}</text></svg>`;
-  return new Response(svg, {
-    headers: { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "public, max-age=86400", ...ISOLATED },
-  });
+/// GET /run/<...>/icon.png: the app's own icon, else the Krate document
+/// icon (IC-1017). icon.svg, the letter a home screen kept before, now
+/// sends it here.
+async function iconFor(env, url, base) {
+  const own = await ownIcon(env, base);
+  if (own) {
+    return new Response(own, {
+      headers: { "content-type": "image/png", "cache-control": "public, max-age=3600", ...ISOLATED },
+    });
+  }
+  const doc = await asset(env, url, "krate-document-icon.png");
+  return doc || new Response("not found", { status: 404, headers: { "content-type": "text/plain", ...ISOLATED } });
 }
 
 /// GET /run/<hash> or /run/org/<slug>/<app-id>: the Player page for one
@@ -332,11 +358,12 @@ export async function playerPage(request, url, env) {
   if (!m) return null;
   if (!m[1] && !m[2] && url.pathname.startsWith(FILE_PAGE)) {
     if (m[4] === "app.webmanifest") return fileManifest();
-    if (m[4] === "icon.svg") return iconFor(FILE_PAGE, "Krate");
+    if (m[4] === "icon.svg" || m[4] === "icon.png") return iconFor(env, url, FILE_PAGE);
   }
   const base = m[1] ? `/run/${m[1]}` : m[2] ? `/run/org/${m[2]}/${m[3]}` : url.pathname.slice(0, "/run/v".length + 11);
-  if (m[4] === "app.webmanifest") return manifestFor(base, appName(url.searchParams.get("name")));
-  if (m[4] === "icon.svg") return iconFor(base, appName(url.searchParams.get("name")));
+  if (m[4] === "app.webmanifest") return manifestFor(env, base, appName(url.searchParams.get("name")));
+  if (m[4] === "icon.svg") return new Response(null, { status: 301, headers: { location: `${base}/icon.png`, "cache-control": "public, max-age=86400", ...ISOLATED } });
+  if (m[4] === "icon.png") return iconFor(env, url, base);
   const page = await asset(env, url, "run.html");
   if (page) return page;
   return new Response("The Player is not installed on this hub yet: run scripts/build-web-player.sh before deploying.", {

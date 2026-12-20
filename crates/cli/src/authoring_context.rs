@@ -65,6 +65,7 @@ pub fn generate(app_dir: &Path) -> String {
     out.push_str(APP_DESIGN_SECTION);
     out.push_str(GAME_FEEL_SECTION);
     out.push_str(NO_STD_SECTION);
+    out.push_str(&crate::app_icon::pack_section());
     out.push_str(GPU_SECTION);
     out.push_str(WINDOW_LAYOUT_SECTION);
     out.push_str(PACKING_SECTION);
@@ -2299,12 +2300,6 @@ Call the dialogs in a `quick` run too. Never write `if quick { Ok(None) }` \
 around them: check-app answers them itself (`pick = \"day.xlsx\"` in \
 `krate-check.toml`, otherwise as a cancel), so skipping the dialog only \
 hides the export or open path from the check -- the one a person uses.\n\n\
-## The app's icon\n\n\
-Write `assets/icon.png` (square PNG, 512px or larger) and the app wears it \
-everywhere: the dock while it runs, Finder when installed, the installer. \
-If the person supplied a logo as an attachment, copy it there. If not, a \
-simple drawn mark beats none -- and shipping no icon.png is also fine: the \
-app then wears the Krate mark rather than a generic page.\n\n\
 Turn `cull_back_faces` on for closed shapes (a cube, a crate, a character) and \
 roughly half the triangles stop being drawn. Leave it off for a flat floor or a \
 billboard, which have one visible side and vanish when seen from behind.\n\n\
