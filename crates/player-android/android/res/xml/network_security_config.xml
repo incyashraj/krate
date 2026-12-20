@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Everything Krate fetches goes over https. The one exception is a hub
-     running on this computer while Krate is being tested (wrangler dev,
-     reached from the emulator as localhost or 10.0.2.2), which speaks
-     plain http: Account, About, Version seven times, Testing hub. -->
+<!-- Everything Krate fetches goes over https, and the system's certificate
+     authorities alone are trusted. A debug build overlays this file with
+     android/res-debug/xml/network_security_config.xml, which also lets a
+     hub running on this computer speak plain http; a release build (the
+     one the Play Store gets) never carries that exception. -->
 <network-security-config>
-  <base-config cleartextTrafficPermitted="false" />
-  <domain-config cleartextTrafficPermitted="true">
-    <domain includeSubdomains="false">localhost</domain>
-    <domain includeSubdomains="false">127.0.0.1</domain>
-    <domain includeSubdomains="false">10.0.2.2</domain>
-  </domain-config>
+  <base-config cleartextTrafficPermitted="false">
+    <trust-anchors>
+      <certificates src="system" />
+    </trust-anchors>
+  </base-config>
 </network-security-config>

@@ -393,6 +393,30 @@ pub fn home_state(apps: &[HomeApp], storage: u64, version: &str, tab: Option<&st
     state.to_string()
 }
 
+/// The home's state with sync's, for the Account tab's Sync page
+/// (SyncPage.java): what `sync.txt` says, and the recovery code to show
+/// once, which never goes in a file.
+pub fn with_sync(state: &str, sync: &str, code: Option<&str>) -> String {
+    let mut state: serde_json::Value =
+        serde_json::from_str(state).unwrap_or_else(|_| serde_json::json!({}));
+    state["sync"] = serde_json::Value::String(sync.to_string());
+    if let Some(code) = code {
+        state["sync_code"] = serde_json::Value::String(code.to_string());
+    }
+    state.to_string()
+}
+
+/// Where the home opens after something done on the Sync page: the code's
+/// own page when a code did not work, else the Sync page; signed out, the
+/// Account tab.
+pub fn sync_page_for(start: &str) -> &'static str {
+    match start {
+        "recover" => "recover",
+        "you" => "account",
+        _ => "sync",
+    }
+}
+
 /// A signed-in person, as Krate keeps them on this phone.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Account {
@@ -963,6 +987,21 @@ mod tests {
             "Notes x\tFrom the hub \u{00b7} 2 KB\ta.rgba\tNone\t1.2.0"
         );
         assert_eq!(row.split('\t').count(), 5);
+    }
+
+    #[test]
+    fn the_sync_page_gets_the_file_and_the_code_in_the_state() {
+        let state = home_state(&[], 0, "0.6.0", Some("sync"));
+        let o: serde_json::Value =
+            serde_json::from_str(&with_sync(&state, "state\ton\t-\n", Some("ABCDE"))).unwrap();
+        assert_eq!(o["tab"], "sync");
+        assert_eq!(o["sync"], "state\ton\t-\n");
+        assert_eq!(o["sync_code"], "ABCDE");
+        let none: serde_json::Value = serde_json::from_str(&with_sync(&state, "", None)).unwrap();
+        assert!(none.get("sync_code").is_none());
+        assert_eq!(sync_page_for("recover"), "recover");
+        assert_eq!(sync_page_for("app:3"), "sync");
+        assert_eq!(sync_page_for("you"), "account");
     }
 
     #[test]

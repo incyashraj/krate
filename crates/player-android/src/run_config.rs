@@ -621,6 +621,111 @@ pub fn use_in_words(cap: &str) -> Option<String> {
     })
 }
 
+/// Whether this phone's Player can give a capability at all: a program
+/// (IC-977), a serial, USB or printer device (IC-985, IC-986, IC-988) and a
+/// tray icon (IC-1003) work in Krate on a computer. The permission sheet
+/// greys these out, as the iPhone's greys out what a tab cannot do.
+pub fn works_on_a_phone(cap: &str) -> bool {
+    let kind = cap.split(':').next().unwrap_or("");
+    !matches!(
+        kind,
+        "process.run"
+            | "process.terminal"
+            | "device.serial"
+            | "device.printer"
+            | "device.usb"
+            | "ui.tray"
+    )
+}
+
+/// The permission sheet for `manifest` (Ask.java), as JSON: the app's
+/// name, its hub hash for its icon, and one row per capability a person is
+/// asked about, in the validator's plain words (`Capability::plain`, the
+/// words the iPhone's sheet and the hub use), with the app's own reason.
+/// What every app has without asking is no row, as on the iPhone. None when
+/// there is no row: the app opens without a sheet.
+pub fn consent_sheet(manifest: &Manifest, hash: &str) -> Option<String> {
+    let rows: Vec<serde_json::Value> = manifest
+        .capabilities
+        .iter()
+        .filter_map(|request| {
+            let (plain, known) = match request.cap.parse::<krate_manifest::Capability>() {
+                Ok(cap) if cap.is_default_granted() => return None,
+                Ok(cap) => (cap.plain(), true),
+                Err(_) => (request.cap.clone(), false),
+            };
+            Some(serde_json::json!({
+                "cap": request.cap,
+                "plain": plain,
+                "rationale": request.rationale,
+                "required": request.required,
+                "here": known && works_on_a_phone(&request.cap),
+            }))
+        })
+        .collect();
+    if rows.is_empty() {
+        return None;
+    }
+    Some(
+        serde_json::json!({
+            "name": manifest.app.name,
+            "hash": hash,
+            "rows": rows,
+        })
+        .to_string(),
+    )
+}
+
+/// What an app that shows no sheet holds: what every app has without
+/// asking, of what it declared.
+pub fn granted_without_asking(manifest: &Manifest) -> Vec<String> {
+    manifest
+        .capabilities
+        .iter()
+        .filter(|request| {
+            request
+                .cap
+                .parse::<krate_manifest::Capability>()
+                .is_ok_and(|cap| cap.is_default_granted())
+        })
+        .map(|request| request.cap.clone())
+        .collect()
+}
+
+/// The sheet's answer as the capabilities granted, or None for Cancel.
+/// Only what the manifest declared counts, whatever the answer names: what
+/// every app has without asking, and each row the person allowed.
+pub fn consent_answer(manifest: &Manifest, said: &str) -> Option<Vec<String>> {
+    let list = said.trim().strip_prefix("open:")?;
+    let allowed: Vec<&str> = list
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut granted = granted_without_asking(manifest);
+    for request in &manifest.capabilities {
+        if allowed.contains(&request.cap.as_str())
+            && works_on_a_phone(&request.cap)
+            && !granted.contains(&request.cap)
+        {
+            granted.push(request.cap.clone());
+        }
+    }
+    Some(granted)
+}
+
+/// [`output_args`] as the output page reads them (Ask.java): the name, how
+/// it ended, and the lines.
+pub fn output_json(args: &[String]) -> String {
+    let field = |n: usize| args.get(n).cloned().unwrap_or_default();
+    serde_json::json!({
+        "name": field(1),
+        "ended": field(2),
+        "lines": args.iter().skip(3).collect::<Vec<_>>(),
+    })
+    .to_string()
+}
+
 /// App ids become file and directory names; nothing an id says may escape
 /// Krate's folders.
 pub fn sanitize(id: &str) -> String {
@@ -937,6 +1042,109 @@ pub fn waiting_words(org_name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sheet_manifest() -> Manifest {
+        Manifest::parse(
+            r#"
+[app]
+id = "tech.krate.aurora"
+name = "Aurora"
+version = "1.0.0"
+world = "krate:app/gui@0.1.0"
+entry = "app.wasm"
+
+[[capabilities]]
+cap = "ui.window:create"
+rationale = "Its window"
+required = true
+
+[[capabilities]]
+cap = "store.kv"
+rationale = "Remembers your sky"
+required = true
+
+[[capabilities]]
+cap = "location.read"
+rationale = "Shows the lights over you"
+required = false
+
+[[capabilities]]
+cap = "process.run:git"
+rationale = "Runs git"
+required = false
+"#,
+        )
+        .expect("manifest")
+    }
+
+    #[test]
+    fn the_sheet_says_what_the_iphone_says_in_its_order() {
+        let sheet: serde_json::Value =
+            serde_json::from_str(&consent_sheet(&sheet_manifest(), "ab12").expect("a sheet"))
+                .expect("json");
+        assert_eq!(sheet["name"], "Aurora");
+        assert_eq!(sheet["hash"], "ab12");
+        let rows = sheet["rows"].as_array().expect("rows");
+        // ui.window:create is every app's: no row.
+        let caps: Vec<&str> = rows.iter().map(|r| r["cap"].as_str().unwrap()).collect();
+        assert_eq!(caps, ["store.kv", "location.read", "process.run:git"]);
+        assert_eq!(rows[0]["plain"], "save its own settings and data");
+        assert_eq!(rows[0]["rationale"], "Remembers your sky");
+        assert_eq!(rows[1]["here"], true);
+        // A program is a computer's: greyed out here.
+        assert_eq!(rows[2]["here"], false);
+    }
+
+    #[test]
+    fn the_answer_grants_only_what_was_declared_and_can_work_here() {
+        let m = sheet_manifest();
+        assert_eq!(consent_answer(&m, "cancel"), None);
+        let granted = consent_answer(
+            &m,
+            "open:store.kv,location.read,process.run:git,net.fetch:*",
+        )
+        .expect("open");
+        assert!(granted.contains(&"ui.window:create".to_string()));
+        assert!(granted.contains(&"store.kv".to_string()));
+        assert!(granted.contains(&"location.read".to_string()));
+        assert!(!granted.iter().any(|c| c.starts_with("process.run")));
+        assert!(!granted.iter().any(|c| c.starts_with("net.fetch")));
+        // Allow with a row switched off is not a thing the sheet offers,
+        // but an answer that leaves one out does not grant it.
+        let some = consent_answer(&m, "open:store.kv").expect("open");
+        assert!(!some.contains(&"location.read".to_string()));
+    }
+
+    #[test]
+    fn an_app_that_asks_nothing_shows_no_sheet() {
+        let m = Manifest::parse(
+            r#"
+[app]
+id = "tech.krate.clock"
+name = "Clock"
+version = "1.0.0"
+world = "krate:app/gui@0.1.0"
+entry = "app.wasm"
+
+[[capabilities]]
+cap = "ui.window:create"
+rationale = "Its window"
+required = true
+"#,
+        )
+        .expect("manifest");
+        assert_eq!(consent_sheet(&m, ""), None);
+        assert_eq!(granted_without_asking(&m), ["ui.window:create"]);
+    }
+
+    #[test]
+    fn the_output_page_reads_the_cards_arguments() {
+        let args = output_args("Counter", Some(0), b"one\ntwo\n");
+        let o: serde_json::Value = serde_json::from_str(&output_json(&args)).expect("json");
+        assert_eq!(o["name"], "Counter");
+        assert_eq!(o["ended"], "Finished");
+        assert_eq!(o["lines"], serde_json::json!(["one", "two"]));
+    }
 
     #[test]
     fn an_app_keeps_files_when_it_asks_to_write_them() {

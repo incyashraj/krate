@@ -37,6 +37,9 @@ mod real {
     /// opens it again), or that none does (None).
     pub fn set_app(app: Option<(&str, &str, &[String], &str)>) {
         CHROME.store(app.is_some(), Ordering::Relaxed);
+        if app.is_some() {
+            watch_close();
+        }
         let _ = with_activity("telling the menu the app", |env, activity| {
             let (name, id, uses, opens) = app.unwrap_or(("", "", &[], ""));
             let name = if app.is_some() {
@@ -64,6 +67,44 @@ mod real {
                 ],
             )?
             .v()
+        });
+    }
+
+    /// Close (or Restart) in the menu is the person's, not a request the
+    /// app may sit on (K-1466). An app that never matches CloseRequested --
+    /// a game loop, a stuck one -- is still running two seconds later, and
+    /// Menu.java then said so by ending all of Krate, so the person landed
+    /// on the launcher. Now a watcher on a thread of its own asks Java
+    /// whether a Close went unanswered and ends the app at the engine's
+    /// next safepoint instead, as iOS does (K-1074): the run returns, and
+    /// Krate's home comes back. One thread for the life of the process,
+    /// started with the first app.
+    fn watch_close() {
+        static STARTED: std::sync::Once = std::sync::Once::new();
+        STARTED.call_once(|| {
+            let spawned = std::thread::Builder::new()
+                .name("krate-menu-watch".into())
+                .spawn(|| loop {
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    if !CHROME.load(Ordering::Relaxed) {
+                        continue;
+                    }
+                    let overdue = with_activity("watching Krate's menu", |env, activity| {
+                        env.call_method(activity, "krateMenuOverdue", "()Z", &[])?
+                            .z()
+                    })
+                    .unwrap_or(false);
+                    if overdue
+                        && CHROME.load(Ordering::Relaxed)
+                        && !krate_adapter_common::ui::app_ending()
+                    {
+                        log::info!("menu: the app did not answer Close; ending it");
+                        krate_adapter_common::ui::end_running_app();
+                    }
+                });
+            if let Err(err) = spawned {
+                log::error!("the menu's watcher did not start: {err}");
+            }
         });
     }
 

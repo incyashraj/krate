@@ -51,6 +51,8 @@ final class Menu {
 
     /** What the app's thread should do next: 0 nothing, 1 close. */
     private static int action;
+    /** When Close or Restart was asked of the running app (uptime ms), or 0. */
+    private static long closeAskedAt;
     /** Open the app again once it has closed. */
     private static boolean restart;
     /** Counts the apps started, so a late fallback knows its app has gone. */
@@ -62,6 +64,7 @@ final class Menu {
             String[] appUses, String appOpens) {
         name = appName;
         id = appId;
+        closeAskedAt = 0;
         uses = appUses == null ? new String[0] : appUses;
         if (appName != null) {
             // A new app starts with nothing asked; the end of one keeps a
@@ -97,6 +100,16 @@ final class Menu {
         int out = action;
         action = 0;
         return out;
+    }
+
+    /**
+     * Whether a Close or Restart asked of the running app has gone two
+     * seconds without the app ending (K-1466): the player's watcher then
+     * ends the app at the engine's next safepoint, and Krate stays.
+     */
+    static synchronized boolean overdue() {
+        return name != null && closeAskedAt > 0
+                && android.os.SystemClock.uptimeMillis() - closeAskedAt >= 2000;
     }
 
     static synchronized boolean restartAsked() {
@@ -228,13 +241,18 @@ final class Menu {
         return name != null && started == run;
     }
 
-    /** Ask the app to close (and open again); close it anyway after 2 s. */
+    /**
+     * Ask the app to close (and open again). After 2 s the player's watcher
+     * ends an app that did not answer (overdue, K-1466); only an engine
+     * that cannot even be ended by then, 8 s on, closes Krate itself.
+     */
     static void close(final KrateActivity activity, boolean again) {
         final int run;
         synchronized (Menu.class) {
             action = 1;
             restart = again;
             run = started;
+            closeAskedAt = android.os.SystemClock.uptimeMillis();
         }
         Log.i(KrateActivity.TAG, "menu: " + (again ? "restart" : "close"));
         MAIN.postDelayed(new Runnable() {
@@ -245,8 +263,9 @@ final class Menu {
                 if (!stillRunning(run)) {
                     return;
                 }
-                // Still here: the app did not answer. Krate closes it.
-                Log.i(KrateActivity.TAG, "menu: the app did not answer; closing it");
+                // Still here after the watcher ended it: the engine itself
+                // is stuck. The last resort closes Krate.
+                Log.i(KrateActivity.TAG, "menu: the app could not be ended; closing Krate");
                 if (restartAsked()) {
                     relaunch(activity);
                 } else {
@@ -254,7 +273,7 @@ final class Menu {
                     Process.killProcess(Process.myPid());
                 }
             }
-        }, 2000);
+        }, 8000);
     }
 
     /** Start Krate on the same app in a fresh process (Restarter.java). */
