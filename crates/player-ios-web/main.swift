@@ -108,6 +108,7 @@ enum Theme {
     b.titleLabel?.adjustsFontForContentSizeCategory = true
     b.accessibilityIdentifier = id
     b.heightAnchor.constraint(greaterThanOrEqualToConstant: Theme.button).isActive = true
+    Motion.press(b, haptic: primary)
     return b
 }
 
@@ -194,6 +195,7 @@ enum ButtonLook { case filled, tinted, plain, danger, dark }
         : HitButton(configuration: c, primaryAction: UIAction { _ in action() })
     b.titleLabel?.adjustsFontForContentSizeCategory = true
     if big { b.heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true }
+    Motion.press(b, haptic: look == .filled)
     return b
 }
 
@@ -311,7 +313,11 @@ final class IconView: UIImageView {
 /// A short note at the bottom of the screen that goes by itself.
 @MainActor func toast(_ words: String, in view: UIView? = nil) {
     guard let host = view ?? Router.top?.view else { return }
+    // One at a time: a new word replaces the one showing.
+    host.subviews.filter { $0.tag == toastTag }.forEach { $0.removeFromSuperview() }
     let l = PaddedLabel()
+    l.tag = toastTag
+    l.isUserInteractionEnabled = false
     l.text = words
     l.font = kFont(.subheadline, .medium)
     l.textColor = .pair(.white, UIColor(hex: 0x0b0b0d))
@@ -326,13 +332,12 @@ final class IconView: UIImageView {
     NSLayoutConstraint.activate([
         l.centerXAnchor.constraint(equalTo: host.centerXAnchor),
         l.widthAnchor.constraint(lessThanOrEqualTo: host.widthAnchor, constant: -48),
-        l.bottomAnchor.constraint(equalTo: host.safeAreaLayoutGuide.bottomAnchor, constant: -24),
+        l.topAnchor.constraint(equalTo: host.safeAreaLayoutGuide.topAnchor, constant: 8),
     ])
     UIAccessibility.post(notification: .announcement, argument: words)
-    l.alpha = 0
-    UIView.animate(withDuration: 0.25) { l.alpha = 1 }
-    UIView.animate(withDuration: 0.3, delay: 2.4, options: []) { l.alpha = 0 } completion: { _ in l.removeFromSuperview() }
+    Motion.toast(l)
 }
+let toastTag = 0x4B74
 
 /// A label with room around its words.
 final class PaddedLabel: UILabel {
@@ -864,14 +869,37 @@ final class StatusCell: UICollectionViewCell {
         Motion.play(col, 0.4, Motion.ease, from: { $0.alpha = 0 })
     }
     func show(_ config: UIContentUnavailableConfiguration) {
+        let was = contentConfiguration as? UIContentUnavailableConfiguration
+        // The same answer again (a retry that failed): the card stays, its
+        // arrow finishes its turn.
+        if skeleton == nil, let was, was.text == config.text, was.secondaryText == config.secondaryText, Motion.spinning(contentView) {
+            return Motion.stopSpin(in: contentView)
+        }
         skeleton?.removeFromSuperview()
         skeleton = nil
+        springDue = was?.text != config.text
         var c = config
         c.textProperties.font = kFont(.title3, .semibold)
         c.textProperties.color = .kInk
         c.secondaryTextProperties.color = .kInk2
         c.imageProperties.tintColor = .kInk3
         contentConfiguration = c
+    }
+    /// A new card (offline, nothing found) springs in once it is on screen.
+    var springDue = false
+    func springIfDue() {
+        guard springDue, window != nil else { return }
+        springDue = false
+        Motion.springIn(contentView)
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        Motion.pressButtons(in: contentView)
+        springIfDue()
+    }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        springIfDue()
     }
 }
 
@@ -882,11 +910,17 @@ final class StatusCell: UICollectionViewCell {
     c.secondaryText = "Check Wi-Fi or mobile data, then try again."
     var b = UIButton.Configuration.filled()
     b.title = "Try again"
+    b.image = UIImage(systemName: "arrow.clockwise", withConfiguration: UIImage.SymbolConfiguration(textStyle: .subheadline, scale: .medium))
+    b.imagePadding = 8
     b.baseBackgroundColor = .kBtn
     b.baseForegroundColor = .kBtnInk
     b.cornerStyle = .capsule
     c.button = b
-    c.buttonProperties.primaryAction = UIAction { _ in retry() }
+    // The arrow turns while the retry is out (StatusCell stops it).
+    c.buttonProperties.primaryAction = UIAction { a in
+        Motion.spin((a.sender as? UIButton)?.imageView)
+        retry()
+    }
     return c
 }
 
@@ -900,8 +934,12 @@ final class StatusCell: UICollectionViewCell {
     b.addAction(UIAction { _ in Router.tabs?.selectedIndex = 3 }, for: .touchUpInside)
     b.translatesAutoresizingMaskIntoConstraints = false
     NSLayoutConstraint.activate([b.widthAnchor.constraint(equalToConstant: 44), b.heightAnchor.constraint(equalToConstant: 44)])
+    var was = Account.shared.signedIn
     let paint = { [weak b] in
         guard let b else { return }
+        // Signed in or out: the new picture pops in.
+        if was != Account.shared.signedIn, b.window != nil { Motion.popUp(b) }
+        was = Account.shared.signedIn
         let me = Account.shared.me ?? [:]
         if Account.shared.signedIn {
             let name = (me["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (me["login"] as? String) ?? "K"
@@ -1069,6 +1107,7 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
     var picksSub = "Picked by Krate"
     var pasteShown = false
     var brand: BrandBar!
+    let arrival = Arrival()
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -1104,6 +1143,10 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         brand.align()
+    }
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        arrival.land(cv, ds)
     }
 
     var warmed = false
@@ -1214,6 +1257,7 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
             snap.reconfigureItems(picks.indices.map { .pick($0) })
         }
         ds.apply(snap, animatingDifferences: false)
+        arrival.land(cv, ds)
     }
 
     func refreshRecent() {
@@ -1350,6 +1394,7 @@ final class RecentCell: UICollectionViewCell {
         name.text = app.name
         accessibilityLabel = app.name
     }
+    override var isHighlighted: Bool { didSet { Motion.held(contentView, isHighlighted) } }
 }
 
 /// "Open the link you copied", with the system's Paste button: iOS reads
@@ -1562,7 +1607,7 @@ final class ReportVC: UIViewController {
         Motion.obUp(words, delay: 0.44)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         content.setCustomSpacing(24, after: content.arrangedSubviews.last!)
-        content.addArrangedSubview(button("Done", .filled) { [weak self] in self?.dismiss(animated: true) })
+        content.addArrangedSubview(button("Done", .filled) { [weak self] in self?.dismiss(animated: true) { toast("Report sent") } })
         if !app.author.isEmpty && !Settings.blocked.contains(app.author) {
             content.addArrangedSubview(button("Also block \(app.author)", .tinted) { [weak self] in self?.confirmBlock() })
         }
@@ -2186,9 +2231,7 @@ final class AppVC: UIViewController, WKUIDelegate, WKNavigationDelegate, UIGestu
     @objc func menuShare() {
         liftMenu()
         guard let link = URL(string: app.link) else { return }
-        let sheet = UIActivityViewController(activityItems: [link], applicationActivities: nil)
-        sheet.popoverPresentationController?.sourceView = view
-        present(sheet, animated: true)
+        shareSheet(link, from: self)
     }
 
     @objc func menuAccess() {
@@ -2543,6 +2586,16 @@ final class LibraryVC: UITableViewController {
         brand.align()
     }
     var items: [Opened] = []
+    var arrived = false
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        // The first look at the list: its rows arrive in turn, once.
+        guard !arrived, !items.isEmpty else { return }
+        arrived = true
+        tableView.layoutIfNeeded()
+        Motion.cascade(tableView.visibleCells)
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -2563,8 +2616,31 @@ final class LibraryVC: UITableViewController {
     }
 
     func reload() {
+        let was = items.map(\.app.hash)
         items = Settings.library
-        tableView.reloadData()
+        let now = items.map(\.app.hash)
+        // On screen, an app added or removed animates its row in or out
+        // (a swipe's delete is the system's own); the rest just update.
+        if tableView.window != nil, !was.isEmpty, !now.isEmpty, was != now {
+            var gone: [IndexPath] = [], added: [IndexPath] = [], moves: [(Int, Int)] = []
+            for change in now.difference(from: was).inferringMoves() {
+                switch change {
+                case .remove(let o, _, let to): if let to { moves.append((o, to)) } else { gone.append(IndexPath(row: o, section: 0)) }
+                case .insert(let o, _, let from): if from == nil { added.append(IndexPath(row: o, section: 0)) }
+                }
+            }
+            tableView.performBatchUpdates {
+                tableView.deleteRows(at: gone, with: .fade)
+                tableView.insertRows(at: added, with: .top)
+                for (a, b) in moves { tableView.moveRow(at: IndexPath(row: a, section: 0), to: IndexPath(row: b, section: 0)) }
+            }
+            let kept = Set(added)
+            tableView.reconfigureRows(at: (tableView.indexPathsForVisibleRows ?? []).filter { !kept.contains($0) && $0.row < items.count })
+        } else if was != now || tableView.window == nil {
+            Motion.crossfade(tableView) { self.tableView.reloadData() }
+        } else {
+            tableView.reconfigureRows(at: tableView.indexPathsForVisibleRows ?? [])
+        }
         if items.isEmpty {
             var c = UIContentUnavailableConfiguration.empty()
             c.image = UIImage(systemName: "square.stack")
@@ -2690,6 +2766,10 @@ final class LibraryCell: UITableViewCell {
         separatorInset = UIEdgeInsets(top: 0, left: 86, bottom: 0, right: 0)
     }
     required init?(coder: NSCoder) { nil }
+    override func setHighlighted(_ on: Bool, animated: Bool) {
+        super.setHighlighted(on, animated: animated)
+        Motion.held(contentView, on)
+    }
     func show(_ o: Opened) {
         icon.show(o.app)
         name.text = o.app.name
@@ -3671,6 +3751,7 @@ final class SignInButtons: UIStackView, UITextFieldDelegate {
             a.cornerRadius = Theme.button / 2
             a.addAction(UIAction { [weak self] _ in self?.go("apple") }, for: .touchUpInside)
             a.accessibilityIdentifier = "tap:sheet-apple"
+            Motion.press(a)
             a.heightAnchor.constraint(equalToConstant: Theme.button).isActive = true
             addArrangedSubview(a)
         }
@@ -3732,6 +3813,7 @@ final class SignInButtons: UIStackView, UITextFieldDelegate {
     }
 
     func go(_ way: String) {
+        Haptic.tap()
         said.isHidden = true
         endEditing(true)
         onPick?(way)
@@ -3756,6 +3838,7 @@ final class SignInButtons: UIStackView, UITextFieldDelegate {
             return show("Type your email address, like name@example.com.")
         }
         said.isHidden = true
+        Haptic.tap()
         onPick?("email")
         emailGo?.configuration?.showsActivityIndicator = true
         emailGo?.isEnabled = false
@@ -4492,7 +4575,11 @@ final class AccountVC: FormVC {
                 self.tableView.reloadData()
             }
             tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
-            if let card = tableView.cellForRow(at: IndexPath(row: 0, section: 0)) { Motion.pop(card.contentView, delay: 0.1, seconds: 0.5) }
+            // The new card's picture pops in, its words rise after it.
+            if let card = tableView.cellForRow(at: IndexPath(row: 0, section: 0)) as? AccountCard {
+                card.row.arrangedSubviews.first.map { Motion.popUp($0, delay: 0.08) }
+                card.row.arrangedSubviews.dropFirst().forEach { Motion.lgIn($0, delay: 0.14) }
+            }
         } else {
             reload()
         }
@@ -4516,7 +4603,8 @@ final class AccountVC: FormVC {
                     }
                 } catch { appsProblem = true }
             }
-            reload()
+            // "Loading your apps" crossfades into the apps.
+            Motion.crossfade(tableView) { self.reload() }
         }
     }
 
@@ -4591,9 +4679,7 @@ final class AccountVC: FormVC {
         sheet.addAction(UIAlertAction(title: "Open", style: .default) { _ in Router.run(app) })
         sheet.addAction(UIAlertAction(title: "Share link", style: .default) { [weak self] _ in
             guard let u = URL(string: app.link) else { return }
-            let s = UIActivityViewController(activityItems: [u], applicationActivities: nil)
-            s.popoverPresentationController?.sourceView = self?.view
-            self?.present(s, animated: true)
+            shareSheet(u, from: self)
         })
         sheet.addAction(UIAlertAction(title: "Copy link", style: .default) { _ in
             UIPasteboard.general.string = app.link
@@ -5823,11 +5909,14 @@ final class MenuPicture: UIView {
 }
 
 final class TabTimer: NSObject, UITabBarControllerDelegate {
+    var last = 0
     func tabBarController(_ t: UITabBarController, shouldSelect vc: UIViewController) -> Bool {
         Timing.tap("tab")
         return true
     }
     func tabBarController(_ t: UITabBarController, didSelect vc: UIViewController) {
+        if t.selectedIndex != last { Motion.tab(t) }
+        last = t.selectedIndex
         DispatchQueue.main.async { MainActor.assumeIsolated { Timing.drawn("tab"); Timing.shown("tab") } }
     }
 }
@@ -5957,6 +6046,7 @@ final class SD: UIResponder, UIWindowSceneDelegate {
                 break // the window's root already (the scene's first run)
             case "search", "store": _ = nav(1)
             case "tour": await StoreTour.run(tabs)
+            case let s where s.hasPrefix("motion:"): await MotionProof.run(String(s.dropFirst(7)), tabs)
             case "store-browse", "store-offline":
                 _ = nav(1)
                 try? await Task.sleep(nanoseconds: 800_000_000)

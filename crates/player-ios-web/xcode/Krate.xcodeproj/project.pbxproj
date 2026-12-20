@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		A10000000000000000000001 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* main.swift */; };
 		A10000000000000000000009 /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000009 /* Store.swift */; };
+		A1000000000000000000004D /* Motion.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000004D /* Motion.swift */; };
 		A10000000000000000000002 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* Assets.xcassets */; };
 		A10000000000000000000003 /* KrateMark.png in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* KrateMark.png */; };
 /* End PBXBuildFile section */
@@ -16,6 +17,7 @@
 /* Begin PBXFileReference section */
 		A20000000000000000000001 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = main.swift; path = ../main.swift; sourceTree = SOURCE_ROOT; };
 		A20000000000000000000009 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Store.swift; path = ../Store.swift; sourceTree = SOURCE_ROOT; };
+		A2000000000000000000004D /* Motion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Motion.swift; path = ../Motion.swift; sourceTree = SOURCE_ROOT; };
 		A20000000000000000000002 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = ../../player-ios/icons/Assets.xcassets; sourceTree = SOURCE_ROOT; };
 		A20000000000000000000003 /* KrateMark.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = KrateMark.png; sourceTree = SOURCE_ROOT; };
 		A20000000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = SOURCE_ROOT; };
@@ -39,6 +41,7 @@
 			children = (
 				A20000000000000000000001 /* main.swift */,
 				A20000000000000000000009 /* Store.swift */,
+				A2000000000000000000004D /* Motion.swift */,
 				A20000000000000000000002 /* Assets.xcassets */,
 				A20000000000000000000003 /* KrateMark.png */,
 				A20000000000000000000004 /* Info.plist */,
@@ -127,6 +130,7 @@
 			files = (
 				A10000000000000000000001 /* main.swift in Sources */,
 				A10000000000000000000009 /* Store.swift in Sources */,
+				A1000000000000000000004D /* Motion.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

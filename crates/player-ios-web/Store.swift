@@ -11,6 +11,7 @@
 // rating; every page can report the app and block its maker.
 
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 // MARK: - The hub's answers
 
@@ -256,6 +257,7 @@ protocol MeasureNote { var note: String { get } }
     b.accessibilityLabel = "Open \(name)"
     b.setContentHuggingPriority(.required, for: .horizontal)
     b.setContentCompressionResistancePriority(.required, for: .horizontal)
+    Motion.press(b, haptic: true)
     return b
 }
 
@@ -378,7 +380,7 @@ final class AppRowCell: UICollectionViewCell {
     }
 
     override var isHighlighted: Bool {
-        didSet { contentView.alpha = isHighlighted ? 0.6 : 1 }
+        didSet { Motion.held(contentView, isHighlighted) }
     }
 }
 
@@ -432,6 +434,7 @@ final class ResultCell: UICollectionViewCell {
         ratio = one.heightAnchor.constraint(equalTo: one.widthAnchor, multiplier: 1 / first.ratio)
         ratio?.isActive = true
     }
+    override var isHighlighted: Bool { didSet { Motion.held(contentView, isHighlighted) } }
 }
 
 /// "Start here": a large card, the app's best phone picture standing on a
@@ -534,7 +537,7 @@ final class HeroCell: UICollectionViewCell {
     }
 
     override var isHighlighted: Bool {
-        didSet { UIView.animate(withDuration: 0.18) { self.card.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.98, y: 0.98) : .identity } }
+        didSet { Motion.held(card, isHighlighted) }
     }
 }
 
@@ -584,7 +587,12 @@ final class ChipCell: UICollectionViewCell {
         accessibilityLabel = title
         accessibilityIdentifier = "chip:\(id)"
     }
-    override var isHighlighted: Bool { didSet { pill.backgroundColor = isHighlighted ? .kSurface2 : .kSurface } }
+    override var isHighlighted: Bool {
+        didSet {
+            pill.backgroundColor = isHighlighted ? .kSurface2 : .kSurface
+            Motion.held(pill, isHighlighted)
+        }
+    }
 }
 
 /// A small tile for "More from" and "You might also like": icon, name,
@@ -646,6 +654,7 @@ final class StoreHeader: UICollectionReusableView {
         more.addAction(UIAction { [weak self] _ in self?.onMore?() }, for: .touchUpInside)
         more.setContentHuggingPriority(.required, for: .horizontal)
         more.setContentCompressionResistancePriority(.required, for: .horizontal)
+        Motion.press(more)
         let words = stack([title, sub], spacing: 0)
         let row = stack([words, more], axis: .horizontal, spacing: 8, align: .lastBaseline)
         addSubview(row)
@@ -682,6 +691,7 @@ final class StoreVC: UIViewController, UICollectionViewDelegate, UISearchResults
     var cats: [(String, String)] = []
     var load: Load = .loading
     var brand: BrandBar!
+    let arrival = Arrival()
     let results = StoreSearchVC()
     var search: UISearchController!
 
@@ -724,6 +734,10 @@ final class StoreVC: UIViewController, UICollectionViewDelegate, UISearchResults
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         brand.align()
+    }
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        arrival.land(cv, ds)
     }
     func scrollViewDidScroll(_ s: UIScrollView) { if s === cv { brand.scrolled(s) } }
 
@@ -860,10 +874,12 @@ final class StoreVC: UIViewController, UICollectionViewDelegate, UISearchResults
             }
         }
         ds.apply(snap, animatingDifferences: false)
+        arrival.land(cv, ds)
     }
 
     func reload() {
-        if sections.isEmpty { load = .loading; apply() }
+        // Offline, the card stays while Try again's arrow turns.
+        if sections.isEmpty && load != .offline { load = .loading; apply() }
         Task {
             do {
                 let (s, c) = try await Hub.front()
@@ -874,6 +890,7 @@ final class StoreVC: UIViewController, UICollectionViewDelegate, UISearchResults
                 if sections.isEmpty { load = .offline }
             }
             cv.refreshControl?.endRefreshing()
+            arrival.hold(cv)
             // Every row and card is rebuilt: a shelf's apps may have changed.
             var snap = ds.snapshot()
             snap.deleteAllItems()
@@ -963,6 +980,7 @@ final class StoreSearchVC: UIViewController, UICollectionViewDelegate {
             c.imageProperties.tintColor = .kAccent
             c.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0)
             cell.contentConfiguration = c
+            cell.configurationUpdateHandler = { cell, state in Motion.held(cell.contentView, state.isHighlighted) }
             var b = UIBackgroundConfiguration.clear()
             b.backgroundColor = .clear
             cell.backgroundConfiguration = b
@@ -1014,7 +1032,9 @@ final class StoreSearchVC: UIViewController, UICollectionViewDelegate {
             snap.appendSections([.results])
             snap.appendItems(found.indices.map { .result("\(query)", $0) })
         }
-        ds.apply(snap, animatingDifferences: false)
+        // As the word grows, one answer crossfades into the next.
+        guard snap.itemIdentifiers != ds.snapshot().itemIdentifiers else { return }
+        Motion.crossfade(cv, seconds: 0.2) { self.ds.apply(snap, animatingDifferences: false) }
     }
 
     /// Typed: ask a quarter second after the last key.
@@ -1033,7 +1053,7 @@ final class StoreSearchVC: UIViewController, UICollectionViewDelegate {
 
     func run() {
         let q = query
-        if found.isEmpty { state = .loading; apply() }
+        if found.isEmpty && state != .offline { state = .loading; apply() }
         Task {
             do {
                 let apps = try await Hub.find(q)
@@ -1070,6 +1090,7 @@ final class AppListVC: UIViewController, UICollectionViewDelegate {
     var cv: UICollectionView!
     var ds: UICollectionViewDiffableDataSource<Int, Int>!
     var offline = false
+    let arrival = Arrival(quietFirst: true)
 
     init(title: String, category: String, apps: [StoreApp] = []) {
         self.category = category
@@ -1093,6 +1114,10 @@ final class AppListVC: UIViewController, UICollectionViewDelegate {
         cv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         cv.backgroundColor = .kBg
         cv.delegate = self
+        if !category.isEmpty {
+            cv.refreshControl = UIRefreshControl()
+            cv.refreshControl?.addAction(UIAction { [weak self] _ in self?.reload() }, for: .valueChanged)
+        }
         view.addSubview(cv)
         let row = UICollectionView.CellRegistration<AppRowCell, Int> { [weak self] cell, _, n in
             guard let self, let a = self.apps[safe: n] else { return }
@@ -1122,6 +1147,11 @@ final class AppListVC: UIViewController, UICollectionViewDelegate {
         snap.appendItems(apps.isEmpty ? [-1] : Array(apps.indices))
         if apps.isEmpty { snap.reconfigureItems([-1]) }
         ds.apply(snap, animatingDifferences: false)
+        arrival.land(cv, ds)
+    }
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        arrival.land(cv, ds)
     }
 
     func reload() {
@@ -1130,6 +1160,8 @@ final class AppListVC: UIViewController, UICollectionViewDelegate {
                 apps = try await Hub.shelf(category: category)
                 offline = false
             } catch { offline = apps.isEmpty }
+            cv.refreshControl?.endRefreshing()
+            arrival.hold(cv)
             var snap = ds.snapshot()
             snap.deleteAllItems()
             await ds.apply(snap, animatingDifferences: false)
@@ -1151,6 +1183,7 @@ final class MakerVC: UIViewController, UICollectionViewDelegate {
     var cv: UICollectionView!
     var ds: UICollectionViewDiffableDataSource<Int, Int>!
     var offline = false
+    let arrival = Arrival(quietFirst: true)
     let avatar = AvatarView(side: 96)
     let name = label("", .title2, .bold, lines: 2, align: .center)
     let count = label("", .subheadline, color: .kInk2, align: .center)
@@ -1181,6 +1214,8 @@ final class MakerVC: UIViewController, UICollectionViewDelegate {
         cv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         cv.backgroundColor = .kBg
         cv.delegate = self
+        cv.refreshControl = UIRefreshControl()
+        cv.refreshControl?.addAction(UIAction { [weak self] _ in self?.reload() }, for: .valueChanged)
         view.addSubview(cv)
         let top = UICollectionView.CellRegistration<UICollectionViewCell, Int> { [weak self] cell, _, _ in
             guard let self else { return }
@@ -1242,6 +1277,11 @@ final class MakerVC: UIViewController, UICollectionViewDelegate {
         snap.appendItems(apps.isEmpty ? [-1] : Array(apps.indices), toSection: 1)
         snap.reconfigureItems([1_000_000])
         ds.apply(snap, animatingDifferences: false)
+        arrival.land(cv, ds)
+    }
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        arrival.land(cv, ds)
     }
 
     func reload() {
@@ -1251,8 +1291,10 @@ final class MakerVC: UIViewController, UICollectionViewDelegate {
                 if !m.name.isEmpty { maker = m }
                 apps = list
                 offline = false
-            } catch { offline = true }
+            } catch { offline = apps.isEmpty }
             paint()
+            cv.refreshControl?.endRefreshing()
+            arrival.hold(cv)
             var snap = ds.snapshot()
             snap.deleteAllItems()
             await ds.apply(snap, animatingDifferences: false)
@@ -1355,7 +1397,7 @@ final class ShotCell: UICollectionViewCell {
         picture.show(s)
         picture.accessibilityIdentifier = id
     }
-    override var isHighlighted: Bool { didSet { contentView.alpha = isHighlighted ? 0.8 : 1 } }
+    override var isHighlighted: Bool { didSet { Motion.held(contentView, isHighlighted) } }
 }
 
 /// The pictures full screen: swipe between them, swipe down or Close.
@@ -1366,6 +1408,11 @@ final class GalleryViewer: UIViewController, UIScrollViewDelegate {
     let dots = UIPageControl()
     var views: [UIImageView] = []
     let close = UIButton(type: .system)
+    /// The page's thumbnail for a picture, to zoom from and back into;
+    /// `reveal` scrolls its row to it first.
+    var thumb: ((Int) -> UIView?)? { didSet { transitioningDelegate = thumb == nil ? nil : zoom } }
+    var reveal: ((Int) -> Void)?
+    let zoom = Zoom()
 
     init(_ shots: [StoreShot], index: Int) {
         self.shots = shots
@@ -1373,6 +1420,7 @@ final class GalleryViewer: UIViewController, UIScrollViewDelegate {
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .overFullScreen
         modalTransitionStyle = .crossDissolve
+        modalPresentationCapturesStatusBarAppearance = true
     }
     required init?(coder: NSCoder) { nil }
 
@@ -1413,6 +1461,7 @@ final class GalleryViewer: UIViewController, UIScrollViewDelegate {
         close.accessibilityLabel = "Close"
         close.accessibilityIdentifier = "tap:viewer-close"
         close.addAction(UIAction { [weak self] _ in self?.dismiss(animated: true) }, for: .touchUpInside)
+        Motion.press(close)
         view.addSubview(close)
         for v in [dots, close] { v.translatesAutoresizingMaskIntoConstraints = false }
         NSLayoutConstraint.activate([
@@ -1453,17 +1502,32 @@ final class GalleryViewer: UIViewController, UIScrollViewDelegate {
     @objc func dragged(_ g: UIPanGestureRecognizer) {
         let t = g.translation(in: view)
         switch g.state {
-        case .changed:
-            guard t.y > 0, abs(t.y) > abs(t.x) else { return }
-            pager.transform = CGAffineTransform(translationX: 0, y: t.y)
-            view.backgroundColor = UIColor.systemBackground.withAlphaComponent(max(0.3, 1 - t.y / 500))
-        case .ended, .cancelled:
-            if t.y > 120 || g.velocity(in: view).y > 900 { dismiss(animated: true); return }
-            UIView.animate(withDuration: 0.25) {
-                self.pager.transform = .identity
-                self.view.backgroundColor = .systemBackground
-            }
+        case .changed: drag(t)
+        case .ended, .cancelled: release(t, velocity: g.velocity(in: view))
         default: break
+        }
+    }
+
+    /// A swipe down follows the finger: the picture moves with it and
+    /// shrinks a little, the page behind shows through.
+    func drag(_ t: CGPoint) {
+        guard t.y > 0, abs(t.y) > abs(t.x) || pager.transform != .identity else { return }
+        let s = max(0.82, 1 - t.y / 1400)
+        pager.transform = CGAffineTransform(translationX: t.x * 0.4, y: t.y).scaledBy(x: s, y: s)
+        view.backgroundColor = UIColor.systemBackground.withAlphaComponent(max(0.3, 1 - t.y / 500))
+        close.alpha = max(0, 1 - t.y / 160)
+        dots.alpha = close.alpha
+    }
+
+    /// Let go far or fast enough, it shrinks back into its thumbnail
+    /// (Zoom); otherwise it springs back into place.
+    func release(_ t: CGPoint, velocity v: CGPoint) {
+        if t.y > 120 || v.y > 900 { dismiss(animated: true); return }
+        Motion.run(Motion.settle, Motion.spring) {
+            self.pager.transform = .identity
+            self.view.backgroundColor = .systemBackground
+            self.close.alpha = 1
+            self.dots.alpha = 1
         }
     }
 }
@@ -1476,6 +1540,9 @@ final class StorePageVC: UIViewController {
     let scroll = UIScrollView()
     let column = UIStackView()
     var expanded = false
+    /// The page's sections have arrived once; a rebuild (unblocking) just
+    /// shows them.
+    var arrived = false
 
     init(_ app: StoreApp) {
         page = StorePage(app: app)
@@ -1581,6 +1648,17 @@ final class StorePageVC: UIViewController {
     }
 
     func build() {
+        // The loaded page replaces the shimmer: the shimmer's picture fades
+        // out and the sections under the header rise in, in turn.
+        let arriving = loaded && !arrived && scroll.window != nil
+        let ghost = arriving ? Motion.ghost(of: column.arrangedSubviews[safe: 2], in: scroll) : nil
+        if loaded { arrived = true }
+        defer {
+            if arriving {
+                view.layoutIfNeeded()
+                Motion.cascade(Array(column.arrangedSubviews.dropFirst(2)), ghost: ghost)
+            }
+        }
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let a = app
         column.addArrangedSubview(inset(header(a), top: 4, bottom: 0))
@@ -1812,9 +1890,27 @@ final class StorePageVC: UIViewController {
             guard let self else { return }
             let all = self.app.phoneShots + self.app.desktopShots
             let start = (kind == "phone" ? 0 : self.app.phoneShots.count) + i
-            self.present(GalleryViewer(all, index: start), animated: true)
+            let viewer = GalleryViewer(all, index: start)
+            viewer.thumb = { [weak self] n in self?.thumbnail(n, reveal: false) }
+            viewer.reveal = { [weak self] n in _ = self?.thumbnail(n, reveal: true) }
+            self.present(viewer, animated: true)
         }
         return g
+    }
+
+    /// The picture on the page for the viewer's `n`th, phone pictures first.
+    func thumbnail(_ n: Int, reveal: Bool) -> UIView? {
+        let phones = app.phoneShots.count
+        let rows = column.arrangedSubviews.compactMap { $0 as? GalleryRow }
+        guard let row = rows.first(where: { $0.kind == (n < phones ? "phone" : "desktop") }) else { return nil }
+        let i = n < phones ? n : n - phones
+        guard i < row.shots.count else { return nil }
+        let path = IndexPath(item: i, section: 0)
+        if reveal, row.cv.cellForItem(at: path) == nil || !row.cv.bounds.intersects(row.cv.layoutAttributesForItem(at: path)?.frame ?? .zero) {
+            row.cv.scrollToItem(at: path, at: .centeredHorizontally, animated: false)
+            row.cv.layoutIfNeeded()
+        }
+        return (row.cv.cellForItem(at: path) as? ShotCell)?.picture
     }
 
     func note(_ symbol: String, _ words: String, id: String) -> UIView {
@@ -2026,6 +2122,7 @@ final class StorePageVC: UIViewController {
                 return t
             }
             let b = UIButton(configuration: c, primaryAction: UIAction { _ in r.4() })
+            Motion.press(b)
             b.contentHorizontalAlignment = .leading
             b.titleLabel?.adjustsFontForContentSizeCategory = true
             b.accessibilityIdentifier = r.3
@@ -2076,9 +2173,7 @@ final class StorePageVC: UIViewController {
 
     func shareLink() {
         guard let url = URL(string: app.info.link) else { return }
-        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-        sheet.popoverPresentationController?.sourceView = view
-        present(sheet, animated: true)
+        shareSheet(url, from: self)
     }
 
     func report() {
@@ -2117,6 +2212,15 @@ final class Tapper: UITapGestureRecognizer {
         addTarget(self, action: #selector(fire))
     }
     @objc func fire() { run() }
+    // The view presses with the finger, as a button does.
+    override func touchesBegan(_ t: Set<UITouch>, with e: UIEvent) {
+        super.touchesBegan(t, with: e)
+        if let v = view { Motion.held(v, true) }
+    }
+    override func reset() {
+        super.reset()
+        if let v = view { Motion.held(v, false) }
+    }
 }
 
 // MARK: - The proof's walk (IC-1018)
