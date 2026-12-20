@@ -31,6 +31,7 @@ import CryptoKit
 import Security
 import UIKit
 import UniformTypeIdentifiers
+import UserNotifications
 import WebKit
 
 // MARK: - Look: Krate's colours and type
@@ -581,8 +582,8 @@ enum Hub {
         if let t = asked[key] { return await t.value }
         let side: CGFloat = kind == "icon" ? 360 : 1320
         let t = Task<UIImage?, Never> {
-            guard let url = URL(string: key), let (data, response) = try? await URLSession.shared.data(from: url),
-                  (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            // The hub's, or the copy kept from the last visit (Reach.swift).
+            guard let url = URL(string: key), let data = await OfflineCopy.picture(url) else { return nil }
             return await Task.detached(priority: .userInitiated) { () -> UIImage? in
                 guard let img = UIImage(data: data) else { return nil }
                 let scale = min(1, side / max(img.size.width, 1))
@@ -702,7 +703,7 @@ enum Keychain {
     /// krate.tech/a/<id>, hub.krate.tech/run/<hash>, krate://..., or the
     /// Player's own krate-player://signed-in after a sign-in.
     @discardableResult static func openLink(_ url: URL) -> Bool {
-        if url.scheme == "krate-player" { return Account.shared.take(url) }
+        if url.scheme == "krate-player" { return Reach.take(url) || Account.shared.take(url) }
         guard let id = linkId(url) else { return false }
         print("link: \(id)")
         NotificationCenter.default.post(name: .kOpening, object: true)
@@ -1935,6 +1936,7 @@ final class AppVC: UIViewController, WKUIDelegate, WKNavigationDelegate, UIGestu
     var rows: [String] = []
     var store: String?
     var settled = false
+    var settledAt: Date?
     var done = false
     var loadAsked: Double = 0
 
@@ -1963,6 +1965,9 @@ final class AppVC: UIViewController, WKUIDelegate, WKNavigationDelegate, UIGestu
         web = WarmWeb.take()
         web.uiDelegate = self
         web.navigationDelegate = self
+        // The app's notifications come to the Player (Notify.swift): WebKit
+        // here has no web Notification API.
+        NoticeBridge.attach(web, app: app)
         #if DEBUG || targetEnvironment(simulator)
         web.isInspectable = true
         #endif
@@ -2052,13 +2057,20 @@ final class AppVC: UIViewController, WKUIDelegate, WKNavigationDelegate, UIGestu
     func stop() {
         poll?.invalidate()
         poll = nil
+        NoticeBridge.detach(web)
         web.stopLoading()
         web.loadHTMLString("", baseURL: nil)
     }
 
     func close() {
+        // Shown, used a while and closed without a problem: a good open,
+        // which the one review prompt counts (Reach.swift, Review).
+        if settled, problem == nil, let at = settledAt, Date().timeIntervalSince(at) >= 15 { Review.good() }
         stop()
-        dismiss(animated: true) { WarmWeb.prepare() }
+        dismiss(animated: true) {
+            WarmWeb.prepare()
+            Review.maybeAsk()
+        }
     }
 
     func tick() {
@@ -2144,6 +2156,7 @@ final class AppVC: UIViewController, WKUIDelegate, WKNavigationDelegate, UIGestu
             }
         }
         settled = true
+        settledAt = Date()
         every(1)
         launch.hide()
         chromeChanged()
@@ -2896,7 +2909,12 @@ final class LibraryVC: UITableViewController {
         let cell = t.dequeueReusableCell(withIdentifier: "lib", for: i) as! LibraryCell
         let o = items[i.row]
         cell.show(o)
-        cell.onOpen = { Router.run(o.app) }
+        // A newer version opens in its place (Notify.swift, Watch).
+        if let link = Watch.newer[o.app.hash]?["link"] as? String {
+            cell.onOpen = { Router.openUpdate(of: o.app.hash, link: link) }
+        } else {
+            cell.onOpen = { Router.run(o.app) }
+        }
         return cell
     }
 
@@ -3002,8 +3020,11 @@ final class LibraryCell: UITableViewCell {
         f.unitsStyle = .full
         let ago = Date().timeIntervalSince(o.at) < 60 ? "just now" : f.localizedString(for: o.at, relativeTo: Date())
         // The maker is on the app's page; here it would cut the line short.
-        when.text = "Opened \(ago)"
-        accessibilityLabel = o.app.author.isEmpty ? "\(o.app.name), opened \(ago)" : "\(o.app.name) by \(o.app.author), opened \(ago)"
+        let newer = Watch.newer[o.app.hash]?["n"] as? Int
+        when.text = newer.map { "Version \($0) is ready" } ?? "Opened \(ago)"
+        when.textColor = newer == nil ? .kInk2 : .kAccent
+        accessibilityLabel = (o.app.author.isEmpty ? "\(o.app.name)" : "\(o.app.name) by \(o.app.author)")
+            + (newer.map { ", version \($0) is ready" } ?? ", opened \(ago)")
         accessibilityHint = "Shows the app's page"
         open.accessibilityLabel = "Open \(o.app.name)"
     }
@@ -3273,6 +3294,7 @@ final class SettingsVC: FormVC {
 @MainActor func settingsSection(from vc: FormVC, header: String? = nil) -> FormSection {
     FormSection(header: header, rows: [
         Row(title: "General", icon: tile("gearshape.fill", .systemGray), id: "row:general") { [weak vc] in vc?.push(GeneralVC()) },
+        Row(title: "Notifications", icon: tile("bell.badge.fill", .systemRed), id: "row:notifications") { [weak vc] in vc?.push(NotificationsVC()) },
         Row(title: "Apps and permissions", icon: tile("lock.shield.fill", .systemBlue), id: "row:permissions") { [weak vc] in vc?.push(AppsDataVC()) },
         Row(title: "Storage", icon: tile("internaldrive.fill", .systemGray), id: "row:storage") { [weak vc] in vc?.push(StorageVC()) },
         Row(title: "Content and safety", value: Settings.age, icon: tile("figure.and.child.holdinghands", .systemGreen), id: "row:safety") { [weak vc] in
@@ -6243,6 +6265,10 @@ final class AD: UIResponder, UIApplicationDelegate {
             Keychain.held = "stand-in"
             Account.shared.me = ["name": "Sam Rivera", "login": "samrivera", "email": "sam@example.com"]
         }
+        // A tap on a notification can be what launches Krate: the delegate
+        // is set before launch ends, and so is the background refresh.
+        UNUserNotificationCenter.current().delegate = NoticeDelegate.shared
+        Watch.register()
         return true
     }
 }
@@ -6264,15 +6290,24 @@ final class SD: UIResponder, UIWindowSceneDelegate {
         let tabs = makeTabs()
         Router.tabs = tabs
         let urls = options.urlContexts.map(\.url)
+        let quick = options.shortcutItem
         let later = {
             for u in urls { self.open(u) }
             for activity in options.userActivities { self.take(activity) }
+            if let quick { _ = QuickActions.perform(quick) }
+            Reach.nowReady()
             Shots.go()
         }
         // A first open shows what Krate is, unless it opened from a link or
         // a file: then the app comes first.
-        let firstRun = (!Settings.onboarded && urls.isEmpty && options.userActivities.isEmpty && Shots.screen == nil)
+        let firstRun = (!Settings.onboarded && urls.isEmpty && options.userActivities.isEmpty && quick == nil && Shots.screen == nil)
             || Shots.screen?.hasPrefix("first") == true
+        // A cold start with nothing to open comes back to the tab and page
+        // that were left.
+        if !firstRun && urls.isEmpty && options.userActivities.isEmpty && quick == nil && Shots.screen == nil
+            && !CommandLine.arguments.contains("-fresh") {
+            Resume.restore(tabs)
+        }
         w.rootViewController = tabs
         w.tintColor = .kAccent
         w.makeKeyAndVisible()
@@ -6295,7 +6330,21 @@ final class SD: UIResponder, UIWindowSceneDelegate {
             firstWindow = cw
         }
         applyAppearance()
+        Reach.start()
         if !firstRun { DispatchQueue.main.async { later() } }
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        Task { await Watch.check() }
+    }
+
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        Resume.save()
+        Watch.schedule()
+    }
+
+    func windowScene(_ ws: UIWindowScene, performActionFor item: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(QuickActions.perform(item))
     }
 
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
@@ -6310,6 +6359,7 @@ final class SD: UIResponder, UIWindowSceneDelegate {
     }
 
     func take(_ activity: NSUserActivity) {
+        if Spotlight.take(activity) { OnboardingVC.shown?.leaveNow(); return }
         guard activity.activityType == NSUserActivityTypeBrowsingWeb, let url = activity.webpageURL else { return }
         OnboardingVC.shown?.leaveNow()
         Router.openLink(url)
@@ -6455,6 +6505,13 @@ final class SD: UIResponder, UIWindowSceneDelegate {
             case "delete": nav(3)?.pushViewController(DeleteAccountVC(), animated: false)
             case "profile": nav(3)?.pushViewController(ProfileVC(), animated: false)
             case "general": nav(3)?.pushViewController(GeneralVC(), animated: false)
+            case "notifications": nav(3)?.pushViewController(NotificationsVC(), animated: false)
+            case let s where s.hasPrefix("notify-tap:"):
+                // What a tap on an app's notification does, without a banner.
+                Notices.open(["kind": "app", "hash": String(s.dropFirst("notify-tap:".count))])
+            case "refresh":
+                // The background refresh's own work, run now.
+                await Watch.check(force: true)
             case "permissions": nav(3)?.pushViewController(AppsDataVC(), animated: false)
             case "storage": nav(3)?.pushViewController(StorageVC(), animated: false)
             case "safety": nav(3)?.pushViewController(SafetyVC(), animated: false)

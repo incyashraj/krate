@@ -157,7 +157,17 @@ extension Hub {
     static func store(_ path: String, _ items: [URLQueryItem] = []) async throws -> [String: Any] {
         var c = URLComponents(string: Settings.hub + path)!
         c.queryItems = [URLQueryItem(name: "age", value: Settings.age.replacingOccurrences(of: "+", with: ""))] + items
-        return try await json(String(c.url!.absoluteString.dropFirst(Settings.hub.count))).1
+        let key = c.url!.absoluteString
+        do {
+            let o = try await json(String(key.dropFirst(Settings.hub.count))).1
+            // Kept for the next time the hub is out of reach (IC-1019).
+            if let d = try? JSONSerialization.data(withJSONObject: o) { OfflineCopy.keep(key, d) }
+            return o
+        } catch HubError.offline {
+            guard let d = OfflineCopy.read(key), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { throw HubError.offline }
+            print("offline: \(path) from the last visit")
+            return o
+        }
     }
 
     static func apps(_ o: [String: Any]) -> [StoreApp] {
@@ -215,8 +225,7 @@ extension Pics {
         if missing.contains(url) { return nil }
         if let t = asked[url] { return await t.value }
         let t = Task<UIImage?, Never> {
-            guard let u = URL(string: url), let (data, response) = try? await URLSession.shared.data(from: u),
-                  (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            guard let u = URL(string: url), let data = await OfflineCopy.picture(u) else { return nil }
             return await Task.detached(priority: .userInitiated) { () -> UIImage? in
                 guard let img = UIImage(data: data) else { return nil }
                 let scale = min(1, side / max(img.size.width, img.size.height, 1))
@@ -818,8 +827,8 @@ final class StoreHeader: UICollectionReusableView {
 // MARK: - The Store tab
 
 final class StoreVC: UIViewController, UICollectionViewDelegate, UISearchResultsUpdating, UISearchBarDelegate, UISearchControllerDelegate {
-    enum Sec: Hashable { case chips, hero(String), shelf(String), status }
-    enum Item: Hashable { case chip(String), hero(String, Int), row(String, Int), status(String) }
+    enum Sec: Hashable { case offline, chips, hero(String), shelf(String), status }
+    enum Item: Hashable { case offline, chip(String), hero(String, Int), row(String, Int), status(String) }
     enum Load { case loading, ok, offline }
 
     var cv: UICollectionView!
@@ -895,6 +904,11 @@ final class StoreVC: UIViewController, UICollectionViewDelegate, UISearchResults
                 layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(60)),
                 elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)
             switch sec {
+            case .offline:
+                let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(30)))
+                let s = NSCollectionLayoutSection(group: .vertical(layoutSize: item.layoutSize, subitems: [item]))
+                s.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: m, bottom: 0, trailing: m)
+                return s
             case .chips:
                 // 44 to touch, the pill drawn 40 inside it.
                 let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .estimated(110), heightDimension: .absolute(44)))
@@ -960,8 +974,10 @@ final class StoreVC: UIViewController, UICollectionViewDelegate, UISearchResults
             guard let self else { return }
             if self.load == .loading { cell.showLoading() } else { cell.show(self.statusConfig()) }
         }
+        let offline = UICollectionView.CellRegistration<OfflineCell, Item> { _, _, _ in }
         ds = UICollectionViewDiffableDataSource<Sec, Item>(collectionView: cv) { cv, path, item in
             switch item {
+            case .offline: return cv.dequeueConfiguredReusableCell(using: offline, for: path, item: item)
             case .chip(let id): return cv.dequeueConfiguredReusableCell(using: chip, for: path, item: id)
             case .hero: return cv.dequeueConfiguredReusableCell(using: hero, for: path, item: item)
             case .row: return cv.dequeueConfiguredReusableCell(using: row, for: path, item: item)
@@ -992,6 +1008,11 @@ final class StoreVC: UIViewController, UICollectionViewDelegate, UISearchResults
 
     func apply() {
         var snap = NSDiffableDataSourceSnapshot<Sec, Item>()
+        // The Store from the last visit, said quietly over it.
+        if !sections.isEmpty && OfflineCopy.isStale("/phone/store") {
+            snap.appendSections([.offline])
+            snap.appendItems([.offline])
+        }
         if !cats.isEmpty {
             snap.appendSections([.chips])
             snap.appendItems(cats.map { .chip($0.0) })
@@ -1806,6 +1827,9 @@ final class StorePageVC: UIViewController {
         let a = app
         column.addArrangedSubview(inset(header(a), top: 4, bottom: 0))
         column.addArrangedSubview(inset(strip(a), top: 20, bottom: 0))
+        if loaded && !failed && OfflineCopy.isStale("/phone/app/\(a.id)") {
+            column.addArrangedSubview(inset(offlineLine(), top: 16, bottom: 0))
+        }
         if failed {
             let off = StatusCell()
             off.show(offlineState { [weak self] in self?.failed = false; self?.loaded = false; self?.build(); self?.load() })
