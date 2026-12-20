@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
+	<key>CFBundleDisplayName</key>
+	<string>Krate</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Krate app</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>dev.krate.bundle</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>A file that may be a Krate app</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleName</key>
+	<string>Krate</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>tech.krate.player.link</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>krate</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<false/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>An app you opened in Krate asked to reach a Bluetooth device, and you allowed it on Krate's sheet. It reaches only the device you pick.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>An app you opened in Krate asked to use the camera, and you allowed it on Krate's sheet. It sees through it only while it is open.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>An app you opened in Krate asked you to prove it is you before it shows something private. Face ID answers only yes or no; the app never sees your face.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>An app you opened in Krate asked where you are, and you allowed it on Krate's sheet. It is told only while it is open.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>An app you opened in Krate asked to use the microphone, and you allowed it on Krate's sheet. It hears only while it is open.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>An app you opened in Krate asked to add a picture to your Photos, and you allowed it on Krate's sheet. It can add pictures, never see your library.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>An app you opened in Krate asked to turn speech into text. Apple's recognizer does it, on this phone where it can.</string>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>Default</string>
+					<key>UISceneDelegateClassName</key>
+					<string>KrateSceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UIRequiresFullScreen</key>
+	<true/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Krate app</string>
+			<key>UTTypeIdentifier</key>
+			<string>dev.krate.bundle</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>krate</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/vnd.krate</string>
+					<string>application/x-krate</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+</dict>
+</plist>

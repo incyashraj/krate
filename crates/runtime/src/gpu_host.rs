@@ -237,6 +237,28 @@ fn feature_list(features: wgpu::Features) -> Vec<String> {
         .collect()
 }
 
+/// The limits a device gets when the app asks for none in particular:
+/// WebGPU's defaults, except where this adapter offers less, where it gets
+/// what the adapter has. WebGPU promises every adapter meets the defaults;
+/// the iOS simulator's Metal does not (15 inter-stage variables, not 16),
+/// and asking for the defaults there refused every 3D app's device. A limit
+/// the app names stays exactly as asked, and fails honestly if unmet.
+fn defaults_within(adapter: &wgpu::Limits) -> wgpu::Limits {
+    let mut limits = wgpu::Limits::default();
+    let defaults = limits.clone();
+    for (name, get, set) in names::LIMITS {
+        let (wanted, offered) = (get(&defaults), get(adapter));
+        // "min-" limits are alignments: a larger number is the weaker one.
+        let within = if name.starts_with("min-") {
+            wanted.max(offered)
+        } else {
+            wanted.min(offered)
+        };
+        set(&mut limits, within);
+    }
+    limits
+}
+
 fn limit_list(limits: &wgpu::Limits) -> Vec<t::Limit> {
     names::limit_pairs(limits)
         .into_iter()
@@ -924,7 +946,7 @@ impl g::Host for Phase3GuiHost {
             Ok(f) => f,
             Err(e) => return Ok(Err(e)),
         };
-        let mut required_limits = wgpu::Limits::default();
+        let mut required_limits = defaults_within(&a.limits());
         for limit in &descriptor.required_limits {
             if !names::set_limit(&mut required_limits, &limit.name, limit.value) {
                 return Ok(Err(t::GpuError::Unsupported(format!(
@@ -3164,6 +3186,29 @@ impl GpuState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_asks_no_more_than_the_adapter_has() {
+        // The iOS simulator's Metal adapter, as it reported itself.
+        let adapter = wgpu::Limits {
+            max_inter_stage_shader_variables: 15,
+            min_uniform_buffer_offset_alignment: 512,
+            max_texture_dimension_2d: 16384,
+            ..wgpu::Limits::default()
+        };
+        let got = defaults_within(&adapter);
+        assert_eq!(got.max_inter_stage_shader_variables, 15);
+        assert_eq!(got.min_uniform_buffer_offset_alignment, 512);
+        // More than the defaults on offer is not taken unasked.
+        assert_eq!(
+            got.max_texture_dimension_2d,
+            wgpu::Limits::default().max_texture_dimension_2d
+        );
+        assert!(got.check_limits(&adapter));
+        // An adapter that meets every default gets exactly the defaults.
+        let strong = wgpu::Limits::default();
+        assert_eq!(defaults_within(&strong), wgpu::Limits::default());
+    }
 
     #[test]
     fn a_present_hands_over_the_frame_drawn_lag_presents_ago() {

@@ -234,6 +234,18 @@ mod player {
         library: &Path,
         data_root: &Path,
     ) -> Option<PathBuf> {
+        // Known by its bytes, not its name: a chat hands a .krate over as
+        // "nova", typed octet-stream. Some other kind of file is said so
+        // plainly, never as a damaged app.
+        if !krate_bundle::looks_like_krate(bytes) {
+            log::error!("not a Krate file ({} bytes)", bytes.len());
+            notice(
+                data_root,
+                "This isn't a Krate app",
+                "It is a different kind of file. Krate opens apps that end in .krate; ask whoever sent it for the app itself.",
+            );
+            return None;
+        }
         let open = match krate_bundle::open_reader(Cursor::new(bytes)) {
             Ok(open) => open,
             Err(err) => {
@@ -835,6 +847,14 @@ mod player {
                 return;
             }
         };
+
+        // The person's own filters, before the wall (IC-1015): an app rated
+        // above their setting, or from a maker they blocked, does not open.
+        if let Some((title, words)) = crate::run_config::refused_here(data_root, &opened, &manifest)
+        {
+            return notice(data_root, &title, &words);
+        }
+        crate::run_config::note_current_app(data_root, path, &opened, &manifest.app.name);
 
         // The wall, before anything else happens.
         let granted = match show_wall(&manifest, data_root) {

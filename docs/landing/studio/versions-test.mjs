@@ -198,22 +198,29 @@ const LINE = (extra = {}) => ({
   const $ = (id) => (els[id] ||= Object.assign(element("div"), { id, value: "", checked: false, classList: { add() {}, remove() {}, contains: () => false } }));
   const heads = { "#publishSheet h2": element("h2"), "#pubForm .pub-sub": element("p") };
   const app = { path: "/apps/notes.krate", name: "notes.krate" };
-  const fns = ["pubGoLabel", "paintPublishPlan", "publishFromSheet"].map((n) => topFn(appSrc, n)).join("\n");
+  const fns = ["pubGoLabel", "paintPublishPlan", "publishFromSheet", "declarationFromSheet", "declMissing", "dataLines", "andWords", "paintPublishReady"].map((n) => topFn(appSrc, n)).join("\n");
+  // The sheet as the maker leaves it: every question answered, a shelf
+  // picked and the one line written, so the publish goes out (IC-1015).
+  const screen = JSON.parse(readFileSync("studio/ui/publish-screen.json", "utf8"));
+  Object.assign($("pubName"), { value: "Notes" });
+  Object.assign($("pubDesc"), { value: "Notes that stay on your computer" });
+  Object.assign($("pubCategory"), { value: "productivity" });
+  Object.assign($("pubData"), { querySelectorAll: () => [] });
   const toasts = [];
   const copied = [];
   const persisted = [];
   const state = { account: { signed_in: true }, session: { result: { ...app } } };
   const publishOut = { url: "https://hub.krate.tech/a/v0123456789a", version: 3, updated: true, version_url: "https://hub.krate.tech/a/cccccccccccc" };
   const world = new Function(
-    "BLOCK", "$", "document", "state", "currentApp", "invoke", "tauri", "window", "navigator", "toastish", "persist", "clip", "publishWords", "showPubSignin",
-    `const pubState = { shotPath: null, iconPath: null, plan: null };\n${BLOCK}\n${fns}\nreturn { pubState, paintPublishPlan, publishFromSheet, appVersions };`,
+    "BLOCK", "$", "document", "state", "currentApp", "invoke", "tauri", "window", "navigator", "toastish", "persist", "clip", "publishWords", "showPubSignin", "SCREEN",
+    `const pubState = { shotPath: null, iconPath: null, plan: null };\nconst decl = { screen: SCREEN, age: { scary: false, adult: false, strangers: false, money: false } };\n${BLOCK}\n${fns}\nreturn { pubState, paintPublishPlan, publishFromSheet, appVersions };`,
   );
   const sent = [];
   const api = world(
     BLOCK, $, { querySelector: (sel) => heads[sel] || null, createElement: element }, state, () => state.session.result,
     async (cmd, args) => { sent.push([cmd, args]); if (cmd === "app_versions") return LINE(); if (cmd === "publish") return publishOut; return null; },
     {}, {}, { clipboard: { writeText: async (t) => copied.push(t) } }, (t) => toasts.push(t), () => persisted.push(1),
-    (s, n) => String(s).slice(0, n), (e) => String(e), () => {},
+    (s, n) => String(s).slice(0, n), (e) => String(e), () => {}, screen,
   );
   await api.paintPublishPlan(app);
   check(heads["#publishSheet h2"].textContent === "Publish update", "the publish sheet is headed Publish update");
@@ -225,6 +232,18 @@ const LINE = (extra = {}) => ({
   check(toasts[0] === "Updated to v3. Everyone with the link now gets it. The link is copied.", "an update says everyone with the link now gets it");
   check(state.lastPublish && state.lastPublish.version === 3 && state.session.result.published_version === 3, "the version it became is kept for Share to say");
   check(!api.appVersions.byPath.has(app.path), "and the versions are asked again next time");
+  // The declaration on the sheet goes up with the publish (IC-1015).
+  const pub = sent.find(([cmd]) => cmd === "publish");
+  check(pub && pub[1].listing && pub[1].listing.v === 1 && pub[1].listing.age.strangers === false, "the sheet's declaration goes up with the publish");
+
+  // A blank left stops it: the sheet shows with what is missing, and
+  // nothing goes to the hub.
+  $("pubCategory").value = "";
+  const before = sent.length;
+  await api.publishFromSheet();
+  check(sent.slice(before).every(([cmd]) => cmd !== "publish"), "a blank answer keeps the publish from going out");
+  check(/^Answer category to publish$/.test($("pubMissing").textContent) && $("pubGo").disabled === true, "and the sheet says which answer is missing");
+  $("pubCategory").value = "productivity";
 
   // No versions: a first publish reads as today. The sheet opens the way
   // openPublishSheet opens it: the button ready, saying Publish.
@@ -234,7 +253,7 @@ const LINE = (extra = {}) => ({
   const first = world(
     BLOCK, $, { querySelector: (sel) => heads[sel] || null, createElement: element }, state, () => state.session.result,
     async (cmd) => (cmd === "app_versions" ? null : { url: "https://hub.krate.tech/a/v0123456789a", version: 1, updated: false }),
-    {}, {}, { clipboard: { writeText: async () => {} } }, (t) => toasts.push(t), () => {}, (s, n) => String(s).slice(0, n), (e) => String(e), () => {},
+    {}, {}, { clipboard: { writeText: async () => {} } }, (t) => toasts.push(t), () => {}, (s, n) => String(s).slice(0, n), (e) => String(e), () => {}, screen,
   );
   await first.paintPublishPlan(app);
   check(heads["#publishSheet h2"].textContent === "Publish" && $("pubGo").textContent === "Publish", "a first publish says Publish");

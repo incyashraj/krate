@@ -341,8 +341,185 @@ final class Menu {
                 .show();
     }
 
+    /**
+     * Report, block and the age setting (IC-1015, guideline 4.7.1 and 4.7.5
+     * for the Play build too): a report goes to the hub, which takes the app
+     * off the phones' list at once; Block keeps this maker's apps from
+     * opening here; the age setting stops apps rated above it. The player
+     * reads the last two from plain files beside its data
+     * (run_config::refused_here). Mail stays for anything else.
+     */
+    private static void reportProblem(final KrateActivity activity) {
+        final File dir = activity.getFilesDir();
+        String hash = "";
+        String publisher = "";
+        try {
+            org.json.JSONObject now = new org.json.JSONObject(readText(new File(dir, "current-app.json")));
+            hash = now.optString("hash", "");
+            publisher = now.optString("publisher", "");
+        } catch (Exception e) {
+            // An app opened before this Player wrote its note: mail only.
+        }
+        final String appHash = hash;
+        final String maker = publisher;
+        final String limit = readText(new File(dir, "age-limit")).trim();
+        java.util.List<String> items = new java.util.ArrayList<>();
+        final java.util.List<Runnable> acts = new java.util.ArrayList<>();
+        final String[][] reasons = {{"scam", "It is a scam"}, {"harmful", "It is harmful or offensive"},
+            {"copyright", "It copies someone else's work"}, {"other", "Something else is wrong"}};
+        if (appHash.matches("[0-9a-f]{64}")) {
+            for (final String[] r : reasons) {
+                items.add(r[1]);
+                acts.add(new Runnable() {
+                    @Override
+                    public void run() {
+                        sendReport(activity, appHash, r[0]);
+                    }
+                });
+            }
+        }
+        if (!maker.isEmpty()) {
+            final boolean blocked = readText(new File(dir, "blocked-publishers")).contains(maker);
+            items.add(blocked ? "Unblock this app's maker" : "Block this app's maker");
+            acts.add(new Runnable() {
+                @Override
+                public void run() {
+                    setBlocked(activity, dir, maker, !blocked);
+                }
+            });
+        }
+        // A blocked maker's apps do not open, so the way back lives over
+        // any other app.
+        final String others = readText(new File(dir, "blocked-publishers")).trim();
+        final int count = others.isEmpty() ? 0 : others.split("\n").length;
+        if (count > 0 && !others.contains(maker.isEmpty() ? "\u0000" : maker)) {
+            items.add(count == 1 ? "Unblock the maker you blocked" : "Unblock the " + count + " makers you blocked");
+            acts.add(new Runnable() {
+                @Override
+                public void run() {
+                    writeText(new File(dir, "blocked-publishers"), "");
+                    Log.i(KrateActivity.TAG, "menu: unblocked all");
+                    android.widget.Toast.makeText(activity, "Unblocked.", android.widget.Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+        items.add("Apps for ages: " + (limit.isEmpty() ? "any age" : limit + "+"));
+        acts.add(new Runnable() {
+            @Override
+            public void run() {
+                pickAge(activity, dir);
+            }
+        });
+        items.add("Write to Krate about a problem");
+        acts.add(new Runnable() {
+            @Override
+            public void run() {
+                mailProblem(activity);
+            }
+        });
+        new android.app.AlertDialog.Builder(activity)
+                .setTitle("Report " + name)
+                .setItems(items.toArray(new String[0]), new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        acts.get(which).run();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private static String readText(File file) {
+        try (InputStream in = new FileInputStream(file)) {
+            byte[] buf = new byte[(int) Math.min(file.length(), 1 << 20)];
+            int n = in.read(buf);
+            return n > 0 ? new String(buf, 0, n, "UTF-8") : "";
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    private static void writeText(File file, String text) {
+        try (OutputStream out = new FileOutputStream(file)) {
+            out.write(text.getBytes("UTF-8"));
+        } catch (IOException e) {
+            Log.w(KrateActivity.TAG, "menu: could not save " + file.getName());
+        }
+    }
+
+    /** The hub's report door: off the phones' list at once, link still works. */
+    private static void sendReport(final KrateActivity activity, final String hash, final String why) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                boolean ok = false;
+                try {
+                    java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+                            new java.net.URL("https://hub.krate.tech/report/app/" + hash).openConnection();
+                    c.setRequestMethod("POST");
+                    c.setDoOutput(true);
+                    c.setRequestProperty("content-type", "application/json");
+                    try (OutputStream out = c.getOutputStream()) {
+                        out.write(("{\"why\":\"" + why + "\",\"note\":\"from the Android Player\"}").getBytes("UTF-8"));
+                    }
+                    ok = c.getResponseCode() == 200;
+                } catch (IOException e) {
+                    ok = false;
+                }
+                final boolean sent = ok;
+                Log.i(KrateActivity.TAG, "menu: report " + why + (sent ? " sent" : " failed"));
+                MAIN.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        android.widget.Toast.makeText(activity, sent
+                                ? "Thanks. Krate will look at it, and it is off the list meanwhile."
+                                : "The report did not send. Check the connection and try again.",
+                                android.widget.Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private static void setBlocked(KrateActivity activity, File dir, String maker, boolean block) {
+        File file = new File(dir, "blocked-publishers");
+        StringBuilder kept = new StringBuilder();
+        for (String line : readText(file).split("\n")) {
+            if (!line.trim().isEmpty() && !line.trim().equals(maker)) {
+                kept.append(line.trim()).append('\n');
+            }
+        }
+        if (block) {
+            kept.append(maker).append('\n');
+        }
+        writeText(file, kept.toString());
+        Log.i(KrateActivity.TAG, "menu: " + (block ? "blocked " : "unblocked ") + maker);
+        android.widget.Toast.makeText(activity, block
+                ? "Blocked. Apps from this maker will not open here."
+                : "Unblocked.", android.widget.Toast.LENGTH_LONG).show();
+        if (block) {
+            close(activity, false);
+        }
+    }
+
+    private static void pickAge(final KrateActivity activity, final File dir) {
+        final String[] ages = {"4", "9", "13", "16", "18"};
+        final String[] words = {"4+", "9+", "13+", "16+", "18+ (any age)"};
+        new android.app.AlertDialog.Builder(activity)
+                .setTitle("Open apps rated up to")
+                .setItems(words, new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        writeText(new File(dir, "age-limit"), ages[which]);
+                        Log.i(KrateActivity.TAG, "menu: age limit " + ages[which]);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     /** A mail to Krate about the running app, its name and id filled in. */
-    private static void reportProblem(KrateActivity activity) {
+    private static void mailProblem(KrateActivity activity) {
         String subject = "A problem with " + name;
         String body = "App: " + name + " (" + id + ")\n\nWhat happened:\n";
         Intent mail = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:yashraj@krate.tech"

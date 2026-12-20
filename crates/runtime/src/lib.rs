@@ -1040,7 +1040,12 @@ impl Runtime {
         let mut wt_config = Self::engine_settings(config)?;
         // engine_settings picks the interpreter on iOS; this road is native.
         let target = target.map(str::to_string).unwrap_or_else(|| {
-            if cfg!(target_os = "ios") {
+            // The simulator is its own target: wasmtime runs only code
+            // compiled for the host it is on, and an image for the phone was
+            // refused there as "not compatible with the native host".
+            if cfg!(all(target_os = "ios", target_abi = "sim")) {
+                "aarch64-apple-ios-sim".to_string()
+            } else if cfg!(target_os = "ios") {
                 "aarch64-apple-ios".to_string()
             } else {
                 String::new()

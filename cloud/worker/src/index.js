@@ -135,6 +135,8 @@ import { systemOfPath, downloadResponse } from "./claude-desktop.js";
 import { getKrateRoute, getOptions } from "./get-krate.js";
 // ... and its sign-in and builds (IC-989 phase 2).
 import { oauthRoute, bearerOf, connectorsRoute } from "./mcp-oauth.js";
+import { appLinksRoute, playerLink } from "./app-links.js";
+import { declarationOf, judgeDeclaration, indexPut, indexHold, phoneIndex } from "./phone-index.js";
 import { fetchGuide, buildAllowance, noteBuild, compile as compileOnBuilder, jobStatus, jobFile, readRecord, writeRecord } from "./mcp-build.js";
 export { SyncAccount };
 // The organisation store (IC-946), one SQLite-backed Durable Object per
@@ -506,6 +508,12 @@ export default {
     // pages it could not index; krate.tech is where people should land.
     // Developer names (alice.krate.tech) were answered above and keep their
     // own pages.
+    // The files that let the Krate Player open hub links on a phone
+    // (app-links.js, IC-1014).
+    if (request.method === "GET" && pathname.startsWith("/.well-known/a")) {
+      const linked = appLinksRoute(pathname, env);
+      if (linked) return linked;
+    }
     if (request.method === "GET" && pathname === "/robots.txt") {
       return new Response("User-agent: *\nDisallow: /\n", {
         headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=86400" },
@@ -715,6 +723,12 @@ export default {
         // Public, so kept five minutes: each answer lists KV twice (listBudget).
         return cors(await cachedPublic(env, "/stats", 300, () => stats(env)));
       }
+      // The phones' index (IC-1015): a plain list with search and a few
+      // categories, filtered to the person's age setting. Not cached, so a
+      // passed publish shows within seconds.
+      if (request.method === "GET" && pathname === "/phone/apps") {
+        return cors(json(await phoneIndex(env, url)));
+      }
       if (request.method === "GET" && pathname === "/apps") {
         // The gallery lists KV twice per answer and every visit asks, so the
         // answer is kept two minutes per query (listBudget).
@@ -775,7 +789,12 @@ export default {
       if (request.method === "POST" && /^\/report\/app\/[0-9a-f]{64}$/.test(pathname)) {
         const over = await rateLimited(request, env, "report/app");
         if (over) return cors(over);
-        return cors(await appReport(request, env, pathname.slice("/report/app/".length), { verifyGitHub, netOf, visitorHash, json }));
+        const reported = pathname.slice("/report/app/".length);
+        const answer = await appReport(request, env, reported, { verifyGitHub, netOf, visitorHash, json });
+        // Off the phones' index at once, until the desk closes the report;
+        // its link keeps working (IC-1015).
+        if (answer.status === 200) await indexHold(env, reported).catch(() => 0);
+        return cors(answer);
       }
       if (request.method === "POST" && pathname === "/report") {
         const over = await rateLimited(request, env, "report");
@@ -1357,13 +1376,22 @@ async function publish(request, env) {
     return text(`not a valid .krate bundle: ${judged.problem}`, 422);
   }
   const hash = await sha256Hex(body);
+  const fields = listingFields(request);
+  // The phones' check (IC-1015), here in the same request: the declaration
+  // the maker published, against the content rules and what the app does.
+  const caps = (judged.judgement.manifest && judged.judgement.manifest.capabilities) || [];
+  const declaration = await declarationOf(fields.listing, body, caps);
+  const phone = judgeDeclaration(declaration, { caps, name: fields.name || (judged.judgement.manifest.app || {}).name, unlisted: fields.unlisted });
+  if (phone.listed && phone.listing.category && fields.category === "apps") fields.category = phone.listing.category;
+  if (phone.listed && !fields.description) fields.description = phone.listing.summary;
   const admitted = await admitJudged(env, {
     identity,
     judgement: judged.judgement,
     hash,
     size: body.length,
-    fields: listingFields(request),
+    fields,
     store: () => storeBundle(env, hash, body),
+    extra: { phone },
   });
   // What a browser tab runs for this release, made once, now (IC-956).
   // Best effort: a component the transpiler refuses still publishes, and
@@ -1386,6 +1414,8 @@ function listingFields(request) {
     // A maker key's handover from the key before it, signed by both
     // (K-1290): read by the publisher check, trusted only if it verifies.
     succession: (header(request, "x-krate-succession") || "").slice(0, 16_384),
+    // The declaration the maker confirmed on a publish screen (IC-1015).
+    listing: (textHeader(request, "x-krate-listing") || "").slice(0, 16_384),
   };
 }
 
@@ -1778,6 +1808,16 @@ async function admitJudged(env, { identity, judgement, hash, size, fields, store
     if (channel && !line) {
       result.channel = `${base}/c/${channel.login}/${channel.slug}`;
     }
+  }
+  // On the phones' index at once when its declaration passed (IC-1015),
+  // under the app's own link so a new version replaces its row.
+  if (meta.phone) {
+    try {
+      await indexPut(env, { url: result.url, hash, meta, phone: meta.phone });
+    } catch (_) {
+      // A quota day: the app is live at its link; the next publish lists it.
+    }
+    result.phone = { listed: meta.phone.listed, age: meta.phone.age, why: meta.phone.why };
   }
   if (!listed) {
     result.note =
@@ -2994,7 +3034,10 @@ async function fetchBundle(request, url, hash, env) {
   }
 
   const headers = {
-    "content-type": "application/octet-stream",
+    // Krate's one media type (krate_bundle::MEDIA_TYPE): the same the
+    // phones' file filters and the iPhone document type name, so a .krate
+    // forwarded from a download keeps being a Krate app, not "data".
+    "content-type": "application/vnd.krate",
     // A content address can never change, so its bytes may be cached
     // forever. The app's own link moves with each publish: it was sent the
     // same year-long immutable header and a browser or proxy that fetched
@@ -3073,6 +3116,8 @@ async function mobileLanding(hash, env, via = "-") {
          background: #fff; color: #0a0a0a; font-size: 15.5px; font-weight: 600; text-decoration: none;
          margin-bottom: 10px; }
   a { color: rgba(255,255,255,0.5); font-size: 13px; }
+  .app { display: block; color: #fff; font-size: 14.5px; font-weight: 500; text-decoration: none;
+         padding: 12px; margin-bottom: 14px; border: 1px solid #2a2d33; border-radius: 999px; }
 </style>
 </head>
 <body>
@@ -3083,6 +3128,7 @@ async function mobileLanding(hash, env, via = "-") {
   ${await newerVersionLine(env, hash, base)}
   <p>Someone made this and sent it to you. It opens right here, with nothing to install, and shows you first what it may touch.</p>
   <a class="go" href="${base}/run/${hash}${viaQuery(via)}">Open it</a>
+  <a class="app" href="${playerLink(hash)}">Open in the Krate app</a>
   <a href="https://krate.tech">What is Krate?</a>
 </main>
 </body>
@@ -3218,6 +3264,12 @@ async function meta(ref, env) {
       // Only what a person is asked for: what every app may do without
       // asking (print output, open its window) is not a permission to them.
       capabilities: Array.isArray(m.capabilities) ? m.capabilities.filter((c) => c && c.asks !== false) : null,
+      // What the phones' check said (IC-1015): the age a Player gates a
+      // link or a received file on, and the data lines its menu shows.
+      // Null for an app with no declaration, which a Player gates as 18+.
+      phone: m.phone
+        ? { listed: !!m.phone.listed, age: m.phone.age || null, data: (m.phone.listing && m.phone.listing.data) || [] }
+        : null,
     },
     // Which version of its app this build is, and the app's own link
     // (IC-976): a page holding an older build can say a newer one exists.
@@ -6770,6 +6822,7 @@ export { Crowd } from "./crowd.js";
 // One live game room: two seats, or up to four for a game that asks
 // (src/room.js).
 export { Room } from "./room.js";
+export { PhoneIndex } from "./phone-index.js";
 
 // ================================================================= no paid plans
 //
@@ -9244,7 +9297,7 @@ async function fetchPrivate(request, url, hash, object, slug, big, env) {
   const name = slugOf(answer.body.name || "") || hash.slice(0, 12);
   return new Response(request.method === "HEAD" ? null : object.body, {
     headers: {
-      "content-type": "application/octet-stream",
+      "content-type": "application/vnd.krate",
       "content-disposition": `attachment; filename="${name}.krate"`,
       "content-length": String(object.size),
       ...(big ? { "x-krate-tier": "big" } : {}),

@@ -38,7 +38,9 @@ pub fn take_open(handles: ActivityHandles) -> Option<String> {
                 let _ = env.exception_clear();
                 format!("krateTakeOpen: {e}")
             })?;
-        Ok(get_string(&mut env, open))
+        // The hub page's "Open in the Krate app" taps krate://...: the same
+        // app as its https link, which the rest of the player knows.
+        Ok(get_string(&mut env, open).map(|url| crate::home::hub_link(&url)))
     })();
     match taken {
         Ok(open) => open,

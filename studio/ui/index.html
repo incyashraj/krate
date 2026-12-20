@@ -1484,35 +1484,67 @@
       <div id="pubForm">
       <p class="pub-sub">Anyone with the link can open it. Publishing again
       later updates it.</p>
-      <label class="pub-list-row"><input type="checkbox" id="pubListed" />
-        <span>Also list it in the public gallery<small>Off, and the app is
-        only reachable by its link.</small></span></label>
-      <label class="pub-label">Name
-        <input id="pubName" type="text" maxlength="60" autocomplete="off" spellcheck="false" />
-      </label>
-      <label class="pub-label">One line about it
-        <input id="pubDesc" type="text" maxlength="140" autocomplete="off" spellcheck="false"
-               placeholder="What it does, in plain words" />
-      </label>
-      <div class="pub-media">
-        <div class="pub-slot">
-          <p class="label">Screenshot</p>
-          <div class="pub-preview" id="pubShotBox">
-            <img id="pubShotImg" alt="" class="hidden" />
-            <span id="pubShotNone">Taken automatically when you publish</span>
-          </div>
-          <button class="btn btn-ghost" id="pubShotPick">Choose image…</button>
-        </div>
-        <div class="pub-slot pub-slot-icon">
-          <p class="label">Logo <span class="pub-opt">optional</span></p>
-          <div class="pub-preview pub-preview-icon" id="pubIconBox">
+      <!-- The publish screen (IC-1015), one layout for desktop Studio, web
+           Studio and the CLI: the card as people will see it, then the
+           declaration. Words and the data table come from
+           publish-screen.json (crates/bundle/src/publish-screen.json). -->
+      <section class="pub-card" aria-labelledby="pubCardTitle">
+        <p class="pub-group-title" id="pubCardTitle">How people will see it</p>
+        <div class="pub-card-face">
+          <button type="button" class="pub-card-icon" id="pubIconPick" aria-label="Choose a logo">
             <img id="pubIconImg" alt="" class="hidden" />
-            <span id="pubIconNone">A colored monogram is used without one</span>
+            <span id="pubIconNone" class="pub-mono" aria-hidden="true"></span>
+          </button>
+          <div class="pub-card-text">
+            <label class="pub-card-field"><span class="pub-sr">Name</span>
+              <input id="pubName" class="pub-card-name" type="text" maxlength="60"
+                     autocomplete="off" spellcheck="false" placeholder="Name" /></label>
+            <label class="pub-card-field"><span class="pub-sr">One line about it</span>
+              <textarea id="pubDesc" class="pub-card-line" rows="1" maxlength="140"
+                        autocomplete="off" spellcheck="false" placeholder="One line about it"></textarea></label>
+            <span class="pub-blank hidden" id="pubDescBlank"></span>
           </div>
-          <button class="btn btn-ghost" id="pubIconPick">Choose logo…</button>
         </div>
+        <button type="button" class="pub-card-shot" id="pubShotPick" aria-label="Choose a screenshot">
+          <img id="pubShotImg" alt="" class="hidden" />
+          <span id="pubShotNone">Taken automatically when you publish. Click to choose your own.</span>
+        </button>
+        <div class="pub-card-where">
+          <span class="pub-where" id="pubWhere"></span>
+          <label class="pub-list-row"><input type="checkbox" id="pubListed" />
+            <span>List it in the gallery<small>Off, and only people with the link can open it.</small></span></label>
+        </div>
+      </section>
+      <div class="pub-decl" id="pubDecl">
+        <p class="pub-decl-owner" id="pubOwner"></p>
+        <section class="pub-group" aria-labelledby="pubWhoTitle">
+          <div class="pub-group-head">
+            <p class="pub-group-title" id="pubWhoTitle"></p>
+            <span class="pub-age hidden" id="pubAge"></span>
+          </div>
+          <p class="pub-group-hint" id="pubWhoHint"></p>
+          <div class="pub-qs" id="pubAgeQs"></div>
+        </section>
+        <section class="pub-group" aria-labelledby="pubCatTitle">
+          <div class="pub-group-head">
+            <label class="pub-group-title" id="pubCatTitle" for="pubCategory"></label>
+            <span class="pub-blank hidden" id="pubCatBlank"></span>
+          </div>
+          <p class="pub-group-hint" id="pubCatHint"></p>
+          <div class="pub-select"><select id="pubCategory"></select></div>
+        </section>
+        <section class="pub-group" aria-labelledby="pubDataTitle">
+          <div class="pub-group-head">
+            <p class="pub-group-title" id="pubDataTitle"></p>
+          </div>
+          <p class="pub-group-hint" id="pubDataHint"></p>
+          <ul class="pub-data" id="pubData"></ul>
+          <p class="pub-data-none hidden" id="pubDataNone"></p>
+          <button type="button" class="pub-data-add" id="pubDataAdd">Add a line</button>
+        </section>
       </div>
-      <div class="detail-actions">
+      <p class="pub-missing" id="pubMissing" role="status"></p>
+      <div class="detail-actions pub-actions">
         <button class="btn btn-primary" id="pubGo">Publish</button>
         <button class="btn btn-ghost sheet-close" data-close="publishSheet">Cancel</button>
       </div>

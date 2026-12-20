@@ -1021,7 +1021,7 @@ async function runOnPhone(app) {
  * of the app (the build's own shot, a data URL) goes up beside it the way
  * the CLI's --shot does. Resolves with the hub's whole answer: `url` is
  * the app's own link (IC-976), `full_url` this build's 64-hex address. */
-async function publishWebApp({ path, name, description, shot, unlisted, quiet } = {}, token) {
+async function publishWebApp({ path, name, description, shot, unlisted, quiet, listing } = {}, token) {
   const app = currentWebApp(path);
   if (!app) throw new Error("This app is not on the build service; publish it from Studio on your computer.");
   const headers = {};
@@ -1039,6 +1039,10 @@ async function publishWebApp({ path, name, description, shot, unlisted, quiet } 
     publishHeaders["x-krate-description"] = encodeURIComponent(Array.from(String(description)).slice(0, 500).join(""));
   }
   if (unlisted) publishHeaders["x-krate-unlisted"] = "1";
+  // The declaration the person confirmed on the sheet (IC-1015).
+  if (listing && typeof listing === "object") {
+    publishHeaders["x-krate-listing"] = encodeURIComponent(JSON.stringify(listing).slice(0, 16000));
+  }
   // Quiet: a publish that only opens the app in a tab, so nobody is mailed
   // that it is live. A query, not a header, so no preflight is needed.
   const res = await fetch(`${HUB}/publish${quiet ? "?quiet=1" : ""}`, { method: "POST", headers: publishHeaders, body: bytes });
@@ -1123,6 +1127,30 @@ async function webAppVersions(path) {
  * learn. Deflate uses the browser's own DecompressionStream -- no library,
  * nothing to keep up to date.
  */
+/* The publish screen (IC-1015): studio/ui/publish-screen.json, which the
+ * sheet reads too; asked once. */
+let publishScreenAsked = null;
+function publishScreen() {
+  if (!publishScreenAsked) {
+    publishScreenAsked = fetch("publish-screen.json")
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .catch((err) => { publishScreenAsked = null; throw err; });
+  }
+  return publishScreenAsked;
+}
+/* A permission's data line from the screen's table: the longest key that
+ * matches wins, null means it touches no data, and one the table does not
+ * know yet still reads as something ("Uses teleport.self"). */
+function dataWords(screen, cap) {
+  let best = null;
+  for (const [key, line] of screen.data) {
+    const hit = cap === key || (key.endsWith(".") && cap.startsWith(key)) || cap.startsWith(key + ":");
+    if (hit && (!best || key.length > best[0].length)) best = [key, line];
+  }
+  if (best) return best[1];
+  return screen.data_fallback.replace("{capability}", cap.split(":")[0]);
+}
+
 function zipU16(b, i) { return b[i] | (b[i + 1] << 8); }
 function zipU32(b, i) { return (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0; }
 
@@ -2277,6 +2305,48 @@ const COMMANDS = {
       version: Number.isFinite(out.version) ? out.version : null,
       updated: out.updated === true,
       version_url: out.version_url || null,
+    };
+  },
+
+  /* The declaration a publish sheet shows prefilled (IC-1015): what the app
+   * says about itself (ext/krate/listing/listing.json inside the bundle,
+   * written by Krate's AI), filled from what it asks for -- the same rule
+   * as `krate publish --declaration` on a computer. */
+  async publish_declaration({ path } = {}) {
+    let listing = {};
+    const app = currentWebApp(path);
+    if (app) {
+      try {
+        const headers = bridge.token ? { authorization: `Bearer ${bridge.token}` } : {};
+        const got = await fetch(app.url, { headers });
+        if (got.ok) {
+          const bytes = new Uint8Array(await got.arrayBuffer());
+          const entry = zipEntries(bytes).find((e) => e.name === "ext/krate/listing/listing.json");
+          const raw = entry && (await zipRead(bytes, entry));
+          if (raw) listing = JSON.parse(new TextDecoder().decode(raw)) || {};
+        }
+      } catch (e) {
+        listing = {};
+      }
+    }
+    const asks = ((bridge.jobResult && bridge.jobResult.asks) || []).map(String);
+    const age = { ...(listing.age || {}) };
+    const rooms = asks.some((c) => c.startsWith("net.connect:hub.krate.tech"));
+    const voice = asks.some((c) => c.startsWith("audio.capture")) && asks.some((c) => c.startsWith("net."));
+    if (typeof age.strangers !== "boolean" && (rooms || voice)) age.strangers = true;
+    // Taking real money needs the internet; an app with no network cannot.
+    if (typeof age.money !== "boolean" && !asks.some((c) => c.startsWith("net."))) age.money = false;
+    // The one table from a permission to its data line, the same file the
+    // sheet and the CLI read (studio/ui/publish-screen.json, here beside
+    // this page as /app/publish-screen.json).
+    const screen = await publishScreen();
+    const data = Array.isArray(listing.data) && listing.data.length
+      ? listing.data
+      : [...new Set(asks.map((c) => dataWords(screen, c)).filter(Boolean))].slice(0, 12);
+    return {
+      listing: { v: 1, ...listing, age, data },
+      source: Object.keys(listing).length ? "app" : "prefilled",
+      asks,
     };
   },
 

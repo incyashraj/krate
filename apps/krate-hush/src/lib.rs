@@ -530,8 +530,16 @@ const LEVELS: [(f32, bool, bool, usize); 5] = [
 const LEVEL_NAMES: [&str; 5] = ["lowest", "low", "medium", "high", "highest"];
 
 /// Quality: fixed, or Auto -- which watches the frame rate, steps down
-/// when frames are missed and back up when there is room, and remembers a
-/// level that failed so it does not flicker between two.
+/// when frames are missed for a while and back up when there is room, and
+/// bars a level that failed for a short while so it does not flicker
+/// between two.
+///
+/// One slow stretch must never cost the rest of the night (K-1444): a
+/// single long frame (loading a room, the keyboard coming up, the app
+/// coming back from the background) is a hitch and is not counted; a level
+/// steps down only after two slow windows in a row; and a failed level is
+/// barred for 20 s, 40 s, then at most 80 s, after which Auto tries it
+/// again if the frames have room.
 struct Quality {
     auto: bool,
     level: usize,
@@ -539,12 +547,16 @@ struct Quality {
     window_frames: u32,
     since_change: f32,
     good_windows: u32,
+    slow_windows: u32,
     /// The lowest level that missed frames, and how long it stays barred.
     ceiling: usize,
     ceiling_t: f32,
     misses: u32,
     pub changes: u32,
 }
+
+/// A frame longer than this is a hitch, not the level's cost.
+const HITCH_SECS: f32 = 0.25;
 
 impl Quality {
     fn new(setting: u8, touch: bool) -> Quality {
@@ -555,6 +567,7 @@ impl Quality {
             window_frames: 0,
             since_change: -2.0,
             good_windows: 0,
+            slow_windows: 0,
             ceiling: LEVELS.len(),
             ceiling_t: 0.0,
             misses: 0,
@@ -581,7 +594,10 @@ impl Quality {
         };
         self.since_change = -2.0;
         self.ceiling = LEVELS.len();
+        self.ceiling_t = 0.0;
+        self.misses = 0;
         self.good_windows = 0;
+        self.slow_windows = 0;
     }
 
     /// One frame drawn, `secs` after the last. Returns true when the level
@@ -590,14 +606,19 @@ impl Quality {
         if !self.auto {
             return false;
         }
-        self.since_change += secs;
         if self.ceiling_t > 0.0 {
             self.ceiling_t -= secs;
             if self.ceiling_t <= 0.0 {
                 self.ceiling = LEVELS.len();
             }
         }
-        // The first two seconds after a change (and the start) settle.
+        // A hitch says nothing about what this level costs: leave it out of
+        // the window entirely.
+        if secs > HITCH_SECS {
+            return false;
+        }
+        self.since_change += secs;
+        // The first seconds after a change (and the start) settle.
         if self.since_change < 0.0 {
             return false;
         }
@@ -610,18 +631,24 @@ impl Quality {
         self.window_t = 0.0;
         self.window_frames = 0;
         if fps < 50.0 && self.level > 0 {
-            // Far off: two steps at once, so a slow phone settles fast.
+            self.good_windows = 0;
+            self.slow_windows += 1;
+            // Far off steps at once, so a slow phone settles fast; just
+            // under waits for a second slow window before giving up a level.
+            if fps >= 30.0 && self.slow_windows < 2 {
+                return false;
+            }
             let down = if fps < 30.0 && self.level > 1 { 2 } else { 1 };
-            // Each miss bars that level for longer: a minute, then two...
             self.ceiling = self.level;
-            self.ceiling_t = 60.0 * (1u32 << self.misses.min(4)) as f32;
+            self.ceiling_t = 20.0 * (1u32 << self.misses.min(2)) as f32;
             self.misses += 1;
             self.level -= down;
             self.since_change = -1.0;
-            self.good_windows = 0;
+            self.slow_windows = 0;
             self.changes += 1;
             return true;
         }
+        self.slow_windows = 0;
         if fps >= 57.0 {
             self.good_windows += 1;
         } else {

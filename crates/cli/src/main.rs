@@ -1148,6 +1148,18 @@ enum Command {
         /// approve authority approves its digest, and never listed publicly.
         #[arg(long, value_name = "SLUG", conflicts_with_all = ["unlisted", "shot", "icon", "source", "notices"])]
         org: Option<String>,
+
+        /// The app's declaration as the maker confirmed it on a publish
+        /// screen (IC-1015), JSON: age answers, category, one line, data
+        /// use. Without it the app's own listing.toml answers, prefilled
+        /// from what the app asks for.
+        #[arg(long, value_name = "JSON")]
+        listing: Option<String>,
+
+        /// Print the declaration this app would be published with, as JSON,
+        /// and publish nothing: what a publish screen shows prefilled.
+        #[arg(long)]
+        declaration: bool,
     },
 
     /// Author a small app from a request and package it as one shareable
@@ -2468,7 +2480,10 @@ fn run() -> Result<u8> {
             source,
             notices,
             org,
+            listing,
+            declaration,
         } => match org {
+            _ if declaration => print_declaration(&bundle),
             Some(slug) => publish_to_org(
                 &bundle,
                 &slug,
@@ -2487,6 +2502,7 @@ fn run() -> Result<u8> {
                 Attachments {
                     source: source.as_deref(),
                     notices: notices.as_deref(),
+                    listing: listing.as_deref(),
                 },
             ),
         },
@@ -8040,6 +8056,9 @@ fn pack_bundle(
         output,
     )
     .with_context(|| format!("could not pack {}", output.display()))?;
+    if let Some(dir) = &source {
+        embed_listing(output, dir);
+    }
     if needs_entry_rewrite {
         let _ = fs::remove_file(&rewritten);
     }
@@ -9908,6 +9927,194 @@ fn sign_for_org_quietly(
 struct Attachments<'a> {
     source: Option<&'a Path>,
     notices: Option<&'a Path>,
+    /// The declaration a publish screen confirmed (IC-1015), JSON.
+    listing: Option<&'a str>,
+}
+
+/// The declaration an app is published with: what it says about itself
+/// (listing.toml, carried in the bundle), prefilled from what it asks for.
+fn declaration_of(opened: &krate_bundle::OpenBundle) -> Result<krate_bundle::Listing> {
+    let own = opened
+        .listing()
+        .map_err(|err| anyhow::anyhow!(err.user_message().unwrap_or_else(|| err.to_string())))?;
+    Ok(own.unwrap_or_default().prefilled(opened.manifest()))
+}
+
+/// Whether the app carries its own declaration (Krate's AI wrote one), so
+/// the screen says who filled the answers in.
+fn declaration_is_the_apps(opened: &krate_bundle::OpenBundle) -> bool {
+    matches!(opened.listing(), Ok(Some(_)))
+}
+
+/// The line over the declaration on every publish screen (IC-1015).
+fn declaration_owner_line(the_apps: bool) -> &'static str {
+    let screen = krate_bundle::listing::screen();
+    if the_apps {
+        &screen.owner_ai
+    } else {
+        &screen.owner_hand
+    }
+}
+
+/// `krate publish --declaration`: the prefilled declaration as JSON, for a
+/// publish screen to show before anything is sent.
+fn print_declaration(bundle: &Path) -> Result<u8> {
+    let opened = krate_bundle::open(bundle)
+        .map_err(|err| anyhow::anyhow!(err.user_message().unwrap_or_else(|| err.to_string())))?;
+    let listing = declaration_of(&opened)?;
+    let the_apps = declaration_is_the_apps(&opened);
+    println!(
+        "{}",
+        serde_json::json!({
+            "listing": listing,
+            "rating": listing.rating(),
+            "unanswered": listing.unanswered(),
+            "line": declaration_owner_line(the_apps),
+            "source": if the_apps { "app" } else { "prefilled" },
+            "asks": opened.manifest().capabilities.iter().map(|c| c.cap.clone()).collect::<Vec<_>>(),
+        })
+    );
+    Ok(0)
+}
+
+/// The publish screen in a terminal (IC-1015): the same groups, in the
+/// same order and words, as Studio's sheet -- the card, the owner line, who
+/// it's for with its age, the category, what it does with your data.
+fn declaration_words(
+    listing: &krate_bundle::Listing,
+    name: &str,
+    unlisted: bool,
+    the_apps: bool,
+) -> String {
+    let screen = krate_bundle::listing::screen();
+    let blank = &screen.blank;
+    let mut out = format!("{}\n", screen.card.title);
+    let summary = listing
+        .summary
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(blank);
+    out.push_str(&format!("  {name}\n  {summary}\n"));
+    let where_ = if unlisted {
+        &screen.card.link_only
+    } else if listing.rating().is_some() {
+        &screen.card.listed
+    } else {
+        &screen.card.not_yet
+    };
+    out.push_str(&format!("  {where_}\n\n"));
+    out.push_str(&format!("{}\n\n", declaration_owner_line(the_apps)));
+    match listing.rating() {
+        Some(age) => out.push_str(&format!("{}: rated {age}\n", screen.who.title)),
+        None => out.push_str(&format!("{}\n", screen.who.title)),
+    }
+    let width = screen
+        .questions
+        .iter()
+        .map(|q| q.words.chars().count())
+        .max()
+        .unwrap_or(0);
+    for q in &screen.questions {
+        let said = match listing.answer(&q.key) {
+            Some(true) => "yes",
+            Some(false) => "no",
+            None => blank.as_str(),
+        };
+        out.push_str(&format!("  {:width$}  {said}\n", q.words));
+    }
+    let shelf = listing
+        .category
+        .as_deref()
+        .map(|id| {
+            screen
+                .categories
+                .iter()
+                .find(|(c, _)| c == id)
+                .map_or(id, |(_, words)| words.as_str())
+        })
+        .unwrap_or(blank);
+    out.push_str(&format!("{}: {shelf}\n", screen.category.title));
+    out.push_str(&format!("{}\n", screen.data_title));
+    if listing.data.is_empty() {
+        out.push_str(&format!("  {}\n", screen.data_none));
+    } else {
+        for line in &listing.data {
+            out.push_str(&format!("  {line}\n"));
+        }
+    }
+    out
+}
+
+/// Ask a person at a terminal for every answer the declaration still
+/// needs, in the screen's words. Nothing is asked behind a pipe.
+fn ask_declaration_blanks(listing: &mut krate_bundle::Listing) -> Result<()> {
+    use std::io::{BufRead, Write};
+    let screen = krate_bundle::listing::screen();
+    let stdin = io::stdin();
+    let ask = |question: &str| -> Result<String> {
+        print!("{question} ");
+        io::stdout().flush()?;
+        let mut line = String::new();
+        if stdin.lock().read_line(&mut line)? == 0 {
+            anyhow::bail!("the declaration is not finished, so nothing was published");
+        }
+        Ok(line.trim().to_string())
+    };
+    for q in &screen.questions {
+        while listing.answer(&q.key).is_none() {
+            match ask(&format!("{}? {} [y/n]", q.words, q.hint))?
+                .to_lowercase()
+                .as_str()
+            {
+                "y" | "yes" => listing.set_answer(&q.key, true),
+                "n" | "no" => listing.set_answer(&q.key, false),
+                _ => {}
+            }
+        }
+    }
+    if listing.category.is_none() {
+        let choices: Vec<String> = screen
+            .categories
+            .iter()
+            .enumerate()
+            .map(|(i, (_, words))| format!("{} {words}", i + 1))
+            .collect();
+        while listing.category.is_none() {
+            let got = ask(&format!(
+                "{}? {} {} [1-{}]",
+                screen.category.title,
+                screen.category.hint,
+                choices.join(", "),
+                choices.len()
+            ))?;
+            if let Some((id, _)) = got
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| n.checked_sub(1))
+                .and_then(|i| screen.categories.get(i))
+            {
+                listing.category = Some(id.clone());
+            }
+        }
+    }
+    while listing
+        .summary
+        .as_deref()
+        .is_none_or(|s| s.trim().is_empty())
+    {
+        let got = ask(&format!(
+            "{}? {}",
+            screen.summary.words, screen.summary.hint
+        ))?;
+        if !got.is_empty() {
+            listing.summary = Some(
+                got.chars()
+                    .take(krate_bundle::listing::SUMMARY_MAX)
+                    .collect(),
+            );
+        }
+    }
+    Ok(())
 }
 
 /// The publish door takes one request of at most this; a bigger app goes
@@ -10059,6 +10266,56 @@ fn publish_bundle(
     }) {
         request = request.set("X-Krate-Capabilities", &caps);
     }
+    // What the app says about itself for the phones' index (IC-1015): the
+    // answers a publish screen confirmed, or the app's own, prefilled from
+    // what it asks for. Shown before it goes, because publishing makes them
+    // the maker's answers; the hub checks them and lists the app on phones.
+    let listing = match attachments.listing {
+        Some(json) => serde_json::from_str::<krate_bundle::Listing>(json)
+            .map_err(|err| anyhow::anyhow!("--listing is not a declaration: {err}"))
+            .and_then(|l| {
+                l.check()
+                    .map(|_| l)
+                    .map_err(|why| anyhow::anyhow!("the declaration {why}"))
+            })?,
+        None => declaration_of(&opened)?,
+    };
+    let mut listing = listing;
+    if attachments.listing.is_none() {
+        // The one-line description given here is the card's line too.
+        if listing.summary.is_none() {
+            listing.summary = description
+                .map(str::trim)
+                .filter(|d| !d.is_empty())
+                .map(|d| d.chars().take(krate_bundle::listing::SUMMARY_MAX).collect());
+        }
+        let the_apps = declaration_is_the_apps(&opened);
+        print!(
+            "{}",
+            declaration_words(&listing, &app_name, unlisted, the_apps)
+        );
+        use std::io::IsTerminal;
+        if !listing.unanswered().is_empty() {
+            if io::stdin().is_terminal() && io::stdout().is_terminal() {
+                ask_declaration_blanks(&mut listing)?;
+                println!(
+                    "{}: rated {}",
+                    krate_bundle::listing::screen().who.title,
+                    listing.rating().unwrap_or("?")
+                );
+            } else {
+                println!(
+                    "Still {}: {}. The link works; the app goes on phones once these are answered.",
+                    krate_bundle::listing::screen().blank,
+                    listing.unanswered().join(", ")
+                );
+            }
+        }
+    }
+    request = request.set(
+        "X-Krate-Listing",
+        &percent_encode_text(&serde_json::to_string(&listing)?),
+    );
     if let Some(identity) = &identity {
         // The hub verifies this against GitHub rather than trusting a name in
         // a header, so the author shown on an app's page is a real account.
@@ -10238,6 +10495,21 @@ fn publish_bundle(
     // clean success while the gallery quietly missed the app.
     if let Some(note) = extract_json_string(&body, "note") {
         println!("note: {note}");
+    }
+    // Whether phones list it (IC-1015): listed with its rating, or what is
+    // still to answer. The link works either way.
+    let answered: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+    match (
+        answered["phone"]["listed"].as_bool(),
+        answered["phone"]["age"].as_str(),
+    ) {
+        (Some(true), Some(age)) => println!("On phones: listed, rated {age}."),
+        (Some(false), _) => {
+            if let Some(why) = answered["phone"]["why"].as_str() {
+                println!("Not on phones yet: {why}");
+            }
+        }
+        _ => {}
     }
     // An app published before is updated, not added again (IC-976): its link
     // stays the same and now opens this version.
@@ -10662,6 +10934,29 @@ fn write_build_record(
     };
     krate_bundle::add_build_provenance(staged, &record)
         .with_context(|| format!("write the build record into {}", staged.display()))
+}
+
+/// Carry an app's listing.toml in its bundle (IC-1015): the answers the
+/// AI wrote for the phones' index, signed with everything else. A listing
+/// that does not read is said and left out; the publish screen asks instead.
+fn embed_listing(bundle: &Path, app_dir: &Path) {
+    let path = app_dir.join(krate_bundle::LISTING_FILE);
+    let Ok(text) = fs::read_to_string(&path) else {
+        return;
+    };
+    let read = toml::from_str::<krate_bundle::Listing>(&text)
+        .map_err(|err| err.message().to_string())
+        .and_then(|l| l.check().map(|_| l));
+    match read {
+        Ok(listing) => {
+            if let Err(err) = krate_bundle::add_listing(bundle, &listing) {
+                eprintln!("listing.toml was left out: {err}");
+            }
+        }
+        Err(why) => eprintln!(
+            "listing.toml was left out ({why}); the publish screen asks for these answers instead"
+        ),
+    }
 }
 
 /// Fail now, in plain words, if nothing can be written beside `output`.
@@ -12784,6 +13079,7 @@ fn create_krate(req: CreateRequest) -> Result<u8> {
         build_started_at,
         req.changed_from.as_deref(),
     )?;
+    embed_listing(staged.path(), &app_dir);
     steps.push(serde_json::json!({"step": "pack", "detail": format!("{} bytes", size)}));
     // Signed as its maker, here, before anything judges it (IC-983): the
     // bytes every check below runs on are the bytes that go out, and the
@@ -25222,6 +25518,7 @@ fn check_app(dir: &Path, shoot: Option<&Path>, no_run: bool, json: bool) -> Resu
     match &outcome {
         Ok(summary) => {
             let link = link_notes(dir);
+            let listing = listing_notes(dir);
             if json {
                 println!(
                     "{}",
@@ -25233,6 +25530,7 @@ fn check_app(dir: &Path, shoot: Option<&Path>, no_run: bool, json: bool) -> Resu
                         "shoot": summary.shoot.as_ref().map(|p| p.display().to_string()),
                         "usability_notes": summary.usability_notes,
                         "link_notes": link,
+                        "listing_notes": listing,
                         "source_changes": summary.source_changes,
                         "reused_pass_secs": summary.reused_secs,
                     })
@@ -25256,7 +25554,7 @@ fn check_app(dir: &Path, shoot: Option<&Path>, no_run: bool, json: bool) -> Resu
                 for note in &summary.usability_notes {
                     println!("  note: {note}");
                 }
-                for note in &link {
+                for note in link.iter().chain(&listing) {
                     println!("  note: {note}");
                 }
             }
@@ -25378,6 +25676,7 @@ fn package_app_dir(dir: &Path, output: Option<&Path>) -> Result<serde_json::Valu
         staged.path(),
     )
     .with_context(|| format!("pack {}", destination.display()))?;
+    embed_listing(staged.path(), dir);
     sign_as_maker(staged.path(), &mut Vec::new(), true);
     staged.promote()?;
     let requests: Vec<serde_json::Value> = manifest
@@ -25407,6 +25706,32 @@ fn package_app_dir(dir: &Path, output: Option<&Path>) -> Result<serde_json::Valu
 /// (`Capability::works_in_a_tab`). A note, not a failure: the app still
 /// opens from a link and says plainly when it reaches that part. Said so an
 /// author knows before a person on a phone finds out.
+/// What listing.toml still leaves for the person to answer (IC-1015),
+/// said where the AI reads its results: the person publishes these answers
+/// as their own, and an unanswered one keeps the app off phones. Nothing for
+/// a folder with no listing.toml -- an app made by hand is asked on the
+/// publish screen instead.
+fn listing_notes(dir: &Path) -> Vec<String> {
+    let Ok(text) = fs::read_to_string(dir.join(krate_bundle::LISTING_FILE)) else {
+        return Vec::new();
+    };
+    let listing = match toml::from_str::<krate_bundle::Listing>(&text)
+        .map_err(|err| err.message().to_string())
+        .and_then(|l| l.check().map(|_| l))
+    {
+        Ok(listing) => listing,
+        Err(why) => return vec![format!("listing.toml does not read ({why}); fix it")],
+    };
+    let left = listing.unanswered();
+    if left.is_empty() {
+        return Vec::new();
+    }
+    vec![format!(
+        "listing.toml leaves {} unanswered; answer every one (each [age] question true or false), or the app stays off phones",
+        left.join(", ")
+    )]
+}
+
 fn link_notes(dir: &Path) -> Vec<String> {
     let Ok(manifest) = krate_manifest::Manifest::parse_file(dir.join("manifest.toml")) else {
         return Vec::new();
@@ -35168,6 +35493,74 @@ mod storage_identity_tests {
 #[cfg(test)]
 mod link_note_tests {
     use super::*;
+
+    #[test]
+    fn the_terminal_publish_screen_has_the_sheets_groups_in_its_order() {
+        let mut l = krate_bundle::Listing::default();
+        l.age.strangers = Some(true);
+        l.data = vec!["Uses the microphone: talk to the others".into()];
+        let words = declaration_words(&l, "Hush", false, false);
+        let at = |needle: &str| {
+            words
+                .find(needle)
+                .unwrap_or_else(|| panic!("{needle:?} missing from:\n{words}"))
+        };
+        // The card, the owner line, who it's for, category, data: in order.
+        assert!(at("How people will see it") < at("Hush"));
+        assert!(at("Hush") < at("You are publishing this app"));
+        assert!(at("You are publishing this app") < at("Who it's for"));
+        assert!(at("Who it's for") < at("Category"));
+        assert!(at("Category") < at("What it does with your data"));
+        assert!(words.contains("Chat with strangers  yes"), "{words}");
+        assert!(
+            words.contains("Scary or violent     needs your answer"),
+            "{words}"
+        );
+        assert!(words.contains("Category: needs your answer"), "{words}");
+        assert!(
+            words.contains("In the gallery and on phones once it is rated"),
+            "{words}"
+        );
+        assert!(!words.contains(" -- "), "no dashes in what a person reads");
+        // Every answer in: the age and where it is listed.
+        for key in ["scary", "adult", "money"] {
+            l.set_answer(key, false);
+        }
+        l.category = Some("games".into());
+        l.summary = Some("Hide from the Keeper".into());
+        let words = declaration_words(&l, "Hush", false, true);
+        assert!(words.contains("Who it's for: rated 13+"), "{words}");
+        assert!(words.contains("Category: Games"), "{words}");
+        assert!(words.contains("In the gallery and on phones"), "{words}");
+        assert!(words.contains("Krate's AI filled these in"), "{words}");
+        assert!(!words.contains("needs your answer"), "{words}");
+    }
+
+    #[test]
+    fn check_app_names_what_listing_toml_leaves_unanswered() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            listing_notes(dir.path()).is_empty(),
+            "no listing.toml, no note"
+        );
+        let path = dir.path().join("listing.toml");
+        fs::write(
+            &path,
+            "category = \"productivity\"\nsummary = \"Ticks off habits\"\n[age]\nscary = false\nadult = false\nstrangers = false\n",
+        )
+        .unwrap();
+        let notes = listing_notes(dir.path());
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("real-money spending"), "{notes:?}");
+        fs::write(
+            &path,
+            "category = \"productivity\"\nsummary = \"Ticks off habits\"\n[age]\nscary = false\nadult = false\nstrangers = false\nmoney = false\n",
+        )
+        .unwrap();
+        assert!(listing_notes(dir.path()).is_empty());
+        fs::write(&path, "category = \"casino\"\n").unwrap();
+        assert!(listing_notes(dir.path())[0].contains("does not read"));
+    }
 
     #[test]
     fn check_app_says_what_a_link_cannot_run_and_nothing_when_all_can() {

@@ -36,6 +36,16 @@ const report = (window.__krate = { marks: {}, frames: 0, latencies: [], paintLat
 const mark = (name) => { report.marks[name] = performance.now(); };
 const SITE = 'https://krate.tech';
 const params = new URLSearchParams(location.search);
+// Inside the Krate Player on a phone (the iOS 4.7 Player's web view says
+// `KratePlayer/` in its user agent, K-1446): the host draws the bar, Report
+// and Block, so this page draws only the app and its permission sheet.
+const IN_PLAYER = /\bKratePlayer\//.test(navigator.userAgent) || params.get('host') === 'player';
+if (IN_PLAYER) document.documentElement.classList.add('in-player');
+// Inside the Player there is no tab: say what is true there.
+if (IN_PLAYER) {
+  const fine = document.getElementById('consentFine');
+  if (fine) fine.textContent = 'It gets nothing else, and it stops when you close it.';
+}
 // /run/<hash> opens one release; /run/org/<slug>/<app-id> opens an
 // organisation's app as it is now, and /run/v<line> a public app as it is
 // now (IC-976): the addresses a home screen keeps, so an update reaches it.
@@ -1238,7 +1248,9 @@ async function openChecked(buf, { told, validatorModule, playerModule, me }) {
   const yesBefore = (() => {
     try { return JSON.parse(localStorage.getItem(consentKey) || 'null'); } catch { return null; }
   })();
-  const alreadyAllowed = !blocked.length && yesBefore !== null && typeof yesBefore === 'object'
+  // Inside the App Store Player the sheet opens every time (guideline
+  // 4.7: consent for each mini app's use of data), so nothing is reused.
+  const alreadyAllowed = !IN_PLAYER && !blocked.length && yesBefore !== null && typeof yesBefore === 'object'
     && Array.isArray(yesBefore.granted) && Array.isArray(yesBefore.away)
     && granted.every((cap) => yesBefore.granted.includes(cap))
     && awayCaps.length === yesBefore.away.length && awayCaps.every((cap) => yesBefore.away.includes(cap));

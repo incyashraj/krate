@@ -206,6 +206,7 @@ linux() {
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="application/x-krate">
     <comment>Krate app bundle</comment>
+    <alias type="application/vnd.krate"/>
     <glob pattern="*.krate"/>
     <icon name="application-x-krate"/>
   </mime-type>

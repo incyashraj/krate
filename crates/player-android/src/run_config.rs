@@ -639,6 +639,65 @@ pub fn sanitize(id: &str) -> String {
 /// `None` for an unsigned app or a signature that does not hold. The same
 /// rule the desktop keys its storage by (IC-736), so a phone and a computer
 /// put one app's synced data in the same place (IC-981).
+/// The person's own filters on this phone (IC-1015, guideline 4.7.1 and
+/// 4.7.5), kept as two plain files Krate's menu writes: `age-limit`, the
+/// highest rating to open ("13"), and `blocked-publishers`, one publisher
+/// key per line. Answers why an app does not open here, or None.
+///
+/// An app with no rating is the person's own file or predates ratings, and
+/// opens as before; an app rated above the setting, or from a publisher
+/// they blocked, does not.
+pub fn refused_here(
+    data_root: &Path,
+    open: &krate_bundle::OpenBundle,
+    manifest: &Manifest,
+) -> Option<(String, String)> {
+    if let Some(publisher) = verified_publisher(open) {
+        let blocked =
+            std::fs::read_to_string(data_root.join("blocked-publishers")).unwrap_or_default();
+        if blocked.lines().any(|line| line.trim() == publisher) {
+            return Some((
+                format!("You blocked the maker of {}", manifest.app.name),
+                "Apps from this maker do not open here. Unblock them from Krate's menu over any other app, under Report."
+                    .to_string(),
+            ));
+        }
+    }
+    let rating = open.listing().ok().flatten().and_then(|l| l.rating())?;
+    let limit: u32 = std::fs::read_to_string(data_root.join("age-limit"))
+        .ok()
+        .and_then(|t| t.trim().trim_end_matches('+').parse().ok())?;
+    let rated: u32 = rating.trim_end_matches('+').parse().ok()?;
+    (rated > limit).then(|| {
+        (
+            format!("{} is rated {rating}", manifest.app.name),
+            format!(
+                "This phone opens apps up to {limit}+. Change it in Krate's menu, under Report."
+            ),
+        )
+    })
+}
+
+/// What Krate's menu needs to report or block the app that runs: its
+/// bundle's hash (the hub's address for it), its verified publisher and
+/// its name, written beside the person's filters as `current-app.json`.
+pub fn note_current_app(
+    data_root: &Path,
+    kept: &Path,
+    open: &krate_bundle::OpenBundle,
+    name: &str,
+) {
+    let hash = std::fs::read(kept)
+        .map(|bytes| krate_bundle::sha256_hex(&bytes))
+        .unwrap_or_default();
+    let note = serde_json::json!({
+        "hash": hash,
+        "publisher": verified_publisher(open).unwrap_or_default(),
+        "name": name,
+    });
+    let _ = std::fs::write(data_root.join("current-app.json"), note.to_string());
+}
+
 pub fn verified_publisher(open: &krate_bundle::OpenBundle) -> Option<String> {
     let verdict = open
         .full_verdict(&krate_bundle::delegation::RevocationState::Unknown {

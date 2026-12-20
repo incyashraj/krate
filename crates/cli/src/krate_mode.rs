@@ -175,6 +175,29 @@ and printed `bill:60 tip%:18 people:2 total_cents:7080` -- three keys on one
 line, with invented names -- and a dice roller printed nothing at all. All five
 scored zero.
 
+**Write `listing.toml` beside the manifest.** It is how the app is listed on
+phones, and the person publishes your answers as their own, so answer for the
+app you actually wrote. Four yes/no questions, a category, one line about the
+app, and one plain line for each thing it does with a person's data:
+
+    category = \"tools\" # games, productivity, tools, media, learning or apps
+    summary = \"Splits a bill between friends, tip included\"
+    data = [\"Keeps data on this device: your past bills\"]
+
+    [age]
+    scary = false      # scary or violent
+    adult = false      # adult themes
+    strangers = false  # talks or plays with people the person may not know
+    money = false      # real-money spending
+
+Answer all four, every time, with `true` or `false`: a missing answer keeps
+the app off phones until the person answers it. `strangers` is `true` for any
+app that joins a room on `hub.krate.tech` or sends a voice online; `money` is
+`true` only when the app takes real money or sells something. `summary` is under 140 characters, about the finished
+app in the third person, never the request. One `data` line per permission
+that touches the person's data, in the words of its rationale; none for an app
+that touches none.
+
 ";
 
 const CARGO_TEMPLATES: &str = "\
