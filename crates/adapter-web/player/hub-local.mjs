@@ -47,6 +47,9 @@ const env = orgEnv({
   PUBLIC_BASE: base,
   SITE_BASE: 'https://krate.tech',
   ...(mailFile ? { RESEND_API_KEY: 'caught-locally' } : {}),
+  // LOCAL_WAYS=1: say GitHub and Apple are on, as the live hub does, so a
+  // sign-in screen shows every button. Neither finishes locally.
+  ...(process.env.LOCAL_WAYS ? { GITHUB_CLIENT_SECRET: 'local', APPLE_CLIENT_ID: 'tech.krate.signin' } : {}),
   ASSETS: {
     async fetch(request) {
       const name = normalize(new URL(request.url).pathname).replace(/^\/+/, '');
