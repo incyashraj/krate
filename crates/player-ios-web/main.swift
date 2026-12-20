@@ -5774,7 +5774,7 @@ final class MenuPicture: UIView {
             island.centerXAnchor.constraint(equalTo: phone.centerXAnchor),
             island.widthAnchor.constraint(equalToConstant: 86),
             island.heightAnchor.constraint(equalToConstant: 26),
-            ring.centerXAnchor.constraint(equalTo: phone.centerXAnchor, constant: pw * 0.22),
+            ring.centerXAnchor.constraint(equalTo: island.centerXAnchor),
             ring.topAnchor.constraint(equalTo: island.bottomAnchor, constant: 4),
             ring.widthAnchor.constraint(equalToConstant: 44),
             ring.heightAnchor.constraint(equalToConstant: 44),
