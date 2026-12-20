@@ -59,4 +59,25 @@ EOF
 if [ "$PLATFORM" = iphonesimulator ]; then
   codesign -s - --force "$OUT" > /dev/null 2>&1 || true
 fi
+# The Xcode project (crates/player-ios-web/xcode, for Run on a phone and
+# Archive for TestFlight) carries its own Info.plist, with Xcode's build
+# variables where this one has values. Everything else must be this app's:
+# a key changed in ios-app-contents.sh and not there fails here, by name.
+XPLIST="crates/player-ios-web/xcode/Info.plist"
+if [ -f "$XPLIST" ]; then
+  drift=$(/usr/bin/python3 - "$OUT/Info.plist" "$XPLIST" <<'PY'
+import plistlib, sys
+built, xcode = (plistlib.load(open(p, "rb")) for p in sys.argv[1:3])
+own = {"CFBundleExecutable", "CFBundleIdentifier", "CFBundleShortVersionString", "CFBundleVersion",
+       "CFBundleIcons", "MinimumOSVersion", "UIDeviceFamily", "CFBundleSupportedPlatforms", "DTPlatformName"}
+keys = (set(built) | set(xcode)) - own
+print(" ".join(sorted(k for k in keys if built.get(k) != xcode.get(k))))
+PY
+)
+  if [ -n "$drift" ]; then
+    echo "error: crates/player-ios-web/xcode/Info.plist differs from the packaged app in:$drift" >&2
+    echo "       copy those keys from $OUT/Info.plist" >&2
+    exit 1
+  fi
+fi
 echo "packaged: $OUT ($BUNDLE_ID)"
