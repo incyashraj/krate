@@ -106,6 +106,11 @@ http.createServer(async (req, res) => {
   const headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) headers.set(k, Array.isArray(v) ? v.join(', ') : v);
   const request = new Request(base + req.url, { method: req.method, headers, body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body });
+  // GALLERY_PICKS=<file>: the store's "Start here" (id prefixes, comma
+  // separated), read on every request so picks can follow what was published.
+  if (process.env.GALLERY_PICKS) {
+    try { env.GALLERY_PICKS = readFileSync(process.env.GALLERY_PICKS, 'utf8').trim(); } catch { env.GALLERY_PICKS = ''; }
+  }
   let answer;
   try { answer = await worker.fetch(request, env, { waitUntil() {} }); } catch (e) { answer = new Response(String(e && e.stack), { status: 500 }); }
   const out = {};

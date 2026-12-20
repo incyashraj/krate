@@ -28,9 +28,17 @@
 .appc .shot { position: relative; padding: 26px 0 0; border-radius: 14px; overflow: hidden; background: var(--s2); box-shadow: 0 0 0 1px var(--hair), var(--sh-1); transition: transform .5s var(--ease), box-shadow .35s; }
 .appc .shot::before { content: ""; position: absolute; inset: 0 0 auto; height: 26px; border-bottom: 1px solid var(--line);
   background: radial-gradient(circle at 14px 13px, #ff5f57 3.6px, transparent 4.2px), radial-gradient(circle at 27px 13px, #febc2e 3.6px, transparent 4.2px), radial-gradient(circle at 40px 13px, #28c840 3.6px, transparent 4.2px), var(--s1); }
-.appc .shot > img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; object-position: top center; border-radius: 0; box-shadow: none; transition: transform .5s var(--ease); }
+.appc .shot > img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; object-position: top center; border-radius: 0; box-shadow: none; transition: transform .5s var(--ease); }
 /* a shot that failed to load is removed by its onerror: the window keeps its shape */
 .appc .shot:not(:has(img))::after { content: ""; display: block; aspect-ratio: 16 / 10; background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 12%, var(--s2)), color-mix(in srgb, var(--violet) 12%, var(--s2))); }
+/* a phone's picture, or an app with none: no window bar, the stage's colour, and the phone screen
+   rising from the bottom edge, or the app's icon in the middle. Same height as a window card. */
+.appc .shot.tall { background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 12%, var(--s2)), color-mix(in srgb, var(--violet) 12%, var(--s2))); }
+.appc .shot.tall::before, .appc .shot.tall::after { display: none; }
+.appc .shot.tall .stage { display: flex; justify-content: center; align-items: flex-start; aspect-ratio: 16 / 10; overflow: hidden; }
+.appc .shot.tall .stage > img { width: 38%; height: auto; border-radius: 12px; box-shadow: 0 0 0 1px var(--hair), var(--sh-2); transition: transform .5s var(--ease); }
+.appc .shot.tall .stage > img.big { align-self: center; width: clamp(48px, 26%, 72px); margin-top: -26px; border-radius: 24%; object-fit: cover; }
+.appc:hover .shot.tall .stage > img { transform: translateY(-4px); }
 .appc:hover .shot { transform: translateY(-4px); box-shadow: 0 0 0 1px var(--hair), var(--sh-2); }
 .appc:hover .shot > img { transform: scale(1.025); }
 .appc .b { padding: 12px 2px 0; }
@@ -61,6 +69,8 @@
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 12px; }
   .appc .shot { padding-top: 18px; border-radius: 11px; }
   .appc .shot::before { height: 18px; background: radial-gradient(circle at 10px 9px, #ff5f57 2.6px, transparent 3.1px), radial-gradient(circle at 19px 9px, #febc2e 2.6px, transparent 3.1px), radial-gradient(circle at 28px 9px, #28c840 2.6px, transparent 3.1px), var(--s1); }
+  .appc .shot.tall .stage > img { border-radius: 8px; }
+  .appc .shot.tall .stage > img.big { margin-top: -18px; }
   .appc .b { padding-top: 9px; }
   .appc .nm { font-size: 13.5px; }
   .appc .by { font-size: 12px; margin-top: 3px; }
@@ -127,6 +137,21 @@
 <script>
 (function () {
   function esc(s) { var d = document.createElement("i"); d.textContent = s == null ? "" : s; return d.innerHTML; }
+  var DOC_ICON = "https://hub.krate.tech/player/krate-document-icon.png";
+  // The card's picture (IC-1015): the hub's cover, a computer's picture in
+  // its window, a phone's standing on the window's stage. An app with no
+  // picture wears its icon there, so no card is a blank box.
+  function card(a, m) {
+    var c = a.cover && a.cover.url ? a.cover : (a.shot ? { url: a.shot, kind: "desktop" } : null);
+    var size = c && c.w && c.h ? ' width="' + c.w + '" height="' + c.h + '"' : "";
+    if (c && c.kind === "phone") {
+      return '<div class="shot tall"><span class="stage"><img loading="lazy" decoding="async" src="' + esc(c.url) + '"' + size + ' alt="' + esc(m.name) + ' on a phone" onerror="this.remove()" /></span></div>';
+    }
+    if (c) {
+      return '<div class="shot"><img loading="lazy" decoding="async" src="' + esc(c.url) + '"' + size + ' alt="' + esc(m.name) + '" onerror="this.remove()" /></div>';
+    }
+    return '<div class="shot tall"><span class="stage"><img class="big" loading="lazy" src="' + esc(a.icon || DOC_ICON) + '" width="72" height="72" alt="" onerror="this.onerror=null;this.src=\'' + DOC_ICON + '\'" /></span></div>';
+  }
   fetch("https://hub.krate.tech/apps").then(function (r) { return r.json(); }).then(function (d) {
     var grid = document.getElementById("grid");
     var apps = (d.apps || []).filter(function (a) { return a.meta && !a.meta.unlisted; });
@@ -146,7 +171,7 @@
         // The pictures say what they are (K-792): the shot is the app, the
         // small round one is its author. An empty alt read as eighteen
         // unnamed images to a screen reader.
-        + '<div class="shot"><img loading="lazy" src="' + esc(a.shot) + '" alt="' + esc(m.name) + '" onerror="this.remove()" /></div>'
+        + card(a, m)
         // The app's icon beside its name (IC-1017); the hub names the Krate
         // document icon for an app with none.
         + '<div class="b"><div class="nm"><img class="ic" loading="lazy" src="' + esc(a.icon || "https://hub.krate.tech/player/krate-document-icon.png") + '" alt="" onerror="this.onerror=null;this.src=\'https://hub.krate.tech/player/krate-document-icon.png\'" />' + esc(m.name) + '</div>'

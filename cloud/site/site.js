@@ -16,6 +16,9 @@
 // 4. Invite-only pages (invite.js): krate.tech/cofounders/ opens only from a
 //    link the founder sent; without one it answers like any missing address.
 //
+// 5. An app's gallery page, /cloud/app/?id=<hash>: its own link card (the
+//    name, a line, its best picture), from the hub, written into the head.
+//
 // Only page addresses and those reach this code (run_worker_first in
 // wrangler.toml).
 
@@ -97,6 +100,84 @@ export function wantsMarkdown(accept) {
   return !html || md.q >= html.q;
 }
 
+const HUB = "https://hub.krate.tech";
+const attr = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+/// A description that describes the app, or "" for the request that made
+/// it ("make a weather app"), as the gallery page reads it (K-865).
+function plainDescription(text) {
+  const s = String(text || "").replace(/\s+/g, " ").trim();
+  if (!s) return "";
+  if (/^(?:(?:hey|hi|hello)\b[,!]?\s*)?(?:please\s+)?(?:can|could|would|will)\s+you\b/i.test(s)) return "";
+  if (/^(?:please\s+)?(?:i\s+(?:want|need|would like)|i'd like|help me|give me|let'?s)\b/i.test(s)) return "";
+  if (/^(?:please\s+)?(?:make|build|create|write|generate|code|design|develop)\s+(?:me\s+|us\s+)?(?:a|an|the|my|some|simple|small|basic)\b/i.test(s)) return "";
+  return s.length > 200 ? `${s.slice(0, 197).replace(/\s+\S*$/, "")}...` : s;
+}
+
+/// The link card for one app's gallery page, /cloud/app/?id=<hash>
+/// (IC-1015). The page draws itself in the browser, and a chat's previewer
+/// runs no script, so without this every app's page shared in WhatsApp
+/// showed the same nameless card. The app's name, its line, and its best
+/// picture: a computer's wide, a phone's as a thumbnail.
+export function appCardTags(id, record) {
+  const m = (record && record.meta) || {};
+  const name = String(m.name || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!name) return null;
+  const shots = (Array.isArray(record.shots) ? record.shots : [])
+    .filter((s) => s && /^https:\/\/hub\.krate\.tech\/shot\/[0-9a-f]{64}(\/\d{1,2})?$/.test(String(s.url || "")));
+  const pick = shots.find((s) => s.kind === "desktop") || shots[0] || null;
+  const ownIcon = /^https:\/\/hub\.krate\.tech\/icon\/[0-9a-f]{64}$/.test(String(record.icon || "")) && record.icon_own;
+  const image = pick
+    ? { url: pick.url, w: pick.w, h: pick.h, wide: pick.kind !== "phone" }
+    : ownIcon
+      ? { url: record.icon, wide: false }
+      : { url: `${HUB}/player/krate-card.png`, w: 1200, h: 630, wide: true };
+  const description = plainDescription(m.description) || `${name}, an app in the Krate gallery. See what it asks for, then open it.`;
+  const page = `https://krate.tech/cloud/app/?id=${id}`;
+  return {
+    title: `${name} | Krate gallery`,
+    description,
+    tags: [
+      `<meta property="og:type" content="website">`,
+      `<meta property="og:site_name" content="Krate">`,
+      `<meta property="og:title" content="${attr(name)}">`,
+      `<meta property="og:description" content="${attr(description)}">`,
+      `<meta property="og:url" content="${attr(page)}">`,
+      `<meta property="og:image" content="${attr(image.url)}">`,
+      ...(image.w && image.h ? [`<meta property="og:image:width" content="${image.w}">`, `<meta property="og:image:height" content="${image.h}">`] : []),
+      `<meta property="og:image:alt" content="${attr(`${name}, a Krate app`)}">`,
+      `<meta name="twitter:card" content="${image.wide ? "summary_large_image" : "summary"}">`,
+      `<meta name="twitter:title" content="${attr(name)}">`,
+      `<meta name="twitter:description" content="${attr(description)}">`,
+      `<meta name="twitter:image" content="${attr(image.url)}">`,
+    ],
+  };
+}
+
+/// The gallery page with its app's card written into its head, or the
+/// page as it was when the hub does not answer in time.
+export async function appPage(request, env, url, fetcher = fetch) {
+  const page = await env.ASSETS.fetch(request);
+  const id = url.searchParams.get("id") || "";
+  if (request.method !== "GET" || page.status !== 200 || !/^[0-9a-f]{64}$/.test(id)) return page;
+  let record = null;
+  try {
+    const res = await fetcher(`${HUB}/meta/${id}`, { cf: { cacheTtl: 300, cacheEverything: true }, signal: AbortSignal.timeout(1200) });
+    if (res.status === 200) record = await res.json();
+  } catch {}
+  const card = record ? appCardTags(id, record) : null;
+  if (!card) return page;
+  let html = await page.text();
+  html = html
+    .replace(/<title>[^<]*<\/title>/, `<title>${attr(card.title)}</title>`)
+    .replace(/<meta name="description" content="[^"]*"\s*\/?>/, `<meta name="description" content="${attr(card.description)}" />`)
+    .replace("</head>", `${card.tags.join("\n")}\n</head>`);
+  const headers = new Headers(page.headers);
+  headers.delete("content-length");
+  headers.delete("etag");
+  return new Response(html, { status: 200, headers });
+}
+
 function withVary(response) {
   const out = new Response(response.body, response);
   const vary = out.headers.get("vary");
@@ -133,6 +214,9 @@ export default {
           return new Response(body, { status: 200, headers });
         }
       }
+    }
+    if (url.pathname === "/cloud/app/") {
+      return withVary(await appPage(request, env, url));
     }
     if (url.pathname.endsWith(".html") && !url.pathname.endsWith("/index.html")) {
       const bare = new URL(url);
