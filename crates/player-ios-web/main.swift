@@ -2685,7 +2685,9 @@ final class LaunchView: UIView {
     let icon = IconView(side: 96)
     let name = label("", .title2, .bold, lines: 2, align: .center)
     let maker = label("", .subheadline, color: .kInk2, lines: 1, align: .center)
+    /// Kept for the steps it counts; what shows is Studio's boot line.
     let bar = UIProgressView(progressViewStyle: .default)
+    let line = BootLine()
     let words = label("", .footnote, color: .kInk3, lines: 2, align: .center)
     let shut = UIButton(type: .system)
     var onClose: (() -> Void)?
@@ -2699,7 +2701,7 @@ final class LaunchView: UIView {
         bar.trackTintColor = .kRaised
         bar.layer.cornerRadius = 2
         bar.clipsToBounds = true
-        let group = stack([icon, name, maker, bar, words], spacing: 8, align: .center)
+        let group = stack([icon, name, maker, line, words], spacing: 8, align: .center)
         group.setCustomSpacing(18, after: icon)
         group.setCustomSpacing(22, after: maker)
         addSubview(group)
@@ -2718,8 +2720,8 @@ final class LaunchView: UIView {
             groupY,
             group.centerXAnchor.constraint(equalTo: centerXAnchor),
             group.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -64),
-            bar.widthAnchor.constraint(equalToConstant: 180),
-            bar.heightAnchor.constraint(equalToConstant: 4),
+            line.widthAnchor.constraint(equalToConstant: 120),
+            line.heightAnchor.constraint(equalToConstant: 2),
             shut.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 8),
             shut.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -16),
             shut.widthAnchor.constraint(equalToConstant: 36),
@@ -2735,7 +2737,7 @@ final class LaunchView: UIView {
         maker.text = app.author.isEmpty ? "" : "by \(app.author)"
         maker.isHidden = app.author.isEmpty
         bar.setProgress(0.08, animated: false)
-        bar.isHidden = false
+        line.isHidden = false
         words.isHidden = false
         words.text = "Opening\u{2026}"
         passThrough = false
@@ -2743,8 +2745,14 @@ final class LaunchView: UIView {
         groupY.constant = -20
         isHidden = false
         alpha = 1
-        bar.isAccessibilityElement = true
-        bar.accessibilityLabel = "Opening \(app.name)"
+        line.isAccessibilityElement = true
+        line.accessibilityLabel = "Opening \(app.name)"
+        line.accessibilityTraits = .updatesFrequently
+        // Studio's boot: the icon on the spring (krBootIn), then the words.
+        Motion.bootIn(icon)
+        Motion.lgIn(name, delay: 0.12)
+        Motion.lgIn(maker, delay: 0.18)
+        Motion.lgIn(words, delay: 0.26)
     }
 
     /// The page's own words for each step, and a bar that keeps moving.
@@ -2768,7 +2776,7 @@ final class LaunchView: UIView {
         bar.setProgress(1, animated: true)
         passThrough = true
         UIView.animate(withDuration: 0.35, delay: 0, options: [.curveEaseOut]) {
-            self.bar.isHidden = true
+            self.line.isHidden = true
             self.words.isHidden = true
             self.backgroundColor = .clear
             self.groupY.constant = -self.bounds.height * 0.27
@@ -2776,9 +2784,15 @@ final class LaunchView: UIView {
         }
     }
 
+    /// .kr-boot.gone: the cover fades on --ease, 0.6 s (0.45 here, so the
+    /// app is not kept waiting behind it).
     func hide() {
         bar.setProgress(1, animated: true)
-        UIView.animate(withDuration: 0.3) { self.alpha = 0 } completion: { _ in self.isHidden = true }
+        guard !isHidden else { return }
+        let a = UIViewPropertyAnimator(duration: Motion.off ? 0.01 : 0.45, timingParameters: Motion.ease)
+        a.addAnimations { self.alpha = 0 }
+        a.addCompletion { _ in if self.alpha == 0 { self.isHidden = true } }
+        a.startAnimation()
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -4532,6 +4546,41 @@ final class DeleteAccountVC: UIViewController, UITextFieldDelegate {
     return disc
 }
 
+/// krBootLine: Studio's loading line, a band of the accent passing along a
+/// 2 point line, 1.1 s on --io, for as long as something loads.
+final class BootLine: UIView {
+    let band = CAGradientLayer()
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        layer.cornerRadius = 1
+        clipsToBounds = true
+        alpha = 0.6
+        band.startPoint = CGPoint(x: 0, y: 0.5)
+        band.endPoint = CGPoint(x: 1, y: 0.5)
+        layer.addSublayer(band)
+    }
+    required init?(coder: NSCoder) { nil }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        band.colors = [UIColor.clear.cgColor, UIColor.kAccent.resolvedColor(with: traitCollection).cgColor, UIColor.clear.cgColor]
+        band.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height)
+        if Motion.off { band.colors = [UIColor.kAccent.cgColor, UIColor.kAccent.cgColor]; return }
+        guard band.animation(forKey: "line") == nil, bounds.width > 0 else { return }
+        let a = CABasicAnimation(keyPath: "position.x")
+        a.fromValue = -bounds.width / 2
+        a.toValue = bounds.width * 1.5
+        a.duration = 1.1
+        a.repeatCount = .infinity
+        a.timingFunction = CAMediaTimingFunction(controlPoints: 0.65, 0, 0.35, 1)
+        band.add(a, forKey: "line")
+    }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        band.removeAnimation(forKey: "line")
+        setNeedsLayout()
+    }
+}
+
 /// krShim: a placeholder line or card that a band of light passes over
 /// while it loads.
 final class Shimmer: UIView {
@@ -4618,9 +4667,10 @@ final class FirstRunVC: UIViewController {
         }
     }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        if at < 0 { go(0) }
+    // Built as soon as the screen has its size, before its first frame.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if at < 0, view.bounds.width > 0 { go(0) }
     }
 
     @objc func swipedOn() { if at < 3 { go(at + 1) } }
@@ -4649,13 +4699,14 @@ final class FirstRunVC: UIViewController {
         ])
         stage.layoutIfNeeded()
         scene = next
+        // The first step is there from the first frame; later ones slide.
+        if old != nil { Motion.obIn(next, back: back) }
         if let old {
             UIView.animate(withDuration: Motion.off ? 0 : 0.22, animations: {
                 old.alpha = 0
                 old.transform = CGAffineTransform(translationX: back ? 24 : -24, y: 0)
             }, completion: { _ in old.removeFromSuperview() })
         }
-        Motion.obIn(next, back: back)
         UIAccessibility.post(notification: .screenChanged, argument: next)
         print("first: step \(i + 1)")
     }
@@ -4769,7 +4820,11 @@ final class FirstRunVC: UIViewController {
 
     func finish() {
         Settings.onboarded = true
-        dismiss(animated: true) { [weak self] in self?.onDone?() }
+        if presentingViewController != nil {
+            dismiss(animated: true) { [weak self] in self?.onDone?() }
+        } else {
+            onDone?()
+        }
     }
 }
 
@@ -5103,7 +5158,16 @@ final class PortraitTabs: UITabBarController {
 }
 
 final class AD: UIResponder, UIApplicationDelegate {
-    func application(_ a: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]?) -> Bool { true }
+    func application(_ a: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        // iOS keeps Keychain items when an app is deleted. A fresh install
+        // starts signed out, as a person who deleted Krate expects.
+        let d = UserDefaults.standard
+        if !d.bool(forKey: "installed") {
+            Keychain.set(nil)
+            d.set(true, forKey: "installed")
+        }
+        return true
+    }
 }
 
 /// The window lives in a scene: apps built with the iOS 26 SDK must adopt
@@ -5120,11 +5184,6 @@ final class SD: UIResponder, UIWindowSceneDelegate {
         let w = UIWindow(windowScene: ws)
         let tabs = makeTabs()
         Router.tabs = tabs
-        w.rootViewController = tabs
-        w.tintColor = .kAccent
-        w.makeKeyAndVisible()
-        window = w
-        applyAppearance()
         let urls = options.urlContexts.map(\.url)
         let later = {
             for u in urls { self.open(u) }
@@ -5132,15 +5191,28 @@ final class SD: UIResponder, UIWindowSceneDelegate {
             Shots.go()
         }
         // A first open shows what Krate is, unless it opened from a link or
-        // a file: then the app comes first.
-        if !Settings.onboarded && urls.isEmpty && options.userActivities.isEmpty && Shots.screen == nil {
+        // a file: then the app comes first. The first run is the window's
+        // own root from the start, so the launch screen goes straight to
+        // it (same background) and Home never shows underneath.
+        let firstRun = (!Settings.onboarded && urls.isEmpty && options.userActivities.isEmpty && Shots.screen == nil)
+            || Shots.screen == "first"
+        if firstRun {
             let first = FirstRunVC()
-            first.modalPresentationStyle = .fullScreen
-            first.onDone = later
-            DispatchQueue.main.async { tabs.present(first, animated: false) }
+            first.onDone = { [weak w] in
+                guard let w else { return }
+                UIView.transition(with: w, duration: Motion.off ? 0 : 0.45, options: [.transitionCrossDissolve, .allowAnimatedContent]) {
+                    w.rootViewController = tabs
+                } completion: { _ in later() }
+            }
+            w.rootViewController = first
         } else {
-            DispatchQueue.main.async { later() }
+            w.rootViewController = tabs
         }
+        w.tintColor = .kAccent
+        w.makeKeyAndVisible()
+        window = w
+        applyAppearance()
+        if !firstRun { DispatchQueue.main.async { later() } }
     }
 
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
@@ -5178,9 +5250,7 @@ final class SD: UIResponder, UIWindowSceneDelegate {
             try? await Task.sleep(nanoseconds: 600_000_000)
             switch s {
             case "first":
-                let f = FirstRunVC()
-                f.modalPresentationStyle = .fullScreen
-                tabs.present(f, animated: false)
+                break // the window's root already (the scene's first run)
             case "search": _ = nav(1)
             case "search-games": _ = nav(1); (tabs.selectedViewController as? UINavigationController)?.viewControllers.first.flatMap { $0 as? SearchVC }?.choose("games")
             case "library": _ = nav(2)

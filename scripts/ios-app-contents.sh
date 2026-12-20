@@ -83,7 +83,7 @@ ios_app_contents() {
   <key>CADisableMinimumFrameDurationOnPhone</key><true/>
   <key>UIBackgroundModes</key><array><string>audio</string></array>
   <key>UIDeviceFamily</key><array><integer>1</integer></array>
-  <key>UILaunchScreen</key><dict/>
+  <key>UILaunchScreen</key><dict><key>UIColorName</key><string>LaunchBackground</string></dict>
   <key>NSCameraUsageDescription</key><string>An app you opened in Krate asked to use the camera, and you allowed it on Krate's sheet. It sees through it only while it is open.</string>
   <key>NSMicrophoneUsageDescription</key><string>An app you opened in Krate asked to use the microphone, and you allowed it on Krate's sheet. It hears only while it is open.</string>
   <key>NSFaceIDUsageDescription</key><string>An app you opened in Krate asked you to prove it is you before it shows something private. Face ID answers only yes or no; the app never sees your face.</string>
