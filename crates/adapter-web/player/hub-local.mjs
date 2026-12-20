@@ -38,6 +38,9 @@ if (mailFile) {
     const sent = JSON.parse(init.body || '{}');
     const link = (String(sent.text || '').match(/https?:\/\/\S+/) || [''])[0];
     appendFileSync(mailFile, `${link}\n`);
+    // A phone sign-in's mail also carries a six-digit code (IC-1015).
+    const code = (String(sent.subject || '').match(/^(\d{6}) is your Krate sign-in code$/) || [])[1];
+    if (code) appendFileSync(mailFile, `code ${code}\n`);
     console.log(`mail: caught "${sent.subject}"`);
     return new Response(JSON.stringify({ id: 'caught' }), { headers: { 'content-type': 'application/json' } });
   };

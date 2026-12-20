@@ -93,6 +93,10 @@ cat > "$OUT/../KratePlayer.entitlements" <<'EOF'
     <string>applinks:krate.tech</string>
     <string>applinks:hub.krate.tech</string>
   </array>
+  <key>com.apple.developer.applesignin</key>
+  <array>
+    <string>Default</string>
+  </array>
 </dict>
 </plist>
 EOF
