@@ -19,10 +19,15 @@
 #   sdkmanager "ndk;27.2.12479018"
 #   cargo install cargo-component --version 0.21.1 --locked
 #
-# The player embeds the home screen (Library, Discover) and the wall sheet
-# as its chrome (apps/krate-home, apps/krate-wall). They are built here as
-# components every time: a plain cargo build leaves a core module at the
-# same path, and a Player carrying one refuses every app (K-1436).
+# The library is linked for 16 KB memory pages (-z max-page-size=16384):
+# Android 15 phones with 16 KB pages cannot load a library whose segments
+# are 4 KB aligned, and Google Play refuses one. NDK 27 still links 4 KB by
+# default. The flags go to the player's own link only (cargo rustc), so
+# changing them rebuilds nothing else; scripts/package-android.sh checks
+# every LOAD segment before it packages.
+#
+# Krate's own screens (the home, the permission sheet, notices) are Java
+# views (android/java); the player embeds no canvas screens.
 
 set -euo pipefail
 
@@ -63,21 +68,7 @@ export "CC_$LOWER=$NDKBIN/$CLANG$API_LEVEL-clang"
 export "CXX_$LOWER=$NDKBIN/$CLANG$API_LEVEL-clang++"
 export "AR_$LOWER=$NDKBIN/llvm-ar"
 
-# Chrome first, as components, checked by their header: a component's
-# version field is 0d 00 01 00, a core module's 01 00 00 00.
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-for app in krate-home krate-wall; do
-  wasm="$ROOT/apps/$app/target/wasm32-wasip1/release/$(echo "$app" | tr - _).wasm"
-  (cd "$ROOT/apps/$app" && PATH="$TC/bin:$PATH" "$TC/bin/cargo" component build --release -q) || {
-    echo "error: building apps/$app needs cargo-component 0.21.1:" >&2
-    echo "  cargo install cargo-component --version 0.21.1 --locked" >&2
-    exit 1
-  }
-  if [ "$(head -c 8 "$wasm" | od -An -tx1 | tr -d ' \n')" != "0061736d0d000100" ]; then
-    echo "error: $wasm is not a component (K-1436); delete it and build again" >&2
-    exit 1
-  fi
-done
-
-exec "$TC/bin/cargo" build -p krate-player-android \
-  --target "$TARGET" --release "$@"
+exec "$TC/bin/cargo" rustc -p krate-player-android --lib \
+  --target "$TARGET" --release "$@" -- \
+  -C link-arg=-Wl,-z,max-page-size=16384 \
+  -C link-arg=-Wl,-z,common-page-size=16384

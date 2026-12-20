@@ -44,6 +44,9 @@ fn the_running_app_survives_every_change_a_phone_makes() {
         "density",
         "uiMode",
         "fontScale",
+        // Bold text (Android 12) and the person's grammatical gender (14).
+        "fontWeightAdjustment",
+        "grammaticalGender",
         "locale",
         "layoutDirection",
     ] {

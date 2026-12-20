@@ -113,7 +113,26 @@ export function pageSenses({ name, report, probe, phone, sheet, withTap }) {
   // browser replaces one with the same tag, and these close it again.
   const shownByTag = new Map();
   const noticeTag = (id) => `krate-notice-${id}`;
+  // Inside Krate's iPhone Player (crates/player-ios-web, IC-1019) WebKit has
+  // no Notification: the Player shows it itself, under the app's own name
+  // and icon, and asks the iPhone the first time. It answers "ok", or
+  // "denied" when the person said no there.
+  const host = (() => {
+    try { return (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.krateNotify) || null; } catch { return null; }
+  })();
+  const viaHost = async (message) => {
+    try { return await host.postMessage(message); } catch (e) { return `unavailable:${(e && e.message) || e}`; }
+  };
   const notifyShow = async ({ title, body, id }) => {
+    if (host) {
+      const answer = await viaHost({ op: 'show', title, body: body || '', id: id || '' });
+      if (answer === 'ok') {
+        state.notified.push({ title: name, body: body ? `${title}\n${body}` : title, how: 'player' });
+        return ok();
+      }
+      if (answer === 'denied') return no('denied');
+      return no('unavailable', 'the Krate Player did not show it');
+    }
     if (typeof Notification === 'undefined') return no('unavailable', phone ? NO_NOTIFY_PHONE : NO_NOTIFY);
     let answer = Notification.permission;
     if (answer === 'default' && !declined) answer = await askNotify();
@@ -138,6 +157,11 @@ export function pageSenses({ name, report, probe, phone, sheet, withTap }) {
 
   // Take back the app's notification under `id`; quiet when there is none.
   const notifyWithdraw = async ({ id }) => {
+    if (host) {
+      await viaHost({ op: 'withdraw', id });
+      state.withdrawn = (state.withdrawn || []).concat(id);
+      return ok();
+    }
     const tag = noticeTag(id);
     try {
       const reg = await worker();

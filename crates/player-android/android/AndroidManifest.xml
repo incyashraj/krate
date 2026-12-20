@@ -3,14 +3,21 @@
      that loads libkrate_player.so and calls android_main. KrateActivity
      (android/java) adds only what Android tells an activity alone, such as
      what the person picked in the system's file picker, so hasCode is true
-     for that one small classes.dex. extractNativeLibs=true keeps the packaging
-     a plain zip without page-alignment ceremony. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="tech.krate.player"
-    android:versionCode="1"
-    android:versionName="0.1.8">
+     for that one small classes.dex.
 
-  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
+     The version is not written here: scripts/package-android.sh gives
+     versionName from the workspace version (Cargo.toml) and versionCode
+     from it too (android_version_code), so the two never drift. Native
+     libraries are not marked for extraction: the bundle Play gets stores
+     them uncompressed and 16 KB aligned, as Android 15 phones with 16 KB
+     pages need, and a debug APK stores them compressed. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="tech.krate.player">
+
+  <!-- 26 (Android 8.0) is the floor cpal's AAudio needs. 36 (Android 16)
+       is what Google Play asks of new apps and updates from 31 August
+       2026. -->
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
 
   <!-- Fetching a tapped krate.tech link, and apps' own granted net.fetch
        calls, both go through the network. -->
@@ -49,8 +56,17 @@
        adding to Pictures needs no permission; before, it needs this. -->
   <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
       android:maxSdkVersion="28" />
+  <!-- Every one of these is for an app that asked for it; Krate itself runs
+       on a phone or tablet without any. Not required, so Google Play does
+       not hide Krate from a device that lacks one (a permission implies
+       its hardware is required unless the manifest says otherwise). -->
   <uses-feature android:name="android.hardware.camera" android:required="false" />
+  <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
   <uses-feature android:name="android.hardware.microphone" android:required="false" />
+  <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+  <uses-feature android:name="android.hardware.location" android:required="false" />
+  <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+  <uses-feature android:name="android.hardware.location.network" android:required="false" />
   <!-- Which apps open a link, and which voices speak: Android 11 and up
        show an app only what it says it looks for. -->
   <queries>
@@ -68,17 +84,29 @@
     </intent>
   </queries>
 
+  <!-- enableOnBackInvokedCallback=false: an app targeting Android 16 is no
+       longer told about back (onBackPressed) unless it says so, and Krate's
+       back opens its menu over a running app and walks back through the
+       home's pages. allowBackup with the two rule files: Android's backup
+       keeps the Library and the settings, never the sign-in or this phone's
+       keys (res/xml/backup_rules.xml). appCategory: how the phone's own
+       settings group Krate. -->
   <application
       android:label="Krate"
       android:icon="@mipmap/ic_launcher"
+      android:roundIcon="@mipmap/ic_launcher"
       android:hasCode="true"
       android:networkSecurityConfig="@xml/network_security_config"
-      android:extractNativeLibs="true">
+      android:allowBackup="true"
+      android:fullBackupContent="@xml/backup_rules"
+      android:dataExtractionRules="@xml/data_extraction_rules"
+      android:enableOnBackInvokedCallback="false"
+      android:appCategory="productivity">
     <activity
         android:name="tech.krate.player.KrateActivity"
         android:exported="true"
         android:launchMode="singleTask"
-        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|touchscreen|density|uiMode|fontScale|locale|layoutDirection|colorMode"
+        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|touchscreen|density|uiMode|fontScale|fontWeightAdjustment|locale|layoutDirection|colorMode|grammaticalGender"
         android:windowSoftInputMode="adjustResize|stateHidden">
       <!-- configChanges: Android restarts an activity for any change it does
            not name here, and restarting Krate's ends the app in it with
@@ -86,7 +114,8 @@
            tablet, a phone folded or unfolded, split screen resized, the
            language or the colours changed: each used to end the running
            app. Krate reads every one of them live instead (the window's size
-           and the look, krate:ui/appearance).
+           and the look, krate:ui/appearance). What Android rebuilds anyway
+           (a wallpaper's theme colours) KrateActivity.onDestroy restarts.
            windowSoftInputMode: the on-screen keyboard is reported as a
            covered bottom edge, so an app lays its fields out above it
            (K-1024); hidden until a text field asks for it. -->

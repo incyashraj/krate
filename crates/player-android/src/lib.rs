@@ -1,26 +1,26 @@
 //! The Krate player for Android -- M1 of the mobile plan.
 //!
-//! One job: open a .krate, show the wall, run the app. Phones receive;
+//! One job: open a .krate, ask, run the app. Phones receive;
 //! desktops make. Three ways in, one flow:
 //!
 //! - a tapped krate.tech/a/ link (VIEW intent, https) -- fetched from the
 //!   hub over TLS;
 //! - a tapped .krate file (VIEW intent, content:// or file://) -- read
 //!   through the ContentResolver;
-//! - a plain launch -- Krate's home screen (apps/krate-home): Library, the
-//!   apps kept on this phone, and Discover, the apps on the hub.
+//! - a plain launch -- Krate's home (Home.java): Home, the Store, the
+//!   Library of apps kept on this phone, and the Account.
 //!
 //! Every app opened is kept in the library, and when it ends Krate goes
 //! back to its home screen; leaving the home screen ends Krate.
 //!
-//! Whatever the source, the app never runs before the wall: a trusted
-//! sheet (itself a Krate guest whose pixels come from the same renderer)
-//! shows every capability line with the app's own rationale, required
-//! rows locked on, the rest togglable. The player passes the lines in and
-//! reads one decision line back from captured stdout; both sides of that
-//! pipe belong to the player, so the sheet cannot be bypassed and cannot
-//! be lied to. Deny still opens: whatever was toggled off is simply not
-//! in the session policy, and the runtime enforces the difference.
+//! Whatever the source, the app never runs before Krate's permission
+//! sheet (Ask.java, the iPhone Player's sheet in Android views): every
+//! capability a person is asked about, in the validator's plain words, with
+//! the app's own reason. The player hands the sheet its rows and reads one
+//! answer back; the session policy is exactly what the manifest declared
+//! and the person allowed (run_config::consent_answer), and the runtime
+//! enforces it. Krate's home, notices and a program's output are Android
+//! views too: no canvas screen of Krate's own is left on the phone.
 
 pub mod home;
 #[cfg(target_os = "android")]
@@ -37,8 +37,11 @@ pub mod sync_home;
 #[path = "../../player-ios/src/hub.rs"]
 mod hub;
 
-// Signing in to Krate, and the account the profile tab shows.
+// The sign-in kept on this phone (account.json). The Android home signs in
+// itself (Account.java); the rest of this file is the iPhone native
+// Player's, which includes it (crates/player-ios).
 #[cfg(target_os = "android")]
+#[allow(dead_code)]
 mod account;
 
 #[cfg(target_os = "android")]
@@ -50,18 +53,6 @@ mod player {
     use std::path::{Path, PathBuf};
 
     const MAX_BUNDLE_BYTES: usize = crate::run_config::MAX_BUNDLE_BYTES as usize;
-
-    // Krate's home screen, a trusted guest: Library and Discover. Build
-    // apps/krate-home (krate check-app) before the player.
-    const HOME_WASM: &[u8] =
-        include_bytes!("../../../apps/krate-home/target/wasm32-wasip1/release/krate_home.wasm");
-    const HOME_MANIFEST: &str = include_str!("../../../apps/krate-home/manifest.toml");
-
-    // The wall sheet, a trusted guest. Build apps/krate-wall before the
-    // player.
-    const WALL_WASM: &[u8] =
-        include_bytes!("../../../apps/krate-wall/target/wasm32-wasip1/release/krate_wall.wasm");
-    const WALL_MANIFEST: &str = include_str!("../../../apps/krate-wall/manifest.toml");
 
     #[no_mangle]
     fn android_main(app: AndroidApp) {
@@ -153,7 +144,7 @@ mod player {
             };
             let app = match app {
                 Some(app) => app,
-                None => match home(&library, data_root, handles) {
+                None => match home(&library, data_root) {
                     Some(app) => app,
                     // The home screen closed for a link or file tapped while
                     // it showed: go round and open that.
@@ -352,11 +343,6 @@ mod player {
         out
     }
 
-    /// Krate's own screens: Library and Discover (apps/krate-home). The
-    /// player prepares what they show -- the library, the hub catalogue,
-    /// decoded screenshots -- and acts on the answer: open an app, get one
-    /// from the hub, or pick a `.krate` in the phone's files. None when the
-    /// person leaves.
     /// The app id a bundle's manifest declares, read from its bytes.
     fn bundle_app_id(bytes: &[u8]) -> Option<String> {
         let open = krate_bundle::open_reader(Cursor::new(bytes)).ok()?;
@@ -369,15 +355,6 @@ mod player {
         let open = krate_bundle::open(path).ok()?;
         let text = std::fs::read_to_string(open.manifest_path()).ok()?;
         krate_manifest::Manifest::parse(&text).ok()
-    }
-
-    /// The account the profile tab shows, as last fetched: refreshed from
-    /// the hub off the main thread, so the home screen never waits on it.
-    static ACCOUNT: std::sync::Mutex<Option<crate::home::Account>> = std::sync::Mutex::new(None);
-
-    fn refresh_account(data_root: &Path, art_dir: &Path) {
-        let found = crate::account::account(data_root, art_dir);
-        *ACCOUNT.lock().expect("account lock") = found;
     }
 
     /// Everything a phone keeps for Krate's apps, for the profile tab.
@@ -423,36 +400,6 @@ mod player {
             machine_key: machine_key(data_root),
             name: phone_name(),
             hub: crate::run_config::SHARED_HUB.to_string(),
-        }
-    }
-
-    /// Sign in to Krate without leaving it and without a code: krate.tech's
-    /// sign-in page (GitHub, Google or email) opens in the phone's in-app
-    /// sign-in tab over Krate, and the moment the person approves, the page
-    /// hands the sign-in back as krate://signed-in, the tab closes itself and
-    /// Krate is signed in. The hand-back counts only with the nonce this
-    /// phone sent (K-909). Closing the page is a cancel, and says nothing.
-    fn sign_in(data_root: &Path, art_dir: &Path) {
-        let Some(nonce) = crate::account::new_nonce() else {
-            notice(
-                data_root,
-                "Could not start signing in",
-                "This phone gave no randomness to sign in with.",
-            );
-            return;
-        };
-        let url = crate::account::web_sign_in_url(&nonce);
-        match krate_adapter_android::sign_in::sign_in(&url, "krate") {
-            Ok(Some(back)) => match crate::account::keep_web_sign_in(&back, &nonce, data_root) {
-                Ok(()) => refresh_account(data_root, art_dir),
-                Err(why) => notice(data_root, "Not signed in", &why),
-            },
-            Ok(None) => {}
-            Err(why) => notice(
-                data_root,
-                "Could not start signing in",
-                &format!("{why}. Check the connection and try again."),
-            ),
         }
     }
 
@@ -512,11 +459,7 @@ mod player {
     /// in the phone's files, share, clear, update or remove one. The hub's
     /// store and signing in are the home's own. None when the person
     /// leaves, or a link or file tapped meanwhile is waiting to open.
-    fn home(
-        library: &Path,
-        data_root: &Path,
-        handles: crate::intent::ActivityHandles,
-    ) -> Option<PathBuf> {
+    fn home(library: &Path, data_root: &Path) -> Option<PathBuf> {
         let ui = data_root.join("home-ui");
         let art_dir = ui.join("art");
         let _ = std::fs::create_dir_all(&art_dir);
@@ -524,7 +467,7 @@ mod player {
         // background as the guest home always did.
         static REFRESHED: std::sync::Once = std::sync::Once::new();
         REFRESHED.call_once(|| refresh_hub(&ui, &art_dir));
-        let mut tab: Option<&str> = None;
+        let mut tab: Option<String> = None;
         loop {
             let kept_apps = library_apps(library);
             let mut apps: Vec<PathBuf> = kept_apps.iter().map(|(path, _)| path.clone()).collect();
@@ -576,16 +519,29 @@ mod player {
                     },
                 )
                 .collect();
-            let shown = krate_adapter_android::home::show(&crate::home::home_state(
-                &state,
-                storage_used(data_root),
-                env!("CARGO_PKG_VERSION"),
-                tab.take(),
+            // Sync across the person's devices (IC-981 S2), for the
+            // Account tab's Sync page: what sync.txt says, from this phone's
+            // files, the hub asked on a thread of its own. The recovery code
+            // rides in the state, never in a file.
+            let phone = sync_phone(data_root);
+            let sync_apps = crate::sync_home::lib_apps(&manifests, &publishers);
+            let (sync_view, asked) = crate::sync_home::view(&phone, &sync_apps);
+            crate::sync_home::write(&ui, &sync_view);
+            crate::sync_home::check_in_background(&phone, &sync_apps, &ui, false);
+            let code = crate::sync_home::recovery_code(&phone);
+            let shown = krate_adapter_android::home::show(&crate::home::with_sync(
+                &crate::home::home_state(
+                    &state,
+                    storage_used(data_root),
+                    env!("CARGO_PKG_VERSION"),
+                    tab.take().as_deref(),
+                ),
+                &crate::home::sync_file(&sync_view),
+                code.as_deref(),
             ));
             if !shown {
-                // No activity to ask: Krate's own canvas home still works.
-                log::error!("the home could not be shown; the guest home instead");
-                return guest_home(library, data_root, None);
+                log::error!("the home could not be shown");
+                return None;
             }
             let answer = krate_adapter_android::home::answer()?;
             match crate::home::home_answer(&answer) {
@@ -611,22 +567,25 @@ mod player {
                     let _ = update_app(n, &kept_apps, &manifests, library, data_root, &ui);
                 }
                 HomeAnswer::Report => report_problem(),
-                // Sync's own page, the canvas home's (IC-981 S2), over the
-                // native surface; back to this home when it closes.
-                HomeAnswer::SyncPage => {
-                    krate_adapter_android::home::hide();
-                    if let Some(app) = guest_home(library, data_root, Some("sync".to_string())) {
-                        return Some(app);
+                // Sync's own page, from the Account tab (SyncPage.java):
+                // the home shows it with what sync.txt says.
+                HomeAnswer::SyncPage => tab = Some("sync".to_string()),
+                // Something done on the Sync page: done here, said over the
+                // home if it needs saying, and the page shown again.
+                HomeAnswer::Sync(answer) => {
+                    let acted = crate::sync_home::act(&phone, &sync_apps, &asked, &answer);
+                    if let Some((title, words)) = &acted.notice {
+                        notice(data_root, title, words);
                     }
-                    if crate::intent::open_waiting(handles) {
-                        return None;
+                    if acted.recheck {
+                        crate::sync_home::check_in_background(&phone, &sync_apps, &ui, true);
                     }
-                    tab = Some("account");
+                    tab = Some(crate::home::sync_page_for(&acted.start).to_string());
                 }
                 // The home signs in and out itself (Account.java), into the
                 // same account.json the player reads.
                 HomeAnswer::SignIn | HomeAnswer::SignOut | HomeAnswer::Refresh => {}
-                HomeAnswer::Sync(_) | HomeAnswer::Stay => {}
+                HomeAnswer::Stay => {}
                 HomeAnswer::Closed => return None,
             }
         }
@@ -716,184 +675,6 @@ mod player {
             env!("CARGO_PKG_VERSION")
         );
         let _ = krate_adapter_android::phone::open_url(&link);
-    }
-
-    /// The canvas home (apps/krate-home), kept for sync's page and for a
-    /// phone whose activity cannot show the Android home.
-    fn guest_home(library: &Path, data_root: &Path, start: Option<String>) -> Option<PathBuf> {
-        let mut start = start;
-        let ui = data_root.join("home-ui");
-        let art_dir = ui.join("art");
-        let _ = std::fs::create_dir_all(&art_dir);
-        // The hub's catalogue as last fetched, refreshed in the background.
-        // Nothing waits on the network: with no catalogue yet, Discover shows
-        // its loading rows (hub-state.txt) and fills in when it arrives -- the
-        // first open sat on a blank screen for 5.6 s.
-        static REFRESHED: std::sync::Once = std::sync::Once::new();
-        REFRESHED.call_once(|| refresh_hub(&ui, &art_dir));
-        if crate::account::token(data_root).is_some() {
-            static ACCOUNT_REFRESHED: std::sync::Once = std::sync::Once::new();
-            ACCOUNT_REFRESHED.call_once(|| {
-                let (data_root, art_dir) = (data_root.to_path_buf(), art_dir.clone());
-                std::thread::spawn(move || refresh_account(&data_root, &art_dir));
-            });
-        }
-        loop {
-            let hub_apps = crate::hub::catalogue(&ui);
-            let hub_art: std::collections::HashMap<String, String> = hub_apps
-                .iter()
-                .filter_map(|app| Some((app.id.clone(), crate::hub::cached_art(app, &art_dir)?)))
-                .collect();
-
-            let kept_apps = library_apps(library);
-            let mut apps: Vec<PathBuf> = kept_apps.iter().map(|(path, _)| path.clone()).collect();
-            // Each app's manifest and the publisher its signature verifies
-            // to: a signed app's data is kept by its publisher (K-1172).
-            let (manifests, publishers): (Vec<Option<krate_manifest::Manifest>>, Vec<_>) = apps
-                .iter()
-                .map(|path| match crate::run_config::kept_app(path) {
-                    Some((manifest, publisher)) => (Some(manifest), publisher),
-                    None => (None, None),
-                })
-                .unzip();
-            let rows: Vec<String> = kept_apps
-                .iter()
-                .zip(manifests.iter().zip(&publishers))
-                .map(|((_, kept), (manifest, publisher))| {
-                    // An app from the hub wears its hub picture: the hub
-                    // names apps by the SHA-256 of their bytes.
-                    let art = hub_art.get(&kept.sha).map(String::as_str);
-                    let from_hub = hub_apps.iter().any(|app| app.id == kept.sha);
-                    let data = manifest
-                        .as_ref()
-                        .map(|m| app_data_size(data_root, &m.app.id, publisher.as_deref()))
-                        .unwrap_or(0);
-                    let version = manifest.as_ref().map(|m| m.app.version.as_str());
-                    crate::home::library_row_full(
-                        &kept.name, kept.size, art, from_hub, data, version,
-                    )
-                })
-                .collect();
-            let _ = std::fs::write(ui.join("library.txt"), rows.join("\n") + "\n");
-            // What each Library app can use, for its detail screen.
-            let perms = ui.join("perms");
-            let _ = std::fs::remove_dir_all(&perms);
-            let _ = std::fs::create_dir_all(&perms);
-            for (n, manifest) in manifests.iter().enumerate() {
-                let uses: Vec<(String, bool)> = manifest
-                    .iter()
-                    .flat_map(|m| m.capabilities.iter())
-                    .filter_map(|request| Some((use_in_words(&request.cap)?, request.required)))
-                    .collect();
-                let _ = std::fs::write(
-                    perms.join(format!("{n}.txt")),
-                    crate::home::perms_file(&uses),
-                );
-            }
-            // Sync across the person's devices: what sync.txt says, from
-            // this phone's files; the hub asked on a thread of its own.
-            let phone = sync_phone(data_root);
-            let sync_apps = crate::sync_home::lib_apps(&manifests, &publishers);
-            let (sync_view, asked) = crate::sync_home::view(&phone, &sync_apps);
-            crate::sync_home::write(&ui, &sync_view);
-            crate::sync_home::check_in_background(&phone, &sync_apps, &ui, false);
-            let args = crate::sync_home::recovery_code(&phone)
-                .map(|code| vec!["sync-code".to_string(), code])
-                .unwrap_or_default();
-            // Who is signed in, for the profile tab.
-            let signed_in = crate::account::token(data_root).is_some();
-            let account = if signed_in {
-                ACCOUNT.lock().expect("account lock").clone().or_else(|| {
-                    Some(crate::home::Account {
-                        login: "you".to_string(),
-                        ..Default::default()
-                    })
-                })
-            } else {
-                None
-            };
-            let _ = std::fs::write(
-                ui.join("account.txt"),
-                crate::home::account_file(
-                    account.as_ref(),
-                    &krate_adapter_android::phone::device_name(),
-                    storage_used(data_root),
-                    env!("CARGO_PKG_VERSION"),
-                ),
-            );
-            write_discover(&ui, &art_dir);
-            match start.take() {
-                Some(tab) => {
-                    let _ = std::fs::write(ui.join("start.txt"), tab);
-                }
-                None => {
-                    let _ = std::fs::remove_file(ui.join("start.txt"));
-                }
-            }
-
-            let answer = run_trusted(HOME_WASM, HOME_MANIFEST, &ui, args)?;
-            match crate::home::home_answer(&answer) {
-                HomeAnswer::Open(n) => {
-                    return (n < apps.len()).then(|| apps.swap_remove(n));
-                }
-                HomeAnswer::Get(id) => {
-                    if let Some(app) = get_from_hub(&id, library, data_root) {
-                        return Some(app);
-                    }
-                    start = Some("discover".to_string());
-                }
-                HomeAnswer::Files => {
-                    if let Some(app) = pick_file(library, data_root) {
-                        return Some(app);
-                    }
-                }
-                HomeAnswer::SignIn => {
-                    sign_in(data_root, &art_dir);
-                    start = Some("you".to_string());
-                }
-                HomeAnswer::SignOut => {
-                    crate::account::sign_out(data_root);
-                    *ACCOUNT.lock().expect("account lock") = None;
-                    let _ = std::fs::remove_file(art_dir.join("avatar.rgba"));
-                    start = Some("you".to_string());
-                }
-                HomeAnswer::Remove(n) => {
-                    remove_app(n, &apps, &manifests, &publishers, data_root);
-                }
-                HomeAnswer::Clear(n) => {
-                    clear_app(n, &manifests, &publishers, data_root);
-                    start = Some(format!("app:{n}"));
-                }
-                HomeAnswer::Share(n) => {
-                    share_app(n, &apps, &manifests);
-                    start = Some(format!("app:{n}"));
-                }
-                HomeAnswer::Update(n) => {
-                    let now = update_app(n, &kept_apps, &manifests, library, data_root, &ui);
-                    start = Some(format!("app:{now}"));
-                }
-                HomeAnswer::Refresh => {
-                    refresh_hub(&ui, &art_dir);
-                    start = Some("discover".to_string());
-                }
-                HomeAnswer::Report => {
-                    report_problem();
-                    start = Some("settings".to_string());
-                }
-                HomeAnswer::Sync(answer) => {
-                    let acted = crate::sync_home::act(&phone, &sync_apps, &asked, &answer);
-                    if let Some((title, words)) = &acted.notice {
-                        notice(data_root, title, words);
-                    }
-                    if acted.recheck {
-                        crate::sync_home::check_in_background(&phone, &sync_apps, &ui, true);
-                    }
-                    start = Some(acted.start);
-                }
-                HomeAnswer::SyncPage | HomeAnswer::Stay => {}
-                HomeAnswer::Closed => return None,
-            }
-        }
     }
 
     /// Look for a newer version of the n-th Library app on the hub and keep
@@ -1028,7 +809,12 @@ mod player {
         crate::run_config::note_current_app(data_root, path, &opened, &manifest.app.name);
 
         // The wall, before anything else happens.
-        let granted = match show_wall(&manifest, data_root) {
+        // The hub names an app by its bytes' SHA-256: the sheet wears the
+        // Store's picture of it.
+        let hash = std::fs::read(path)
+            .map(|bytes| krate_bundle::sha256_hex(&bytes))
+            .unwrap_or_default();
+        let granted = match show_wall(&manifest, &hash, data_root) {
             Some(granted) => granted,
             None => {
                 log::info!("the person said no; nothing runs");
@@ -1242,175 +1028,48 @@ mod player {
         }
     }
 
-    /// Run the wall sheet and return the granted capability names, or None
-    /// for cancel. An app that declares nothing privileged shows no wall.
-    fn show_wall(manifest: &krate_manifest::Manifest, data_root: &Path) -> Option<Vec<String>> {
-        if manifest.capabilities.is_empty() {
-            return Some(Vec::new());
-        }
-
-        // One argument per field, never one string the wall has to cut up.
-        //
-        // This used to join the name, capability, rationale and required flag
-        // with U+001E and U+001C and hand the wall the result. Nothing checked
-        // the manifest strings for those characters, so an app name could
-        // carry them and add rows to the wall: an app declaring only ui.window
-        // displayed a net.connect request with a convincing reason, and a
-        // crafted rationale could flip its own capability from required to
-        // optional -- required rows being the ones a person cannot switch off.
-        //
-        // The runtime rejects any argument containing a newline or a NUL
-        // (encode_args_raw), so argument boundaries cannot be forged the way
-        // an in-band separator can. Manifest parsing now refuses these
-        // characters in displayed fields as well; both locks stay.
-        // `wall:ask` first: the line under the name (its version) is its own
-        // argument, so a name cannot forge it.
-        let mut input = vec![
-            "wall:ask".to_string(),
-            manifest.app.name.clone(),
-            format!("Version {}", manifest.app.version),
-        ];
-        for request in &manifest.capabilities {
-            input.push(request.cap.clone());
-            input.push(request.rationale.clone());
-            input.push(if request.required { "1" } else { "0" }.to_string());
-        }
-
-        let wall_manifest = krate_manifest::Manifest::parse(WALL_MANIFEST).ok()?;
-        let policy = krate_policy::SessionPolicy::allow_all_declared(&wall_manifest).ok()?;
-        let config = krate_runtime::Config {
-            session_policy: policy,
-            sandbox_root: data_root.join("wall"),
-            app_args: input,
-            phase3_ui_mode: krate_runtime::phase3_ui::Phase3HostUiMode::NativePrototype,
-            ..Default::default()
+    /// Ask before an app runs, on Krate's permission sheet (Ask.java), and
+    /// return the granted capability names, or None for Cancel. The sheet
+    /// is the iPhone Player's: the app's icon, "<name>" wants to:, one row
+    /// a permission in the validator's plain words with the app's reason,
+    /// Allow and open, Cancel. An app that asks for nothing a person is
+    /// asked about shows no sheet.
+    fn show_wall(
+        manifest: &krate_manifest::Manifest,
+        hash: &str,
+        _data_root: &Path,
+    ) -> Option<Vec<String>> {
+        let Some(sheet) = crate::run_config::consent_sheet(manifest, hash) else {
+            return Some(crate::run_config::granted_without_asking(manifest));
         };
-        // Every way the wall cannot run is logged: one that only returned
+        // Every way the sheet cannot show is logged: one that only returned
         // None read in logcat as the person saying no (K-1207).
-        let runtime = krate_runtime::Runtime::new(&config)
-            .map_err(|err| log::error!("the wall could not start: {err:#}"))
-            .ok()?;
-        let (_, stdout) = runtime
-            .run_bytes_captured_for_world(WALL_WASM, &config, krate_runtime::RuntimeWorld::Gui)
-            .map_err(|err| log::error!("the wall failed: {err:#}"))
-            .ok()?;
-
-        let text = String::from_utf8_lossy(&stdout);
-        for line in text.lines() {
-            if let Some(list) = line.strip_prefix("wall:open:") {
-                return Some(
-                    list.split(',')
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string)
-                        .collect(),
-                );
-            }
-            if line.trim() == "wall:cancel" {
-                return None;
-            }
-        }
-        // No decision line at all -- a crashed or killed wall. Fail closed.
-        None
+        let Some(said) = krate_adapter_android::home::consent(&sheet) else {
+            log::error!("the permission sheet could not be shown");
+            return None;
+        };
+        crate::run_config::consent_answer(manifest, &said)
     }
 
-    /// Tell the person why nothing opened, on the wall's trusted card, and
-    /// wait for Close. A failure that only reached the log looked, on a
-    /// phone, like the app flashing and vanishing.
-    fn notice(data_root: &Path, title: &str, message: &str) {
-        // The runtime refuses arguments with newlines; a reason never needs one.
-        let message = message.replace(['\n', '\0'], " ");
-        // Over Krate's home while it shows, in its own words and look.
-        if krate_adapter_android::home::notice(title, &message) {
+    /// Tell the person why nothing opened, and wait for OK: over Krate's
+    /// home while it shows, else on Krate's own card (Ask.java). A failure
+    /// that only reached the log looked, on a phone, like the app flashing
+    /// and vanishing.
+    fn notice(_data_root: &Path, title: &str, message: &str) {
+        if krate_adapter_android::home::notice(title, message) {
             return;
         }
-        let Some(wall_manifest) = krate_manifest::Manifest::parse(WALL_MANIFEST).ok() else {
-            return;
-        };
-        let Ok(policy) = krate_policy::SessionPolicy::allow_all_declared(&wall_manifest) else {
-            return;
-        };
-        let config = krate_runtime::Config {
-            session_policy: policy,
-            sandbox_root: data_root.join("wall"),
-            app_args: vec![
-                "wall:notice".to_string(),
-                title.replace(['\n', '\0'], " "),
-                message,
-            ],
-            phase3_ui_mode: krate_runtime::phase3_ui::Phase3HostUiMode::NativePrototype,
-            ..Default::default()
-        };
-        if let Ok(runtime) = krate_runtime::Runtime::new(&config) {
-            let _ = runtime.run_bytes_captured_for_world(
-                WALL_WASM,
-                &config,
-                krate_runtime::RuntimeWorld::Gui,
-            );
+        if !krate_adapter_android::home::card(title, message) {
+            log::error!("a notice could not be shown: {title}: {message}");
         }
     }
 
-    /// Show what a command-line program printed, on the wall's trusted
-    /// card, until Close.
-    fn show_output(data_root: &Path, args: Vec<String>) {
-        let Some(wall_manifest) = krate_manifest::Manifest::parse(WALL_MANIFEST).ok() else {
-            return;
-        };
-        let Ok(policy) = krate_policy::SessionPolicy::allow_all_declared(&wall_manifest) else {
-            return;
-        };
-        let config = krate_runtime::Config {
-            session_policy: policy,
-            sandbox_root: data_root.join("wall"),
-            app_args: args,
-            phase3_ui_mode: krate_runtime::phase3_ui::Phase3HostUiMode::NativePrototype,
-            ..Default::default()
-        };
-        match krate_runtime::Runtime::new(&config) {
-            Ok(runtime) => {
-                if let Err(err) = runtime.run_bytes_captured_for_world(
-                    WALL_WASM,
-                    &config,
-                    krate_runtime::RuntimeWorld::Gui,
-                ) {
-                    log::error!("the output card failed: {err:#}");
-                }
-            }
-            Err(err) => log::error!("the output card could not start: {err:#}"),
+    /// Show what a command-line program printed, on Krate's own page
+    /// (Ask.java), until Close.
+    fn show_output(_data_root: &Path, args: Vec<String>) {
+        if !krate_adapter_android::home::output(&crate::run_config::output_json(&args)) {
+            log::error!("the output page could not be shown");
         }
-    }
-
-    /// Run one of Krate's own screens (the home screen) with everything its
-    /// manifest declares, in `sandbox`, and return what it printed. Every way
-    /// it cannot run is logged, as the wall's are (K-1207).
-    fn run_trusted(
-        wasm: &[u8],
-        manifest: &str,
-        sandbox: &Path,
-        args: Vec<String>,
-    ) -> Option<String> {
-        let manifest = krate_manifest::Manifest::parse(manifest)
-            .map_err(|err| log::error!("a trusted screen's manifest: {err:#}"))
-            .ok()?;
-        let policy = krate_policy::SessionPolicy::allow_all_declared(&manifest)
-            .map_err(|err| log::error!("a trusted screen's policy: {err:#}"))
-            .ok()?;
-        let _ = std::fs::create_dir_all(sandbox);
-        let config = krate_runtime::Config {
-            session_policy: policy,
-            sandbox_root: sandbox.to_path_buf(),
-            app_args: args,
-            phase3_ui_mode: krate_runtime::phase3_ui::Phase3HostUiMode::NativePrototype,
-            ..Default::default()
-        };
-        let runtime = krate_runtime::Runtime::new(&config)
-            .map_err(|err| log::error!("{} could not start: {err:#}", manifest.app.name))
-            .ok()?;
-        let (_, stdout) = runtime
-            .run_bytes_captured_for_world(wasm, &config, krate_runtime::RuntimeWorld::Gui)
-            .map_err(|err| log::error!("{} failed: {err:#}", manifest.app.name))
-            .ok()?;
-        Some(String::from_utf8_lossy(&stdout).into_owned())
     }
 
     /// What Krate calls itself to the hub, whose edge refuses requests

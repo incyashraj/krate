@@ -175,7 +175,8 @@ final class AccountPages {
             groupHeading("Sync");
             LinearLayout sync = group();
             row(sync, Ui.SYNC, Ui.accent(), "Sync across your devices",
-                    "Apps that keep data can keep it the same on your phone and computer", null, true,
+                    "Apps that keep data can keep it the same on your phone and computer",
+                    SyncPage.word(home.state.optString("sync", "")), true,
                     v -> Home.send("home:syncpage"));
         }
 

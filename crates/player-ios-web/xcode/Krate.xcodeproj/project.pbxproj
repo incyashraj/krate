@@ -13,7 +13,35 @@
 		A10000000000000000000002 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* Assets.xcassets */; };
 		A10000000000000000000003 /* KrateMark.png in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* KrateMark.png */; };
 		B10000000000000000000001 /* Onboarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000001 /* Onboarding.swift */; };
+		C10000000000000000000001 /* Notify.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000001 /* Notify.swift */; };
+		C10000000000000000000002 /* Reach.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000002 /* Reach.swift */; };
+		C10000000000000000000003 /* Widgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000003 /* Widgets.swift */; };
+		C10000000000000000000004 /* KrateWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C20000000000000000000006 /* KrateWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		CA0000000000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A60000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C50000000000000000000001;
+			remoteInfo = KrateWidgets;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		C30000000000000000000004 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				C10000000000000000000004 /* KrateWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		A20000000000000000000001 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = main.swift; path = ../main.swift; sourceTree = SOURCE_ROOT; };
@@ -25,10 +53,23 @@
 		A20000000000000000000005 /* Krate.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Krate.entitlements; sourceTree = SOURCE_ROOT; };
 		A20000000000000000000006 /* Krate.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Krate.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B20000000000000000000001 /* Onboarding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Onboarding.swift; path = ../Onboarding.swift; sourceTree = SOURCE_ROOT; };
+		C20000000000000000000001 /* Notify.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Notify.swift; path = ../Notify.swift; sourceTree = SOURCE_ROOT; };
+		C20000000000000000000002 /* Reach.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Reach.swift; path = ../Reach.swift; sourceTree = SOURCE_ROOT; };
+		C20000000000000000000003 /* Widgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Widgets.swift; path = ../widget/Widgets.swift; sourceTree = SOURCE_ROOT; };
+		C20000000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = ../widget/Info.plist; sourceTree = SOURCE_ROOT; };
+		C20000000000000000000005 /* KrateWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = KrateWidgets.entitlements; path = ../widget/KrateWidgets.entitlements; sourceTree = SOURCE_ROOT; };
+		C20000000000000000000006 /* KrateWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KrateWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		A30000000000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C30000000000000000000002 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -45,6 +86,9 @@
 				A20000000000000000000009 /* Store.swift */,
 				A2000000000000000000004D /* Motion.swift */,
 				B20000000000000000000001 /* Onboarding.swift */,
+				C20000000000000000000001 /* Notify.swift */,
+				C20000000000000000000002 /* Reach.swift */,
+				C40000000000000000000001 /* KrateWidgets */,
 				A20000000000000000000002 /* Assets.xcassets */,
 				A20000000000000000000003 /* KrateMark.png */,
 				A20000000000000000000004 /* Info.plist */,
@@ -57,8 +101,19 @@
 			isa = PBXGroup;
 			children = (
 				A20000000000000000000006 /* Krate.app */,
+				C20000000000000000000006 /* KrateWidgets.appex */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		C40000000000000000000001 /* KrateWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				C20000000000000000000003 /* Widgets.swift */,
+				C20000000000000000000004 /* Info.plist */,
+				C20000000000000000000005 /* KrateWidgets.entitlements */,
+			);
+			name = KrateWidgets;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -71,15 +126,34 @@
 				A30000000000000000000002 /* Sources */,
 				A30000000000000000000001 /* Frameworks */,
 				A30000000000000000000003 /* Resources */,
+				C30000000000000000000004 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				C90000000000000000000001 /* PBXTargetDependency */,
 			);
 			name = Krate;
 			productName = Krate;
 			productReference = A20000000000000000000006 /* Krate.app */;
 			productType = "com.apple.product-type.application";
+		};
+		C50000000000000000000001 /* KrateWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C70000000000000000000001 /* Build configuration list for PBXNativeTarget "KrateWidgets" */;
+			buildPhases = (
+				C30000000000000000000001 /* Sources */,
+				C30000000000000000000002 /* Frameworks */,
+				C30000000000000000000003 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = KrateWidgets;
+			productName = KrateWidgets;
+			productReference = C20000000000000000000006 /* KrateWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -92,6 +166,9 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					A50000000000000000000001 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					C50000000000000000000001 = {
 						CreatedOnToolsVersion = 16.0;
 					};
 				};
@@ -110,6 +187,7 @@
 			projectRoot = "";
 			targets = (
 				A50000000000000000000001 /* Krate */,
+				C50000000000000000000001 /* KrateWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -124,6 +202,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C30000000000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -135,10 +220,28 @@
 				A10000000000000000000009 /* Store.swift in Sources */,
 				A1000000000000000000004D /* Motion.swift in Sources */,
 				B10000000000000000000001 /* Onboarding.swift in Sources */,
+				C10000000000000000000001 /* Notify.swift in Sources */,
+				C10000000000000000000002 /* Reach.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C30000000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C10000000000000000000003 /* Widgets.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		C90000000000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C50000000000000000000001 /* KrateWidgets */;
+			targetProxy = CA0000000000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		A80000000000000000000001 /* Debug */ = {
@@ -213,6 +316,52 @@
 			};
 			name = Release;
 		};
+		C80000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = ../widget/KrateWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = DBYD4AW5Q8;
+				INFOPLIST_FILE = ../widget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.6.2;
+				PRODUCT_BUNDLE_IDENTIFIER = tech.krate.player.widgets;
+				PRODUCT_NAME = KrateWidgets;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		C80000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = ../widget/KrateWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = DBYD4AW5Q8;
+				INFOPLIST_FILE = ../widget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.6.2;
+				PRODUCT_BUNDLE_IDENTIFIER = tech.krate.player.widgets;
+				PRODUCT_NAME = KrateWidgets;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -230,6 +379,15 @@
 			buildConfigurations = (
 				A80000000000000000000003 /* Debug */,
 				A80000000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C70000000000000000000001 /* Build configuration list for PBXNativeTarget "KrateWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C80000000000000000000001 /* Debug */,
+				C80000000000000000000002 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

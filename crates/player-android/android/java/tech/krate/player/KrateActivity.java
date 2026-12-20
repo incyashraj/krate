@@ -686,6 +686,26 @@ public class KrateActivity extends NativeActivity {
         SignIn.paused();
     }
 
+    /**
+     * Android building Krate's activity again, which it does for a change
+     * no configChanges entry can take: the phone's theme colours applied
+     * again after a new wallpaper, or a system overlay switched on, rebuilds
+     * every activity of every app. NativeActivity's onDestroy then waits for
+     * Krate's native thread to end, which it never does part-way through, so
+     * the wait became "Krate isn't responding" (found on a phone fresh from
+     * its first boot, the state Play's pre-launch test runs in). Krate runs
+     * one app per process, so it starts again in a fresh one on what it had
+     * open, as Restart in the menu does.
+     */
+    @Override
+    protected void onDestroy() {
+        if (!isFinishing()) {
+            Log.i(TAG, "activity: Android is building Krate again; starting fresh");
+            Menu.relaunch(this);
+        }
+        super.onDestroy();
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -908,6 +928,11 @@ public class KrateActivity extends NativeActivity {
         return Menu.takeAction();
     }
 
+    /** Whether a Close from the menu went unanswered (K-1466). */
+    public boolean krateMenuOverdue() {
+        return Menu.overdue();
+    }
+
     /** Whether the menu asked for the app to open again once closed. */
     public boolean krateRestartAsked() {
         return Menu.restartAsked();
@@ -1003,6 +1028,26 @@ public class KrateActivity extends NativeActivity {
 
     public int krateHomeNoticeAnswer() {
         return Home.noticeAnswer();
+    }
+
+    // Krate's own screens outside the home (Ask.java): the permission
+    // sheet, a notice when the home is not up, and what a program printed.
+    // krateAskAnswer is "" until the person answers.
+
+    public void krateAskConsent(String json) {
+        Ask.consent(this, json);
+    }
+
+    public void krateAskNotice(String title, String words) {
+        Ask.notice(this, title, words);
+    }
+
+    public void krateAskOutput(String json) {
+        Ask.output(this, json);
+    }
+
+    public String krateAskAnswer() {
+        return Ask.answer();
     }
 
     /** A Krate link pasted on Home opens as if it had been tapped. */

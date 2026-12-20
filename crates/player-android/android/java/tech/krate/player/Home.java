@@ -200,7 +200,29 @@ final class Home {
         }
         lastDark = isDark;
         String start = state.optString("tab", "");
-        if (!start.isEmpty()) {
+        if ("sync".equals(start) || "recover".equals(start)) {
+            // Sync's page (SyncPage.java), on the Account tab: shown with
+            // what the player just wrote, kept where the person is on it.
+            select(3);
+            ArrayList<Page> account = stacks.get(3);
+            int at = -1;
+            for (int i = 0; i < account.size(); i++) {
+                if (account.get(i) instanceof SyncPage) {
+                    at = i;
+                }
+            }
+            if (at < 0) {
+                push(new SyncPage());
+            } else {
+                account.get(at).refill();
+                if ("sync".equals(start) && top() instanceof SyncPage.Recover) {
+                    pop();
+                }
+            }
+            if ("recover".equals(start) && !(top() instanceof SyncPage.Recover)) {
+                push(new SyncPage.Recover());
+            }
+        } else if (!start.isEmpty()) {
             int i = java.util.Arrays.asList("home", "store", "library", "account").indexOf(start);
             if (i >= 0) {
                 select(i);
