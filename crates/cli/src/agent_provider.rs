@@ -134,9 +134,16 @@ pub trait AgentProvider: Send + Sync {
         false
     }
 
-    /// What to run to sign in, for the provider whose credentials have expired.
-    fn login_hint(&self) -> String {
-        format!("{} login", self.program())
+    /// How a person signs in to this tool, read from the tool installed here.
+    ///
+    /// Sign-in commands move between versions -- Claude Code 2.1 answers
+    /// `claude login` with its main help, because the command is `claude
+    /// auth login` now -- so each provider reads its own `--help` rather than
+    /// remembering a command. Callers go through [`sign_in_for`], which asks
+    /// once per process.
+    fn sign_in(&self) -> SignIn {
+        let path = which_on_path(self.program());
+        SignIn::new(&[self.program(), "login"], path, SignInKind::Terminal, None)
     }
 
     /// Provider-specific spawn setup.
@@ -292,6 +299,232 @@ pub enum Readiness {
 impl Readiness {
     pub fn is_working(&self) -> bool {
         matches!(self, Readiness::Working)
+    }
+}
+
+/// How a person signs in to one AI tool: the exact command, and whether it
+/// finishes in the browser by itself or needs someone at a keyboard.
+///
+/// One value feeds both the printed fix (`remedy`, `krate ai`) and the button
+/// a GUI offers (`sign_in` in `krate ai --json`), so the two cannot drift.
+/// They did: Studio's Sign in typed the bare tool name into a Terminal while
+/// the printed fix said `claude login`, which Claude Code 2.1 does not have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignIn {
+    /// The command as a person types it, program first (`claude auth login`).
+    pub argv: Vec<String>,
+    /// Where the program really is, when it is installed. A Finder-launched
+    /// app's PATH finds none of these tools, so a launcher runs this.
+    pub program_path: Option<std::path::PathBuf>,
+    pub kind: SignInKind,
+    /// The step inside the tool, for one whose sign-in lives in its own
+    /// screen rather than in a command ("type /login").
+    pub then: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInKind {
+    /// Opens the browser itself, takes the answer back on a local port, and
+    /// exits: nothing to type, so no terminal is needed.
+    Browser,
+    /// Needs a person at a keyboard (a device code, a menu, a `/login`).
+    Terminal,
+}
+
+impl SignInKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SignInKind::Browser => "browser",
+            SignInKind::Terminal => "terminal",
+        }
+    }
+}
+
+impl SignIn {
+    pub fn new(
+        argv: &[&str],
+        program_path: Option<std::path::PathBuf>,
+        kind: SignInKind,
+        then: Option<&'static str>,
+    ) -> Self {
+        SignIn {
+            argv: argv.iter().map(|a| a.to_string()).collect(),
+            program_path,
+            kind,
+            then,
+        }
+    }
+
+    /// The command line a person reads and types.
+    pub fn command_line(&self) -> String {
+        let line = self.argv.join(" ");
+        match self.then {
+            Some(step) => format!("{line}, then {step}"),
+            None => line,
+        }
+    }
+
+    /// The argv a launcher runs: the program by its full path when known.
+    pub fn launch_argv(&self) -> Vec<String> {
+        let mut argv = self.argv.clone();
+        if let (Some(path), Some(first)) = (&self.program_path, argv.first_mut()) {
+            *first = path.display().to_string();
+        }
+        argv
+    }
+}
+
+/// [`AgentProvider::sign_in`], asked once per process per provider: reading
+/// it runs the tool's `--help`, and one `krate ai --json` needs it for both
+/// the remedy and the button.
+pub fn sign_in_for(provider: &dyn AgentProvider) -> SignIn {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static ASKED: OnceLock<Mutex<HashMap<&'static str, SignIn>>> = OnceLock::new();
+    let asked = ASKED.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(known) = asked
+        .lock()
+        .ok()
+        .and_then(|m| m.get(provider.name()).cloned())
+    {
+        return known;
+    }
+    let found = provider.sign_in();
+    if let Ok(mut m) = asked.lock() {
+        m.insert(provider.name(), found.clone());
+    }
+    found
+}
+
+/// The longest a tool's `--help` may take. A help screen is instant; one
+/// that is not must not hold up the AI list.
+const HELP_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// The subcommands an installed tool's own `--help` lists under
+/// `Commands:`, for `program args... --help`. Empty when the help could
+/// not be read at all (not installed, hung, crashed), which callers treat
+/// as "assume the current release" rather than "the command is gone".
+pub fn help_commands(program: &std::path::Path, args: &[&str]) -> Vec<String> {
+    help_commands_within(program, args, HELP_TIMEOUT)
+}
+
+fn help_commands_within(
+    program: &std::path::Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Vec<String> {
+    let mut command = ProcessCommand::new(program);
+    with_tool_path(&mut command);
+    command
+        .args(args)
+        .arg("--help")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let Ok(mut child) = command.spawn() else {
+        return Vec::new();
+    };
+    let out_pipe = child.stdout.take();
+    let err_pipe = child.stderr.take();
+    let out = std::thread::spawn(move || read_all(out_pipe));
+    let err = std::thread::spawn(move || read_all(err_pipe));
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() < timeout => {
+                std::thread::sleep(Duration::from_millis(20))
+            }
+            _ => {
+                // Unread, and the readers are left to finish on their own:
+                // a grandchild the tool started can hold the pipes open
+                // long after the tool itself is gone.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Vec::new();
+            }
+        }
+    }
+    let text = format!(
+        "{}\n{}",
+        out.join().unwrap_or_default(),
+        err.join().unwrap_or_default()
+    );
+    commands_listed(&text)
+}
+
+/// The names under a help text's `Commands:` heading. Commander (Claude,
+/// Copilot) and clap (Codex, Grok) both print one, two spaces in; a
+/// description wrapped onto the next line sits much deeper and is skipped.
+fn commands_listed(help: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut inside = false;
+    for line in help.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        if indent == 0 {
+            inside = trimmed
+                .trim_end_matches(':')
+                .eq_ignore_ascii_case("commands");
+            continue;
+        }
+        if inside && indent <= 4 {
+            if let Some(word) = trimmed.split_whitespace().next() {
+                names.push(word.trim_end_matches(',').to_string());
+            }
+        }
+    }
+    names
+}
+
+/// Claude Code's sign-in, for the `claude` at `path`.
+///
+/// 2.1 (measured on 2.1.353): `claude auth login` opens the browser, takes
+/// the answer back on a local port, prints "Login successful." and exits.
+/// `claude login` is not a command there -- it prints the main help. Older
+/// releases had no `auth` at all and signed in with `/login` inside the
+/// tool, and on those `claude auth --help` prints the main help, whose
+/// commands do not include `login`.
+pub fn claude_sign_in(path: Option<std::path::PathBuf>) -> SignIn {
+    let listed = path
+        .as_deref()
+        .map(|p| help_commands(p, &["auth"]))
+        .unwrap_or_default();
+    if listed.is_empty() || listed.iter().any(|c| c == "login") {
+        SignIn::new(
+            &["claude", "auth", "login"],
+            path,
+            SignInKind::Browser,
+            None,
+        )
+    } else {
+        SignIn::new(&["claude"], path, SignInKind::Terminal, Some("type /login"))
+    }
+}
+
+/// A tool whose sign-in is `<program> login` when its help lists `login`,
+/// and a step inside the tool otherwise.
+///
+/// `unread_means_login` says what a help that could not be read means: yes
+/// for a tool whose current release has `login`, no for one that never had.
+fn login_or_inside(
+    program: &str,
+    path: Option<std::path::PathBuf>,
+    kind: SignInKind,
+    inside: &'static str,
+    unread_means_login: bool,
+) -> SignIn {
+    let listed = path
+        .as_deref()
+        .map(|p| help_commands(p, &[]))
+        .unwrap_or_default();
+    if (listed.is_empty() && unread_means_login) || listed.iter().any(|c| c == "login") {
+        SignIn::new(&[program, "login"], path, kind, None)
+    } else {
+        SignIn::new(&[program], path, SignInKind::Terminal, Some(inside))
     }
 }
 
@@ -725,7 +958,7 @@ fn diagnose(provider: &dyn AgentProvider, stdout: &str, stderr: &str) -> Readine
     {
         (
             "is installed but not signed in".to_string(),
-            Some(provider.login_hint().to_string()),
+            Some(sign_in_for(provider).command_line()),
         )
     } else if blob.contains("git repository") || blob.contains("not a git repo") {
         (
@@ -1201,6 +1434,10 @@ impl AgentProvider for ClaudeProvider {
 
     fn program(&self) -> &'static str {
         "claude"
+    }
+
+    fn sign_in(&self) -> SignIn {
+        claude_sign_in(which_on_path(self.program()))
     }
 
     fn install_hint(&self) -> &'static str {
@@ -1741,8 +1978,16 @@ impl AgentProvider for CodexProvider {
         None
     }
 
-    fn login_hint(&self) -> String {
-        "codex login".to_string()
+    /// `codex login` (measured on 0.148) opens the browser, takes the
+    /// answer back on a local port and exits.
+    fn sign_in(&self) -> SignIn {
+        login_or_inside(
+            "codex",
+            which_on_path(self.program()),
+            SignInKind::Browser,
+            "choose Sign in with ChatGPT",
+            true,
+        )
     }
 
     fn progress_line(&self, line: &str) -> Option<String> {
@@ -1810,6 +2055,18 @@ impl AgentProvider for GeminiProvider {
         "gemini"
     }
 
+    /// Gemini CLI signs in from its own first screen ("Login with Google"),
+    /// not from a subcommand.
+    fn sign_in(&self) -> SignIn {
+        login_or_inside(
+            "gemini",
+            which_on_path(self.program()),
+            SignInKind::Terminal,
+            "choose Login with Google",
+            false,
+        )
+    }
+
     fn install_hint(&self) -> &'static str {
         "npm install -g @google/gemini-cli@latest, then run `gemini` once to sign in"
     }
@@ -1873,6 +2130,20 @@ impl AgentProvider for CopilotProvider {
 
     fn program(&self) -> &'static str {
         "copilot"
+    }
+
+    /// Copilot CLI 0.0.357 has no `login` subcommand: its help lists only
+    /// `help`, and signing in is `/login` inside the tool. A release that
+    /// adds one gets it, in a terminal, since GitHub's device sign-in shows
+    /// a code to type.
+    fn sign_in(&self) -> SignIn {
+        login_or_inside(
+            "copilot",
+            which_on_path(self.program()),
+            SignInKind::Terminal,
+            "type /login",
+            false,
+        )
     }
 
     fn install_hint(&self) -> &'static str {
@@ -1942,9 +2213,16 @@ impl AgentProvider for GrokProvider {
 
     /// The installer puts `grok` beside `agent`, and `grok login` is what
     /// Grok's own refusal tells people to run. The default would say
-    /// `agent login`, which is not a command anyone has heard of.
-    fn login_hint(&self) -> String {
-        "grok login".to_string()
+    /// `agent login`, which is not a command anyone has heard of. On 1.0.52
+    /// it is browser OAuth with a local callback (`--device-auth` is the
+    /// headless one).
+    fn sign_in(&self) -> SignIn {
+        let path = which_on_path("grok").or_else(|| {
+            let agent = which_on_path(self.program())?;
+            let beside = agent.with_file_name(if cfg!(windows) { "grok.exe" } else { "grok" });
+            beside.is_file().then_some(beside)
+        });
+        login_or_inside("grok", path, SignInKind::Browser, "type /login", true)
     }
 
     fn author_args(&self, prompt: &str) -> Vec<String> {
@@ -2032,6 +2310,233 @@ impl AgentProvider for GrokProvider {
             .and_then(|v| v.as_str());
         let command = event.pointer("/rawInput/command").and_then(|v| v.as_str());
         describe_tool_use(name, path, command)
+    }
+}
+
+#[cfg(test)]
+mod sign_in_tests {
+    use super::*;
+
+    /// `claude auth --help`, Claude Code 2.1.353, verbatim.
+    const CLAUDE_AUTH_HELP: &str = "Usage: claude auth [options] [command]
+
+Manage authentication
+
+Options:
+  -h, --help        Display help for command
+
+Commands:
+  help [command]    display help for command
+  login [options]   Sign in to your Anthropic account
+  logout [options]  Log out from your Anthropic account
+  status [options]  Show authentication status
+";
+
+    /// What a Claude Code without `auth` prints for `claude auth --help`:
+    /// its main help, whose commands have no `login`.
+    const CLAUDE_OLD_MAIN_HELP: &str = "Usage: claude [options] [command] [prompt]
+
+Options:
+  -p, --print                     Print response and exit (useful for pipes)
+
+Commands:
+  config                          Manage configuration
+  mcp                             Configure and manage MCP servers
+  setup-token                     Set up a long-lived authentication token
+  doctor                          Check the health of your Claude Code auto-updater
+";
+
+    /// `copilot --help`, Copilot CLI 0.0.357: `help` is its only command.
+    const COPILOT_HELP: &str = "Usage: copilot [options] [command]
+
+Options:
+  --banner                            Show the startup banner
+
+Commands:
+  help [topic]                        Display help information
+
+Help Topics:
+  config       Configuration Settings
+  commands     Interactive Mode Commands
+";
+
+    /// `codex --help`, 0.148, with a description wrapped onto a deeper line.
+    const CODEX_HELP: &str = "Usage: codex [OPTIONS] [PROMPT]
+
+Commands:
+  exec              Run Codex non-interactively [aliases: e]
+  login             Manage login
+  apply             Apply the latest diff produced by Codex agent as a `git apply` to your local
+                    working tree [aliases: a]
+  help              Print this message or the help of the given subcommand(s)
+
+Arguments:
+  [PROMPT]
+          Optional user prompt to start the session
+";
+
+    #[test]
+    fn the_commands_are_read_from_commander_and_clap_help() {
+        assert_eq!(
+            commands_listed(CLAUDE_AUTH_HELP),
+            vec!["help", "login", "logout", "status"]
+        );
+        assert!(!commands_listed(CLAUDE_OLD_MAIN_HELP).contains(&"login".to_string()));
+        // "Help Topics" is not "Commands": `config` and `commands` there are
+        // topics, not things to run.
+        assert_eq!(commands_listed(COPILOT_HELP), vec!["help"]);
+        // The wrapped "working tree" line is a description, not a command.
+        assert_eq!(
+            commands_listed(CODEX_HELP),
+            vec!["exec", "login", "apply", "help"]
+        );
+        assert!(commands_listed("").is_empty());
+    }
+
+    #[test]
+    fn the_printed_fix_and_the_button_are_one_command() {
+        let modern = SignIn::new(
+            &["claude", "auth", "login"],
+            None,
+            SignInKind::Browser,
+            None,
+        );
+        assert_eq!(modern.command_line(), "claude auth login");
+        assert_eq!(modern.launch_argv(), vec!["claude", "auth", "login"]);
+        let inside = SignIn::new(
+            &["copilot"],
+            Some(std::path::PathBuf::from("/opt/tools/copilot")),
+            SignInKind::Terminal,
+            Some("type /login"),
+        );
+        assert_eq!(inside.command_line(), "copilot, then type /login");
+        // The launcher runs the full path, because a Finder-launched app's
+        // PATH has none of these tools on it.
+        assert_eq!(inside.launch_argv(), vec!["/opt/tools/copilot"]);
+        assert_eq!(SignInKind::Browser.as_str(), "browser");
+        assert_eq!(SignInKind::Terminal.as_str(), "terminal");
+    }
+
+    #[test]
+    fn a_signed_out_tool_is_told_the_command_its_own_sign_in_says() {
+        struct Fake;
+        impl AgentProvider for Fake {
+            fn name(&self) -> &'static str {
+                "fake-sign-in"
+            }
+            fn description(&self) -> &'static str {
+                "not real"
+            }
+            fn program(&self) -> &'static str {
+                "fake"
+            }
+            fn install_hint(&self) -> &'static str {
+                "nothing to install"
+            }
+            fn author_args(&self, _prompt: &str) -> Vec<String> {
+                Vec::new()
+            }
+            fn progress_line(&self, _line: &str) -> Option<String> {
+                None
+            }
+            fn sign_in(&self) -> SignIn {
+                SignIn::new(&["fake", "auth", "login"], None, SignInKind::Browser, None)
+            }
+        }
+        match diagnose(&Fake, "", "Not logged in · Please run /login") {
+            Readiness::NotReady {
+                summary, remedy, ..
+            } => {
+                assert_eq!(summary, "is installed but not signed in");
+                assert_eq!(remedy.as_deref(), Some("fake auth login"));
+            }
+            other => panic!("expected not-ready, got {other:?}"),
+        }
+    }
+
+    /// A fake tool on disk that prints `help` for any `--help`.
+    #[cfg(unix)]
+    fn fake_tool(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn claude_signs_in_with_auth_login_when_its_help_lists_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let help = dir.path().join("auth-help.txt");
+        std::fs::write(&help, CLAUDE_AUTH_HELP).unwrap();
+        let claude = fake_tool(
+            dir.path(),
+            "claude",
+            &format!(
+                "[ \"$1 $2\" = \"auth --help\" ] && cat '{}' && exit 0\necho unexpected \"$@\"; exit 3",
+                help.display()
+            ),
+        );
+        let found = claude_sign_in(Some(claude.clone()));
+        assert_eq!(found.argv, vec!["claude", "auth", "login"]);
+        assert_eq!(found.kind, SignInKind::Browser);
+        assert_eq!(found.then, None);
+        assert_eq!(found.launch_argv()[0], claude.display().to_string());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_older_claude_without_auth_signs_in_inside_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let help = dir.path().join("main-help.txt");
+        std::fs::write(&help, CLAUDE_OLD_MAIN_HELP).unwrap();
+        let claude = fake_tool(dir.path(), "claude", &format!("cat '{}'", help.display()));
+        let found = claude_sign_in(Some(claude));
+        assert_eq!(found.argv, vec!["claude"]);
+        assert_eq!(found.kind, SignInKind::Terminal);
+        assert_eq!(found.command_line(), "claude, then type /login");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copilot_without_a_login_command_signs_in_inside_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let help = dir.path().join("help.txt");
+        std::fs::write(&help, COPILOT_HELP).unwrap();
+        let copilot = fake_tool(dir.path(), "copilot", &format!("cat '{}'", help.display()));
+        let found = login_or_inside(
+            "copilot",
+            Some(copilot),
+            SignInKind::Terminal,
+            "type /login",
+            false,
+        );
+        assert_eq!(found.command_line(), "copilot, then type /login");
+        assert_eq!(found.kind, SignInKind::Terminal);
+
+        // And one whose help does list `login` gets it.
+        let codex_help = dir.path().join("codex.txt");
+        std::fs::write(&codex_help, CODEX_HELP).unwrap();
+        let codex = fake_tool(
+            dir.path(),
+            "codex",
+            &format!("cat '{}'", codex_help.display()),
+        );
+        let found = login_or_inside("codex", Some(codex), SignInKind::Browser, "x", true);
+        assert_eq!(found.argv, vec!["codex", "login"]);
+        assert_eq!(found.kind, SignInKind::Browser);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_help_that_hangs_is_cut_off_and_reads_as_unread() {
+        let dir = tempfile::tempdir().unwrap();
+        let stuck = fake_tool(dir.path(), "stuck", "sleep 30");
+        let started = Instant::now();
+        let listed = help_commands_within(&stuck, &[], Duration::from_millis(300));
+        assert!(listed.is_empty());
+        assert!(started.elapsed() < Duration::from_secs(5), "bounded");
     }
 }
 

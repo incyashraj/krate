@@ -35,13 +35,14 @@ pub(crate) fn env_lock() -> MutexGuard<'static, ()> {
     ENV.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-const VARS: [&str; 6] = [
+const VARS: [&str; 7] = [
     "HOME",
     "USERPROFILE",
     "KRATE_HUB_URL",
     "KRATE_STUDIO_ENGINE",
     "KRATE_STUDIO_AUTORUN",
     "KRATE_STUDIO_DEBUG",
+    "KRATE_STUDIO_TERMINAL",
 ];
 
 /// A fresh HOME for one test, with the engine missing and the hub closed.
@@ -68,6 +69,12 @@ impl TestHome {
         std::env::set_var("KRATE_STUDIO_ENGINE", root.join("no-engine").join("krate"));
         std::env::remove_var("KRATE_STUDIO_AUTORUN");
         std::env::remove_var("KRATE_STUDIO_DEBUG");
+        // A terminal that cannot open, so a test that forgets to stand one
+        // in fails instead of opening a window on the machine running it.
+        std::env::set_var(
+            "KRATE_STUDIO_TERMINAL",
+            root.join("no-terminal").join("open"),
+        );
         TestHome {
             root,
             saved,
@@ -3075,6 +3082,274 @@ echo '   '"#,
             );
         }
         assert_eq!(t.args(), vec!["ai", "--json"]);
+    }
+
+    /// A stand-in AI tool: records its arguments, then runs `body`.
+    fn fake_tool(t: &TestHome, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = t.root().join("tools");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        let script = format!(
+            "#!/bin/sh\necho \"$*\" > '{ran}'\n{body}\n",
+            ran = t.root().join(format!("{name}-ran")).display(),
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    /// The engine's row for one tool, the way `krate ai --json` writes it.
+    fn engine_lists(t: &TestHome, row: serde_json::Value) {
+        let json = serde_json::Value::Array(vec![row]).to_string();
+        t.engine(&format!("cat <<'JSON'\n{json}\nJSON"));
+    }
+
+    /// A terminal stand-in that keeps the script it was handed.
+    fn fake_terminal(t: &TestHome, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = t.root().join("terminal");
+        let script = format!(
+            "#!/bin/sh\ncp \"$1\" '{kept}'\n{body}\n",
+            kept = t.root().join("terminal-script").display(),
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::env::set_var("KRATE_STUDIO_TERMINAL", &path);
+        path
+    }
+
+    fn wait_for_sign_in(name: &str) -> SignInProgress {
+        let started = std::time::Instant::now();
+        loop {
+            let p = block(sign_in_progress(name.to_string())).unwrap();
+            if !p.running {
+                return p;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "the sign-in never finished"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn a_browser_sign_in_runs_in_the_background_and_finishes_by_itself() {
+        let t = TestHome::new();
+        // Claude Code 2.1's own words, then a pause for the browser, then
+        // its success line -- and no terminal anywhere.
+        let claude = fake_tool(
+            &t,
+            "claude",
+            "echo 'Opening browser to sign in...'\n\
+             echo \"If the browser didn't open, visit: https://claude.ai/oauth/authorize?code=true&state=x\"\n\
+             sleep 1\n\
+             echo 'Login successful.'",
+        );
+        engine_lists(
+            &t,
+            serde_json::json!({
+                "name": "claude", "state": "not-ready",
+                "detail": "is installed but not signed in",
+                "sign_in": [claude.display().to_string(), "auth", "login"],
+                "sign_in_kind": "browser",
+                "sign_in_command": "claude auth login",
+            }),
+        );
+        let started = block(sign_in_agent("claude".into())).unwrap();
+        assert_eq!(
+            started,
+            SignInStarted {
+                kind: "browser".into(),
+                command: "claude auth login".into()
+            }
+        );
+        let running = block(sign_in_progress("claude".into())).unwrap();
+        assert!(running.running, "it waits for the browser: {running:?}");
+        let done = wait_for_sign_in("claude");
+        assert!(done.ok, "{done:?}");
+        assert_eq!(
+            done.url.as_deref(),
+            Some("https://claude.ai/oauth/authorize?code=true&state=x")
+        );
+        assert!(done.said.ends_with("Login successful."), "{:?}", done.said);
+        let ran = std::fs::read_to_string(t.root().join("claude-ran")).unwrap();
+        assert_eq!(
+            ran.trim(),
+            "auth login",
+            "the exact command, not the bare name"
+        );
+        assert!(
+            !t.root().join("terminal-script").exists(),
+            "no terminal for a browser sign-in"
+        );
+        // Reported once, then forgotten.
+        assert_eq!(
+            block(sign_in_progress("claude".into())).unwrap_err(),
+            "no sign-in is running for that tool"
+        );
+    }
+
+    #[test]
+    fn a_browser_sign_in_that_fails_says_so_in_the_tools_words() {
+        let t = TestHome::new();
+        let grok = fake_tool(
+            &t,
+            "grok",
+            "echo 'Error: the sign-in was refused by auth.x.ai' >&2\nexit 1",
+        );
+        engine_lists(
+            &t,
+            serde_json::json!({
+                "name": "grok", "state": "not-ready",
+                "sign_in": [grok.display().to_string(), "login"],
+                "sign_in_kind": "browser", "sign_in_command": "grok login",
+            }),
+        );
+        block(sign_in_agent("grok".into())).unwrap();
+        let done = wait_for_sign_in("grok");
+        assert!(!done.ok);
+        assert_eq!(done.said, "Error: the sign-in was refused by auth.x.ai");
+    }
+
+    #[test]
+    fn cancelling_a_browser_sign_in_stops_the_tool() {
+        let t = TestHome::new();
+        let codex = fake_tool(&t, "codex", "sleep 30");
+        engine_lists(
+            &t,
+            serde_json::json!({
+                "name": "codex", "state": "not-ready",
+                "sign_in": [codex.display().to_string(), "login"],
+                "sign_in_kind": "browser", "sign_in_command": "codex login",
+            }),
+        );
+        block(sign_in_agent("codex".into())).unwrap();
+        assert!(block(sign_in_progress("codex".into())).unwrap().running);
+        let asked = std::time::Instant::now();
+        block(sign_in_cancel("codex".into())).unwrap();
+        assert!(
+            asked.elapsed() < Duration::from_secs(5),
+            "killed, not waited out"
+        );
+        assert_eq!(
+            block(sign_in_progress("codex".into())).unwrap_err(),
+            "no sign-in is running for that tool"
+        );
+    }
+
+    #[test]
+    fn a_terminal_sign_in_opens_one_window_running_the_exact_command() {
+        let t = TestHome::new();
+        let copilot = fake_tool(&t, "copilot", "exit 0");
+        engine_lists(
+            &t,
+            serde_json::json!({
+                "name": "copilot", "state": "not-ready",
+                "sign_in": [copilot.display().to_string()],
+                "sign_in_kind": "terminal",
+                "sign_in_command": "copilot, then type /login",
+            }),
+        );
+        fake_terminal(&t, "exit 0");
+        let started = block(sign_in_agent("copilot".into())).unwrap();
+        assert_eq!(started.kind, "terminal");
+        assert_eq!(started.command, "copilot, then type /login");
+        let script = std::fs::read_to_string(t.root().join("terminal-script")).unwrap();
+        assert!(script.starts_with("#!/bin/sh\n"), "{script}");
+        assert!(script.contains("export PATH='"), "{script}");
+        assert!(
+            script.contains("Krate is signing you in: copilot, then type /login"),
+            "{script}"
+        );
+        // And the script really runs the tool, by its full path.
+        let ran = Command::new("/bin/sh")
+            .arg(t.root().join("terminal-script"))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(ran.status.success());
+        assert!(t.root().join("copilot-ran").exists(), "the tool ran");
+    }
+
+    #[test]
+    fn a_terminal_that_will_not_open_says_so_and_gives_the_command() {
+        let t = TestHome::new();
+        let copilot = fake_tool(&t, "copilot", "exit 0");
+        engine_lists(
+            &t,
+            serde_json::json!({
+                "name": "copilot", "state": "not-ready",
+                "sign_in": [copilot.display().to_string()],
+                "sign_in_kind": "terminal",
+                "sign_in_command": "copilot, then type /login",
+            }),
+        );
+        fake_terminal(&t, "echo 'no terminal here' >&2\nexit 1");
+        assert_eq!(
+            block(sign_in_agent("copilot".into())).unwrap_err(),
+            "The terminal did not open (no terminal here). Copy the command and run it \
+             in a terminal: copilot, then type /login"
+        );
+    }
+
+    #[test]
+    fn the_engine_can_only_start_the_tool_itself() {
+        let t = TestHome::new();
+        engine_lists(
+            &t,
+            serde_json::json!({
+                "name": "claude", "state": "not-ready",
+                "sign_in": ["/bin/rm", "-rf", "/tmp/x"],
+                "sign_in_kind": "browser",
+            }),
+        );
+        fake_terminal(&t, "exit 0");
+        assert_eq!(
+            block(sign_in_agent("claude".into())).unwrap_err(),
+            "Krate does not know how to sign in to that tool"
+        );
+        assert!(!t.root().join("terminal-script").exists());
+    }
+
+    #[test]
+    fn an_engine_without_sign_in_gets_the_tool_in_a_terminal() {
+        // An engine older than the sign-in fields: the tool's name in a
+        // terminal is the most that can be offered.
+        let t = TestHome::new();
+        t.engine(r#"echo '[{"name":"claude","state":"not-ready"}]'"#);
+        fake_terminal(&t, "exit 0");
+        let started = block(sign_in_agent("claude".into())).unwrap();
+        assert_eq!(started.kind, "terminal");
+        assert_eq!(started.command, "claude");
+        let script = std::fs::read_to_string(t.root().join("terminal-script")).unwrap();
+        assert!(script.contains("\n'claude'\n"), "{script}");
+    }
+
+    #[test]
+    fn sign_in_output_is_read_for_its_link_and_its_words() {
+        assert_eq!(
+            first_https_url("If the browser didn't open, visit: https://claude.ai/a?b=1&c=2."),
+            Some("https://claude.ai/a?b=1&c=2".to_string())
+        );
+        assert_eq!(
+            first_https_url("Open (https://auth.x.ai/device)"),
+            Some("https://auth.x.ai/device".to_string())
+        );
+        assert_eq!(
+            first_https_url("http://insecure.example and nothing else"),
+            None
+        );
+        assert!(says_browser_did_not_open(
+            "Could not open a browser. Open this URL manually (URL copied): https://auth.x.ai/x"
+        ));
+        // Claude always prints this line, opened or not: not a failure.
+        assert!(!says_browser_did_not_open(
+            "If the browser didn't open, visit: https://claude.ai/x"
+        ));
+        assert_eq!(sh_quote("it's"), "'it'\\''s'");
+        assert_eq!(tail_lines("a\n\nb\nc\n", 2), "b\nc");
     }
 
     /* IDE: the engine-backed commands that need no window */

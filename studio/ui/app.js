@@ -4804,6 +4804,136 @@ async function useAgent(name) {
   await refreshAgents();
 }
 
+/* Sign an AI tool in from its row.
+ *
+ * The engine reads the tool's own sign-in command from the installed tool
+ * (`claude auth login` on Claude Code 2.1) and says whether it finishes in
+ * the browser by itself. A browser sign-in runs in the background: the row
+ * says to finish in the browser, offers Cancel, and turns Ready by itself
+ * when the tool exits. One that needs typing opens a Terminal window
+ * running exactly that command. Either way the command is one click from
+ * the clipboard, for a machine where neither works.
+ *
+ * Studio used to type the bare tool name into Terminal, which on macOS
+ * Terminal refused outright: the person got an empty window and nothing
+ * else (the founder's report, 2026-12-20). */
+/* Wait for a background sign-in to end: { ok, said }. */
+async function waitForAiSignIn(name) {
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 700));
+    const p = await invoke("sign_in_progress", { name });
+    if (!p.running) return p;
+  }
+}
+
+function wireAiSignIn(a, row, button) {
+  const note = row.querySelector(".ai-detail");
+  const grow = row.querySelector(".grow");
+  let extra = row.querySelector(".ai-signin");
+  if (!extra) {
+    extra = document.createElement("p");
+    extra.className = "ai-signin";
+    grow.insertBefore(extra, note.nextSibling);
+  }
+  let step = "start";
+  let command = a.sign_in_command || a.remedy || a.name;
+  let polling = 0;
+  const offerCopy = () => {
+    if (extra.querySelector("[data-copy]")) return;
+    const copy = document.createElement("button");
+    copy.className = "ai-link";
+    copy.dataset.copy = "1";
+    copy.textContent = "Copy the command";
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(command);
+        copy.textContent = "Copied";
+      } catch (e) {
+        copy.textContent = command;
+      }
+    });
+    extra.appendChild(copy);
+  };
+  const offerPage = (url) => {
+    if (!url || extra.querySelector("[data-page]")) return;
+    const open = document.createElement("button");
+    open.className = "ai-link";
+    open.dataset.page = "1";
+    open.textContent = "Browser didn't open? Open the sign-in page";
+    open.addEventListener("click", () => {
+      invoke("open_external", { url }).catch(() => {});
+    });
+    extra.insertBefore(open, extra.firstChild);
+  };
+  // The tool's own last line: where every one of them puts its error.
+  const lastWords = (said) =>
+    String(said || "").trim().split("\n").filter(Boolean).slice(-1).join("");
+  const settle = (text, label) => {
+    clearInterval(polling);
+    polling = 0;
+    note.textContent = text;
+    button.disabled = false;
+    button.textContent = label;
+  };
+  button.addEventListener("click", async () => {
+    if (step === "check") { refreshAgents(); openAiSheet(); return; }
+    if (step === "waiting") {
+      await invoke("sign_in_cancel", { name: a.name }).catch(() => {});
+      note.classList.remove("installing");
+      extra.innerHTML = "";
+      settle("Sign-in cancelled.", "Sign in");
+      step = "start";
+      return;
+    }
+    button.disabled = true;
+    button.textContent = "Starting…";
+    extra.innerHTML = "";
+    let started;
+    try {
+      started = await invoke("sign_in_agent", { name: a.name });
+    } catch (err) {
+      settle(String(err), "Try again");
+      offerCopy();
+      return;
+    }
+    if (started && started.command) command = started.command;
+    if (!started || started.kind !== "browser") {
+      settle("Finish in the Terminal window, then press Check again.", "Check again");
+      step = "check";
+      offerCopy();
+      return;
+    }
+    settle("Finish signing in in your browser.", "Cancel");
+    note.classList.add("installing");
+    step = "waiting";
+    polling = setInterval(async () => {
+      let p;
+      try {
+        p = await invoke("sign_in_progress", { name: a.name });
+      } catch (err) {
+        note.classList.remove("installing");
+        settle(String(err), "Try again");
+        step = "start";
+        return;
+      }
+      if (step !== "waiting") return;
+      offerPage(p.url);
+      if (p.running) return;
+      note.classList.remove("installing");
+      step = "start";
+      if (p.ok) {
+        settle("Signed in. Checking it works…", "Sign in");
+        button.disabled = true;
+        await refreshAgents();
+        openAiSheet();
+        return;
+      }
+      settle(lastWords(p.said) || `${a.label} stopped before the sign-in finished.`, "Try again");
+      offerCopy();
+    }, 700);
+  });
+}
+
 function openAiSheet() {
   const list = $("aiList");
   list.innerHTML = "";
@@ -4929,21 +5059,7 @@ function openAiSheet() {
       const fix = document.createElement("button");
       fix.className = "btn";
       fix.textContent = "Sign in";
-      // One handler that knows its step: a second handler added beside the
-      // first ran both, so Check again started another sign-in.
-      let signedInStarted = false;
-      fix.addEventListener("click", async () => {
-        if (signedInStarted) { refreshAgents(); openAiSheet(); return; }
-        const note = row.querySelector(".ai-detail");
-        try {
-          await invoke("sign_in_agent", { name: a.name });
-          note.textContent = "Finish in the terminal, then check again.";
-          fix.textContent = "Check again";
-          signedInStarted = true;
-        } catch (err) {
-          note.textContent = String(err);
-        }
-      });
+      wireAiSignIn(a, row, fix);
       row.appendChild(fix);
     } else if (a.state === "missing" && a.install_package) {
       // Installing here, rather than printing a command. Someone making their
@@ -4955,21 +5071,8 @@ function openAiSheet() {
       // One handler, three steps: install, sign in, check again. The later
       // steps were added as a second handler beside the first, so pressing
       // Sign in installed the tool again too.
-      let step = "install";
       add.addEventListener("click", async () => {
         const note = row.querySelector(".ai-detail");
-        if (step === "check") { refreshAgents(); openAiSheet(); return; }
-        if (step === "signin") {
-          try {
-            await invoke("sign_in_agent", { name: a.name });
-            note.textContent = "Finish signing in, then come back.";
-            add.textContent = "Check again";
-            step = "check";
-          } catch (err) {
-            note.textContent = String(err);
-          }
-          return;
-        }
         add.disabled = true;
         add.textContent = "Installing…";
         note.classList.add("installing");
@@ -4977,11 +5080,13 @@ function openAiSheet() {
           await invoke("install_agent", { name: a.name });
           note.classList.remove("installing");
           note.textContent = "Installed. One sign-in left.";
-          // Signing in is interactive, so it needs a terminal. Offering the
-          // button beats printing the command and hoping.
-          add.textContent = "Sign in";
-          add.disabled = false;
-          step = "signin";
+          // The sign-in is the next step, on a fresh button: this one's
+          // handler installs.
+          const signIn = document.createElement("button");
+          signIn.className = "btn btn-primary";
+          signIn.textContent = "Sign in";
+          wireAiSignIn(a, row, signIn);
+          add.replaceWith(signIn);
           refreshAgents();
         } catch (err) {
           note.classList.remove("installing");
@@ -11535,15 +11640,25 @@ async function obLoadAgents() {
         }
         button.addEventListener("click", async () => {
           const label = button.querySelector(".ob-agent-state");
-          if (label) label.textContent = "installing";
+          const installing = info.state === "missing" && info.install_package;
+          if (label) label.textContent = installing ? "installing" : "starting";
           try {
-            if (info.state === "missing" && info.install_package) {
+            if (installing) {
               await invoke("install_agent", { name: info.name });
             }
-            await invoke("sign_in_agent", { name: info.name });
-            if (label) label.textContent = "finish in terminal";
+            const started = await invoke("sign_in_agent", { name: info.name });
+            if (!started || started.kind !== "browser") {
+              if (label) label.textContent = "finish in terminal";
+              return;
+            }
+            // Finishes in the browser by itself; the row turns ready when
+            // the tool exits, with no terminal and nothing to press.
+            if (label) label.textContent = "finish in your browser";
+            const done = await waitForAiSignIn(info.name);
+            if (label) label.textContent = done.ok ? "checking…" : "not signed in";
+            if (done.ok) obLoadAgents();
           } catch (err) {
-            if (label) label.textContent = "could not install";
+            if (label) label.textContent = installing ? "could not install" : "could not sign in";
           }
         });
         return;

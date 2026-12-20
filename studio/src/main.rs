@@ -1130,6 +1130,11 @@ struct AgentInfo {
     state: String,
     detail: String,
     remedy: Option<String>,
+    /// The sign-in line a person types, read from the installed tool by
+    /// the engine (`claude auth login`), for "Copy the command".
+    sign_in_command: Option<String>,
+    /// "browser" or "terminal": how Sign in will go.
+    sign_in_kind: Option<String>,
 }
 
 /// Forget what we last decided about each AI, then ask again.
@@ -1314,6 +1319,8 @@ async fn agents() -> Result<Vec<AgentInfo>, String> {
             state: a["state"].as_str().unwrap_or("missing").to_string(),
             detail: a["detail"].as_str().unwrap_or("").to_string(),
             remedy: a["remedy"].as_str().map(str::to_string),
+            sign_in_command: a["sign_in_command"].as_str().map(str::to_string),
+            sign_in_kind: a["sign_in_kind"].as_str().map(str::to_string),
         })
         .collect())
 }
@@ -6173,75 +6180,472 @@ async fn link_terminal_tool() -> Result<String, String> {
     Ok("Ready. Open a new terminal and run `krate --version`.".to_string())
 }
 
+/* ---- signing an AI tool in -------------------------------------------- */
+
+/// What Sign in started, for the row to say what happens next.
+#[derive(serde::Serialize, Debug, PartialEq, Eq)]
+struct SignInStarted {
+    /// "browser": running in the background, finishing in the browser.
+    /// "terminal": a Terminal window is open and needs typing.
+    kind: String,
+    /// The line a person would type, for "Copy the command".
+    command: String,
+}
+
+/// Where a background sign-in has got to.
+#[derive(serde::Serialize, Debug, PartialEq, Eq)]
+struct SignInProgress {
+    running: bool,
+    /// The tool exited 0. Only meaningful once `running` is false.
+    ok: bool,
+    /// The first https link the tool printed: its sign-in page, for a
+    /// browser that did not open by itself.
+    url: Option<String>,
+    /// The last few lines the tool printed, its own words for a failure.
+    said: String,
+}
+
+/// One browser sign-in running in the background.
+struct SignInJob {
+    child: std::process::Child,
+    /// Held open, never written. Claude Code offers "Paste code here if
+    /// prompted" while it waits for the browser, and an EOF there would end
+    /// the sign-in before the person finished it.
+    _stdin: Option<std::process::ChildStdin>,
+    output: std::sync::Arc<Mutex<String>>,
+    started: std::time::Instant,
+    opened_url: bool,
+}
+
+/// The running sign-ins, by tool name.
+fn sign_in_jobs() -> &'static Mutex<std::collections::HashMap<String, SignInJob>> {
+    static JOBS: std::sync::OnceLock<Mutex<std::collections::HashMap<String, SignInJob>>> =
+        std::sync::OnceLock::new();
+    JOBS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+/// A browser sign-in nobody finished is stopped after this long.
+const SIGN_IN_PATIENCE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// How to sign in to `name`, from its row in `krate ai --json`.
+///
+/// The engine reads the command from the installed tool's own help
+/// (`claude auth login` on Claude Code 2.1, where `claude login` is not a
+/// command). An engine older than that sends no `sign_in`, and the tool's
+/// bare name in a terminal is the most that can be offered.
+#[derive(Debug, PartialEq, Eq)]
+struct SignInPlan {
+    argv: Vec<String>,
+    browser: bool,
+    command: String,
+}
+
+impl SignInPlan {
+    fn from_row(name: &str, row: &serde_json::Value) -> Result<SignInPlan, String> {
+        let argv: Vec<String> = row["sign_in"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .filter(|a: &Vec<String>| !a.is_empty())
+            .unwrap_or_else(|| vec![name.to_string()]);
+        // The engine may only start the tool itself. Its program's file name
+        // is the tool's name (`claude`, `claude.cmd`), whatever folder it is in.
+        let program = Path::new(&argv[0])
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if program != name
+            || argv
+                .iter()
+                .any(|a| a.is_empty() || a.chars().any(|c| c.is_control()))
+        {
+            return Err("Krate does not know how to sign in to that tool".to_string());
+        }
+        let browser = row["sign_in_kind"].as_str() == Some("browser");
+        let command = row["sign_in_command"]
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| name.to_string());
+        Ok(SignInPlan {
+            argv,
+            browser,
+            command,
+        })
+    }
+}
+
+/// Sign `name` in: in the background when the tool finishes in the
+/// browser by itself, in a Terminal window when it needs typing.
+///
+/// This used to type the bare tool name into Terminal through osascript,
+/// and on macOS it could never work: Studio runs with the hardened runtime
+/// and no Apple Events entitlement, so Terminal refused the `do script`
+/// (errAEEventNotPermitted, measured 2026-12-20) after `activate` had
+/// already opened an empty window -- and `.status()` threw the failure
+/// away. The person got a blank Terminal and nothing else.
 #[tauri::command]
-async fn sign_in_agent(name: String) -> Result<(), String> {
+async fn sign_in_agent(name: String) -> Result<SignInStarted, String> {
     // A tool name, not a command line. Anything else is refused.
     if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || name.len() > 24 {
         return Err("that is not a tool name".to_string());
     }
     let engine = engine()?;
-    // Ask the engine which binary this agent runs, so a rename upstream
-    // cannot leave us launching something that no longer exists.
+    // Ask the engine which binary this agent runs and how it signs in, so
+    // a rename upstream cannot leave us launching something that no longer
+    // exists.
     let listed = silent_cmd(&engine)
         .args(["ai", "--json"])
         .output()
         .map_err(|err| format!("could not run the Krate engine: {err}"))?;
     let rows: serde_json::Value =
         serde_json::from_slice(&listed.stdout).map_err(|err| err.to_string())?;
-    let known = rows
+    let row = rows
         .as_array()
-        .map(|rows| {
+        .and_then(|rows| {
             rows.iter()
-                .any(|row| row["name"] == serde_json::json!(name))
+                .find(|row| row["name"] == serde_json::json!(name))
         })
-        .unwrap_or(false);
-    if !known {
-        return Err("Krate does not know that tool".to_string());
+        .cloned()
+        .ok_or_else(|| "Krate does not know that tool".to_string())?;
+    let plan = SignInPlan::from_row(&name, &row)?;
+    if plan.browser {
+        start_browser_sign_in(&name, &plan.argv)?;
+    } else {
+        open_terminal_sign_in(&name, &plan)?;
+    }
+    Ok(SignInStarted {
+        kind: if plan.browser { "browser" } else { "terminal" }.to_string(),
+        command: plan.command,
+    })
+}
+
+/// Run a browser sign-in with no window, keeping what it prints.
+fn start_browser_sign_in(name: &str, argv: &[String]) -> Result<(), String> {
+    stop_sign_in(name);
+    let mut cmd = silent_cmd(&argv[0]);
+    cmd.args(&argv[1..]);
+    engine_env(&mut cmd);
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .map_err(|err| format!("could not start `{}`: {err}", argv.join(" ")))?;
+    let output = std::sync::Arc::new(Mutex::new(String::new()));
+    let pipes: [Option<Box<dyn Read + Send>>; 2] = [
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    ];
+    for pipe in pipes.into_iter().flatten() {
+        let output = output.clone();
+        std::thread::spawn(move || {
+            let mut pipe = pipe;
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = pipe.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                if let Ok(mut out) = output.lock() {
+                    // A sign-in prints a few lines; a runaway tool is capped.
+                    if out.len() < 64 * 1024 {
+                        out.push_str(&String::from_utf8_lossy(&buf[..n]));
+                    }
+                }
+            }
+        });
+    }
+    let stdin = child.stdin.take();
+    if let Ok(mut jobs) = sign_in_jobs().lock() {
+        jobs.insert(
+            name.to_string(),
+            SignInJob {
+                child,
+                _stdin: stdin,
+                output,
+                started: std::time::Instant::now(),
+                opened_url: false,
+            },
+        );
+    }
+    Ok(())
+}
+
+/// Stop a background sign-in, if one is running for `name`.
+fn stop_sign_in(name: &str) {
+    if let Ok(mut jobs) = sign_in_jobs().lock() {
+        if let Some(mut job) = jobs.remove(name) {
+            let _ = job.child.kill();
+            let _ = job.child.wait();
+        }
+    }
+}
+
+/// The first https link in what a tool printed, without the punctuation
+/// a sentence puts after it.
+fn first_https_url(text: &str) -> Option<String> {
+    text.split_whitespace()
+        .filter_map(|word| word.find("https://").map(|at| &word[at..]))
+        .map(|url| url.trim_end_matches(|c: char| ").,;'\"<>]".contains(c)))
+        .find(|url| url.len() > "https://".len())
+        .map(str::to_string)
+}
+
+/// Whether the tool said it could not open the browser itself, so Krate
+/// should open the link it printed. A tool that did open one ("If the
+/// browser didn't open, visit: ...") is left alone: a second tab of the
+/// same sign-in only confuses.
+fn says_browser_did_not_open(text: &str) -> bool {
+    let low = text.to_lowercase();
+    low.contains("browser")
+        && [
+            "could not open",
+            "couldn't open",
+            "failed to open",
+            "unable to open",
+            "cannot open",
+        ]
+        .iter()
+        .any(|phrase| low.contains(phrase))
+}
+
+/// The last few lines a tool printed, for the row to show in its own words.
+fn tail_lines(text: &str, keep: usize) -> String {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    lines[lines.len().saturating_sub(keep)..].join("\n")
+}
+
+/// Where the background sign-in for `name` has got to. Once it reports
+/// finished, it is forgotten.
+#[tauri::command]
+async fn sign_in_progress(name: String) -> Result<SignInProgress, String> {
+    let mut jobs = sign_in_jobs()
+        .lock()
+        .map_err(|_| "the sign-in could not be read".to_string())?;
+    let Some(job) = jobs.get_mut(&name) else {
+        return Err("no sign-in is running for that tool".to_string());
+    };
+    let said = job.output.lock().map(|o| o.clone()).unwrap_or_default();
+    let url = first_https_url(&said);
+    if let Some(link) = &url {
+        if !job.opened_url && says_browser_did_not_open(&said) {
+            job.opened_url = open_url(link).is_ok();
+        }
+    }
+    let finished = match job.child.try_wait() {
+        Ok(Some(status)) => Some(status.success()),
+        Ok(None) if job.started.elapsed() > SIGN_IN_PATIENCE => {
+            let _ = job.child.kill();
+            let _ = job.child.wait();
+            jobs.remove(&name);
+            return Ok(SignInProgress {
+                running: false,
+                ok: false,
+                url,
+                said: "Nobody finished the sign-in for ten minutes, so Krate stopped \
+                       waiting. Press Sign in to start again."
+                    .to_string(),
+            });
+        }
+        Ok(None) => None,
+        Err(err) => return Err(format!("the sign-in could not be checked: {err}")),
+    };
+    if finished.is_some() {
+        // The readers may still hold the last bytes; give them a moment.
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+    let said = job.output.lock().map(|o| o.clone()).unwrap_or(said);
+    if finished.is_some() {
+        jobs.remove(&name);
+    }
+    Ok(SignInProgress {
+        running: finished.is_none(),
+        ok: finished.unwrap_or(false),
+        url,
+        said: tail_lines(&said, 6),
+    })
+}
+
+/// Stop a background sign-in the person gave up on.
+#[tauri::command]
+async fn sign_in_cancel(name: String) -> Result<(), String> {
+    stop_sign_in(&name);
+    Ok(())
+}
+
+/// `arg` quoted for sh: inside single quotes nothing is special, and a
+/// single quote itself is closed, escaped and reopened.
+#[cfg(not(windows))]
+fn sh_quote(arg: &str) -> String {
+    format!("'{}'", arg.replace('\'', "'\\''"))
+}
+
+/// The PATH Studio's tool children get, as one value for a script.
+#[cfg(not(windows))]
+fn tool_path_value() -> std::ffi::OsString {
+    let mut probe = Command::new("true");
+    engine_env(&mut probe);
+    probe
+        .get_envs()
+        .find(|(key, _)| *key == "PATH")
+        .and_then(|(_, value)| value.map(|v| v.to_os_string()))
+        .unwrap_or_else(|| std::env::var_os("PATH").unwrap_or_default())
+}
+
+/// The script a terminal runs to sign in: say what is happening, run the
+/// tool's exact command, and keep the window up until the person is done.
+#[cfg(not(windows))]
+fn sign_in_script(plan: &SignInPlan) -> String {
+    let run: Vec<String> = plan.argv.iter().map(|a| sh_quote(a)).collect();
+    format!(
+        "#!/bin/sh\n\
+         export PATH={path}\n\
+         printf '%s\\n\\n' {banner}\n\
+         {run}\n\
+         status=$?\n\
+         printf '\\n%s' 'Done. Go back to Krate, then press Return to close this window.'\n\
+         read -r _ || :\n\
+         exit $status\n",
+        path = sh_quote(&tool_path_value().to_string_lossy()),
+        banner = sh_quote(&format!("Krate is signing you in: {}", plan.command)),
+        run = run.join(" "),
+    )
+}
+
+/// The batch file a console runs to sign in. cmd has no quoting that holds
+/// `"` or `%`, so an argument carrying one is refused rather than escaped.
+#[cfg(windows)]
+fn sign_in_script(plan: &SignInPlan) -> Result<String, String> {
+    if plan.argv.iter().any(|a| a.contains('"') || a.contains('%')) {
+        return Err(format!("Run `{}` yourself to sign in.", plan.command));
+    }
+    let run: Vec<String> = plan.argv.iter().map(|a| format!("\"{a}\"")).collect();
+    Ok(format!(
+        "@echo off\r\n\
+         echo Krate is signing you in: {command}\r\n\
+         echo.\r\n\
+         call {run}\r\n\
+         echo.\r\n\
+         echo Done. Go back to Krate. You can close this window.\r\n",
+        command = plan
+            .command
+            .replace(['%', '"', '&', '|', '<', '>', '^'], ""),
+        run = run.join(" "),
+    ))
+}
+
+/// Open a terminal window running the tool's sign-in, in ONE window.
+///
+/// macOS: a `.command` file opened in Terminal. That goes through Launch
+/// Services like a double-click, so it needs no Apple Events permission at
+/// all, and a Terminal that was not running opens just this window.
+fn open_terminal_sign_in(name: &str, plan: &SignInPlan) -> Result<(), String> {
+    let work = studio_dir().join("work");
+    let _ = std::fs::create_dir_all(&work);
+    let refused = |why: String| {
+        format!(
+            "{why} Copy the command and run it in a terminal: {}",
+            plan.command
+        )
+    };
+
+    #[cfg(not(windows))]
+    let script = {
+        let ext = if cfg!(target_os = "macos") {
+            "command"
+        } else {
+            "sh"
+        };
+        let script = work.join(format!("sign-in-{name}.{ext}"));
+        std::fs::write(&script, sign_in_script(plan))
+            .map_err(|err| refused(format!("Krate could not write the sign-in script ({err}).")))?;
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755));
+        script
+    };
+    #[cfg(windows)]
+    let script = {
+        let script = work.join(format!("sign-in-{name}.cmd"));
+        std::fs::write(&script, sign_in_script(plan)?)
+            .map_err(|err| refused(format!("Krate could not write the sign-in script ({err}).")))?;
+        script
+    };
+
+    // Tests point this at a stand-in, so no test ever opens a window.
+    if let Some(opener) = std::env::var_os("KRATE_STUDIO_TERMINAL") {
+        let out = Command::new(opener)
+            .arg(&script)
+            .output()
+            .map_err(|err| refused(format!("The terminal did not open ({err}).")))?;
+        if !out.status.success() {
+            let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(refused(format!("The terminal did not open ({said}).")));
+        }
+        return Ok(());
     }
 
     #[cfg(target_os = "macos")]
     {
-        // osascript rather than `open -a Terminal`: it runs the command in a
-        // new window AND brings Terminal forward, which is what a person
-        // expects to happen when they click "Sign in".
-        let script =
-            format!("tell application \"Terminal\"\nactivate\ndo script \"{name}\"\nend tell");
-        Command::new("/usr/bin/osascript")
-            .args(["-e", &script])
-            .status()
-            .map_err(|err| format!("could not open Terminal: {err}"))?;
+        let out = Command::new("/usr/bin/open")
+            .args(["-a", "Terminal"])
+            .arg(&script)
+            .output()
+            .map_err(|err| refused(format!("Terminal did not open ({err}).")))?;
+        if !out.status.success() {
+            let said = String::from_utf8_lossy(&out.stderr);
+            let said = said.trim().lines().next().unwrap_or("no reason given");
+            return Err(refused(format!("Terminal did not open ({said}).")));
+        }
     }
     #[cfg(windows)]
     {
-        Command::new("cmd")
-            .args(["/C", "start", "cmd", "/K", &name])
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", "start", "Krate sign-in", "cmd", "/K"])
+            .arg(&script);
+        cmd.current_dir(&work);
+        engine_env(&mut cmd);
+        let status = cmd
             .status()
-            .map_err(|err| format!("could not open the console: {err}"))?;
+            .map_err(|err| refused(format!("The console did not open ({err}).")))?;
+        if !status.success() {
+            return Err(refused("The console did not open.".to_string()));
+        }
     }
     #[cfg(target_os = "linux")]
     {
         // Whichever terminal this desktop actually has.
-        let terms = [
-            ("x-terminal-emulator", vec!["-e"]),
-            ("gnome-terminal", vec!["--"]),
-            ("konsole", vec!["-e"]),
-            ("xterm", vec!["-e"]),
+        let terms: [(&str, &[&str]); 5] = [
+            ("x-terminal-emulator", &["-e"]),
+            ("gnome-terminal", &["--"]),
+            ("konsole", &["-e"]),
+            ("xfce4-terminal", &["-x"]),
+            ("xterm", &["-e"]),
         ];
-        let mut started = false;
-        for (term, args) in terms {
-            let mut cmd = Command::new(term);
-            cmd.args(args).arg(&name);
-            if cmd.spawn().is_ok() {
-                started = true;
-                break;
-            }
-        }
+        let started = terms.iter().any(|(term, args)| {
+            Command::new(term)
+                .args(*args)
+                .arg(&script)
+                .current_dir(&work)
+                .spawn()
+                .is_ok()
+        });
         if !started {
-            return Err(format!(
-                "No terminal was found. Run `{name}` yourself to sign in."
-            ));
+            return Err(refused("No terminal was found.".to_string()));
         }
     }
+    let _ = name;
     Ok(())
 }
 
@@ -6725,6 +7129,8 @@ fn main() {
             engine_status,
             open_external,
             sign_in_agent,
+            sign_in_progress,
+            sign_in_cancel,
             refresh_agents,
             session_source_dir,
             api_keys,

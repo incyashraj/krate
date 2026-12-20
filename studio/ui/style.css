@@ -1150,6 +1150,17 @@ body.light .share-row { background: rgba(0, 0, 0, 0.04); }
 .ai-detail { color: var(--faint); font-size: 12px; margin-top: 2px; }
 .ai-remedy { font: 11px var(--mono); color: var(--muted); margin-top: 7px; user-select: text; overflow-x: auto; white-space: nowrap; }
 .ai-row .grow { flex: 1; min-width: 0; }
+/* A sign-in's own actions under its row: the page a browser did not open,
+   the command to copy. Text links, so the row's button stays the one thing
+   to press. */
+.ai-signin { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 5px; }
+.ai-signin:empty { display: none; }
+.ai-link {
+  border: none; background: none; padding: 0; cursor: pointer;
+  font-size: 12px; color: var(--muted);
+  text-decoration: underline; text-underline-offset: 2px;
+}
+.ai-link:hover { color: var(--text); }
 /* The button never shrinks. Without this the row's text -- an install hint
    is a full sentence with a URL in it -- takes the width and squeezes the
    Install button to nothing, so the picker reads as five dead rows telling

@@ -14396,6 +14396,72 @@ fn a_supported_agent_with_no_cli_installed_explains_how_to_install_it() {
     );
 }
 
+/// `krate ai --json` carries the sign-in a GUI's button runs, read from the
+/// installed tool -- the same command the printed fix names.
+///
+/// Studio's Sign in typed the bare tool name into a Terminal while the fix
+/// said `claude login`, which Claude Code 2.1 does not have: its sign-in is
+/// `claude auth login`, which opens the browser by itself. A stand-in
+/// `claude` with 2.1's own help and its own "Not logged in" answer is the
+/// only tool on this PATH.
+#[cfg(unix)]
+#[test]
+fn ai_json_carries_the_sign_in_the_installed_tool_lists() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let bin = dir.path().join("bin");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    let claude = bin.join("claude");
+    std::fs::write(
+        &claude,
+        "#!/bin/sh\n\
+         if [ \"$1 $2\" = \"auth --help\" ]; then\n\
+         printf 'Usage: claude auth [options] [command]\\n\\nCommands:\\n  help [command]    display help\\n  login [options]   Sign in to your Anthropic account\\n  status [options]  Show authentication status\\n'\n\
+         exit 0\nfi\n\
+         echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"Not logged in \u{b7} Please run /login\"}'\n\
+         exit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let output = krate()
+        .args(["ai", "--json"])
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("HOME", &home)
+        .output()
+        .expect("run krate ai --json");
+    assert!(output.status.success(), "{output:?}");
+    let rows: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
+    let row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "claude")
+        .expect("a claude row")
+        .clone();
+    assert_eq!(row["state"], "not-ready", "{row}");
+    assert_eq!(row["detail"], "is installed but not signed in", "{row}");
+    assert_eq!(row["remedy"], "claude auth login", "{row}");
+    assert_eq!(row["sign_in_command"], "claude auth login", "{row}");
+    assert_eq!(row["sign_in_kind"], "browser", "{row}");
+    assert_eq!(
+        row["sign_in"],
+        serde_json::json!([claude.display().to_string(), "auth", "login"]),
+        "the program by its full path, then the tool's own sign-in: {row}"
+    );
+    // A tool that is not installed has nothing to sign in to.
+    let codex = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "codex")
+        .unwrap();
+    assert_eq!(codex["state"], "missing");
+    assert!(codex["sign_in"].is_null(), "{codex}");
+}
+
 /// `krate ai` must tell someone what they can author with.
 ///
 /// This is the "connect your AI" step. It is a lookup rather than a login: the

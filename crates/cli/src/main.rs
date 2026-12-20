@@ -16167,12 +16167,26 @@ fn ai_status_json() -> Result<u8> {
                     if let Some(first) = label.get_mut(0..1) {
                         first.make_ascii_uppercase();
                     }
+                    // How to sign in, for an installed tool that is not
+                    // working. Read from the tool's own help, and the same
+                    // value the remedy above was written from, so the button
+                    // and the printed fix run one command.
+                    let sign_in =
+                        (state == "not-ready").then(|| agent_provider::sign_in_for(*provider));
                     serde_json::json!({
                         "name": name,
                         "label": label,
                         "state": state,
                         "detail": detail,
                         "remedy": remedy,
+                        // The argv to run, program by its full path; null
+                        // when there is nothing to sign in to yet.
+                        "sign_in": sign_in.as_ref().map(|s| s.launch_argv()),
+                        // "browser": it opens the browser and exits by
+                        // itself, no terminal. "terminal": it needs typing.
+                        "sign_in_kind": sign_in.as_ref().map(|s| s.kind.as_str()),
+                        // The line a person types, for "Copy the command".
+                        "sign_in_command": sign_in.as_ref().map(|s| s.command_line()),
                         // What the tool itself printed. `detail` is our reading
                         // of it; this is the thing that settles an argument
                         // about whether the reading is right (K-754).
