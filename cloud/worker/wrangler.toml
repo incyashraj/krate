@@ -101,7 +101,7 @@ APPLE_TEAM_ID = "DBYD4AW5Q8"
 # Nova, Track Dash, Diff. Each looks good and works fully in a browser tab,
 # so a stranger's first tap shows the whole app. Calculator left the shelf on
 # 2026-12-05: unsigned, and its description was the raw prompt (K-865).
-GALLERY_PICKS = "cab0ce2d8c,5042343660,8801996a2c,f631ea50f4"
+GALLERY_PICKS = "8091a2066a,5042343660,8801996a2c,f631ea50f4"
 # What all free people together may spend of the Krate key in one UTC day,
 # in dollars (2026-12-05). One free app per account is per account, not in
 # total, so this is the ceiling on a busy day. The founder set $80: he wants
