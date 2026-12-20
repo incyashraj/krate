@@ -1986,12 +1986,12 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   // buffer after a resize, is copied whole, because the canvas and the
   // scratch hold what that one painted.
   let onCanvas = null;
-  // K-1455: on a phone the app's window reaches under the clock and the
-  // home bar, and an app that keeps to its safe area leaves those rows as
-  // a canvas's blank white -- a white band on a dark game. Rows the app
-  // never touched, outermost first, take the app's own edge row instead,
-  // stretched out to the screen's edge, the way iOS carries a bar's colour
-  // under the status bar. A row the app drew in is never changed.
+  // A last safety for K-1455 (the root fix is the runtime's: a canvas
+  // takes the window it grows into, and a design's bands continue its
+  // edges). On a phone the window reaches under the clock and the home
+  // bar; an app that paints only inside its safe area leaves those few
+  // rows as a canvas's blank white. Those rows, and no others, take the
+  // colour of the app's first drawn row when it is one flat colour.
   const blank = (w, y) => {
     const row = y * w.pw * 4;
     for (let i = 0; i < 8; i++) {
@@ -2019,9 +2019,9 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     const r = canvas.getBoundingClientRect();
     if (!r.width) return;
     const k = w.pw / r.width;
-    // As far as the safe area, and a margin past it an app may keep.
-    const reachTop = Math.min(w.ph >> 1, Math.round((Math.max(0, s.top - r.top) + 96) * k));
-    const reachBottom = Math.min(w.ph >> 1, Math.round((Math.max(0, r.bottom - (innerHeight - s.bottom)) + 96) * k));
+    // The safe area's rows, and a few more for rounding.
+    const reachTop = Math.min(w.ph >> 1, Math.round((Math.max(0, s.top - r.top) + 8) * k));
+    const reachBottom = Math.min(w.ph >> 1, Math.round((Math.max(0, r.bottom - (innerHeight - s.bottom)) + 8) * k));
     if (top <= reachTop && blank(w, 0)) {
       let y = 0;
       while (y < reachTop && blank(w, y)) y++;
