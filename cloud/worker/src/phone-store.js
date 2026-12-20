@@ -91,6 +91,14 @@ export function shotsAnswer(base, hash, m) {
   };
 }
 
+/// The one picture that stands for an app where there is room for one: a
+/// gallery card, a link's preview in a chat. A computer's picture first,
+/// since those places are wide; else the first phone one; null for none.
+export function cardPicture(shots) {
+  const list = Array.isArray(shots) ? shots : [];
+  return list.find((s) => s.kind === "desktop") || list[0] || null;
+}
+
 /// An app's pictures, for /meta: the list, plus an old single picture the
 /// list does not know about yet (an app published before this), measured
 /// from its first bytes.
