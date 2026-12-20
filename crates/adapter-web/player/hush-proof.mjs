@@ -159,6 +159,29 @@ const SCENES = [
   ['basement', ['screen=play', 'at=6.7,-3,5.6,150', 'light', 'pitch=-6', 'keeper=13,0,9', 'freeze'], 2500],
   ['boiler-room', ['screen=play', 'at=10.8,-3,3.6,-95', 'light', 'pitch=0'], 2500],
   ['cellar', ['screen=play', 'at=10.6,-3,9,250', 'light', 'pitch=-8'], 2500],
+  // The manor beyond the old house (IC-1013): the servants' wing, the
+  // gallery, the chapel and crypt, the greenhouse, the lodge, the grounds.
+  ['scullery', ['screen=play', 'at=26.6,0,5.4,33', 'light', 'pitch=-10', 'keeper=26.5,3,4.6', 'freeze'], 2500],
+  ['servants-hall', ['screen=play', 'at=31.2,0,7.0,110', 'light', 'pitch=-8', 'keeper=29,3,9', 'freeze'], 2500],
+  ['back-stairs', ['screen=play', 'at=28.2,0,5.2,-55', 'light', 'pitch=12', 'keeper=24.5,3,3', 'freeze'], 2500],
+  ['servants-rooms', ['screen=play', 'at=28.6,3,7.0,139', 'light', 'pitch=-10', 'keeper=26,0,9', 'freeze'], 2500],
+  ['back-landing', ['screen=play', 'at=28.0,3,4.6,-40', 'light', 'pitch=-4', 'keeper=26,0,9', 'freeze'], 2500],
+  ['housekeeper', ['screen=play', 'at=26.4,3,5.3,39', 'light', 'pitch=-10', 'keeper=26,0,9', 'freeze'], 2500],
+  ['gallery', ['screen=play', 'at=21.6,3,1.0,139', 'light', 'pitch=-2', 'keeper=19,0,3', 'freeze'], 2500],
+  ['chapel', ['screen=play', 'at=-4.7,0,5.0,90', 'light', 'pitch=4', 'keeper=-8,-3,2', 'freeze'], 2500],
+  ['chapel-organ', ['screen=play', 'at=-8.0,0,3.6,0', 'light', 'pitch=8', 'keeper=-8,-3,2', 'freeze'], 2500],
+  ['crypt', ['screen=play', 'at=-5.0,-3,7.3,56', 'light', 'pitch=-12', 'keeper=-8,0,8', 'freeze'], 2500],
+  ['crypt-steps', ['screen=play', 'at=-10.0,-3,4.0,145', 'light', 'pitch=20', 'keeper=-6,0,2', 'freeze'], 2500],
+  ['tunnel', ['screen=play', 'at=-1.0,-3,7.25,90', 'light', 'pitch=-2', 'flags=67584', 'keeper=2,0,9', 'freeze'], 2500],
+  ['bricked-passage', ['screen=play', 'at=2.0,-3,7.25,90', 'light', 'pitch=-4', 'keeper=2,0,9', 'freeze'], 2500],
+  ['greenhouse', ['screen=play', 'at=7.0,0,-2.8,0', 'light', 'pitch=-10', 'keeper=7,0,3', 'freeze'], 2500],
+  ['lodge', ['screen=play', 'at=22.6,0,26.6,-107', 'light', 'pitch=-6', 'keeper=27.5,0,24', 'freeze'], 2500],
+  ['attic-window', ['screen=play', 'at=2.3,6,6.0,90', 'light', 'pitch=-2', 'flags=512', 'keeper=3,3,9', 'freeze'], 2500],
+  ['grounds-front', ['screen=play', 'at=8,0,22.5,0', 'pitch=10', 'keeper=8,0,29', 'freeze'], 2500],
+  ['grounds-gate', ['screen=play', 'at=19,0,23.5,180', 'pitch=6', 'keeper=19,0,16', 'freeze'], 2500],
+  ['grounds-graves', ['screen=play', 'at=-3.5,0,22.5,41', 'pitch=4', 'keeper=2,0,27', 'freeze'], 2500],
+  ['grounds-chapel', ['screen=play', 'at=-1.0,0,15.0,38', 'pitch=12', 'keeper=4,0,20', 'freeze'], 2500],
+  ['grounds-wing', ['screen=play', 'at=24.0,0,22.0,0', 'pitch=10', 'keeper=20,0,29', 'freeze'], 2500],
   ['keeper-chase', ['screen=play', 'at=8,0,11,0', 'light', 'keeper=8,0,1.2,chase', 'day=2'], 900],
   ['keeper-near', ['screen=play', 'at=8,0,11,0', 'keeper=8,0,8.0', 'freeze'], 300],
   ['keeper-face', ['screen=play', 'at=8,0,10.6,0', 'pitch=14', 'light', 'keeper=8,0,9.2', 'freeze'], 300],
@@ -188,7 +211,7 @@ if (want('shots')) {
     const said = (await outText(page)).split('\n').filter((x) => x.startsWith('peek:'));
     if (said.length) console.log(`     ${name}: ${said.join('; ')}`);
     if (name.startsWith('peek-')) check(said.some((x) => /^peek:(hand|face) at/.test(x)), `${name}: he shows himself at a doorway in view`, said);
-    check(errors.length === 0 && !(await page.evaluate(() => window.__krate.trap)), `scene ${name}: ${l.room || ''} ${l.kstate || ''} ${l.fps || ''} fps`, errors.slice(0, 3));
+    check(errors.length === 0 && !(await page.evaluate(() => window.__krate.trap)), `scene ${name}: ${l.room || ''} ${l.kstate || ''} ${l.fps || ''} fps${l['frame-ms'] ? ` (${l['frame-ms']} ms, ${l.quality}, ${l.render})` : ''}${l.drawn ? `, ${l.drawn} of the house's triangles drawn, seen ${l.seen}` : ''}`, errors.slice(0, 3));
     await context.close();
   }
 }
@@ -609,6 +632,279 @@ if (want('feel')) {
   check(after.keeper.max < Math.max(6, after.keeperOnHost.max * 1.6) && after.hostWalker.max < 6, 'behind a slow, uneven network nothing snaps: the Keeper and the others never jump faster than they move', results.feel);
 }
 
+if (only.includes('world')) {
+  // Four players in four cities, on one Mac: London, Singapore, India
+  // (Mumbai) and the east of the US (New York). Each tab reaches the hub
+  // through its own proxy, which holds every word for that city's one-way
+  // time to wherever the room runs, plus jitter, and tells the hub where the
+  // city is (`near=`, which only a hub on this machine listens to). A room
+  // runs where one opened from its opener's city lands (India: Singapore;
+  // New York: Virginia), or where the hub moved the house.
+  //
+  // Measured on every machine: its round trip to the host, how long a door
+  // it opens takes to move on its own screen, how far its Keeper sits from
+  // the host's at the same moment, how smoothly it draws the walking
+  // Londoner, and how long the others' voices take to reach it. Once the
+  // old way (`nobest`: the opener hosts, the room stays) and once the new,
+  // each opened from New York and from India.
+  const { createRequire } = await import('node:module');
+  const { createHash } = await import('node:crypto');
+  const WS_ = createRequire(join(dirname(new URL(import.meta.url).pathname), '../../../cloud/worker/package.json'))('ws');
+  const hubWs = WS.replace(/\/$/, '');
+  const CITY = {
+    L: { name: 'LONDON', near: [51.5, -0.13], port: 8791 },
+    S: { name: 'SINGAPORE', near: [1.35, 103.8], port: 8792 },
+    I: { name: 'INDIA', near: [19.08, 72.88], port: 8793 },
+    U: { name: 'NEWYORK', near: [40.7, -74.0], port: 8794 },
+  };
+  // One-way ms from each city to each region's rooms: half the round trips
+  // in public ping tables, and the Singapore figures as the founder gave
+  // them. The hub decides with its own rough model; this is the world it is
+  // judged in.
+  const ONE_WAY = {
+    apac: { L: 85, S: 3, I: 25, U: 115 },
+    enam: { L: 38, S: 115, I: 100, U: 4 },
+    weur: { L: 6, S: 80, I: 55, U: 40 },
+    eeur: { L: 20, S: 85, I: 62, U: 55 },
+    wnam: { L: 70, S: 85, I: 115, U: 33 },
+    oc: { L: 130, S: 45, I: 75, U: 105 },
+  };
+  const md5 = (m) => createHash('md5').update(m).digest('hex');
+  const jitter = () => -Math.log(1 - Math.random()) * 6;
+  const world = { lobby: 'apac', roomAt: new Map(), voiceSent: new Map(), voice: {}, links: [] };
+  const servers = Object.entries(CITY).map(([c, city]) => {
+    const srv = new WS_.WebSocketServer({ port: city.port });
+    srv.on('connection', (down, req) => {
+      const room = (req.url.match(/\/play\/([a-z0-9]+)/) || [])[1] || '';
+      const region = world.roomAt.get(room) || world.lobby;
+      const oneWay = ONE_WAY[region][c];
+      world.links.push({ c, room, region, oneWay });
+      const up = new WS_.WebSocket(`${hubWs}${req.url}${req.url.includes('?') ? '&' : '?'}near=${city.near.join(',')}`);
+      const lane = (to, delivered) => {
+        let last = 0;
+        return (m, bin) => {
+          const at = Math.max(last, Date.now() + oneWay + jitter());
+          last = at;
+          setTimeout(() => {
+            if (to.readyState !== 1) return;
+            to.send(m, { binary: bin });
+            if (delivered) delivered(m, bin);
+          }, at - Date.now());
+        };
+      };
+      const toUp = lane(up);
+      const toDown = lane(down, (m, bin) => {
+        if (!bin) return;
+        const s = world.voiceSent.get(md5(m));
+        if (s) (world.voice[c] ||= []).push(Date.now() - s);
+      });
+      const early = [];
+      up.on('open', () => { for (const [m, b] of early.splice(0)) toUp(m, b); });
+      down.on('message', (m, b) => {
+        if (b) world.voiceSent.set(md5(m), Date.now());
+        if (up.readyState === 1) toUp(m, b); else early.push([m, b]);
+      });
+      up.on('message', (m, b) => {
+        if (!b) {
+          const t = m.toString();
+          if (t.startsWith('{"t":"move"')) { try { const j = JSON.parse(t); world.roomAt.set(j.to, j.hint); } catch {} }
+        }
+        toDown(m, b);
+      });
+      up.on('close', (code) => { try { down.close(code >= 4000 ? code : 1000); } catch {} });
+      down.on('close', () => { try { up.close(); } catch {} });
+      up.on('error', () => {});
+      down.on('error', () => {});
+    });
+    return srv;
+  });
+  // The proxies' own clock: a stall here (this Mac busy) delays every word.
+  const lag = { last: Date.now(), worst: 0, over200: 0 };
+  const lagTick = setInterval(() => {
+    const t = Date.now();
+    const d = t - lag.last - 50;
+    lag.last = t;
+    if (d > lag.worst) lag.worst = d;
+    if (d > 200) lag.over200 += 1;
+  }, 50);
+  const sweep = setInterval(() => { const t = Date.now(); for (const [k, v] of world.voiceSent) if (t - v > 5000) world.voiceSent.delete(k); }, 2000);
+
+  // The talking needs a microphone: Chromium's fake one, playing a voice-like buzz.
+  const rate = 48000, secs = 6;
+  const wav = Buffer.alloc(44 + rate * secs * 2);
+  wav.write('RIFF', 0); wav.writeUInt32LE(36 + rate * secs * 2, 4); wav.write('WAVE', 8); wav.write('fmt ', 12);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(rate, 24);
+  wav.writeUInt32LE(rate * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(rate * secs * 2, 40);
+  for (let i = 0; i < rate * secs; i++) {
+    const t = i / rate;
+    let v = 0;
+    for (let k = 1; k <= 6; k++) v += Math.sin(2 * Math.PI * 150 * k * t) / k;
+    wav.writeInt16LE(Math.round(Math.max(-1, Math.min(1, v * 0.2 * Math.sin(2 * Math.PI * 3 * t) ** 2)) * 32767), 44 + i * 2);
+  }
+  const wavPath = join(out || '.', 'world-voice.wav');
+  writeFileSync(wavPath, wav);
+  const talkB = await engines.chromium.launch({ headless: true, channel: 'chromium', args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--enable-gpu', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${wavPath}`] });
+  const openTalk = async (args) => {
+    const context = await talkB.newContext({ viewport: { width: 640, height: 360 }, deviceScaleFactor: 1 });
+    await context.grantPermissions(['microphone'], { origin: HUB });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('console', (m) => { if (consoleError(m) && !/Refused to apply a stylesheet/.test(m.text())) errors.push(m.text()); });
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.goto(`${HUB}/run/${hash}?probe=1&${args.map((x) => `arg=${encodeURIComponent(x)}`).join('&')}`);
+    await page.waitForFunction(() => window.__krate && ['consent', 'app', 'refused'].includes(window.__krate.state), null, { timeout: 60000 }).catch(() => {});
+    if (await page.evaluate(() => window.__krate.state) === 'consent') await page.click('#consentAllow');
+    return { context, page, errors };
+  };
+
+  const q = (a, p) => (a.length ? a[Math.min(a.length - 1, Math.floor(a.length * p))] : NaN);
+  const sorted = (a) => [...a].filter(Number.isFinite).sort((x, y) => x - y);
+  const SPOT = {
+    L: ['at=4.6,0,9.0,90', 'pace=4.6,9.0,7.0,9.0', 'poke=7'],
+    S: ['at=8.0,0,10.8,180', 'poke=2'],
+    I: ['at=11.0,0,10.8,-90', 'poke=3'],
+    U: ['at=8.0,0,9.0,0', 'poke=6'],
+  };
+  const runWorld = async (label, opener, oldWay) => {
+    world.lobby = opener === 'I' ? 'apac' : 'enam';
+    world.voice = {};
+    world.links = [];
+    lag.worst = 0;
+    lag.over200 = 0;
+    const code = `w${label[0]}${Date.now().toString(36).slice(-5)}`;
+    // start=4: through the lobby (the opener starts once all four are in).
+    const base = ['start=4', 'light', 'seed=777', 'seconds=150', 'synclog', 'tame', 'stay', 'openmic', 'keeper=17.4,0,5.0', ...(oldWay ? ['nobest'] : [])];
+    const argsOf = (c) => [`hub=ws://127.0.0.1:${CITY[c].port}`, ...base, `name=${CITY[c].name}`, ...SPOT[c]];
+    const tabs = {};
+    tabs[opener] = await openTalk([`host=${code}`, ...argsOf(opener)]);
+    await tabs[opener].page.waitForFunction(() => /room:/.test(window.__krate.out), null, { timeout: 40000 }).catch(() => {});
+    const rest = Object.keys(CITY).filter((c) => c !== opener);
+    await Promise.all(rest.map(async (c) => { tabs[c] = await openTalk([`join=${code}`, ...argsOf(c)]); }));
+    // The opener starts once all four are in: how long until each is playing.
+    const t0 = Date.now();
+    await tabs[opener].page.waitForFunction(() => /play:asked|started:house/.test(window.__krate.out), null, { timeout: 60000 }).catch(() => {});
+    const asked = Date.now();
+    const startedIn = {};
+    await Promise.all(Object.entries(tabs).map(async ([c, t]) => {
+      await t.page.waitForFunction(() => /started:house|joined:house/.test(window.__krate.out), null, { timeout: 30000, polling: 50 }).catch(() => {});
+      startedIn[c] = Date.now() - asked;
+    }));
+    await new Promise((r) => setTimeout(r, 45000));
+    const text = {};
+    for (const [c, t] of Object.entries(tabs)) text[c] = (await outText(t.page)).split('\n');
+    for (const c of Object.keys(text)) writeFileSync(join(out || '.', `world-${label}-${c}.log`), text[c].filter((l) => !/^(sync:|fps=)/.test(l)).join('\n'));
+    const num = (c) => Number(((text[c].find((l) => l.startsWith('room:')) || '').match(/player (\d)/) || [])[1]);
+    const nums = Object.fromEntries(Object.keys(CITY).map((c) => [c, num(c)]));
+    const hostOf = (c) => { const l = text[c].filter((x) => x.startsWith('net:rtt ')).at(-1) || ''; return Number((l.match(/ host (\d)/) || [])[1]); };
+    const hosts = Object.fromEntries(Object.keys(CITY).map((c) => [c, hostOf(c)]));
+    const hostCity = Object.keys(CITY).find((c) => nums[c] === hosts[opener]);
+    const syncOf = (c) => text[c].filter((l) => l.startsWith('sync:keeper ')).map((l) => {
+      const w = l.split(' ');
+      const [x, y, z] = w[1].split(',').map(Number);
+      const people = {};
+      for (let i = 0; i < w.length; i++) if (/^p\d$/.test(w[i])) people[w[i]] = { jump: Number(w[i + 8]) };
+      return { x, y, z, at: Number(w[3]), host: w[7] === '1', kjump: Number(w[w.indexOf('kjump') + 1]), people };
+    });
+    const H = hostCity ? syncOf(hostCity) : [];
+    const hostAt = (t) => {
+      for (let i = 1; i < H.length; i++) if (H[i].at >= t && H[i - 1].at <= t) {
+        const k = (t - H[i - 1].at) / Math.max(1e-6, H[i].at - H[i - 1].at);
+        return { x: H[i - 1].x + (H[i].x - H[i - 1].x) * k, y: H[i - 1].y + (H[i].y - H[i - 1].y) * k, z: H[i - 1].z + (H[i].z - H[i - 1].z) * k };
+      }
+      return null;
+    };
+    const per = {};
+    for (const c of Object.keys(CITY)) {
+      const pings = sorted(text[c].filter((l) => l.startsWith('ping:host ')).map((l) => Number(l.split(' ')[1])).slice(3));
+      const room = sorted(text[c].filter((l) => l.startsWith('net:rtt room ')).map((l) => Number(l.split(' ')[2])).filter((v) => v > 0));
+      const doors = sorted(text[c].filter((l) => l.startsWith('door:seen ')).map((l) => Number(l.split(' ')[2])));
+      const lost = text[c].filter((l) => l.startsWith('door:lost')).length;
+      const S = syncOf(c);
+      const kerr = c === hostCity ? [] : sorted(S.filter((s) => s.at > 3).map((s) => { const h = hostAt(s.at); return h ? Math.hypot(s.x - h.x, s.y - h.y, s.z - h.z) : NaN; }));
+      const walker = c === 'L' ? [] : sorted(S.map((s) => (s.people[`p${nums.L}`] || {}).jump).slice(20));
+      const kj = sorted(S.map((s) => s.kjump).slice(20));
+      const v = sorted(world.voice[c] || []);
+      per[c] = {
+        player: nums[c], host: hosts[c],
+        toHost: c === hostCity ? { median: 0, p95: 0 } : { median: q(pings, 0.5), p95: q(pings, 0.95), n: pings.length },
+        toRoom: { median: q(room, 0.5), n: room.length },
+        door: { median: q(doors, 0.5), max: q(doors, 1), n: doors.length, lost },
+        keeper: { median: q(kerr, 0.5), p95: q(kerr, 0.95), n: kerr.length },
+        walker: { p95: q(walker, 0.95), max: q(walker, 1) },
+        keeperJump: { max: q(kj, 1) },
+        voice: { median: q(v, 0.5), p95: q(v, 0.95), n: v.length },
+        startedMs: startedIn[c],
+        fps: q(sorted(text[c].filter((l) => l.startsWith('fps=')).map((l) => Number(parse(l).fps)).slice(2)), 0.5),
+        errors: tabs[c].errors.slice(0, 3),
+      };
+    }
+    const regions = [...new Set(world.links.map((l) => l.region))];
+    const stalls = { worst: lag.worst, over200: lag.over200 };
+    const r = { label, opener, oldWay, hostCity, regions, per, stalls, hostLines: Object.fromEntries(Object.keys(CITY).map((c) => [c, text[c].filter((l) => /^host:|^play:/.test(l)).slice(0, 4)])) };
+    // The host leaves: who runs the house next, on every machine left.
+    if (!oldWay && hostCity) {
+      await tabs[hostCity].context.close();
+      delete tabs[hostCity];
+      const next = {};
+      for (const [c, t] of Object.entries(tabs)) {
+        await t.page.waitForFunction(() => /\nhost:\d/.test(window.__krate.out), null, { timeout: 15000 }).catch(() => {});
+        const ls = (await outText(t.page)).split('\n').filter((l) => /^host:\d/.test(l));
+        next[c] = Number((ls.at(-1) || '').match(/^host:(\d)/)?.[1]);
+      }
+      // The nearest of those left, by their round trip to the room.
+      const left = Object.keys(tabs);
+      const nearest = left.reduce((a, b) => (per[a].toRoom.median <= per[b].toRoom.median ? a : b));
+      r.handover = { next, expected: nums[nearest], nearest };
+    }
+    for (const t of Object.values(tabs)) await t.context.close();
+    return r;
+  };
+
+  const runs = [];
+  for (const [label, opener, oldWay] of [['before-us-host', 'U', true], ['before-india-host', 'I', true], ['after-us-opens', 'U', false], ['after-india-opens', 'I', false]]) {
+    if (process.env.WORLD && !process.env.WORLD.split(',').includes(label)) continue;
+    const { loadavg } = await import('node:os');
+    const load = loadavg()[0].toFixed(1);
+    const r = await runWorld(label, opener, oldWay);
+    r.load = load;
+    runs.push(r);
+    const cell = (c) => { const p = r.per[c]; return `${CITY[c].name.padEnd(9)} p${p.player}${p.player === p.host ? '*' : ' '} host ${String(p.toHost.median).padStart(4)} ms (p95 ${p.toHost.p95})  room ${String(p.toRoom.median).padStart(4)}  door ${String(p.door.median).padStart(4)}/${p.door.max} ms${p.door.lost ? ` lost ${p.door.lost}` : ''}  keeper p95 ${(p.keeper.p95 * 100).toFixed(1)} cm  walker p95 ${p.walker.p95}/${p.walker.max} m/s  voice ${p.voice.median}/${p.voice.p95} ms  playing in ${p.startedMs} ms  ${p.fps} fps`; };
+    console.log(`world ${label}: room in ${r.regions.join(' -> ')}, host ${r.hostCity && CITY[r.hostCity].name} (load ${load} at the start; the proxies stalled ${r.stalls.over200} times, worst ${r.stalls.worst} ms)`);
+    for (const c of Object.keys(CITY)) console.log(`  ${cell(c)}`);
+    if (r.handover) console.log(`  host left: next host ${JSON.stringify(r.handover.next)}, nearest left is p${r.handover.expected} (${CITY[r.handover.nearest].name})`);
+  }
+  results.world = runs;
+  writeFileSync(join(out || '.', 'world.json'), JSON.stringify(runs, null, 1));
+  clearInterval(sweep);
+  clearInterval(lagTick);
+  for (const s of servers) s.close();
+  await talkB.close();
+  const worst = (r) => Math.max(...Object.values(r.per).map((p) => p.toHost.median));
+  const worst95 = (r) => Math.max(...Object.values(r.per).map((p) => p.toHost.p95));
+  const worstDoor = (r) => Math.max(...Object.values(r.per).map((p) => p.door.median));
+  const before = runs.filter((r) => r.oldWay), after = runs.filter((r) => !r.oldWay);
+  for (const r of after) {
+    const ps = Object.values(r.per);
+    check(ps.every((p) => p.host === ps[0].host) && r.hostCity, `${r.label}: every machine agrees who hosts (${Object.values(r.per).map((p) => p.host).join(',')})`, r.hostLines);
+    const nearest = Object.keys(r.per).reduce((a, b) => (r.per[a].toRoom.median <= r.per[b].toRoom.median ? a : b));
+    check(r.hostCity === nearest, `${r.label}: the host is the player nearest the room (${r.hostCity && CITY[r.hostCity].name}, nearest ${CITY[nearest].name})`, Object.fromEntries(Object.entries(r.per).map(([c, p]) => [c, p.toRoom])));
+    check(r.regions.length === 2, `${r.label}: the house moved from ${r.regions[0]} to ${r.regions.at(-1)}`, r.regions);
+    check(ps.every((p) => p.startedMs < 4000), `${r.label}: everyone is playing within 4 s of START (${ps.map((p) => p.startedMs).join(', ')} ms)`, ps.map((p) => p.startedMs));
+    // A door can also be moved by the Keeper on his way through, or by the
+    // house: a poke that never comes back as asked is counted, not hidden.
+    check(ps.every((p) => p.door.n >= 8 && p.door.lost <= 2 && p.door.median < 400), `${r.label}: the doors each player opens move on their own screen in ${ps.map((p) => p.door.median).join(', ')} ms (median; ${ps.map((p) => p.door.lost).join(',')} crossed by the house)`, ps.map((p) => p.door));
+    check(ps.every((p) => !(p.keeper.n > 0) || p.keeper.p95 < 0.15), `${r.label}: every machine shows the Keeper where the host has him (p95 ${ps.map((p) => (p.keeper.p95 * 100).toFixed(1)).join(', ')} cm)`, ps.map((p) => p.keeper));
+    // The feel measure: the fastest the Londoner is drawn moving in each
+    // 0.1 s, 95th percentile; a walk is about 2.5 m/s.
+    check(ps.every((p) => !(p.walker.p95 >= 3.5)), `${r.label}: the walking Londoner is drawn at walking pace on every screen (p95 ${ps.map((p) => p.walker.p95).join(', ')} m/s, max ${ps.map((p) => p.walker.max).join(', ')})`, ps.map((p) => p.walker));
+    if (r.handover) check(Object.values(r.handover.next).every((n) => n === r.handover.expected), `${r.label}: the host leaves and the nearest of those left takes the house on every machine (${JSON.stringify(r.handover.next)}, expected p${r.handover.expected})`, r.handover);
+    for (const b of before) {
+      check(worst(r) < worst(b), `${r.label} vs ${b.label}: the farthest player's round trip to the host ${worst(b)} -> ${worst(r)} ms (p95 ${worst95(b)} -> ${worst95(r)})`, null);
+      check(worstDoor(r) < worstDoor(b), `${r.label} vs ${b.label}: the slowest door ${worstDoor(b)} -> ${worstDoor(r)} ms`, null);
+    }
+  }
+}
+
 if (want('name')) {
   // The first time Hush opens it asks for a name (never GUEST), keeps it,
   // and does not ask again; a link straight into a house asks first, then
@@ -824,8 +1120,9 @@ if (want('looks')) {
   check(o1.includes(`look:player 1 ${A}`) && o1.includes(`look:player 3 ${C}`) && o2.includes(`look:player 1 ${A}`) && o2.includes(`look:player 2 ${B}`), 'each joiner sees the host and the other joiner as they chose', { o1: o1.split('\n').filter((l) => l.startsWith('look:')), o2: o2.split('\n').filter((l) => l.startsWith('look:')) });
   await shot(host.page, 'looks-host-view');
   await shot(j1.page, 'looks-joiner-view');
-  const fps = (await last(host.page)).fps;
-  check(Number(fps) >= 55, `the host keeps ${fps} fps with two modelled players in view`, fps);
+  const hl = await last(host.page);
+  const fps = hl.fps;
+  check(Number(fps) >= 55, `the host keeps ${fps} fps with two modelled players in view`, hl);
   const said = oh.split('\n').filter((l) => l.startsWith('chat:house'));
   check(said.some((l) => l.includes('BEA CAME INTO THE HOUSE')) && said.some((l) => l.includes('CAL CAME INTO THE HOUSE')) && !said.some((l) => /PLAYER \d/.test(l)), 'the host is told BEA and CAL came in, by name', said);
   for (const t of [host, j1, j2]) { check(t.errors.length === 0, 'no console errors in a looks tab', t.errors.slice(0, 3)); await t.context.close(); }
@@ -931,7 +1228,8 @@ if (want('play')) {
 if (want('tour')) {
   // The whole game, played by a walking bot with the player's own legs:
   // every item taken and used, every lock, a hiding place, a catch, the
-  // keypad and the safe by their codes, then out of the front door.
+  // keypad and the safe by their codes, the gate's numbers off the attic
+  // glass, then out of the front door, across the grounds and the gate.
   // TOUR_SEED picks another house (and names its files after it).
   const seed = process.env.TOUR_SEED || '4242';
   const tag = `${process.env.LEVEL || 0}${process.env.TOUR_SEED ? `-s${seed}` : ''}${process.env.ROUTE === 'front' ? '-front' : ''}`;
@@ -940,7 +1238,7 @@ if (want('tour')) {
   const route = process.env.ROUTE === 'front' ? 'tour=front' : 'tour';
   const { context, page, errors } = await open([route, 'stay', 'seconds=3300', `seed=${seed}`, `difficulty=${process.env.LEVEL || 0}`]);
   await waitFps(page);
-  const snaps = [['took HAMMER', 'tour-hammer'], ['used Plank', 'tour-plank'], ['used Boards', 'tour-boards'], ['used Hatch', 'tour-hatch'], ['took FUSE', 'tour-fuse'], ['used FuseBox', 'tour-power'], ['hiding in', 'tour-hiding'], ['keypad code entered', 'tour-keypad'], ['safe code entered', 'tour-safe'], ['used GarageButton', 'tour-garage'], ['front door', 'tour-front-door']];
+  const snaps = [['took HAMMER', 'tour-hammer'], ['used Plank', 'tour-plank'], ['used Boards', 'tour-boards'], ['used Hatch', 'tour-hatch'], ['took FUSE', 'tour-fuse'], ['used FuseBox', 'tour-power'], ['hiding in', 'tour-hiding'], ['keypad code entered', 'tour-keypad'], ['safe code entered', 'tour-safe'], ['used GarageButton', 'tour-garage'], ['read the attic glass', 'tour-glass'], ['front door', 'tour-front-door'], ['going to the lodge', 'tour-grounds'], ['gate code entered', 'tour-gate']];
   let seen = 0;
   const t0 = Date.now();
   while (Date.now() - t0 < Number(process.env.TOUR_MS || 3200000)) {
@@ -959,16 +1257,64 @@ if (want('tour')) {
   const o = await outText(page);
   results.tour = o.split('\n').filter((l) => /^(tour:|caught:|escaped:|stare:|trap:|pale:|glimpse:|lost:|spotted:)/.test(l));
   writeFileSync(join(out || '.', `tour-${tag}.log`), results.tour.join('\n'));
-  const needed = process.env.ROUTE === 'front' ? ['took HAMMER', 'took CROWBAR', 'took BOLT CUTTERS', 'took BRASS KEY', 'took HOOK POLE', 'took CELLAR KEY', 'took FUSE', 'used Plank', 'used Boards', 'used Chain', 'used Padlock', 'used Hatch', 'used CellarLock', 'used FuseBox', 'keypad code entered'] : null;
-  for (const what of needed || ['took HAMMER', 'took CROWBAR', 'took BOLT CUTTERS', 'took BRASS KEY', 'took HOOK POLE', 'took CELLAR KEY', 'took FUSE', 'took BATTERY', 'took GLASS BOTTLE', 'took PETROL CAN', 'took CAR KEY', 'used Plank', 'used Boards', 'used Chain', 'used Padlock', 'used Hatch', 'used CellarLock', 'used FuseBox', 'battery fitted', 'bottle thrown', 'hiding in', 'keypad code entered', 'safe code entered', 'used Car', 'used GarageButton']) {
+  const needed = process.env.ROUTE === 'front' ? ['took HAMMER', 'took CROWBAR', 'took BOLT CUTTERS', 'took BRASS KEY', 'took HOOK POLE', 'took CELLAR KEY', 'took FUSE', 'used Plank', 'used Boards', 'used Chain', 'used Padlock', 'used Hatch', 'used CellarLock', 'used FuseBox', 'keypad code entered', 'read the attic glass', 'gate wrong code', 'gate code entered'] : null;
+  for (const what of needed || ['took HAMMER', 'took CROWBAR', 'took BOLT CUTTERS', 'took BRASS KEY', 'took HOOK POLE', 'took CELLAR KEY', 'took FUSE', 'took BATTERY', 'took GLASS BOTTLE', 'took PETROL CAN', 'took CAR KEY', 'used Plank', 'used Boards', 'used Chain', 'used Padlock', 'used Hatch', 'used CellarLock', 'used FuseBox', 'battery fitted', 'bottle thrown', 'hiding in', 'keypad code entered', 'safe code entered', 'used Car', 'used GarageButton', 'read the attic glass', 'gate wrong code', 'gate code entered']) {
     check(o.includes(what), `tour: ${what}`);
   }
   console.log(`     tour: caught ${(o.match(/caught:player 1 day/g) || []).length} times, ${(o.match(/^trap:/gm) || []).length} traps sprung, ${(o.match(/^glimpse:/gm) || []).length} glimpses, ${(o.match(/tour:stuck/g) || []).length} stuck`);
-  check(/escaped:player 1/.test(o), 'tour: out of the front door');
+  check(/escaped:player 1/.test(o), 'tour: out of the front door, across the grounds and through the gate');
   const l = await last(page);
   check(l.screen === 'Won', `the win screen shows (${l.screen})`, l);
   check(errors.length === 0, 'no console errors on the tour', errors.slice(0, 3));
   await context.close();
+}
+
+if (want('team')) {
+  // Two bots, one house, no front door: the cellar key and the crowbar
+  // through the bricked wall to the crypt; one holds the stone while the
+  // other goes up, then the other way round; a lever each at once, and out
+  // of the cart gate. TOUR_SEED picks the house.
+  const seed = process.env.TOUR_SEED || '4242';
+  const code = `t${Date.now().toString(36).slice(-5)}`;
+  const base = [`hub=${WS}`, 'stay', 'seconds=1700', `seed=${seed}`, `difficulty=${process.env.LEVEL || 0}`];
+  const a = await open([`host=${code}`, ...base, 'name=ANNA', 'tour=team1']);
+  await a.page.waitForFunction(() => /room:/.test(window.__krate.out), null, { timeout: 40000 }).catch(() => {});
+  await a.page.waitForTimeout(1500);
+  const b = await open([`join=${code}`, ...base, 'name=BEN', 'tour=team2']);
+  const snaps = [['holding the stone aside', 'team-hold'], ['the stone is up, going through', 'team-pass'], ['pulled lever', 'team-lever'], ['the cart gate is open', 'team-cart']];
+  const seen = [0, 0];
+  const t0 = Date.now();
+  while (Date.now() - t0 < Number(process.env.TOUR_MS || 1500000)) {
+    const oa = await outText(a.page), ob = await outText(b.page);
+    writeFileSync(join(out || '.', `team-live-a-${seed}.log`), oa);
+    writeFileSync(join(out || '.', `team-live-b-${seed}.log`), ob);
+    for (const [i, t, o] of [[0, a, oa], [1, b, ob]]) {
+      while (seen[i] < snaps.length && o.includes(`tour:${snaps[seen[i]][0]}`)) {
+        await shot(t.page, `${snaps[seen[i]][1]}-${i ? 'b' : 'a'}`);
+        seen[i] += 1;
+      }
+    }
+    const both = /escaped:player 1/.test(oa) && /escaped:player 2/.test(oa);
+    if (both || /lost:day/.test(oa) || await a.page.evaluate(() => window.__krate.trap)) break;
+    await a.page.waitForTimeout(500);
+  }
+  await a.page.waitForTimeout(2500);
+  await shot(a.page, 'team-end-a');
+  await shot(b.page, 'team-end-b');
+  const oa = await outText(a.page), ob = await outText(b.page);
+  const keep = (o) => o.split('\n').filter((l) => /^(tour:|caught:|escaped:|lost:|spotted:|pale:|lever:|cart:|slab:)/.test(l));
+  results.team = { a: keep(oa), b: keep(ob) };
+  writeFileSync(join(out || '.', `team-${seed}.log`), ['ANNA', ...results.team.a, '', 'BEN', ...results.team.b].join('\n'));
+  for (const what of ['took CELLAR KEY', 'used CellarLock', 'the stone is up, going through', 'both through the stone door', 'pulled lever 0', 'the cart gate is open']) check(oa.includes(`tour:${what}`), `team, the host: ${what}`);
+  for (const what of ['took CROWBAR', 'used Bricks', 'holding the stone aside', 'both through the stone door', 'pulled lever 1', 'the cart gate is open', 'out of the cart gate']) check(ob.includes(`tour:${what}`), `team, the joiner: ${what}`);
+  const hops = (o) => [...o.matchAll(/stepping on ([\d.]+) m/g)].map((m) => Number(m[1]));
+  const long = [...hops(oa), ...hops(ob)].filter((h) => h > 1.6);
+  console.log(`     team: caught ${(oa.match(/caught:player \d day/g) || []).length} times, ${hops(oa).length}+${hops(ob).length} short steps skipped, longest ${Math.max(0, ...hops(oa), ...hops(ob)).toFixed(1)} m`);
+  check(long.length === 0, `team: no walking skipped past 1.6 m (${long.join(', ')})`);
+  check(/escaped:player 1/.test(oa) && /escaped:player 2/.test(oa), 'team: both out of the cart gate, without the front door', results.team.a.filter((l) => /escaped|lost/.test(l)));
+  check(!/tour:front door/.test(oa + ob) && !/used Padlock/.test(oa + ob), 'team: the front door was never opened');
+  check(a.errors.length === 0 && b.errors.length === 0, 'no console errors on either tab', [...a.errors, ...b.errors].slice(0, 3));
+  await a.context.close(); await b.context.close();
 }
 
 if (want('lose')) {
@@ -1012,6 +1358,33 @@ if (want('phone')) {
   await context.close();
 }
 
+if (want('thumbs')) {
+  // Every touch button a thumb apart (12 mm, about 72 points, centre to
+  // centre) and on the screen, held upright and on its side, online so
+  // TALK, CHAT and WHO show too.
+  for (const [label, vp] of [['360x800', { width: 360, height: 800 }], ['390x844', { width: 390, height: 844 }], ['1080x2400 phone', { width: 393, height: 873 }], ['844x390', { width: 844, height: 390 }], ['852x320', { width: 852, height: 320 }]]) {
+    const code = `t${Date.now().toString(36).slice(-4)}`;
+    const { context, page, errors } = await open([`hub=${WS}`, `host=${code}`, 'screen=play', 'at=2.6,3,8.4,-90', 'stay', 'seconds=40', 'seed=4242', 'name=TINA'], vp, { isMobile: true, hasTouch: true, deviceScaleFactor: 3 });
+    await waitFps(page);
+    const box = await page.locator('canvas').first().boundingBox();
+    await page.touchscreen.tap(box.x + box.width * 0.6, box.y + box.height * 0.3);
+    await page.waitForFunction(() => /touch:spots [^\n]*TALK/.test(window.__krate.out), null, { timeout: 15000 }).catch(() => {});
+    await page.waitForTimeout(800);
+    const o = await outText(page);
+    const spots = (o.split('\n').filter((l) => l.startsWith('touch:spots ')).at(-1) || '').slice(12).split(';').filter(Boolean).map((t) => { const [n, x, y, r] = t.split(','); return { n, x: +x, y: +y, r: +r }; });
+    let near = { d: 1e9 };
+    for (let i = 0; i < spots.length; i++) for (let j = i + 1; j < spots.length; j++) {
+      const d = Math.hypot(spots[i].x - spots[j].x, spots[i].y - spots[j].y);
+      if (d < near.d) near = { d, a: spots[i].n, b: spots[j].n };
+    }
+    const off = spots.filter((p) => p.x - p.r < 0 || p.y - p.r < 0 || p.x + p.r > vp.width || p.y + p.r > vp.height).map((p) => p.n);
+    await shot(page, `thumbs-${label.replace(/[^0-9a-z]+/g, '-')}`);
+    check(spots.length >= 11 && near.d >= 72 && off.length === 0, `${label}: ${spots.length} touch buttons, the nearest two (${near.a}, ${near.b}) ${near.d.toFixed(0)} points apart, none off the screen`, { spots, off });
+    check(errors.length === 0, `no console errors at ${label}`, errors.slice(0, 3));
+    await context.close();
+  }
+}
+
 if (want('coop')) {
   // Four tabs in one house: the first opens it, three join by its code.
   const code = `t${Date.now().toString(36).slice(-6)}`;
@@ -1034,12 +1407,13 @@ if (want('coop')) {
   const spread = Math.max(...kx.map((k) => Math.hypot(k[0] - kx[0][0], k[2] - kx[0][2])));
   check(spread < 2.5, `every tab sees the same Keeper (within ${spread.toFixed(2)} m)`, kx);
   for (const [i, t] of tabs.entries()) await shot(t.page, `coop-tab${i + 1}`);
-  // The host leaves: the next lowest carries on.
+  // The host leaves: the hub names the nearest of the others (on one Mac,
+  // whichever answers its pings quickest), the same one on every machine.
   await tabs[0].context.close();
   await new Promise((r) => setTimeout(r, 6000));
   const after = await Promise.all(tabs.slice(1).map((t) => last(t.page)));
   results.handover = after.map((s) => ({ me: s.me, host: s.host, players: s.players, kstate: s.kstate, keeper: s.keeper }));
-  check(after.every((s) => s.host === '2' && s.players === '3'), `the host left: player 2 runs the house for the 3 left (${after.map((s) => `${s.me}:${s.host}/${s.players}`).join(' ')})`, results.handover);
+  check(after.every((s) => s.host === after[0].host && s.host !== '1' && s.players === '3'), `the host left: player ${after[0].host} runs the house for the 3 left, on every machine (${after.map((s) => `${s.me}:${s.host}/${s.players}`).join(' ')})`, results.handover);
   const k1 = after.map((s) => s.keeper);
   await new Promise((r) => setTimeout(r, 4000));
   const k2 = (await Promise.all(tabs.slice(1).map((t) => last(t.page)))).map((s) => s.keeper);

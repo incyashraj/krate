@@ -74,6 +74,9 @@ fn fs_final(in: Out) -> @location(0) vec4<f32> {
     let b = textureSampleLevel(bloom, fin_samp, uv, 0.0).rgb;
     c = c + b * 0.12;
     var o = aces(c * 1.6);
+    // The curve's toe would crush the dark to black: lift only the deepest
+    // shadows, so a room's shape reads in the gloom before the torch finds it.
+    o = o + c * 0.3 * (1.0 - smoothstep(0.0, 0.25, dot(c, vec3<f32>(0.33))));
     // Film grain.
     let g = (hash(in.clip.xy + vec2<f32>(frame.cam.w * 61.0, frame.cam.w * 37.0)) - 0.5) * frame.fx.w;
     o = o + vec3<f32>(g) * (0.3 + dot(o, vec3<f32>(0.33)));

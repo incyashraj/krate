@@ -442,6 +442,42 @@ fn set_vb(buffer: u64) -> t::RenderCommand {
     })
 }
 
+fn draw_range(first: u32, n: u32) -> t::RenderCommand {
+    t::RenderCommand::Draw(t::Draw {
+        vertex_count: n,
+        instance_count: 1,
+        first_vertex: first,
+        first_instance: 0,
+    })
+}
+
+/// Whether a box can show on screen: some corner in front of the eye and
+/// the corners not all off one side.
+fn box_in_view(m: &Mat, lo: V3, hi: V3) -> bool {
+    let mut out = [true; 5];
+    for k in 0..8 {
+        let p = [
+            if k & 1 == 0 { lo.x } else { hi.x },
+            if k & 2 == 0 { lo.y } else { hi.y },
+            if k & 4 == 0 { lo.z } else { hi.z },
+        ];
+        let c = |r: usize| m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r];
+        let (x, y, w) = (c(0), c(1), c(3));
+        out[0] &= x < -w;
+        out[1] &= x > w;
+        out[2] &= y < -w;
+        out[3] &= y > w;
+        out[4] &= w <= 0.0;
+    }
+    !out.iter().any(|o| *o)
+}
+
+fn box_dist(lo: V3, hi: V3, p: V3) -> f32 {
+    let d = |a: f32, l: f32, h: f32| (l - a).max(0.0).max(a - h);
+    let (x, y, z) = (d(p.x, lo.x, hi.x), d(p.y, lo.y, hi.y), d(p.z, lo.z, hi.z));
+    (x * x + y * y + z * z).sqrt()
+}
+
 fn draw(n: u32) -> t::RenderCommand {
     t::RenderCommand::Draw(t::Draw {
         vertex_count: n,
@@ -476,6 +512,12 @@ pub struct Renderer {
     frame_buf: u64,
     static_vb: u64,
     static_verts: u32,
+    /// The house's runs of triangles; empty draws it whole.
+    cells: Vec<crate::mesh::Cell>,
+    /// Triangles of the house drawn last frame (for the check run).
+    pub drawn: u32,
+    /// The parts of the manor that can be seen this frame, as bits.
+    pub parts: u32,
     dyn_vb: u64,
     text_buf: u64,
     shadow_view: u64,
@@ -834,6 +876,9 @@ impl Renderer {
             frame_buf,
             static_vb,
             static_verts: (house_mesh.len() / FLOATS) as u32,
+            cells: Vec::new(),
+            drawn: 0,
+            parts: u32::MAX,
             dyn_vb,
             text_buf,
             shadow_view,
@@ -1024,12 +1069,60 @@ impl Renderer {
         g::write_buffer(self.device, self.frame_buf, 0, &bytes).map_err(e("frame"))
     }
 
+    pub fn set_cells(&mut self, cells: Vec<crate::mesh::Cell>) {
+        self.cells = cells;
+    }
+
+    /// The house's draws for a pass: the runs that pass `keep`, joined
+    /// where they follow one another.
+    fn house_draws(
+        &self,
+        keep: &dyn Fn(&crate::mesh::Cell) -> bool,
+    ) -> (Vec<t::RenderCommand>, u32) {
+        if self.cells.is_empty() {
+            return (vec![draw(self.static_verts)], self.static_verts);
+        }
+        let mut out = Vec::new();
+        let mut run: Option<(u32, u32)> = None;
+        let mut total = 0;
+        for c in &self.cells {
+            if !keep(c) {
+                continue;
+            }
+            total += c.count;
+            run = match run {
+                Some((f, n)) if f + n == c.first => Some((f, n + c.count)),
+                Some((f, n)) => {
+                    out.push(draw_range(f, n));
+                    Some((c.first, c.count))
+                }
+                None => Some((c.first, c.count)),
+            };
+        }
+        if let Some((f, n)) = run {
+            out.push(draw_range(f, n));
+        }
+        (out, total)
+    }
+
     pub fn draw(&mut self, v: &View, target: u64) -> R<()> {
         self.write_frame(v)?;
         let crowd = crate::people::take();
         if let Some(p) = self.people.as_mut() {
             p.upload(&crowd)?;
         }
+        // What of the house can be seen: in front, and nearer than the
+        // fog swallows everything.
+        let far = 6.0 / v.fog.max(0.02);
+        let parts = self.parts;
+        let (house_scene, drawn) = self.house_draws(&|c| {
+            parts & (1 << c.part) != 0
+                && box_dist(c.lo, c.hi, v.eye) < far
+                && box_in_view(&v.view_proj, c.lo, c.hi)
+        });
+        self.drawn = drawn / 3;
+        let (house_shadow, _) =
+            self.house_draws(&|c| parts & (1 << c.part) != 0 && box_dist(c.lo, c.hi, v.eye) < 18.0);
         let dyn_verts = (v.dynamic.len() / FLOATS).min(MAX_DYN);
         if dyn_verts > 0 {
             g::write_buffer(
@@ -1071,8 +1164,8 @@ impl Renderer {
                 t::RenderCommand::SetPipeline(self.p_shadow),
                 set_group(0, self.g_frame),
                 set_vb(self.static_vb),
-                draw(self.static_verts),
             ];
+            cmds.extend(house_shadow);
             if casters > 0 {
                 cmds.extend([set_vb(self.dyn_vb), draw(casters)]);
             }
@@ -1086,8 +1179,8 @@ impl Renderer {
             t::RenderCommand::SetPipeline(self.p_scene),
             set_group(0, self.g_scene),
             set_vb(self.static_vb),
-            draw(self.static_verts),
         ];
+        scene.extend(house_scene);
         if dyn_verts > 0 {
             scene.extend([set_vb(self.dyn_vb), draw(dyn_verts as u32)]);
         }

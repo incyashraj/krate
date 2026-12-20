@@ -30,6 +30,7 @@ mod game;
 mod house;
 mod hud;
 mod keeper;
+mod manor;
 mod math;
 mod mesh;
 mod net;
@@ -217,6 +218,14 @@ struct Options {
     /// Doors to stand open for a shot.
     open_doors: Vec<usize>,
     tame: bool,
+    /// The chalk map: pieces found, open on screen, and live for this long.
+    pieces: u8,
+    map: bool,
+    map_live: f32,
+    /// The dumbwaiter's car, placed (0 down .. 1 up).
+    dumb: Option<f32>,
+    /// The crypt's stone door, held aside.
+    slab: bool,
     level: u8,
     /// quality=auto|low|medium|high for this run.
     quality: Option<u8>,
@@ -243,6 +252,17 @@ struct Options {
     /// The network as it was before 2026-12-19 (10 Hz, no smoothing), to
     /// measure the difference.
     oldnet: bool,
+    /// The house runs where it was opened and its opener hosts, as before
+    /// 2026-12-20: to measure the difference.
+    nobest: bool,
+    /// Start on its own once this many are in the house (`start=4`).
+    start_at: usize,
+    /// For the proof: open and close this door every few seconds, and say
+    /// how long until this machine sees it move (`poke=6`).
+    poke: Option<u8>,
+    /// For the proof: walk back and forth between two spots
+    /// (`pace=x1,z1,x2,z2`).
+    pace: Option<[f32; 4]>,
     /// Open on the story: from the start, or held still at one shot and
     /// so many seconds into it (`film=3@4.5`), for pictures.
     film: Option<(f32, bool)>,
@@ -283,6 +303,11 @@ fn options() -> Options {
         peek: 0,
         open_doors: Vec::new(),
         tame: false,
+        pieces: 0,
+        map: false,
+        map_live: 0.0,
+        dumb: None,
+        slab: false,
         level: 0,
         quality: None,
         open_mic: false,
@@ -296,6 +321,10 @@ fn options() -> Options {
         wait: false,
         synclog: false,
         oldnet: false,
+        nobest: false,
+        start_at: 0,
+        poke: None,
+        pace: None,
         film: None,
         film_cam: None,
         seen_film: false,
@@ -312,6 +341,7 @@ fn options() -> Options {
             "wait" => o.wait = true,
             "synclog" => o.synclog = true,
             "oldnet" => o.oldnet = true,
+            "nobest" => o.nobest = true,
             "film" => o.film = Some((0.0, false)),
             "seenfilm" => o.seen_film = true,
             "tour" => o.tour = Some(String::from("door")),
@@ -323,12 +353,26 @@ fn options() -> Options {
             "peek=hand" => o.peek = 1,
             "peek=face" => o.peek = 2,
             "tame" => o.tame = true,
+            "map" => o.map = true,
+            "slab" => o.slab = true,
             "openmic" => o.open_mic = true,
             "quality=auto" => o.quality = Some(0),
             "quality=low" => o.quality = Some(1),
             "quality=medium" => o.quality = Some(2),
             "quality=high" => o.quality = Some(3),
             _ => {}
+        }
+        if let Some(v) = w.strip_prefix("start=").and_then(|s| s.parse().ok()) {
+            o.start_at = v;
+        }
+        if let Some(v) = w.strip_prefix("poke=").and_then(|s| s.parse().ok()) {
+            o.poke = Some(v);
+        }
+        if let Some(v) = w.strip_prefix("pace=") {
+            let n = nums(v);
+            if n.len() == 4 {
+                o.pace = Some([n[0], n[1], n[2], n[3]]);
+            }
         }
         if let Some(v) = w.strip_prefix("seconds=").and_then(|s| s.parse().ok()) {
             o.seconds = Some(v);
@@ -401,6 +445,15 @@ fn options() -> Options {
         }
         if let Some(v) = w.strip_prefix("flags=").and_then(|s| s.parse().ok()) {
             o.flags = v;
+        }
+        if let Some(v) = w.strip_prefix("pieces=").and_then(|s| s.parse().ok()) {
+            o.pieces = v;
+        }
+        if let Some(v) = w.strip_prefix("maplive=").and_then(|s| s.parse().ok()) {
+            o.map_live = v;
+        }
+        if let Some(v) = w.strip_prefix("dumb=").and_then(|s| s.parse().ok()) {
+            o.dumb = Some(v);
         }
         if let Some(v) = w.strip_prefix("tour=") {
             o.tour = Some(String::from(v));
@@ -724,8 +777,14 @@ struct Me {
     caught: Option<f32>,
     wake: f32,
     reading: Option<u8>,
-    pad: Option<(bool, String)>,
+    /// The number pad open: which lock (PAD_KEYPAD, PAD_SAFE, PAD_GATE)
+    /// and the digits so far.
+    pad: Option<(u8, String)>,
     pad_said: Option<(bool, f32)>,
+    /// When this person last played a piano key (the app's clock).
+    played_at: f32,
+    /// The chalk map open.
+    map: bool,
     escaped: Option<bool>,
 }
 
@@ -753,6 +812,8 @@ impl Me {
             reading: None,
             pad: None,
             pad_said: None,
+            played_at: -99.0,
+            map: false,
             escaped: None,
         }
     }
@@ -809,6 +870,7 @@ const T_PAUSE: u32 = 7;
 const T_TALK: u32 = 8;
 const T_CHAT: u32 = 9;
 const T_WHO: u32 = 10;
+const T_MAP: u32 = 11;
 /// The buttons for two thumbs, sized in points so a thumb finds them on
 /// any phone (48 to 72 points across, USE bigger), kept inside the part of
 /// the screen the notch and the home bar leave, and clear of the words in
@@ -823,20 +885,75 @@ fn touch_layout(
     let hp = h / density;
     let s = clamp(hp.min(w / density) * 0.085, 24.0, 36.0) * density;
     let rx = w - right - s * 0.4;
-    let cy = clamp(h * 0.58, top + s * 5.5, h - bottom - s * 3.2);
     let row = top + s * 3.6;
-    vec![
-        (T_USE, rx - s * 1.7, cy, s * 1.35, "USE"),
-        (T_RUN, rx - s * 4.5, cy + s * 1.15, s, "RUN"),
-        (T_TORCH, rx - s * 4.4, cy - s * 1.35, s, "TORCH"),
-        (T_CROUCH, rx - s * 1.3, cy - s * 2.75, s, "DUCK"),
-        (T_DROP, rx - s * 3.9, cy - s * 3.85, s * 0.85, "DROP"),
-        (T_THROW, rx - s * 6.6, cy - s * 2.3, s * 0.85, "THROW"),
-        (T_TALK, rx - s * 6.9, cy + s * 1.0, s, "TALK"),
+    // The right thumb's buttons as (across from the edge, up or down from
+    // the middle, size), in button sizes. Held upright the screen is
+    // narrow and tall, so they stand in two columns; on its side they fan
+    // round USE.
+    let g = 2.7;
+    let upright = h > w * 1.15;
+    let cluster: [(u32, f32, f32, f32, &'static str); 7] = if upright {
+        [
+            (T_CROUCH, 1.45, -1.5 * g, 1.0, "DUCK"),
+            (T_DROP, 1.45 + g, -1.5 * g, 0.85, "DROP"),
+            (T_USE, 1.45, -0.5 * g, 1.35, "USE"),
+            (T_TORCH, 1.45 + g, -0.5 * g, 1.0, "TORCH"),
+            (T_RUN, 1.45, 0.5 * g, 1.0, "RUN"),
+            (T_THROW, 1.45 + g, 0.5 * g, 0.85, "THROW"),
+            (T_TALK, 1.45 + g, 1.5 * g, 1.0, "TALK"),
+        ]
+    } else {
+        [
+            (T_USE, 1.7, 0.0, 1.35, "USE"),
+            (T_RUN, 4.5, 1.15, 1.0, "RUN"),
+            (T_TORCH, 4.4, -1.35, 1.0, "TORCH"),
+            (T_CROUCH, 1.3, -2.75, 1.0, "DUCK"),
+            (T_DROP, 3.9, -3.85, 0.85, "DROP"),
+            (T_THROW, 6.6, -2.3, 0.85, "THROW"),
+            (T_TALK, 6.9, 1.0, 1.0, "TALK"),
+        ]
+    };
+    // No two closer than a thumb, about 12 mm centre to centre (72 points):
+    // on a small screen the fan opens out rather than the buttons touching.
+    let mut near = f32::MAX;
+    for (i, a) in cluster.iter().enumerate() {
+        for b2 in &cluster[i + 1..] {
+            near = near.min(((a.1 - b2.1).powi(2) + (a.2 - b2.2).powi(2)).sqrt());
+        }
+    }
+    let k = (72.0 * density / (near * s)).max(1.0);
+    let up = cluster
+        .iter()
+        .map(|c| c.2 * k - c.3)
+        .fold(f32::MAX, f32::min);
+    let down = cluster
+        .iter()
+        .map(|c| c.2 * k + c.3)
+        .fold(f32::MIN, f32::max);
+    // Upright, the row along the top reaches across over them, so they
+    // stand below it; on its side they keep below the words at the top.
+    let lowest = if upright {
+        row + s * 1.6
+    } else {
+        top + s * 1.5
+    } - up * s;
+    let cy = clamp(
+        h * 0.58,
+        lowest,
+        (h - bottom - s * 2.2 - down * s).max(lowest),
+    );
+    let mut out: Vec<(u32, f32, f32, f32, &'static str)> = cluster
+        .iter()
+        .map(|&(id, x, y, r, name)| (id, rx - x * k * s, cy + y * k * s, s * r, name))
+        .collect();
+    let step = (s * 2.0).max(72.0 * density);
+    out.extend([
         (T_PAUSE, left + s * 1.2, row, s * 0.8, "II"),
-        (T_CHAT, left + s * 3.2, row, s * 0.8, "CHAT"),
-        (T_WHO, left + s * 5.2, row, s * 0.8, "WHO"),
-    ]
+        (T_CHAT, left + s * 1.2 + step, row, s * 0.8, "CHAT"),
+        (T_WHO, left + s * 1.2 + step * 2.0, row, s * 0.8, "WHO"),
+        (T_MAP, left + s * 1.2 + step * 3.0, row, s * 0.8, "MAP"),
+    ]);
+    out
 }
 
 /// The touch buttons that mean something now (talk and chat only online).
@@ -1136,6 +1253,9 @@ struct App {
     joined_once: bool,
     toast: Option<(String, f32)>,
     dead_at: f32,
+    /// How far out under the sky the eye is (0 indoors, 1 in the grounds),
+    /// eased so the air changes over a step or two.
+    outdoor: f32,
     keeper_step: f32,
     breath_t: f32,
     heart_t: f32,
@@ -1220,6 +1340,14 @@ struct App {
     /// Where to go once the first-run name is given: host or join a code.
     after_name: Option<(bool, String)>,
     host_was: u8,
+    /// Play asked for and the hub choosing the host: the house to build
+    /// once it does (seed, difficulty, play the story, when asked).
+    go: Option<(u32, u8, bool, f32)>,
+    /// For the proof: the round trip to the host, the door pokes, the pace.
+    q_t: f32,
+    poke_t: f32,
+    poke_wait: Option<(usize, bool, f64)>,
+    pace_leg: bool,
     out_saw_power: bool,
     started_at: f32,
     caught_count: u32,
@@ -1263,6 +1391,7 @@ impl App {
             joined_once: false,
             toast: None,
             dead_at: -100.0,
+            outdoor: 0.0,
             keeper_step: 0.0,
             breath_t: 0.0,
             heart_t: 0.0,
@@ -1326,6 +1455,11 @@ impl App {
             name_typing: String::new(),
             after_name: None,
             host_was: 1,
+            go: None,
+            q_t: 0.0,
+            poke_t: 0.0,
+            poke_wait: None,
+            pace_leg: false,
             out_saw_power: false,
             started_at: 0.0,
             caught_count: 0,
@@ -1502,6 +1636,18 @@ impl App {
                 w.s("F");
                 w.u(c as u32);
             }
+            Act::GateCode(c) => {
+                w.s("G");
+                w.u(c as u32);
+            }
+            Act::Clock(c) => {
+                w.s("H");
+                w.u(c as u32);
+            }
+            Act::Piano(c) => {
+                w.s("P");
+                w.u(c as u32);
+            }
             Act::Battery => w.s("B"),
             Act::Skip => w.s("K"),
             Act::Fire(p, d) => {
@@ -1560,6 +1706,8 @@ impl App {
                     .unwrap_or(0);
                 let fresh_house = !self.started || seed != self.game.seed;
                 if fresh_house {
+                    self.go = None;
+                    self.host_was = self.net.host();
                     self.film_done = false;
                     self.game = Game::new(&self.house, seed);
                     self.me = Me::new(self.me_n());
@@ -1689,6 +1837,9 @@ impl App {
                     }
                     Some("C") => r.u().map(|c| Act::Code(c as u16)),
                     Some("F") => r.u().map(|c| Act::SafeCode(c as u16)),
+                    Some("G") => r.u().map(|c| Act::GateCode(c as u16)),
+                    Some("H") => r.u().map(|c| Act::Clock(c as u16)),
+                    Some("P") => r.u().map(|c| Act::Piano(c as u16)),
                     Some("B") => Some(Act::Battery),
                     Some("K") => Some(Act::Skip),
                     Some("W") => {
@@ -1711,7 +1862,55 @@ impl App {
                     self.game.act(&self.house, p, a);
                 }
             }
+            // Play asked for: the house to build if the hub names us host.
+            Some("G") => {
+                let mut r = Rd(parts);
+                if let (Some(seed), Some(level), Some(film)) = (r.u(), r.u(), r.u()) {
+                    if !self.started {
+                        self.go = Some((seed, (level as u8).min(2), film == 1, self.time));
+                    }
+                }
+            }
+            // The round trip to the host, for the proof: asked, and answered.
+            Some("Q") => {
+                if self.is_host() {
+                    let p = parts.next().unwrap_or("0");
+                    let t = parts.next().unwrap_or("0");
+                    self.net.send(&format!("R {} {}", p, t));
+                }
+            }
+            Some("R") => {
+                let p = parts.next().and_then(|w| w.parse::<u8>().ok()).unwrap_or(0);
+                let t = parts.next().and_then(|w| w.parse::<f64>().ok());
+                if let (true, Some(t)) = (p == self.me_n(), t) {
+                    line(
+                        out,
+                        &format!(
+                            "ping:host {:.0} host {}",
+                            (self.wall - t) * 1000.0,
+                            self.net.host()
+                        ),
+                    );
+                }
+            }
             _ => {}
+        }
+    }
+
+    /// Host the house: build it and play (on START, or once the hub names
+    /// this machine host).
+    fn start_hosting(&mut self, seed: u32, level: u8, film: bool, out: &OutputStream) {
+        self.go = None;
+        self.level = level;
+        self.new_house(seed);
+        self.screen = Screen::Play;
+        self.host_was = self.me_n();
+        line(out, &format!("started:house {} as host", self.net.code));
+        if film {
+            self.maybe_film();
+            if self.screen == Screen::Film {
+                line(out, "film:start");
+            }
         }
     }
 
@@ -1840,8 +2039,15 @@ impl App {
                         self.game.has(F_IGNITION)
                             && flat_dist(self.me.pos, self.house.fix.car) < 5.0,
                     );
-                    self.win_how = String::from(if self.me.escaped == Some(true) {
+                    let at = self.me.pos;
+                    self.win_how = String::from(if self.game.has(F_REST) {
+                        "SHE SLEEPS. HE SITS DOWN AT HER DOOR, AND THE HOUSE LETS YOU GO"
+                    } else if self.me.escaped == Some(true) {
                         "YOU DROVE OUT THROUGH THE GARAGE"
+                    } else if at.x > 35.5 {
+                        "THROUGH THE CART GATE, OUT INTO THE FIELDS"
+                    } else if at.z > 29.5 {
+                        "THROUGH THE IRON GATE AND DOWN THE LANE"
                     } else {
                         "OUT OF THE FRONT DOOR, INTO THE DARK"
                     });
@@ -1952,8 +2158,12 @@ impl App {
                 self.later
                     .push((self.time + 4.2, S_MUSIC, e.pos, 0.8, 40.0));
                 line(out, "musicbox:wound");
-                if e.a == me {
-                    self.say("HER TUNE. HE STOPS TO LISTEN");
+                if e.a == me || near(e.pos) < 6.0 {
+                    // The notes, as a tuner would write them on the lid.
+                    self.toast = Some((
+                        String::from("HER TUNE: E G B A G ... HE STOPS TO LISTEN"),
+                        6.0,
+                    ));
                 }
             }
             EV_FELL => {
@@ -1970,6 +2180,127 @@ impl App {
                 );
                 line(out, &format!("keeper:up angrier {}", e.a));
                 self.say("HE IS UP AGAIN. ANGRIER");
+            }
+            EV_MAP_PIECE => {
+                snd(&mut self.sound, S_PICKUP, e.pos, 0.6, 6.0);
+                line(out, &format!("map:piece {}", e.a));
+                self.say(match e.a {
+                    1 => "A TORN PIECE OF A CHALK MAP. ONE OF THREE",
+                    2 => "ANOTHER PIECE OF THE MAP. ONE MORE",
+                    _ => "THE MAP IS WHOLE. IT IS ONLY CHALK. FOR NOW",
+                });
+            }
+            EV_MIDNIGHT => {
+                let pos = e.pos;
+                for k in 0..12 {
+                    self.later
+                        .push((self.time + k as f32 * 2.2, S_BELL, pos, 1.0, 80.0));
+                }
+                line(out, &format!("midnight:pieces {}", e.a));
+                self.say(if e.a >= 3 {
+                    "MIDNIGHT. THE CHALK ON THE MAP IS MOVING (M)"
+                } else {
+                    "THE CHAPEL BELL. MIDNIGHT"
+                });
+            }
+            EV_CLOCK | EV_CLOCK_OPEN => {
+                let n = e.a.clamp(1, 12);
+                for k in 0..n {
+                    self.later
+                        .push((self.time + k as f32 * 1.1, S_CHIME, e.pos, 1.0, 30.0));
+                }
+                line(
+                    out,
+                    &format!("clock:set {} open {}", e.a, e.kind == EV_CLOCK_OPEN),
+                );
+                if e.kind == EV_CLOCK_OPEN {
+                    self.later
+                        .push((self.time + n as f32 * 1.1, S_CREAK_DOOR, e.pos, 0.8, 10.0));
+                    if near(e.pos) < 6.0 {
+                        self.say("THE CLOCK STRIKES HER HOUR. ITS CASE SWINGS OPEN");
+                    }
+                } else if near(e.pos) < 6.0 {
+                    self.say("IT STRIKES, LOUD. NOTHING ELSE HAPPENS");
+                }
+            }
+            EV_PIANO => {
+                line(out, &format!("piano:played {}", e.a));
+                // The one who played heard each key go down already.
+                let played_here = self.me.played_at > self.time - 3.0;
+                if !played_here {
+                    let keys: &[usize] = if e.a >= 1 {
+                        &[2, 4, 6, 5, 4]
+                    } else {
+                        &[0, 1, 5, 2, 6]
+                    };
+                    for (k, n) in keys.iter().enumerate() {
+                        self.later.push((
+                            self.time + k as f32 * 0.42,
+                            S_KEYS + *n,
+                            e.pos,
+                            0.9,
+                            30.0,
+                        ));
+                    }
+                }
+                if e.a == 1 && near(e.pos) < 8.0 {
+                    self.say("SHE STIRS UPSTAIRS. SOMETHING IS MISSING FROM HER BED");
+                } else if e.a == 0 && played_here {
+                    self.say("WRONG NOTES. THE WHOLE HOUSE HEARD THEM");
+                }
+            }
+            EV_DOLLBED => {
+                snd(&mut self.sound, S_FLOOR, e.pos, 0.5, 6.0);
+                line(out, "doll:in her bed");
+                if near(e.pos) < 4.0 {
+                    self.say("HER DOLL IN HER BED. SOMEWHERE, A PIANO KEY SOUNDS");
+                }
+                self.later
+                    .push((self.time + 1.5, S_KEYS + 2, self.house.fix.piano, 0.5, 40.0));
+            }
+            EV_REST => {
+                line(out, "rest:she sleeps");
+                snd(&mut self.sound, S_MUSIC, e.pos, 1.0, 80.0);
+                self.say("SHE IS ASLEEP");
+            }
+            EV_LEVER => {
+                snd(&mut self.sound, S_CHAIN, e.pos, 0.9, 20.0);
+                line(out, &format!("lever:pulled {}", e.a));
+            }
+            EV_LEVER_BACK => {
+                snd(&mut self.sound, S_CLICK, e.pos, 1.0, 14.0);
+                line(out, &format!("lever:back {}", e.a));
+                if near(e.pos) < 4.0 {
+                    self.say("IT SPRINGS BACK. BOTH AT ONCE, THEN");
+                }
+            }
+            EV_CART => {
+                snd(&mut self.sound, S_CREAK_DOOR, e.pos, 1.3, 60.0);
+                snd(&mut self.sound, S_CHAIN, e.pos, 1.2, 60.0);
+                line(out, "cart:open");
+                self.say("THE CART GATE GROANS OPEN. EAST WALL");
+            }
+            EV_SLAB_UP => {
+                snd(&mut self.sound, S_STONE, e.pos, 1.0, 20.0);
+                line(out, &format!("slab:held {}", e.a));
+            }
+            EV_SLAB_DOWN => {
+                snd(&mut self.sound, S_SLAM, e.pos, 1.2, 24.0);
+                line(out, "slab:fell");
+            }
+            EV_DUMB => {
+                snd(&mut self.sound, S_CREAK_DOOR, e.pos, 0.8, 14.0);
+                self.later.push((
+                    self.time + 1.6,
+                    S_CREAK_DOOR,
+                    e.pos.add(v3(0.0, 1.5, 0.0)),
+                    0.6,
+                    14.0,
+                ));
+                line(
+                    out,
+                    &format!("dumbwaiter:going {}", if e.a != 0 { "up" } else { "down" }),
+                );
             }
             EV_DRY => {
                 snd(&mut self.sound, S_CLICK, e.pos, 0.6, 6.0);
@@ -2121,9 +2452,18 @@ impl App {
             .enumerate()
             .map(|(i, l)| lamp_level(i, l, g, t, self.dead_at, g.keeper.pos))
             .collect();
+        // The moon over the grounds only counts from out under it: indoors
+        // it would take a light the rooms need.
+        let under_sky = matches!(
+            house.room_at(eye),
+            house::OUTSIDE | house::PORCH | house::GREENHOUSE | house::LODGE | house::CHAPEL
+        );
         for (i, l) in house.lamps.iter().enumerate() {
             let v = levels[i];
             if v < 0.02 {
+                continue;
+            }
+            if l.room == house::OUTSIDE && l.kind == LampKind::Moon && !under_sky {
                 continue;
             }
             let k = if l.kind == LampKind::Moon { 0.55 } else { 1.0 };
@@ -2345,7 +2685,323 @@ impl App {
     }
 }
 
+// ---- what can be seen --------------------------------------------------------------
+
+/// The rooms the eye could see into, as bits: its own, and on through
+/// every door that stands open, arch and stairwell; the grounds through a
+/// window. Out under the sky, or with a way out standing open, everything.
+fn seen_parts(house: &House, g: &Game, eye: V3) -> u32 {
+    // The room of the body under the eye: a standing eye is nearly at the
+    // next floor's height.
+    let start = house.room_at(eye.sub(v3(0.0, 0.6, 0.0)));
+    if matches!(start, house::OUTSIDE | house::PORCH | house::GREENHOUSE) {
+        return u32::MAX;
+    }
+    let open = |l: &house::RoomLink| match l.door {
+        Some(D_GARAGE) => g.garage_lift > 0.02,
+        Some(d) => g.door_open.get(d as usize).copied().unwrap_or(0.0) > 0.02,
+        None => !l.hatch || g.hatch_open > 0.02,
+    };
+    let mut seen = 1u32 << start;
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for l in &house.links {
+            let (a, b) = (1u32 << l.a, 1u32 << l.b);
+            if (seen & a != 0) != (seen & b != 0) && open(l) {
+                seen |= a | b;
+                grew = true;
+            }
+        }
+    }
+    if seen & 1 != 0 {
+        return u32::MAX;
+    }
+    if seen & house.windowed != 0 {
+        seen |= 1;
+    }
+    seen
+}
+
+// ---- the number pad ----------------------------------------------------------------
+
+const PAD_KEYPAD: u8 = 0;
+const PAD_SAFE: u8 = 1;
+const PAD_GATE: u8 = 2;
+/// The hall clock's hands: two figures, 01 to 12.
+const PAD_CLOCK: u8 = 3;
+/// The piano: seven white keys, C to B, five notes.
+const PAD_PIANO: u8 = 4;
+
+fn pad_len(mode: u8) -> usize {
+    match mode {
+        PAD_SAFE => 3,
+        PAD_CLOCK => 2,
+        PAD_PIANO => 5,
+        _ => 4,
+    }
+}
+
+fn pad_act(mode: u8, v: u16) -> Act {
+    match mode {
+        PAD_SAFE => Act::SafeCode(v),
+        PAD_GATE => Act::GateCode(v),
+        PAD_CLOCK => Act::Clock(v),
+        PAD_PIANO => Act::Piano(v),
+        _ => Act::Code(v),
+    }
+}
+
+/// The piano's keys, as the pad shows them.
+const KEYS: [&str; 7] = ["C", "D", "E", "F", "G", "A", "B"];
+
 // ---- the check run ---------------------------------------------------------------
+
+/// The puzzles, the teamwork doors, both endings and the chalk map, each
+/// played by the rules on a fresh house.
+fn puzzle_checks(house: &House, out: &OutputStream, fails: &mut Vec<&str>) {
+    let ok = |cond: bool, what: &'static str, fails: &mut Vec<&str>| {
+        line(
+            out,
+            &format!("{}:{}", what, if cond { "yes" } else { "no" }),
+        );
+        if !cond {
+            fails.push(what);
+        }
+    };
+    let take = |g: &mut Game, kind: u8, nth: usize| -> bool {
+        let Some(i) = g
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, it)| it.kind == kind)
+            .nth(nth)
+            .map(|(i, _)| i)
+        else {
+            return false;
+        };
+        let was = g.items[i];
+        g.players[0].pos = was.pos;
+        g.act(house, 1, Act::Use(Target::Item(i as u8)));
+        g.items[i].holder == 1 || (g.items[i].gone && !was.gone)
+    };
+    let run = |g: &mut Game, secs: f32| {
+        let mut t = 0.0;
+        while t < secs {
+            g.step(house, 0.05);
+            t += 0.05;
+        }
+    };
+    let fresh = || {
+        let mut g = Game::new(house, 4242);
+        g.players[0].present = true;
+        g.players[0].pos = v3(8.0, 0.0, 9.0);
+        g.keeper.pos = v3(30.0, -3.0, 30.0);
+        g
+    };
+    // The portraits' safe: the plates say the code in the riddle's order.
+    let mut g = fresh();
+    let piece0_shut = !take(&mut g, MAP_PIECE, 0);
+    let sc = g.safe_code;
+    g.act(
+        house,
+        1,
+        Act::SafeCode(sc[0] as u16 * 100 + sc[1] as u16 * 10 + sc[2] as u16),
+    );
+    let piece0 = take(&mut g, MAP_PIECE, 0) && g.map_pieces() == 1;
+    // The clock: the wrong hour strikes and stays shut; hers opens it.
+    let wrong = g.death_hour % 12 + 1;
+    g.act(house, 1, Act::Clock(wrong as u16));
+    let clock_holds = !g.has(F_CLOCK) && !take(&mut g, MAP_PIECE, 1);
+    g.act(house, 1, Act::Clock(g.death_hour as u16));
+    let piece1 = g.has(F_CLOCK) && take(&mut g, MAP_PIECE, 2 - 1) && g.map_pieces() == 2;
+    // The dumbwaiter: its piece sits upstairs behind nails; called down
+    // from the scullery it can be taken.
+    let up_locked = !take(&mut g, MAP_PIECE, 2);
+    g.players[0].pos = v3(25.8, 0.0, 2.65);
+    g.act(house, 1, Act::Use(Target::Dumbwaiter(0)));
+    run(&mut g, 4.0);
+    let came_down = g.dumb < 0.05;
+    let piece2 = take(&mut g, MAP_PIECE, 2) && g.map_pieces() == 3;
+    // It carries: a crowbar put in below rides up.
+    let carried = take(&mut g, CROWBAR, 0) && {
+        g.players[0].pos = v3(25.8, 0.0, 2.65);
+        g.act(house, 1, Act::Use(Target::Dumbwaiter(0)));
+        g.act(house, 1, Act::Use(Target::Dumbwaiter(0)));
+        run(&mut g, 4.0);
+        let i = g
+            .items
+            .iter()
+            .position(|it| it.kind == CROWBAR)
+            .unwrap_or(0);
+        g.dumb > 0.95 && g.items[i].pos.y > 3.5 && g.locked(&g.items[i])
+    };
+    g.players[0].pos = v3(25.8, 3.0, 2.65);
+    g.act(house, 1, Act::Use(Target::Dumbwaiter(1)));
+    let nails_hold = !g.has(F_DUMB);
+    line(
+        out,
+        &format!(
+            "puzzles:safe piece shut {} opens {} clock wrong holds {} hour {} opens {} dumbwaiter piece locked up {} called down {} taken {} carries {} nails hold bare hands {}",
+            piece0_shut, piece0, clock_holds, g.death_hour, piece1, up_locked, came_down, piece2, carried, nails_hold
+        ),
+    );
+    ok(
+        piece0_shut
+            && piece0
+            && clock_holds
+            && piece1
+            && up_locked
+            && came_down
+            && piece2
+            && carried
+            && nails_hold,
+        "puzzles",
+        fails,
+    );
+    // The chalk map: whole, it wakes at midnight for 45 s, once a night.
+    g.day_time = MIDNIGHT - 1.0;
+    run(&mut g, 2.0);
+    let woke = g.map_live > 40.0;
+    run(&mut g, 50.0);
+    let slept = g.map_live == 0.0;
+    run(&mut g, 120.0);
+    let once = g.map_live == 0.0;
+    let mut h = fresh();
+    h.day_time = MIDNIGHT - 1.0;
+    run(&mut h, 2.0);
+    let torn_stays_cold = h.map_live == 0.0;
+    line(
+        out,
+        &format!(
+            "chalk_map:whole wakes at midnight {} sleeps after {} once a night {} torn stays cold {}",
+            woke, slept, once, torn_stays_cold
+        ),
+    );
+    ok(woke && slept && once && torn_stays_cold, "chalk_map", fails);
+    // Put her to rest: her tune alone only stops him; with her doll in
+    // her bed, she sleeps and everyone is let go.
+    let mut g = fresh();
+    g.act(house, 1, Act::Piano(TUNE));
+    let tune_alone = !g.has(F_REST) && g.keeper.listen > 0.0;
+    let doll = take(&mut g, DOLL, 0);
+    g.players[0].pos = house.fix.cot.add(v3(0.0, -0.55, 0.8));
+    g.act(house, 1, Act::Use(Target::Cot));
+    let in_bed = g.has(F_DOLLBED);
+    g.act(house, 1, Act::Piano(11111));
+    let wrong_notes = !g.has(F_REST);
+    g.act(house, 1, Act::Piano(TUNE));
+    run(&mut g, 8.0);
+    let rested = g.has(F_REST) && g.players[0].escaped;
+    line(
+        out,
+        &format!(
+            "rest_ending:tune alone stops him {} doll {} in bed {} wrong notes nothing {} she sleeps and all go {}",
+            tune_alone, doll, in_bed, wrong_notes, rested
+        ),
+    );
+    ok(
+        tune_alone && doll && in_bed && wrong_notes && rested,
+        "rest_ending",
+        fails,
+    );
+    // The cart gate: two levers within 3 s; one alone springs back.
+    let mut g = fresh();
+    g.players[1].present = true;
+    g.players[0].pos = v3(35.2, 0.0, 20.4);
+    g.players[1].pos = v3(15.0, 0.0, -5.0);
+    g.act(house, 1, Act::Use(Target::Lever(0)));
+    run(&mut g, 3.5);
+    g.act(house, 2, Act::Use(Target::Lever(1)));
+    let alone_springs = !g.has(F_LEVERS);
+    run(&mut g, 3.5);
+    g.act(house, 1, Act::Use(Target::Lever(0)));
+    run(&mut g, 1.0);
+    g.act(house, 2, Act::Use(Target::Lever(1)));
+    run(&mut g, 3.0);
+    let opened = g.has(F_LEVERS) && g.door_open[D_CART as usize] > 0.6;
+    // Walk out east with a player's own legs: the same collisions and
+    // floor a person has, no stepping over anything.
+    let doors = g.door_boxes(house);
+    let mut at = v3(34.6, 0.0, 18.0);
+    for _ in 0..200 {
+        let next = house.collide(at.add(v3(0.03, 0.0, 0.0)), 0.27, 1.75, &doors);
+        match house.floor_at(next.x, next.z, at.y, false) {
+            Some(f) if f >= at.y - 0.35 => at = v3(next.x, f, next.z),
+            _ => break,
+        }
+    }
+    let walked = at.x > 37.0;
+    g.players[0].pos = at;
+    run(&mut g, 0.2);
+    let out_east = g.players[0].escaped;
+    line(
+        out,
+        &format!(
+            "cart_gate:one lever springs back {} two together open {} walked through to x {:.1} {} out east {}",
+            alone_springs, opened, at.x, walked, out_east
+        ),
+    );
+    ok(
+        alone_springs && opened && walked && out_east,
+        "cart_gate",
+        fails,
+    );
+    // The crypt's stone door: held from one side it stays aside; the one
+    // holding it cannot walk through, so it takes two.
+    let mut g = fresh();
+    g.players[1].present = true;
+    let sl = house.fix.slab;
+    let shut_box = g
+        .door_boxes(house)
+        .iter()
+        .any(|b| b.hit(v3(-12.1, -2.0, 4.4), v3(-12.1, -2.0, 5.8)).is_some());
+    g.players[0].pos = v3(sl.x, -3.0, sl.z + 0.9);
+    g.act(house, 1, Act::Use(Target::Slab));
+    run(&mut g, 2.5);
+    let open_box = g
+        .door_boxes(house)
+        .iter()
+        .any(|b| b.hit(v3(-12.1, -2.0, 4.4), v3(-12.1, -2.0, 5.8)).is_some());
+    let held = g.door_open[D_SLAB as usize] > 0.95 && !open_box;
+    g.players[1].pos = v3(sl.x, -3.0, sl.z - 0.9);
+    run(&mut g, 0.5);
+    let other_passes = g.door_open[D_SLAB as usize] > 0.95;
+    g.players[0].pos = v3(sl.x, -3.0, sl.z - 0.9);
+    run(&mut g, 1.0);
+    let holder_cannot = g.slab_by == 0 && g.door_open[D_SLAB as usize] < 0.5;
+    line(
+        out,
+        &format!(
+            "slab:shut blocks {} held aside {} the other passes {} the holder cannot follow {}",
+            shut_box, held, other_passes, holder_cannot
+        ),
+    );
+    ok(
+        shut_box && held && other_passes && holder_cannot,
+        "slab",
+        fails,
+    );
+    // Everything new crosses the wire.
+    let mut g = fresh();
+    g.dumb = 0.4;
+    g.dumb_up = false;
+    g.slab_by = 2;
+    g.levers = [1.5, 0.0];
+    g.map_live = 12.0;
+    let text = g.snapshot(1);
+    let mut j = Game::new(house, 4242);
+    j.apply_snapshot(&text, 0);
+    let synced = j.death_hour == g.death_hour
+        && (j.dumb - 0.4).abs() < 0.01
+        && !j.dumb_up
+        && j.slab_by == 2
+        && (j.levers[0] - 1.5).abs() < 0.01
+        && (j.map_live - 12.0).abs() < 0.01
+        && j.rest < 0.0;
+    line(out, &format!("puzzle_sync:{}", synced));
+    ok(synced, "puzzle_sync", fails);
+}
 
 fn quick(out: &OutputStream) -> i32 {
     let started = clock::monotonic_nanos();
@@ -2373,7 +3029,7 @@ fn quick(out: &OutputStream) -> i32 {
     ok(all_paths, "paths", &mut fails);
     // Walking: stairs up from the hall carry you up a floor.
     let mut p = v3(9.3, 0.0, 5.8);
-    for _ in 0..200 {
+    for _ in 0..175 {
         let next = v3(p.x, p.y, p.z - 0.03);
         if let Some(f) = house.floor_at(next.x, next.z, p.y, false) {
             p = v3(next.x, f, next.z);
@@ -2499,7 +3155,8 @@ fn quick(out: &OutputStream) -> i32 {
     let k0 = g.keeper.pos;
     g.noise(v3(8.0, 0.0, 10.5), 1.0);
     let mut heard = false;
-    for _ in 0..60 {
+    // He stands and listens first (up to 1.7 s), then goes.
+    for _ in 0..90 {
         g.step(&house, 1.0 / 30.0);
         if g.keeper.state == KState::Investigate {
             heard = true;
@@ -2554,7 +3211,8 @@ fn quick(out: &OutputStream) -> i32 {
         g.step(&house, 1.0 / 30.0);
     }
     ok(g.phase == Phase::Lost, "day_five_lost", &mut fails);
-    // Out of the front door: escaped.
+    // Out of the front door is only the garden: the walls hold you until
+    // the gate's numbers are set at the lodge; then out into the lane.
     let mut g = Game::new(&house, 10);
     g.players[0].present = true;
     g.flags |= FRONT_LOCKS;
@@ -2564,7 +3222,199 @@ fn quick(out: &OutputStream) -> i32 {
     }
     g.players[0].pos = v3(8.0, 0.0, 13.2);
     g.step(&house, 1.0 / 30.0);
-    ok(g.players[0].escaped, "front_door_escape", &mut fails);
+    let porch_holds = !g.players[0].escaped;
+    let gc = g.gate_code;
+    let gate_v = gc[0] as u16 * 1000 + gc[1] as u16 * 100 + gc[2] as u16 * 10 + gc[3] as u16;
+    g.players[0].pos = v3(25.2, 0.0, 27.6);
+    g.act(&house, 1, Act::GateCode((gate_v + 1) % 10000));
+    let gate_refused = !g.has(F_GATE);
+    g.act(&house, 1, Act::GateCode(gate_v));
+    for _ in 0..90 {
+        g.step(&house, 1.0 / 30.0);
+    }
+    let shown = note_text(NOTE_GATE, &g).contains(&alloc::format!(
+        "{} {} {} {}",
+        gc[0],
+        gc[1],
+        gc[2],
+        gc[3]
+    ));
+    g.players[0].pos = v3(19.0, 0.0, 31.0);
+    g.step(&house, 1.0 / 30.0);
+    line(
+        out,
+        &format!(
+            "gate:porch holds {} wrong refused {} glass shows code {} open {:.2}",
+            porch_holds, gate_refused, shown, g.door_open[D_GATE as usize]
+        ),
+    );
+    ok(
+        porch_holds && gate_refused && shown && g.players[0].escaped,
+        "gate_escape",
+        &mut fails,
+    );
+    // The old passage: bricked until a crowbar breaks it, then he can use it
+    // too. The back door's bar only lifts from the yard.
+    let mut g = Game::new(&house, 12);
+    g.players[0].present = true;
+    let bricked = g.door_boxes(&house).len();
+    g.act(&house, 1, Act::Use(Target::Bricks));
+    let no_bar_bare_hands = !g.has(F_TUNNEL);
+    if let Some(i) = g.items.iter().position(|it| it.kind == CROWBAR) {
+        g.players[0].pos = g.items[i].pos;
+        g.act(&house, 1, Act::Use(Target::Item(i as u8)));
+    }
+    g.act(&house, 1, Act::Use(Target::Bricks));
+    let broke = g.has(F_TUNNEL) && g.door_boxes(&house).len() + 1 == bricked;
+    g.players[0].pos = v3(26.5, 0.0, 10.0);
+    g.act(&house, 1, Act::Use(Target::BackBar));
+    let inside_cannot = !g.has(F_BACKBAR);
+    g.players[0].pos = v3(26.5, 0.0, 13.0);
+    g.act(&house, 1, Act::Use(Target::BackBar));
+    line(
+        out,
+        &format!(
+            "passages:bricks hold bare hands {} crowbar breaks {} bar holds from inside {} lifts from yard {}",
+            no_bar_bare_hands,
+            broke,
+            inside_cannot,
+            g.has(F_BACKBAR)
+        ),
+    );
+    ok(
+        no_bar_bare_hands && broke && inside_cannot && g.has(F_BACKBAR),
+        "passages",
+        &mut fails,
+    );
+    puzzle_checks(&house, out, &mut fails);
+    // The plan, for drawing the floor plan from (scripts read these lines).
+    for (i, r) in house.rooms.iter().enumerate().skip(1) {
+        line(
+            out,
+            &format!(
+                "plan:room {} {} {:.1} {:.1} {:.1} {:.1} {}",
+                i,
+                r.lvl,
+                r.x0,
+                r.z0,
+                r.x1,
+                r.z1,
+                r.name.replace(' ', "_")
+            ),
+        );
+    }
+    for (i, d) in house.doors.iter().enumerate() {
+        if d.centre.y < -50.0 {
+            continue;
+        }
+        line(
+            out,
+            &format!(
+                "plan:door {} {} {:.2} {:.2}",
+                i, d.lvl, d.centre.x, d.centre.z
+            ),
+        );
+    }
+    for lvl in 1..4 {
+        for h in house::floor_holes(lvl) {
+            line(
+                out,
+                &format!(
+                    "plan:hole {} {:.1} {:.1} {:.1} {:.1}",
+                    lvl, h.0, h.1, h.2, h.3
+                ),
+            );
+        }
+    }
+    for h in &house.hides {
+        line(
+            out,
+            &format!(
+                "plan:hide {} {:.2} {:.2}",
+                level_of(h.at.y + 0.2),
+                h.at.x,
+                h.at.z
+            ),
+        );
+    }
+    for n in &house.notes {
+        line(
+            out,
+            &format!(
+                "plan:note {} {:.2} {:.2}",
+                level_of(n.pos.y - 0.5),
+                n.pos.x,
+                n.pos.z
+            ),
+        );
+    }
+    let f = &house.fix;
+    for (name, p) in [
+        ("keypad", f.keypad),
+        ("fuse_box", f.fuse_box),
+        ("safe", f.safe),
+        ("car", f.car),
+        ("garage_button", f.garage_button),
+        ("hatch", f.hatch_pull),
+        ("clock", f.clock),
+        ("flare_gun", f.flare_box),
+        ("gate_dial", f.gate_dial),
+        ("attic_glass", f.attic_scratch),
+        ("piano", f.piano),
+        ("cot", f.cot),
+        ("dumb_low", f.dumb.add(v3(0.0, 0.3, 0.0))),
+        ("dumb_high", f.dumb.add(v3(0.0, 3.3, 0.0))),
+        ("slab", f.slab.add(v3(0.0, 0.5, 0.0))),
+        ("lever_a", f.levers[0]),
+        ("lever_b", f.levers[1]),
+        ("doll_tomb", f.doll_tomb.add(v3(0.0, 0.3, 0.0))),
+    ] {
+        line(
+            out,
+            &format!(
+                "plan:fix {} {} {:.2} {:.2}",
+                name,
+                level_of(p.y - 0.3),
+                p.x,
+                p.z
+            ),
+        );
+    }
+    // The story: every note spot has a note with words, each story note
+    // turns up once, and the ones that belong to a room are found there.
+    let mut story_ok = true;
+    let mut seen_notes = 0usize;
+    for seed in [3u32, 77, 1234, 9001] {
+        let g = Game::new(&house, seed);
+        let mut ids: Vec<u8> = g.notes.clone();
+        story_ok &= g.notes.iter().all(|id| !note_text(*id, &g).is_empty());
+        for (room, id) in STORY_ROOMS {
+            story_ok &= g
+                .notes
+                .iter()
+                .enumerate()
+                .any(|(i, n)| *n == id && house.notes[i].room == room);
+        }
+        ids.sort();
+        let before = ids.len();
+        ids.dedup();
+        story_ok &= ids.len() == before;
+        seen_notes = ids.len();
+    }
+    line(
+        out,
+        &format!(
+            "story:{} note spots, {} story notes, every one once with words and in its room {}",
+            seen_notes,
+            STORY.len(),
+            story_ok
+        ),
+    );
+    ok(
+        story_ok && seen_notes == STORY.len() + 2,
+        "story_notes",
+        &mut fails,
+    );
     // A bear trap shuts on a foot, holds it, and he hears it.
     let mut g = Game::new(&house, 21);
     g.players[0].present = true;
@@ -2678,6 +3528,8 @@ fn quick(out: &OutputStream) -> i32 {
     g.keeper.pos = v3(9.3, 2.9, 1.0);
     g.keeper.state = KState::Chase;
     g.keeper.target = 1;
+    // He saw them go down: he heads for where they were.
+    g.keeper.last_seen = g.players[0].pos;
     g.day_time = 300.0;
     let mut low = 9.0f32;
     for _ in 0..(30 * 12) {
@@ -3022,6 +3874,7 @@ fn quick(out: &OutputStream) -> i32 {
             return 1;
         }
     }
+    r.set_cells(house.cells.clone());
     let (w, h) = (320u32, 180u32);
     if let Err(why) = r.resize(w, h) {
         line(out, &format!("resize:failed {why}"));
@@ -3223,6 +4076,7 @@ impl Guest for Component {
         let seed = opt.seed.unwrap_or((t0 as u32) ^ 0x5eed_0001);
         let mut app = App::new(seed, settings, &opt.hub);
         app.level = opt.level;
+        app.net.want_best = !opt.nobest;
         let gen_ms = (clock::monotonic_nanos() - t0) / 1_000_000;
         let mut r = match Renderer::new(
             device,
@@ -3244,6 +4098,7 @@ impl Guest for Component {
             line(&out, &l);
         }
         r.scale = 1.0;
+        r.set_cells(app.house.cells.clone());
         let touch_screen = matches!(screen::facts(win).input, screen::InputKind::Touch);
         let mut quality = Quality::new(opt.quality.unwrap_or(app.settings.quality), touch_screen);
         app.sound = Sound::open();
@@ -3294,6 +4149,25 @@ impl Guest for Component {
             app.new_house(seed);
             app.game.day = opt.day;
             app.game.flags |= opt.flags;
+            let mut left = opt.pieces;
+            for it in app.game.items.iter_mut() {
+                if it.kind == MAP_PIECE && left > 0 {
+                    it.gone = true;
+                    left -= 1;
+                }
+            }
+            app.game.map_live = opt.map_live;
+            app.me.map = opt.map;
+            if let Some(d) = opt.dumb {
+                app.game.dumb = d;
+                app.game.dumb_up = d > 0.5;
+            }
+            if opt.slab {
+                app.game.slab_by = 2;
+                let d = D_SLAB as usize;
+                app.game.door_want[d] = true;
+                app.game.door_open[d] = 1.0;
+            }
             if opt.flags & F_HATCH != 0 {
                 app.game.hatch_open = 1.0;
             }
@@ -3407,7 +4281,11 @@ impl Guest for Component {
             }
             "play" => set_scene(&mut app, &opt),
             _ => {
-                if opt.at.is_some() || opt.keeper.is_some() || opt.tour.is_some() {
+                // `start=N` goes through the lobby; the spots are taken once
+                // the house starts.
+                if (opt.at.is_some() || opt.keeper.is_some() || opt.tour.is_some())
+                    && opt.start_at == 0
+                {
                     set_scene(&mut app, &opt);
                 }
             }
@@ -3460,6 +4338,7 @@ impl Guest for Component {
         let mut hover: Option<(f32, f32)> = None;
         let mut want_capture = false;
         let mut saved_ok = true;
+        let mut placed = opt.start_at == 0;
         let mut tour: Option<Tour> = opt.tour.clone().map(|k| Tour {
             jobs: tour_jobs(&k, &app.house),
             at: 0,
@@ -3473,6 +4352,8 @@ impl Guest for Component {
             stair_wait: 0.0,
             catches_seen: 0,
             hiding: None,
+            hold_t: 0.0,
+            replan: 0.0,
         });
         loop {
             let mut fr = Frame::default();
@@ -3640,6 +4521,29 @@ impl Guest for Component {
                             }
                         ));
                     }
+                    Incoming::Host(p) => {
+                        let rtt: Vec<String> = (1..=4usize)
+                            .filter(|q| app.net.rtt[*q] > 0)
+                            .map(|q| format!("{}:{}", q, app.net.rtt[q]))
+                            .collect();
+                        line(
+                            &out,
+                            &format!("host:chosen {} me {} rtt {}", p, app.net.me, rtt.join(",")),
+                        );
+                        if !app.started && matches!(app.screen, Screen::Lobby) {
+                            app.host_was = p;
+                            if p == app.me_n() {
+                                let (seed, lvl, film, _) = app.go.take().unwrap_or((
+                                    (clock::monotonic_nanos() as u32) ^ 0xbeef,
+                                    app.level,
+                                    false,
+                                    0.0,
+                                ));
+                                app.start_hosting(seed, lvl, film, &out);
+                                want_capture = true;
+                            }
+                        }
+                    }
                     Incoming::Peer(t) => app.on_peer(&t, &out),
                     Incoming::Bytes(b) => {
                         if let Some(pk) = talk::unpack(&b) {
@@ -3662,6 +4566,18 @@ impl Guest for Component {
                 let here = q == app.me_n() || (app.net.online() && app.net.present[q as usize]);
                 if !here {
                     app.game.players[(q - 1) as usize].present = false;
+                }
+            }
+            if !placed && app.started {
+                placed = true;
+                if let Some((p, yaw)) = opt.at {
+                    app.me.pos = p;
+                    app.me.yaw = yaw;
+                    app.me.wake = 0.0;
+                }
+                if let (Some((p, _)), true) = (opt.keeper, app.is_host()) {
+                    app.game.keeper.pos = p;
+                    app.game.keeper.state = KState::Patrol;
                 }
             }
             let host_now = app.net.host();
@@ -4077,19 +4993,36 @@ impl Guest for Component {
                     if clicked(B_LEVEL) && host {
                         app.level = (app.level + 1) % 3;
                     }
-                    if (clicked(B_START) || auto_start) && host && app.net.link == Link::Live {
-                        let by_hand = !auto_start;
+                    let auto_now = auto_start && app.net.count() >= opt.start_at;
+                    let going = app.go.is_some() || app.net.moving > 0.0;
+                    if (clicked(B_START) || auto_now)
+                        && host
+                        && app.net.link == Link::Live
+                        && !going
+                    {
+                        let by_hand = !auto_now;
                         auto_start = false;
-                        app.new_house((clock::monotonic_nanos() as u32) ^ 0xbeef);
-                        app.screen = Screen::Play;
-                        want_capture = true;
-                        line(&out, &format!("started:house {} as host", app.net.code));
+                        let seed = (clock::monotonic_nanos() as u32) ^ 0xbeef;
                         // Opened straight into play by a test: no story.
-                        if by_hand || opt.film.is_some() {
-                            app.maybe_film();
-                            if app.screen == Screen::Film {
-                                line(&out, "film:start");
-                            }
+                        let film = by_hand || opt.film.is_some();
+                        if app.net.best && app.net.count() > 1 {
+                            // The hub places the house for everyone and names
+                            // the host; whoever it names builds this house.
+                            app.go = Some((seed, app.level, film, app.time));
+                            app.net
+                                .send(&format!("G {} {} {}", seed, app.level, film as u8));
+                            app.net.ask_play();
+                            line(&out, &format!("play:asked {}", app.net.code));
+                        } else {
+                            app.start_hosting(seed, app.level, film, &out);
+                            want_capture = true;
+                        }
+                    } else if let Some((seed, lvl, film, at)) = app.go {
+                        // No word from the hub: start here, as before.
+                        if app.time - at > 10.0 && app.net.lead.is_none() && host {
+                            line(&out, "play:no answer from the hub, starting here");
+                            app.start_hosting(seed, lvl, film, &out);
+                            want_capture = true;
                         }
                     } else if clicked(B_BACK) || pressed("escape") {
                         app.net.close();
@@ -4104,7 +5037,11 @@ impl Guest for Component {
                             }
                         })
                         .count() as f32;
-                    let buttons = if host { 3.0 } else { 1.0 };
+                    let buttons = if host && app.go.is_none() && app.net.moving <= 0.0 {
+                        3.0
+                    } else {
+                        1.0
+                    };
                     let c = ui.columns(
                         84.0,
                         0.8 * (14.0 + 13.0 * here) + 2.0 + 16.0 + buttons * 16.0 - 3.0,
@@ -4114,7 +5051,9 @@ impl Guest for Component {
                     ui.left(&c);
                     let pcx = if c.two { c.lx } else { menu_screen.0 * 0.5 };
                     ui.centre("THE HOUSE", c.ly, px * 2.0, INK);
+                    let starting = app.go.is_some() || app.net.moving > 0.0;
                     let status = match &app.net.link {
+                        _ if starting => String::from("STARTING..."),
                         Link::Connecting => String::from("KNOCKING..."),
                         Link::Live => String::from("THE DOOR IS OPEN"),
                         Link::Full => String::from("THAT HOUSE IS FULL"),
@@ -4128,7 +5067,11 @@ impl Guest for Component {
                         &status,
                         c.ly + px * 20.0,
                         px,
-                        if app.net.link == Link::Live { DIM } else { RED },
+                        if app.net.link == Link::Live || starting {
+                            DIM
+                        } else {
+                            RED
+                        },
                     );
                     // Copy the code, or a link that opens straight into
                     // this house (the tab says where Hush was opened from).
@@ -4202,7 +5145,7 @@ impl Guest for Component {
                     y = draw_roster(&mut ui, &app, rcx, y, px, false);
                     y += px * 4.0;
                     let level_label = format!("DIFFICULTY: {}", rules(app.level).name);
-                    let items: Vec<(u32, &str)> = if host {
+                    let items: Vec<(u32, &str)> = if host && !starting {
                         vec![
                             (B_LEVEL, level_label.as_str()),
                             (B_START, "START"),
@@ -4275,7 +5218,7 @@ impl Guest for Component {
                     ui.right(&c);
                     let mut y = if c.two { c.ry } else { y + px * 4.0 };
                     let kx = if c.two { c.rx } else { menu_screen.0 * 0.5 };
-                    let rows: [(&str, &str); 9] = [
+                    let rows: [(&str, &str); 10] = [
                         ("MOUSE", "LOOK"),
                         ("W A S D", "WALK"),
                         ("SHIFT", "RUN (HE HEARS IT)"),
@@ -4284,6 +5227,7 @@ impl Guest for Component {
                         ("F", "TORCH"),
                         ("G, Q", "DROP, THROW"),
                         ("R", "FIT A BATTERY"),
+                        ("M", "THE CHALK MAP"),
                         ("ESC", "PAUSE"),
                     ];
                     // Keys and what they do, both halves fitted to the column.
@@ -4510,7 +5454,16 @@ impl Guest for Component {
                     ui.left(&c);
                     let won = app.screen == Screen::Won;
                     if won {
-                        ui.centre("YOU GOT OUT", c.ly, px * 3.0, PALE);
+                        ui.centre(
+                            if app.game.has(F_REST) {
+                                "SHE IS AT REST"
+                            } else {
+                                "YOU GOT OUT"
+                            },
+                            c.ly,
+                            px * 3.0,
+                            PALE,
+                        );
                         ui.centre(&app.win_how.clone(), c.ly + px * 30.0, px, INK);
                     } else {
                         ui.centre("THE HOUSE KEEPS YOU", c.ly, px * 3.0, RED);
@@ -4867,6 +5820,54 @@ impl Guest for Component {
                     app.send_me();
                     app.send_p = if opt.oldnet { 1.0 / 15.0 } else { 1.0 / 20.0 };
                 }
+                // For the proof: the round trip to the host, once a second.
+                if opt.synclog && app.net.online() {
+                    app.q_t -= dt;
+                    if app.q_t <= 0.0 {
+                        app.q_t = 1.0;
+                        if !app.is_host() {
+                            app.net.send(&format!("Q {} {:.4}", app.me_n(), app.wall));
+                        }
+                        line(
+                            &out,
+                            &format!(
+                                "net:rtt room {} host {} to-host {}",
+                                app.net.rtt[app.me_n() as usize],
+                                app.net.host(),
+                                app.net.rtt_to_host()
+                            ),
+                        );
+                    }
+                }
+                // For the proof: a door opened and shut every few seconds,
+                // and how long until this machine sees it move.
+                if let Some(d) = opt.poke.map(|d| d as usize) {
+                    if d < app.game.door_want.len() && app.time - app.started_at > 6.0 {
+                        if let Some((pd, want, t0)) = app.poke_wait {
+                            if app.game.door_want[pd] == want {
+                                line(
+                                    &out,
+                                    &format!("door:seen {} {:.0}", pd, (app.wall - t0) * 1000.0),
+                                );
+                                app.poke_wait = None;
+                            } else if app.wall - t0 > 3.0 {
+                                line(&out, &format!("door:lost {}", pd));
+                                app.poke_wait = None;
+                            }
+                        }
+                        app.poke_t -= dt;
+                        if app.poke_t <= 0.0 && app.poke_wait.is_none() {
+                            app.poke_t = 3.0;
+                            let want = !app.game.door_want[d];
+                            app.poke_wait = Some((d, want, app.wall));
+                            app.act(Act::Use(Target::Door(d as u8)));
+                            if app.game.door_want[d] == want {
+                                line(&out, &format!("door:seen {} 0", d));
+                                app.poke_wait = None;
+                            }
+                        }
+                    }
+                }
 
                 // Caught: his face, the dark, and waking again.
                 if let Some(t) = app.me.caught.as_mut() {
@@ -4943,6 +5944,19 @@ impl Guest for Component {
                 let typing = chat_was_open || app.chat_open;
                 if touch.pressed.contains(&T_WHO) {
                     app.roster_open = !app.roster_open;
+                }
+                if touch.pressed.contains(&T_MAP) || (!typing && fr.keys.iter().any(|x| x == "m")) {
+                    app.me.map = !app.me.map;
+                    if app.me.map {
+                        line(
+                            &out,
+                            &format!(
+                                "map:open pieces {} live {:.0}",
+                                app.game.map_pieces(),
+                                app.game.map_live
+                            ),
+                        );
+                    }
                 }
                 app.roster_shown = app.net.online()
                     && (app.roster_open
@@ -5122,6 +6136,31 @@ impl Guest for Component {
                         app.me.yaw += wrap_angle(yaw - app.me.yaw) * (dt * 8.0).min(1.0);
                     }
                 }
+                if let Some([ax, az, bx, bz]) = opt.pace {
+                    let (gx, gz) = if app.pace_leg { (bx, bz) } else { (ax, az) };
+                    let (dx, dz) = (gx - app.me.pos.x, gz - app.me.pos.z);
+                    if dx * dx + dz * dz < 0.09 {
+                        app.pace_leg = !app.pace_leg;
+                    } else {
+                        mv = (0.0, 1.0);
+                        let yaw = (-dx).atan2(-dz);
+                        app.me.yaw += wrap_angle(yaw - app.me.yaw) * (dt * 8.0).min(1.0);
+                    }
+                }
+                // Holding the crypt's stone aside: you stand braced. A step
+                // lets it go.
+                if app.game.slab_by == me && (mv.0 != 0.0 || mv.1 != 0.0) {
+                    let moving = pressed("w")
+                        || pressed("s")
+                        || pressed("a")
+                        || pressed("d")
+                        || touch.stick.0.abs() + touch.stick.1.abs() > 0.6;
+                    if moving {
+                        app.act(Act::Use(Target::Slab));
+                        app.game.slab_by = 0;
+                    }
+                    mv = (0.0, 0.0);
+                }
                 if pressed("c") || touch.pressed.contains(&T_CROUCH) {
                     app.me.crouch = !app.me.crouch;
                 }
@@ -5274,13 +6313,36 @@ impl Guest for Component {
                     if use_press || pressed("enter") || pressed("space") || !clicks.is_empty() {
                         app.me.reading = None;
                     }
-                } else if let Some((safe, code)) = app.me.pad.as_mut() {
-                    let len = if *safe { 3 } else { 4 };
-                    take_typing(code, &fr.typed, len, true);
+                } else if let Some((mode, code)) = app.me.pad.as_mut() {
+                    let len = pad_len(*mode);
+                    let mut keys_hit: Vec<usize> = Vec::new();
+                    if *mode == PAD_PIANO {
+                        // Letters as the keys are named, or 1..7.
+                        for c in fr.typed.chars() {
+                            let k = match c.to_ascii_uppercase() {
+                                'C' | '1' => Some(0),
+                                'D' | '2' => Some(1),
+                                'E' | '3' => Some(2),
+                                'F' | '4' => Some(3),
+                                'G' | '5' => Some(4),
+                                'A' | '6' => Some(5),
+                                'B' | '7' => Some(6),
+                                _ => None,
+                            };
+                            if let Some(k) = k {
+                                if code.len() < len {
+                                    code.push((b'1' + k as u8) as char);
+                                    keys_hit.push(k);
+                                }
+                            }
+                        }
+                    } else {
+                        take_typing(code, &fr.typed, len, true);
+                    }
                     if pressed("backspace") {
                         code.pop();
                     }
-                    let (safe, code_now) = (*safe, code.clone());
+                    let (mode, code_now) = (*mode, code.clone());
                     // Buttons on screen for a mouse or a finger.
                     for (id, rect) in prev_buttons.iter() {
                         if *id >= B_PAD
@@ -5289,7 +6351,11 @@ impl Guest for Component {
                         {
                             let d = *id - B_PAD;
                             if let Some((_, c)) = app.me.pad.as_mut() {
-                                if d < 10 && c.len() < len {
+                                if mode == PAD_PIANO && (1..=7).contains(&d) && c.len() < len {
+                                    c.push((b'0' + d as u8) as char);
+                                    keys_hit.push(d as usize - 1);
+                                } else if mode == PAD_PIANO && d < 10 {
+                                } else if d < 10 && c.len() < len {
                                     c.push((b'0' + d as u8) as char);
                                 } else if d == 10 {
                                     c.pop();
@@ -5299,10 +6365,18 @@ impl Guest for Component {
                             }
                         }
                     }
+                    for k in keys_hit {
+                        app.me.played_at = app.time;
+                        let at = app.house.fix.piano;
+                        let ear = app.ear();
+                        if let Some(s) = app.sound.as_mut() {
+                            s.at(S_KEYS + k, at, 1.0, 30.0, &ear);
+                        }
+                    }
                     if let Some((_, c)) = app.me.pad.as_ref() {
                         if c.len() == len {
                             let v: u16 = c.parse().unwrap_or(0);
-                            app.act(if safe { Act::SafeCode(v) } else { Act::Code(v) });
+                            app.act(pad_act(mode, v));
                             if let Some(s) = app.sound.as_mut() {
                                 s.play(S_TICK, 0.6);
                             }
@@ -5337,12 +6411,28 @@ impl Guest for Component {
                                 app.noise(pos, 0.08);
                             }
                             Target::Keypad if app.game.has(F_POWER) && !app.game.has(F_KEYPAD) => {
-                                app.me.pad = Some((false, String::new()))
+                                app.me.pad = Some((PAD_KEYPAD, String::new()))
                             }
                             Target::Safe if !app.game.has(F_SAFE) => {
-                                app.me.pad = Some((true, String::new()))
+                                app.me.pad = Some((PAD_SAFE, String::new()))
                             }
-                            Target::Keypad | Target::Safe => {}
+                            Target::GateDial if !app.game.has(F_GATE) => {
+                                app.me.pad = Some((PAD_GATE, String::new()))
+                            }
+                            Target::Clock if !app.game.has(F_CLOCK) => {
+                                app.me.pad = Some((PAD_CLOCK, String::new()))
+                            }
+                            Target::Piano if !app.game.has(F_REST) => {
+                                app.me.pad = Some((PAD_PIANO, String::new()))
+                            }
+                            Target::AtticWindow => {
+                                app.me.reading = Some(NOTE_GATE);
+                            }
+                            Target::Keypad
+                            | Target::Safe
+                            | Target::GateDial
+                            | Target::Clock
+                            | Target::Piano => {}
                             _ => {
                                 app.act(Act::Use(t));
                                 if let Some(s) = app.sound.as_mut() {
@@ -5694,6 +6784,36 @@ impl Guest for Component {
 
                 // The scripted tour (for proofs): walk a list of jobs.
             }
+            // The host got out first: the others are still inside, so the
+            // house goes on for them (him, the doors, their escape), told
+            // to them as it was while the host played.
+            if app.screen == Screen::Won
+                && app.started
+                && app.is_host()
+                && app.net.online()
+                && app.game.players.iter().any(|p| p.present && !p.escaped)
+            {
+                app.game.step(&app.house, dt);
+                let fresh: Vec<Ev> = app
+                    .game
+                    .events
+                    .iter()
+                    .filter(|e| e.id > app.last_ev)
+                    .copied()
+                    .collect();
+                for e in fresh {
+                    app.last_ev = app.last_ev.max(e.id);
+                    app.on_event(e, &out);
+                }
+                app.send_s -= dt;
+                if app.send_s <= 0.0 {
+                    app.seq += 1;
+                    app.game.sent_at = app.wall;
+                    let s = app.game.snapshot(app.seq);
+                    app.net.send(&s);
+                    app.send_s = 0.05;
+                }
+            }
             // Watching the story in a house: the host's clock runs it and
             // tells the others; everyone still says where they are.
             if app.screen == Screen::Film && app.started && !app.film_replay {
@@ -5908,7 +7028,20 @@ impl Guest for Component {
                     shot.fog,
                 )
             } else {
-                (camera(eye, yaw, pitch, aspect), 0.022, 0.11)
+                // Under the sky the air is thinner and the moon reaches
+                // further than any lamp indoors.
+                let out_room = matches!(
+                    app.house.room_at(eye),
+                    house::OUTSIDE | house::PORCH | house::GREENHOUSE
+                );
+                let want = if out_room { 1.0 } else { 0.0 };
+                app.outdoor += (want - app.outdoor) * (dt * 3.0).min(1.0);
+                let o = app.outdoor;
+                (
+                    camera(eye, yaw, pitch, aspect),
+                    0.075 + 0.01 * o,
+                    0.11 - 0.065 * o,
+                )
             };
             let v = View {
                 view_proj,
@@ -5938,6 +7071,11 @@ impl Guest for Component {
                 }
                 s.pump(dt);
             }
+            r.parts = if film_now.is_some() {
+                u32::MAX
+            } else {
+                seen_parts(&app.house, &app.game, eye)
+            };
             let began = clock::monotonic_nanos();
             match r.present(&v) {
                 Ok(true) => frames += 1,
@@ -6031,7 +7169,7 @@ impl Guest for Component {
                 line(
                     &out,
                     &format!(
-                        "fps={:.1} frame-ms={:.2} size={}x{} render={}x{} quality={} screen={:?} film={:.1} day={} me={} host={} players={} pos={:.1},{:.1},{:.1} yaw={:.0} pitch={:.0} captured={} room={} keeper={:.1},{:.1},{:.1} kstate={} flags={} held={} light={} hidden={} net={:?} sent={} recv={} paused={} still={}",
+                        "fps={:.1} frame-ms={:.2} size={}x{} render={}x{} quality={} screen={:?} film={:.1} day={} me={} host={} players={} pos={:.1},{:.1},{:.1} yaw={:.0} pitch={:.0} captured={} room={} keeper={:.1},{:.1},{:.1} kstate={} flags={} held={} light={} hidden={} net={:?} sent={} recv={} paused={} still={} drawn={} seen={:x}",
                         fps,
                         busy as f32 / 1e6 / frames.max(1) as f32,
                         sw,
@@ -6064,7 +7202,9 @@ impl Guest for Component {
                         app.net.sent,
                         app.net.received,
                         app.paused,
-                        still_shot
+                        still_shot,
+                        r.drawn,
+                        r.parts
                     ),
                 );
                 frames = 0;
@@ -6118,8 +7258,8 @@ fn draw_film(ui: &mut Ui, i: usize, local: f32, online: bool, touch: bool, safe:
     let px = if w < h {
         (ui.density * 2.0).round().max(2.0)
     } else {
-        (h.min(w * 0.75) / 220.0)
-            .max(ui.density * 1.8)
+        (h.min(w * 0.75) / 165.0)
+            .max(ui.density * 2.2)
             .round()
             .max(2.0)
     };
@@ -6337,6 +7477,134 @@ fn draw_roster(ui: &mut Ui, app: &App, cx: f32, top: f32, px: f32, playing: bool
         y += row_h;
     }
     top + h
+}
+
+/// Elias's chalk map: the pieces found so far, the floor you stand on, and
+/// for a little while after the bell strikes twelve, everyone in the house.
+fn draw_map(ui: &mut Ui, app: &App, w: f32, h: f32, px: f32) {
+    let g = &app.game;
+    let pieces = g.map_pieces();
+    let lvl = level_of(app.me.pos.y + 0.2);
+    let (gx0, gz0, gx1, gz1) = GROUNDS;
+    let (mw, mh) = (gx1 - gx0, gz1 - gz0);
+    let k = ((w * 0.92) / mw).min((h * 0.72) / mh);
+    let (pw, ph) = (mw * k, mh * k);
+    let (x0, y0) = ((w - pw) * 0.5, (h - ph) * 0.5 + px * 6.0);
+    ui.rect(0.0, 0.0, w, h, [0.0, 0.0, 0.0, 0.55]);
+    ui.rect(
+        x0 - px * 3.0,
+        y0 - px * 3.0,
+        pw + px * 6.0,
+        ph + px * 6.0,
+        [0.018, 0.02, 0.022, 0.97],
+    );
+    let to = |x: f32, z: f32| (x0 + (x - gx0) * k, y0 + (z - gz0) * k);
+    let third = |x: f32| -> u8 {
+        if x < gx0 + mw / 3.0 {
+            0
+        } else if x < gx0 + mw * 2.0 / 3.0 {
+            1
+        } else {
+            2
+        }
+    };
+    // Which thirds are found: the pieces in the order they were taken.
+    let found = |t: u8| t < pieces;
+    let chalk: Rgba = [0.86, 0.86, 0.8, 0.9];
+    let faint: Rgba = [0.86, 0.86, 0.8, 0.25];
+    let line_w = (px * 0.5).max(1.0);
+    let outline = |ui: &mut Ui, ax: f32, az: f32, bx: f32, bz: f32, col: Rgba| {
+        let (a, b) = (to(ax, az), to(bx, bz));
+        ui.rect(a.0, a.1, b.0 - a.0, line_w, col);
+        ui.rect(a.0, b.1 - line_w, b.0 - a.0, line_w, col);
+        ui.rect(a.0, a.1, line_w, b.1 - a.1, col);
+        ui.rect(b.0 - line_w, a.1, line_w, b.1 - a.1, col);
+    };
+    for t in 0..3u8 {
+        if !found(t) {
+            // A torn gap where a piece is missing.
+            let (a, _) = to(gx0 + mw * t as f32 / 3.0, gz0);
+            ui.rect(a, y0, pw / 3.0, ph, [0.0, 0.0, 0.0, 0.95]);
+        }
+    }
+    if lvl == 1 {
+        for t in 0..3u8 {
+            if found(t) {
+                let ax = gx0 + mw * t as f32 / 3.0;
+                outline(ui, ax, gz0, ax + mw / 3.0, gz1, faint);
+            }
+        }
+    }
+    for r in app.house.rooms.iter().skip(1) {
+        let cx = (r.x0 + r.x1) * 0.5;
+        if r.lvl as usize != lvl || !found(third(cx)) {
+            continue;
+        }
+        outline(ui, r.x0, r.z0, r.x1, r.z1, chalk);
+        let tpx = (px * 0.5).max(ui.density).round();
+        let name = r.name.to_uppercase();
+        if ui.width(&name, tpx) < (r.x1 - r.x0) * k * 0.92 {
+            let (c, m) = (to(cx, (r.z0 + r.z1) * 0.5), tpx * 3.5);
+            ui.centre_at(&name, c.0, c.1 - m, tpx, faint);
+        }
+    }
+    let live = g.map_live > 0.0 && pieces >= 3;
+    if live {
+        let dot = |ui: &mut Ui, p: V3, col: Rgba, r: f32| {
+            let (x, y) = to(p.x, p.z);
+            let here = level_of(p.y + 0.2) == lvl;
+            ui.disc(x, y, r, col, !here);
+        };
+        let tpx = (px * 0.6).max(ui.density).round();
+        let mut tag = |ui: &mut Ui, p: V3, s: &str, col: Rgba| {
+            let (x, y) = to(p.x, p.z);
+            ui.text(s, x + px * 2.6, y - tpx * 3.5, tpx, col);
+        };
+        for (i, pl) in g.players.iter().enumerate() {
+            if pl.present && !pl.escaped {
+                let c = PLAYER_COLOURS[i];
+                let col = [c[0], c[1], c[2], 1.0];
+                dot(ui, pl.pos, col, px * 1.6);
+                if i as u8 + 1 == app.me_n() {
+                    tag(ui, pl.pos, "YOU", col);
+                } else if !pl.name.is_empty() {
+                    tag(ui, pl.pos, &pl.name.clone(), col);
+                }
+            }
+        }
+        dot(ui, g.keeper.pos, RED, px * 2.4);
+        tag(ui, g.keeper.pos, "HIM", RED);
+        dot(ui, g.pale.pos, [0.9, 0.9, 1.0, 0.85], px * 1.2);
+        tag(ui, g.pale.pos, "HER", [0.9, 0.9, 1.0, 0.85]);
+    }
+    let floor = [
+        "THE CRYPT AND CELLARS",
+        "THE GROUND FLOOR AND GROUNDS",
+        "UPSTAIRS",
+        "THE ATTIC",
+    ];
+    ui.centre("THE CHALK MAP", y0 - px * 20.0, px * 1.4, INK);
+    ui.centre(
+        &format!("{}  -  {} OF 3 PIECES", floor[lvl.min(3)], pieces),
+        y0 - px * 9.0,
+        (px * 0.75).round().max(2.0),
+        DIM,
+    );
+    let foot = if pieces == 0 {
+        String::from("NOTHING YET. ITS PIECES ARE LOCKED AWAY IN THE HOUSE")
+    } else if live {
+        format!("THE CHALK IS MOVING. {} SECONDS", g.map_live.ceil() as u32)
+    } else if pieces < 3 {
+        String::from("TORN. FIND THE REST OF IT")
+    } else {
+        String::from("THE CHALK IS COLD. IT WAKES WHEN THE CHAPEL BELL STRIKES TWELVE")
+    };
+    ui.centre(
+        &foot,
+        y0 + ph + px * 6.0,
+        (px * 0.75).round().max(2.0),
+        if live { PALE } else { DIM },
+    );
 }
 
 fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f32) {
@@ -6664,33 +7932,55 @@ fn hud_play(ui: &mut Ui, app: &App, prompt: Option<&str>, touch: &Touch, _fps: f
             DIM,
         );
     }
-    if let Some((safe, code)) = app.me.pad.as_ref() {
-        let len = if *safe { 3 } else { 4 };
+    if app.me.map {
+        draw_map(ui, app, w, h, px);
+    }
+    if let Some((mode, code)) = app.me.pad.as_ref() {
+        let len = pad_len(*mode);
         let pw = px * 70.0;
         let ph = px * 100.0;
         let (x0, y0) = ((w - pw) * 0.5, (h - ph) * 0.5);
         ui.panel(x0, y0, pw, ph);
         ui.centre(
-            if *safe {
-                "THE SAFE'S DIAL"
-            } else {
-                "THE KEYPAD"
+            match *mode {
+                PAD_SAFE => "THE SAFE'S DIAL",
+                PAD_GATE => "THE GATE'S DIAL",
+                PAD_CLOCK => "SET THE HANDS: AN HOUR, 01 TO 12",
+                PAD_PIANO => "THE PIANO: FIVE NOTES",
+                _ => "THE KEYPAD",
             },
             y0 + px * 5.0,
             px,
             DIM,
         );
-        let mut shown = code.clone();
+        let mut shown: String = if *mode == PAD_PIANO {
+            code.chars()
+                .map(|c| {
+                    let k = (c as u8).saturating_sub(b'1') as usize;
+                    KEYS[k.min(6)]
+                })
+                .collect::<Vec<&str>>()
+                .join("")
+        } else {
+            code.clone()
+        };
         while shown.chars().count() < len {
             shown.push('-');
         }
         ui.centre(&shown, y0 + px * 16.0, px * 2.0, PALE);
-        let keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "<", "0", "X"];
+        let keys: &[&str] = if *mode == PAD_PIANO {
+            &["C", "D", "E", "F", "G", "A", "B", "<", "X"]
+        } else {
+            &["1", "2", "3", "4", "5", "6", "7", "8", "9", "<", "0", "X"]
+        };
         for (i, label) in keys.iter().enumerate() {
             let (col, row) = (i % 3, i / 3);
             let id = match *label {
                 "<" => B_PAD + 10,
                 "X" => B_PAD + 11,
+                d if *mode == PAD_PIANO => {
+                    B_PAD + 1 + KEYS.iter().position(|k| *k == d).unwrap_or(0) as u32
+                }
                 d => B_PAD + d.parse::<u32>().unwrap_or(0),
             };
             let cx = x0 + pw * (0.25 + col as f32 * 0.25);
@@ -6843,11 +8133,28 @@ enum Job {
     Hide(u8),
     Keypad,
     Safe,
+    /// The four numbers at the gate's dial, in the lodge.
+    Gate,
+    /// Read the numbers off the attic's round window.
+    Glass,
     Battery,
     Throw,
     Caught,
+    /// Out of the front door and down the path to the lodge.
     Out,
+    /// Through the open gate and into the lane.
+    Leave,
     Wait(f32),
+    /// Wait here until the house has this flag (a partner's work).
+    WaitFlag(u32),
+    /// Both of you through the crypt's stone door: whoever is on the far
+    /// side holds it for the other; if neither is, the lower number holds
+    /// it from below while the other goes up, then the other way round.
+    Cross,
+    /// Stand at this lever until the partner is at the other, then pull.
+    Lever(u8),
+    /// Out through the open cart gate into the fields.
+    Cart,
 }
 
 /// The tour's walker: follows the Keeper's paths with the player's own
@@ -6859,6 +8166,11 @@ struct Walker {
     stuck: f32,
     best: f32,
     reach: f32,
+    /// Doors it has pushed open on this walk, and when (a door he shut
+    /// again is tried once more after a pause, never every frame).
+    tried: Vec<(usize, f32)>,
+    /// Times it has chosen its way again after getting stuck.
+    replans: u8,
 }
 
 struct Tour {
@@ -6877,6 +8189,10 @@ struct Tour {
     catches_seen: u32,
     /// Hiding until he has gone: which place, how long in it, on the way to it.
     hiding: Option<(u8, f32, bool)>,
+    /// Holding the stone: how long the partner has been away from it.
+    hold_t: f32,
+    /// Seconds to the next look at whether the way ahead runs into him.
+    replan: f32,
 }
 
 fn tour_jobs(kind: &str, house: &House) -> Vec<Job> {
@@ -6905,9 +8221,29 @@ fn tour_jobs(kind: &str, house: &House) -> Vec<Job> {
                     break;
                 }
             }
-            jobs.push(Job::Out);
+            jobs.extend([Job::Glass, Job::Out, Job::Gate, Job::Leave]);
             jobs
         }
+        // Two people, no front door: one opens the cellar, the other breaks
+        // the bricked wall through to the crypt; one holds the stone while
+        // the other goes up, then the other way round; across the grounds
+        // to a lever each, pulled together, and out of the cart gate.
+        "team1" => vec![
+            Job::Take(CELLAR_KEY),
+            Job::Use(Target::CellarLock, v3(8.0, 0.0, 0.5)),
+            Job::WaitFlag(F_TUNNEL),
+            Job::Cross,
+            Job::Lever(0),
+            Job::Cart,
+        ],
+        "team2" => vec![
+            Job::Take(CROWBAR),
+            Job::WaitFlag(F_CELLAR),
+            Job::Use(Target::Bricks, v3(1.2, -3.0, 7.25)),
+            Job::Cross,
+            Job::Lever(1),
+            Job::Cart,
+        ],
         "lose" => vec![
             Job::Wait(2.0),
             Job::Caught,
@@ -6951,7 +8287,10 @@ fn tour_jobs(kind: &str, house: &House) -> Vec<Job> {
             Job::Use(Target::Car, v3(20.2, 0.0, 3.2)),
             Job::Use(Target::GarageButton, v3(16.8, 0.0, 5.2)),
             Job::Wait(3.0),
+            Job::Glass,
             Job::Out,
+            Job::Gate,
+            Job::Leave,
         ],
     }
 }
@@ -6961,11 +8300,46 @@ impl App {
         let doors = self.game.door_boxes(&self.house);
         let from = self.house.nearest_node(self.me.pos, &doors);
         let to = self.house.nearest_node(goal, &[]);
-        let hatch = self.game.hatch_open > 0.9;
-        let cellar = self.game.has(F_CELLAR);
-        let path = self.house.path(from, to, &|e: &Edge| {
-            (!e.ladder || hatch) && (e.door != Some(D_BASEMENT) || cellar)
-        });
+        let g = &self.game;
+        let hatch = g.hatch_open > 0.9;
+        // A careful person goes round him: no way that passes within a few
+        // metres of where he stands, if there is another.
+        let k = g.keeper.pos;
+        let nodes = &self.house.nodes;
+        let clear_of_him = |e: &Edge| {
+            let (a, b) = (nodes[e.a], nodes[e.b]);
+            if (a.y - k.y).abs() > 1.6 && (b.y - k.y).abs() > 1.6 {
+                return true;
+            }
+            let ab = v3(b.x - a.x, 0.0, b.z - a.z);
+            let ak = v3(k.x - a.x, 0.0, k.z - a.z);
+            let t = clamp(ak.dot(ab) / ab.dot(ab).max(0.01), 0.0, 1.0);
+            ak.sub(ab.scale(t)).len() > 3.2
+        };
+        let open = |e: &Edge| {
+            (!e.ladder || hatch)
+                && match e.door {
+                    Some(D_BASEMENT) => g.has(F_CELLAR),
+                    Some(D_FRONT) => g.door_want[D_FRONT as usize],
+                    Some(D_GARAGE) => g.garage_lift > 0.7,
+                    Some(D_TUNNEL) => g.has(F_TUNNEL),
+                    Some(D_BACKDOOR) => g.has(F_BACKBAR),
+                    Some(D_GATE) => g.has(F_GATE),
+                    Some(D_CART) => g.has(F_LEVERS),
+                    Some(D_SLAB) => g.door_open[D_SLAB as usize] > 0.9 && g.slab_by != self.me_n(),
+                    _ => true,
+                }
+        };
+        let near = g.keeper.state != KState::Down && k.sub(self.me.pos).len() < 14.0;
+        let mut path = if near {
+            self.house
+                .path(from, to, &|e: &Edge| open(e) && clear_of_him(e))
+        } else {
+            Vec::new()
+        };
+        if path.is_empty() {
+            path = self.house.path(from, to, &open);
+        }
         let mut points: Vec<V3> = path.iter().map(|n| self.house.nodes[*n]).collect();
         points.push(goal);
         Walker {
@@ -6975,8 +8349,33 @@ impl App {
             stuck: 0.0,
             best: f32::MAX,
             reach,
+            tried: Vec::new(),
+            replans: 0,
         }
     }
+}
+
+/// Past the crypt's stone: on the steps above it, in the chapel or out on
+/// the grounds (the team's way never opens the house's own doors).
+fn far_of_stone(app: &App, q: V3) -> bool {
+    let sl = app.house.fix.slab;
+    let on_steps = q.z > sl.z + 0.25 && q.x < -11.2 && q.x > -13.0 && q.y > -3.2 && q.y < 0.6;
+    on_steps
+        || matches!(
+            app.house.room_at(q.add(v3(0.0, 0.3, 0.0))),
+            house::OUTSIDE | house::CHAPEL | house::PORCH | house::GREENHOUSE | house::LODGE
+        )
+}
+
+/// Where the other player in the house is (the tour's partner), if anyone.
+fn partner_pos(app: &App) -> Option<V3> {
+    let me = app.me_n();
+    app.game
+        .players
+        .iter()
+        .enumerate()
+        .find(|(q, pl)| pl.present && *q as u8 + 1 != me && !pl.escaped)
+        .map(|(_, pl)| pl.pos)
 }
 
 /// Where the tour's legs go this frame: (forward, yaw), or None when there.
@@ -7005,16 +8404,39 @@ fn walker_drive(app: &mut App, w: &mut Walker, dt: f32, out: &OutputStream) -> O
     } else {
         w.stuck += dt;
     }
-    // A shut door in the way: open it, as a person would.
+    // A shut door in the way: open it, as a person would. Only the one on
+    // the way to the next point, and not again straight after he shut it.
     let me = app.me_n();
     let n_doors = app.house.doors.len();
+    let now = app.time;
     for i in 0..n_doors {
         let door_centre = app.house.doors[i].centre;
-        if i == D_FRONT as usize || i == D_GARAGE as usize || app.game.door_want[i] {
+        if i == D_FRONT as usize
+            || i == D_GARAGE as usize
+            || i == D_TUNNEL as usize
+            || i == D_GATE as usize
+            || special_door(i) && !matches!(i as u8, D_BASEMENT | D_CUPBOARD | D_BACKDOOR)
+            || (i == D_BACKDOOR as usize && !app.game.has(F_BACKBAR))
+            || app.game.door_want[i]
+        {
             continue;
         }
         let to = door_centre.sub(p);
-        if v3(to.x, 0.0, to.z).len() < 1.3 && (door_centre.y - 1.0 - p.y).abs() < 1.0 {
+        let seg = v3(q.x - p.x, 0.0, q.z - p.z);
+        let along = clamp(
+            v3(to.x, 0.0, to.z).dot(seg) / seg.dot(seg).max(0.01),
+            0.0,
+            1.0,
+        );
+        let off = v3(to.x, 0.0, to.z).sub(seg.scale(along)).len();
+        let recent = w.tried.iter().any(|(d, at)| *d == i && now - *at < 2.5);
+        if v3(to.x, 0.0, to.z).len() < 1.3
+            && off < 0.9
+            && !recent
+            && (door_centre.y - 1.0 - p.y).abs() < 1.0
+        {
+            w.tried.retain(|(d, _)| *d != i);
+            w.tried.push((i, now));
             let t = if i == D_BASEMENT as usize && !app.game.has(F_CELLAR) {
                 continue;
             } else if i == D_CUPBOARD as usize && !app.game.has(F_BOARDS) {
@@ -7028,11 +8450,27 @@ fn walker_drive(app: &mut App, w: &mut Walker, dt: f32, out: &OutputStream) -> O
         }
     }
     if w.stuck > 4.0 {
+        // Far from the next point: think again before anything else (a
+        // door shut, a stone fell); only a short step is ever skipped.
+        let hop = p.sub(q).len();
+        if hop > 1.6 && w.replans < 3 {
+            let replans = w.replans + 1;
+            *w = app.walk_to(w.goal, w.reach);
+            w.replans = replans;
+            line(
+                out,
+                &format!(
+                    "tour:no way on at {:.1},{:.1},{:.1}, choosing again",
+                    p.x, p.y, p.z
+                ),
+            );
+            return Some((0.0, app.me.yaw));
+        }
         line(
             out,
             &format!(
-                "tour:stuck at {:.1},{:.1},{:.1} going to {:.1},{:.1},{:.1}; stepping on",
-                p.x, p.y, p.z, q.x, q.y, q.z
+                "tour:stuck at {:.1},{:.1},{:.1} going to {:.1},{:.1},{:.1}; stepping on {:.1} m",
+                p.x, p.y, p.z, q.x, q.y, q.z, hop
             ),
         );
         let f = app.house.floor_at(q.x, q.z, q.y + 0.3, true).unwrap_or(q.y);
@@ -7312,7 +8750,11 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
         let pale = app.game.pale.pos;
         let d = pale.sub(p).len();
         t.face_t -= dt;
-        if d < 10.0 && app.game.pale.moving && t.face_t <= -1.5 {
+        // It comes out of the dark at you: keep the torch on it until it
+        // is still, as the notes say.
+        if d < 8.0 && app.game.pale.moving {
+            t.face_t = t.face_t.max(0.6);
+        } else if d < 10.0 && app.game.pale.moving && t.face_t <= -1.5 {
             t.face_t = 1.2;
         }
         if t.face_t > 0.0 {
@@ -7323,6 +8765,30 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
     if t.wait > 0.0 {
         t.wait -= dt;
         return None;
+    }
+    // He has stepped into the way ahead: choose another way round.
+    t.replan -= dt;
+    if t.replan <= 0.0 {
+        t.replan = 1.5;
+        if let Some(w) = t.walk.as_ref() {
+            let in_way = w.points[w.i.min(w.points.len())..]
+                .iter()
+                .take(4)
+                .any(|q| q.sub(k_pos).len() < 3.0);
+            if in_way && k_pos.sub(p).len() < 12.0 {
+                let (goal, reach) = (w.goal, w.reach);
+                let fresh = app.walk_to(goal, reach);
+                if !fresh
+                    .points
+                    .iter()
+                    .take(4)
+                    .any(|q| q.sub(k_pos).len() < 3.0)
+                {
+                    line(out, "tour:he is in the way, going round");
+                    t.walk = Some(fresh);
+                }
+            }
+        }
     }
     if let Some(mut w) = t.walk.take() {
         let drive = walker_drive(app, &mut w, dt, out);
@@ -7457,68 +8923,74 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
                 next(t);
             }
         }
-        Job::Keypad | Job::Safe => {
-            let keypad = matches!(job, Job::Keypad);
+        Job::Glass => {
             if t.phase == 0 {
-                let stand = if keypad {
-                    v3(9.0, 0.0, 11.2)
-                } else {
-                    v3(14.9, 3.0, 11.3)
+                t.walk = Some(app.walk_to(v3(0.9, 6.0, 6.0), 0.5));
+                t.phase = 1;
+            } else if t.phase == 1 {
+                app.me.yaw = FRAC_PI_2;
+                app.me.pitch = 0.0;
+                app.me.reading = Some(NOTE_GATE);
+                let c = app.game.gate_code;
+                line(
+                    out,
+                    &format!(
+                        "tour:read the attic glass, gate {}{}{}{}",
+                        c[0], c[1], c[2], c[3]
+                    ),
+                );
+                t.phase = 2;
+                t.wait = 3.0;
+            } else {
+                app.me.reading = None;
+                next(t);
+            }
+        }
+        Job::Keypad | Job::Safe | Job::Gate => {
+            let mode = match job {
+                Job::Keypad => PAD_KEYPAD,
+                Job::Safe => PAD_SAFE,
+                _ => PAD_GATE,
+            };
+            let keypad = mode == PAD_KEYPAD;
+            let what = ["keypad", "safe", "gate"][mode as usize];
+            if t.phase == 0 {
+                let stand = match mode {
+                    PAD_KEYPAD => v3(9.0, 0.0, 11.2),
+                    PAD_SAFE => v3(14.9, 3.0, 11.3),
+                    _ => v3(25.2, 0.0, 27.6),
                 };
                 t.walk = Some(app.walk_to(stand, 0.5));
                 t.phase = 1;
             } else if t.phase == 1 {
                 // Wrong first, then right, through the same pad a person uses.
-                let code: String = if keypad {
-                    app.game
-                        .keypad_code
-                        .iter()
-                        .map(|d| (b'0' + d) as char)
-                        .collect()
-                } else {
-                    app.game
-                        .safe_code
-                        .iter()
-                        .map(|d| (b'0' + d) as char)
-                        .collect()
+                let digits: &[u8] = match mode {
+                    PAD_KEYPAD => &app.game.keypad_code,
+                    PAD_SAFE => &app.game.safe_code,
+                    _ => &app.game.gate_code,
                 };
+                let code: String = digits.iter().map(|d| (b'0' + d) as char).collect();
                 let wrong: String = code
                     .chars()
                     .map(|c| if c == '9' { '0' } else { (c as u8 + 1) as char })
                     .collect();
                 let v: u16 = wrong.parse().unwrap_or(0);
-                app.act(if keypad {
-                    Act::Code(v)
-                } else {
-                    Act::SafeCode(v)
-                });
-                app.me.pad = Some((!keypad, code.clone()));
+                app.act(pad_act(mode, v));
+                app.me.pad = Some((mode, code.clone()));
                 line(
                     out,
-                    &format!(
-                        "tour:{} wrong code {} then {}",
-                        if keypad { "keypad" } else { "safe" },
-                        wrong,
-                        code
-                    ),
+                    &format!("tour:{} wrong code {} then {}", what, wrong, code),
                 );
                 t.phase = 2;
                 t.wait = 1.5;
             } else {
                 let code = app.me.pad.take().map(|p| p.1).unwrap_or_default();
                 let v: u16 = code.parse().unwrap_or(0);
-                app.act(if keypad {
-                    Act::Code(v)
-                } else {
-                    Act::SafeCode(v)
-                });
+                app.act(pad_act(mode, v));
+                let _ = keypad;
                 line(
                     out,
-                    &format!(
-                        "tour:{} code entered, flags {}",
-                        if keypad { "keypad" } else { "safe" },
-                        app.game.flags
-                    ),
+                    &format!("tour:{} code entered, flags {}", what, app.game.flags),
                 );
                 next(t);
             }
@@ -7563,16 +9035,177 @@ fn tour_step(app: &mut App, t: &mut Tour, dt: f32, out: &OutputStream) -> Option
                 t.phase = 2;
                 t.wait = 2.5;
             } else if t.phase == 2 {
-                t.walk = Some(Walker {
-                    goal: v3(8.0, 0.0, 14.0),
-                    points: vec![v3(8.0, 0.0, 14.0)],
-                    i: 0,
-                    stuck: 0.0,
-                    best: f32::MAX,
-                    reach: 0.4,
-                });
+                // Down the path, along the drive, to the lodge by the gate.
+                t.walk = Some(app.walk_to(v3(24.0, 0.0, 27.8), 0.6));
+                line(out, "tour:out on the grounds, going to the lodge");
                 t.phase = 3;
             } else {
+                next(t);
+            }
+        }
+        Job::WaitFlag(f) => {
+            if app.game.has(f) {
+                line(out, &format!("tour:the house has flag {}, going on", f));
+                next(t);
+            } else {
+                t.wait = 0.5;
+            }
+        }
+        Job::Cross => {
+            let sl = app.house.fix.slab;
+            let partner = partner_pos(app);
+            let far = |q: V3| far_of_stone(app, q);
+            let me_far = far(p);
+            let p_far = partner.map(far).unwrap_or(true);
+            let holding = app.game.slab_by == me;
+            let up_for_me = app.game.door_open[D_SLAB as usize] > 0.9
+                && app.game.slab_by != 0
+                && app.game.slab_by != me;
+            let p_near = partner
+                .map(|q| flat_dist(q, sl) < 4.5 && (q.y - sl.y).abs() < 2.0)
+                .unwrap_or(false);
+            let partner_n = app
+                .game
+                .players
+                .iter()
+                .enumerate()
+                .find(|(q, pl)| pl.present && *q as u8 + 1 != me && !pl.escaped)
+                .map(|(q, _)| q as u8 + 1)
+                .unwrap_or(0);
+            // Where to stand: below (in the crypt) or above (on the steps).
+            let below = v3(sl.x + 0.1, LEVEL_Y[0], sl.z - 0.75);
+            let above = v3(-12.1, -2.45, 6.35);
+            let wait_below = v3(sl.x + 1.0, LEVEL_Y[0], sl.z - 1.1);
+            let go = |app: &App, t: &mut Tour, at: V3, why: &str| {
+                if flat_dist(app.me.pos, at) > 0.6 || (app.me.pos.y - at.y).abs() > 0.8 {
+                    t.walk = Some(app.walk_to(at, 0.4));
+                    line(out, &format!("tour:{}", why));
+                }
+            };
+            if me_far && p_far {
+                if holding {
+                    app.act(Act::Use(Target::Slab));
+                }
+                line(out, "tour:both through the stone door");
+                next(t);
+                t.wait = 1.2;
+            } else if holding {
+                // Hold until the partner is through (or has gone: caught).
+                if p_far || !p_near && t.hold_t > 4.0 {
+                    app.act(Act::Use(Target::Slab));
+                    line(
+                        out,
+                        &format!("tour:let the stone fall, partner through {}", p_far),
+                    );
+                    t.wait = 1.2;
+                } else {
+                    t.hold_t += dt;
+                    if p_near {
+                        t.hold_t = 0.0;
+                    }
+                }
+            } else if me_far {
+                // Hold it for the one below, once they are near.
+                go(app, t, above, "to the steps above the stone");
+                if t.walk.is_none() && p_near && app.game.slab_by == 0 {
+                    app.act(Act::Use(Target::Slab));
+                    t.hold_t = 0.0;
+                    line(out, "tour:holding the stone aside");
+                } else {
+                    t.wait = 0.3;
+                }
+            } else if up_for_me {
+                line(out, "tour:the stone is up, going through");
+                t.walk = Some(app.walk_to(above.add(v3(0.0, 0.0, 0.9)), 0.45));
+            } else if p_far || partner_n < me {
+                // Wait below for the partner to hold it.
+                go(app, t, wait_below, "waiting by the stone");
+                t.wait = 0.3;
+            } else {
+                // Neither through and I am first: hold it from below.
+                go(app, t, below, "to the stone, to hold it");
+                if t.walk.is_none() && p_near && app.game.slab_by == 0 {
+                    app.act(Act::Use(Target::Slab));
+                    t.hold_t = 0.0;
+                    line(out, "tour:holding the stone aside");
+                } else {
+                    t.wait = 0.3;
+                }
+            }
+        }
+        Job::Lever(i) => {
+            let l = app.house.fix.levers[i as usize];
+            // Lever A on the wall's inside face, lever B on its post just
+            // east of the well: stand west of the one, south of the other.
+            let stand = |k: usize| {
+                let l = app.house.fix.levers[k];
+                if k == 0 {
+                    v3(l.x - 0.7, 0.0, l.z)
+                } else {
+                    v3(l.x + 0.05, 0.0, l.z + 1.1)
+                }
+            };
+            let other = stand(1 - i as usize);
+            if t.phase == 0 {
+                t.walk = Some(app.walk_to(stand(i as usize), 0.4));
+                t.phase = 1;
+            } else if t.phase == 1 {
+                if app.game.has(F_LEVERS) {
+                    next(t);
+                    return None;
+                }
+                app.me.yaw = yaw_to(p, l);
+                if let Some(q) = partner_pos(app) {
+                    if !far_of_stone(app, q) && far_of_stone(app, p) {
+                        // Caught and woken inside: go back and hold the
+                        // stone for them.
+                        line(out, "tour:the partner is back inside, going to the stone");
+                        t.jobs.insert(t.at, Job::Cross);
+                        t.phase = 0;
+                        return None;
+                    }
+                }
+                let ready = partner_pos(app)
+                    .map(|q| flat_dist(q, other) < 1.6)
+                    .unwrap_or(false)
+                    || app.game.levers[1 - i as usize] > 0.0;
+                if ready {
+                    app.act(Act::Use(Target::Lever(i)));
+                    line(out, &format!("tour:pulled lever {}", i));
+                    t.phase = 2;
+                    t.wait = 3.6;
+                } else {
+                    t.wait = 0.2;
+                }
+            } else if app.game.has(F_LEVERS) {
+                line(out, "tour:the cart gate is open");
+                next(t);
+            } else {
+                // Too far apart in time: try again.
+                t.phase = 1;
+            }
+        }
+        Job::Cart => {
+            if t.phase == 0 {
+                t.walk = Some(app.walk_to(v3(37.6, 0.0, 18.0), 0.5));
+                t.phase = 1;
+            } else {
+                line(
+                    out,
+                    &format!("tour:out of the cart gate, flags {}", app.game.flags),
+                );
+                next(t);
+            }
+        }
+        Job::Leave => {
+            if t.phase == 0 {
+                t.walk = Some(app.walk_to(v3(19.0, 0.0, 33.0), 0.5));
+                t.phase = 1;
+            } else {
+                line(
+                    out,
+                    &format!("tour:through the gate, flags {}", app.game.flags),
+                );
                 next(t);
             }
         }

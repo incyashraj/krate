@@ -185,6 +185,148 @@ function openInKrate() {
   return HASH ? `${SITE}/open/?a=${HASH}${report.private ? '&private=1' : ''}` : `${SITE}/open/`;
 }
 
+// ------------------------------------------------------------ get Krate
+// The bar's one button (IC-1016). On a computer it downloads Krate for
+// this computer with this app in the same file (the hub's /get/<app>/<it>,
+// cloud/worker/src/get-krate.js), so the first thing Krate opens is this
+// app, not Studio; on Android it is the Player (its APK, then Play); on an
+// iPhone the App Store once Krate is there, and until then the Home Screen,
+// which keeps the app and its data. A team's app, a file and a sign-in go
+// to krate.tech/open, which knows those.
+
+/// The computer or phone this is: mac, windows, linux, android, ios.
+function systemOf() {
+  const ua = navigator.userAgent;
+  if (isIos()) return 'ios';
+  if (/Android/.test(ua)) return 'android';
+  if (/CrOS/.test(ua)) return null;
+  if (/Windows/.test(ua)) return 'windows';
+  if (/Macintosh|Mac OS X/.test(ua)) return 'mac';
+  if (/Linux|X11/.test(ua)) return 'linux';
+  return null;
+}
+/// 'arm' or 'x86' where the browser says, else null (most Macs since 2020
+/// and nearly every PC are the first guess; the card offers the other).
+async function chipOf(system) {
+  // A Mac is Apple Silicon unless its graphics clearly name an Intel Mac's
+  // (Intel, AMD or NVIDIA): Safari has no userAgentData, and Chrome's can
+  // follow the user agent, which still says "Intel Mac OS X" on every Mac.
+  if (system === 'mac') {
+    try {
+      const gl = document.createElement('canvas').getContext('webgl');
+      const info = gl && gl.getExtension('WEBGL_debug_renderer_info');
+      const gpu = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+      if (/\b(Intel|AMD|Radeon|NVIDIA|GeForce)\b/i.test(gpu) && !/Apple/.test(gpu)) return 'x86';
+    } catch { /* not told */ }
+    return 'arm';
+  }
+  try {
+    const d = navigator.userAgentData;
+    if (d && d.getHighEntropyValues) {
+      const v = await d.getHighEntropyValues(['architecture']);
+      if (v && v.architecture) return v.architecture === 'arm' ? 'arm' : 'x86';
+    }
+  } catch { /* not told */ }
+  if (system === 'linux' && /aarch64|arm64|armv8/i.test(`${navigator.userAgent} ${navigator.platform || ''}`)) return 'arm';
+  return null;
+}
+const OTHER_CHIP = { mac: 'mac-intel', 'mac-intel': 'mac', windows: 'windows-arm', 'windows-arm': 'windows', linux: 'linux-arm', 'linux-arm': 'linux' };
+const CHIP_WORDS = { mac: 'Apple Silicon Mac', 'mac-intel': 'Intel Mac', windows: 'Windows PC', 'windows-arm': 'Windows on ARM', linux: 'Linux PC', 'linux-arm': 'Linux on ARM' };
+/// The app's name as the hub names its files (get-krate.js fileName).
+function fileWords(name) {
+  const clean = String(name || '').normalize('NFKC').replace(/[^\p{L}\p{N} ._()-]+/gu, ' ').replace(/\s+/g, ' ').replace(/^[\s.]+|[\s.]+$/g, '').slice(0, 48).trim();
+  return clean || 'App';
+}
+let storeOptions = null;
+function stores() {
+  if (!storeOptions) storeOptions = fetch('/get/options').then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+  return storeOptions;
+}
+let offering = 0;
+async function offerKrate() {
+  const turn = ++offering;
+  const b = $('getKrate');
+  const system = systemOf();
+  // A link anyone may open; a team's app, a file and a sign-in are not
+  // put into a download.
+  const shareable = Boolean(HASH) && !FILE && !report.private && !ORG_APP;
+  const set = (href, words, onclick) => {
+    if (turn !== offering) return;
+    b.href = href;
+    b.textContent = words;
+    b.onclick = onclick || null;
+    b.hidden = false;
+    report.getKrate = { system, href: b.href, words };
+  };
+  b.hidden = true;
+  if (system === 'ios') {
+    if (standalone()) return;
+    const o = await stores();
+    if (o.ios && shareable) return set(`/get/${HASH}/ios`, 'Get Krate');
+    // No App Store page yet: the Home Screen keeps the app, full screen,
+    // with its data (Safari deletes a website's after seven days unused).
+    if (!report.install) return;
+    return set('#', 'Keep it', (e) => { e.preventDefault(); report.keep = report.keep || {}; showKeep(); });
+  }
+  if (system === 'android') {
+    const o = await stores();
+    if (!o.android || !shareable) return;
+    return set(`/get/${HASH}/android`, 'Get Krate', () => gotKrate('android'));
+  }
+  if (!system || !shareable) return set(openInKrate(), 'Get Krate');
+  const chip = await chipOf(system);
+  const target = system === 'mac' ? (chip === 'x86' ? 'mac-intel' : 'mac')
+    : system === 'windows' ? (chip === 'arm' ? 'windows-arm' : 'windows')
+      : (chip === 'arm' ? 'linux-arm' : 'linux');
+  set(`/get/${HASH}/${target}`, 'Get Krate', () => gotKrate(target));
+  report.getKrate.target = target;
+}
+/// The card beside the download: what to do with it on this device.
+function gotKrate(target) {
+  const name = fileWords((report.app && report.app.name) || '');
+  const words = {
+    mac: `Open the download, then double-click ${name}. Your Mac asks once, because it came from the internet: click Open.`,
+    windows: `Open the download, run Krate Setup, then double-click ${name}. If Windows says it protected your PC, click More info, then Run anyway.`,
+    linux: 'Then run it in a terminal:',
+    android: 'When it has installed, open this app in Krate.',
+  };
+  const kind = target.replace(/-.*$/, '');
+  $('gotTitle').textContent = kind === 'android' ? 'Getting Krate for Android' : `Krate is downloading, with ${name}`;
+  $('gotHow').textContent = words[kind];
+  const act = $('gotAct');
+  act.hidden = true;
+  act.onclick = null;
+  if (kind === 'linux') {
+    const command = `sh ~/Downloads/${name.replace(/\s+/g, '-')}-Krate.sh`;
+    const code = document.createElement('code');
+    code.textContent = command;
+    $('gotHow').append(' ', code);
+    act.textContent = 'Copy';
+    act.href = '#';
+    act.onclick = async (e) => {
+      e.preventDefault();
+      try { await navigator.clipboard.writeText(command); act.textContent = 'Copied'; } catch { prompt('Copy this:', command); }
+    };
+    act.hidden = false;
+  } else if (kind === 'android') {
+    // The Player by name, so the link opens in it and not in Chrome
+    // (an unverified app link stays in the browser on Android 12+, K-1437).
+    act.textContent = 'Open in Krate';
+    act.href = `intent://${location.host}/run/${HASH}#Intent;scheme=${location.protocol.replace(':', '')};package=tech.krate.player;end`;
+    act.hidden = false;
+  }
+  const other = OTHER_CHIP[target];
+  $('gotAltLine').hidden = !other;
+  if (other) {
+    $('gotAlt').textContent = `${CHIP_WORDS[other]}? Get this one`;
+    $('gotAlt').href = `/get/${HASH}/${other}`;
+    $('gotAlt').onclick = () => gotKrate(other);
+  }
+  $('got').hidden = false;
+  report.got = { target, title: $('gotTitle').textContent, how: $('gotHow').textContent };
+}
+$('gotClose').onclick = () => { $('got').hidden = true; };
+
 // What a tab cannot do yet, in the words a person uses.
 const WHAT = {
   'krate:gfx/canvas2d': 'drawing its own screen',
@@ -330,18 +472,34 @@ function localOnlyNote(storeKey) {
   }
   notice('This browser keeps this app\'s data here only. Open it in Krate on your computer or phone to have the same data on every device you sign in on.');
 }
-/// What the notch, the corners and the home bar cover, in CSS pixels.
+/// What the notch, the corners and the home bar cover, in CSS pixels: what
+/// the app is told to keep its controls out of.
 function safeInsets() {
   const raw = deviceInsets();
-  // On a phone the one Krate button sits at the top in the middle: inside
-  // the notch's band when there is one, else just below the edge. Where it
-  // would cover the app, the top inset grows past it, so an app that keeps
-  // to its insets never draws under it.
-  if (phoneScreen()) {
-    const below = Math.max(6, raw.top - 36) + 30 + 4;
-    raw.top = Math.max(raw.top, below);
-  }
+  if (!phoneScreen()) return raw;
+  // A strip of the Krate button's own is taken off the app's window, so
+  // the edge it covered is no longer the app's to keep clear.
+  const room = cubeRoom();
+  if (room.strip === 'bottom') raw.bottom = 0;
+  if (room.strip === 'left') raw.left = 0;
   return raw;
+}
+/// Where the one Krate button sits on a phone running an app. It never
+/// covers the app, whether or not the app keeps to its insets (the button
+/// over Hush's title, 2026-12-20): it goes in a band the app already keeps
+/// its controls out of, the home bar's or a notch's held sideways, and
+/// where there is none, in a thin strip of its own along the edge, which
+/// the app's window does not include.
+const CUBE = 28;
+function cubeRoom() {
+  const raw = deviceInsets();
+  const w = innerWidth, h = innerHeight;
+  if (raw.bottom >= CUBE) return { x: raw.left + 22, y: h - raw.bottom / 2, strip: null, band: 'bottom' };
+  if (raw.left >= CUBE) return { x: raw.left / 2, y: raw.top + 24, strip: null, band: 'left' };
+  if (raw.right >= CUBE) return { x: w - raw.right / 2, y: raw.top + 24, strip: null, band: 'right' };
+  return w > h
+    ? { x: CUBE / 2, y: raw.top + 24, strip: 'left', band: null }
+    : { x: raw.left + 22, y: h - CUBE / 2, strip: 'bottom', band: null };
 }
 function deviceInsets() {
   // A probe may stand in a phone's notch and home bar (a headless browser
@@ -372,6 +530,14 @@ function immersive() {
   document.body.classList.toggle('immersive', on);
   const b = $('immersiveMenu');
   if (b) b.hidden = !on;
+  if (!on) return;
+  const room = cubeRoom();
+  const st = document.body.style;
+  st.setProperty('--cube-x', `${room.x}px`);
+  st.setProperty('--cube-y', `${room.y}px`);
+  st.setProperty('--strip-b', room.strip === 'bottom' ? `${CUBE}px` : '0px');
+  st.setProperty('--strip-l', room.strip === 'left' ? `${CUBE}px` : '0px');
+  report.cube = { ...room, safe: safeInsets() };
 }
 
 /// The one tap a browser wants before a copy (Safari): the words, and Copy.
@@ -804,8 +970,7 @@ async function openFileNow(file) {
 /// The file card, and every way a file reaches it.
 async function fileMode() {
   document.title = 'Open a .krate file - Krate';
-  $('inKrate').href = openInKrate();
-  if (PHONE) $('inKrate').hidden = true;
+  offerKrate();
   // The Player as an app that opens .krate files (file_handlers,
   // share_target), and the worker that takes a shared file in the browser.
   const manifest = document.createElement('link');
@@ -924,10 +1089,7 @@ async function main() {
     return;
   }
   report.private = params.get('private') === '1';
-  $('inKrate').href = openInKrate();
-  // A phone or a tablet in any orientation: Krate's own app is for a
-  // computer, so the bar does not offer it.
-  if (PHONE) $('inKrate').hidden = true;
+  offerKrate();
   // The app's own link, for the home screen (IC-976). Asked now, beside the
   // fetches below; nothing waits on it but the home screen.
   if (!LINE && !ORG_APP) lineOf = fetch(`/meta/${HASH}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((m) => {
@@ -955,7 +1117,7 @@ async function main() {
     const reason = body.error || '';
     if (reason === 'not-signed-in' || res.status === 401) {
       report.private = true;
-      $('inKrate').href = openInKrate();
+      offerKrate();
       signIn();
     } else if (reason === 'not-a-member' || reason === 'not-in-audience') {
       refuse('This app was not shared with you', body.message || 'Ask whoever sent the link to invite you.', { act: 'home' });
@@ -1044,7 +1206,8 @@ async function openChecked(buf, { told, validatorModule, playerModule, me }) {
   madeWith(report.private || Boolean(sig === 'valid' && j.org_mark));
   // A file has no address to keep on a home screen; the page stays the
   // Player that opens files.
-  if (!FILE) installable(name, sig === 'valid' ? j.org_mark : null, app.id);
+  if (!FILE) installable(name, sig === 'valid' ? j.org_mark : null, app.id).then(offerKrate, () => {});
+  else offerKrate();
 
   // ---- consent: the desktop's words, the tab's reach
   const rows = JSON.parse(consent(JSON.stringify(j.manifest.capabilities || []))).rows || [];
@@ -1882,7 +2045,7 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
         canvas.style.width = `${data.lw}px`;
         canvas.style.height = `${data.lh}px`;
         scratch = new Uint8ClampedArray(data.pw * data.ph * 4);
-        if (report.state !== 'app') { show('app'); $('frame').hidden = false; $('closeApp').hidden = false; veil(); canvas.focus(); }
+        if (report.state !== 'app') { show('app'); $('frame').hidden = false; veil(); canvas.focus(); }
         break;
       }
       case 'frame': {
@@ -1947,7 +2110,6 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   worker.onerror = (e) => { report.trap = `worker: ${e.message}`; finish(`${name} stopped: ${e.message}`); };
   function finish(words, crashed) {
     unveil();
-    $('closeApp').hidden = true;
     wantLock = false;
     if (document.pointerLockElement) document.exitPointerLock();
     if (report.state !== 'app') show('app');
@@ -2182,6 +2344,13 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   $('immersiveMenu').onclick = () => {
     const open = document.body.classList.toggle('peek');
     $('immersiveMenu').setAttribute('aria-expanded', String(open));
+    // With the bar out, the button takes the place of the bar's own Krate
+    // mark, so it sits in the bar and covers nothing of the app.
+    if (open) {
+      const mark = document.querySelector('.bar .brand img').getBoundingClientRect();
+      document.body.style.setProperty('--peek-x', `${mark.left + mark.width / 2}px`);
+      document.body.style.setProperty('--peek-y', `${mark.top + mark.height / 2}px`);
+    }
     // iPad and Android can go truly full screen; an iPhone cannot (no
     // Element.requestFullscreen there), so its Add to Home Screen steps
     // are offered: from the home screen it opens with no Safari bars.
@@ -2196,7 +2365,10 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
       if (!answered) { report.keep = report.keep || {}; showKeep(); }
     }
   };
-  $('closeApp').onclick = () => {
+  // Closing the app as Krate's own Close does (IC-934). The bar's Close
+  // became Get Krate (IC-1016); a tab closes with the tab, and the proofs
+  // still close an app through here.
+  report.close = () => {
     if (current === null) { worker.terminate(); finish(`${name} closed.`); return; }
     ring.push({ type: 'close', window: win() });
     // An app that does not answer its close is ended, as Krate's own Close

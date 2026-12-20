@@ -167,6 +167,19 @@ img { display: block; }
 .keep .x:hover { background: var(--s2); }
 @keyframes keep-in { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }
 @media (prefers-reduced-motion: reduce) { .keep { animation: none; } }
+/* After Get Krate (IC-1016): what to do with the download, on this device. */
+.got { position: fixed; z-index: 7; left: 50%; bottom: calc(52px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: min(480px, calc(100% - 24px)); display: flex; align-items: center; gap: 12px; padding: 12px 8px 12px 12px; border-radius: 18px; background: var(--s1); box-shadow: var(--sh-2), 0 0 0 1px var(--line); font-size: 13.5px; color: var(--ink-2); animation: keep-in .45s cubic-bezier(.22, .8, .24, 1) both; }
+.got .kicon { flex: none; width: 36px; height: 36px; }
+.got .kwords { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; line-height: 1.4; }
+.got .kwords b { font-weight: 600; color: var(--ink); }
+.got code { font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); background: var(--s2); padding: 1px 6px; border-radius: 6px; overflow-wrap: anywhere; }
+.got .alt a { font-size: 12.5px; color: var(--accent); }
+.got .alt a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.got .btn { flex: none; }
+.got .x { flex: none; width: 32px; height: 32px; border-radius: 50%; font-size: 18px; color: var(--ink-3); }
+.got .x:hover { background: var(--s2); }
+body.immersive .got { top: calc(44px + env(safe-area-inset-top, 0px)); bottom: auto; }
+#getKrate { padding: 0 14px; }
 .made { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; height: calc(40px + env(safe-area-inset-bottom, 0px)); padding: 0 max(16px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(16px, env(safe-area-inset-left, 0px)); font-size: 13px; color: var(--ink-3); }
 body.has-made #stage { padding-bottom: 4px; }
 .made .mk { min-width: 0; display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px 0 8px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow .2s, color .2s; }
@@ -215,7 +228,7 @@ body.has-made #stage { padding-bottom: 4px; }
   #stage { padding: 8px max(8px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px)); }
   .frame { border-radius: 12px; }
   .syncinfo { right: 12px; width: calc(100% - 24px); }
-  #inKrate { display: none; }
+  .got { bottom: calc(44px + env(safe-area-inset-bottom, 0px)); }
   .card .stack .btn { width: 100%; }
   .notice { flex-wrap: wrap; }
 }
@@ -244,17 +257,21 @@ body.immersive { background: #000; overflow: hidden; height: 100vh; height: 100d
 body.immersive .bar, body.immersive .made { display: none; }
 body.immersive.peek .bar { display: flex; position: fixed; z-index: 20; left: 0; right: 0; top: 0; background: var(--bg); box-shadow: var(--sh-1); }
 body.immersive.peek .made { display: flex; position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; background: var(--bg); }
-body.immersive #stage { position: fixed; inset: 0; padding: 0 !important; width: 100vw; height: 100vh; height: 100dvh; }
+/* The Krate button's own strip, where the phone has no band for it
+   (player.js cubeRoom): the app's window starts beside it, never under it. */
+body.immersive #stage { position: fixed; top: 0; left: var(--strip-l, 0px); padding: 0 !important; width: calc(100vw - var(--strip-l, 0px)); height: calc(100vh - var(--strip-b, 0px)); height: calc(100dvh - var(--strip-b, 0px)); }
 body.immersive .app { gap: 0; }
 body.immersive .frame { border-radius: 0; box-shadow: none; background: #000; }
 body.immersive:not(.peek) .notice { display: none; }
 /* The Keep card, once: high on the screen, clear of thumbs and controls. */
 body.immersive .keep { top: calc(44px + env(safe-area-inset-top, 0px)); bottom: auto; }
 body.immersive.peek .keep { top: calc(104px + env(safe-area-inset-top, 0px)); }
-.imenu { position: fixed; z-index: 21; top: max(6px, calc(env(safe-area-inset-top, 0px) - 36px)); left: 50%; transform: translateX(-50%); width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.35); box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); opacity: .75; }
+.imenu { position: fixed; z-index: 21; left: var(--cube-x, 50%); top: var(--cube-y, 20px); transform: translate(-50%, -50%); width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.35); box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); opacity: .8; }
 .imenu[hidden] { display: none; }
-.imenu img { width: 18px; height: 18px; }
-body.peek .imenu { top: calc(60px + env(safe-area-inset-top, 0px)); opacity: 1; }
+.imenu img { width: 16px; height: 16px; }
+body.peek .imenu { left: var(--peek-x, 24px); top: var(--peek-y, 28px); opacity: 1; background: transparent; box-shadow: none; }
+body.peek .imenu img { width: 24px; height: 24px; }
+body.immersive.peek .bar .brand img { visibility: hidden; }
 /* Safari's one tap before a copy: over the app, high, small. */
 .copyask { position: fixed; z-index: 22; left: 50%; top: calc(44px + env(safe-area-inset-top, 0px)); transform: translateX(-50%); max-width: calc(100% - 24px); display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: 14px; background: var(--s1); color: var(--ink); box-shadow: var(--sh-2); font-size: 14px; }
 .copyask[hidden] { display: none; }

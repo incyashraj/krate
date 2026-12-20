@@ -48,8 +48,8 @@ pub const SHOTS: [Shot; 9] = [
         from: [3.4, 1.6, 24.5, -17.0, 7.0],
         to: [4.4, 1.6, 21.0, -17.0, 8.0],
         fov: 0.95,
-        ambient: 0.03,
-        fog: 0.025,
+        ambient: 0.055,
+        fog: 0.022,
         lines: &[
             "1974. LARCH LANE, AT THE EDGE OF TOWN.",
             "ELIAS WREN, A PIANO TUNER, BUILDS A HOUSE FOR HIS FAMILY.",
@@ -73,7 +73,7 @@ pub const SHOTS: [Shot; 9] = [
         from: [3.0, 4.35, 2.95, -36.0, -17.0],
         to: [3.25, 4.3, 2.55, -38.0, -19.0],
         fov: 1.0,
-        ambient: 0.02,
+        ambient: 0.03,
         fog: 0.08,
         lines: &[
             "HIS LITTLE GIRL IS AFRAID OF THE DARK.",
@@ -123,7 +123,7 @@ pub const SHOTS: [Shot; 9] = [
         from: [11.3, 4.25, 7.3, -140.0, -26.0],
         to: [11.6, 4.15, 7.6, -128.0, -28.0],
         fov: 1.0,
-        ambient: 0.02,
+        ambient: 0.04,
         fog: 0.08,
         lines: &[
             "EVERY FEW YEARS, SOMEONE FROM THE LANE",
@@ -454,7 +454,7 @@ fn lane_1974(m: &mut Mesh, lights: &mut Vec<Light>, t: f32) {
             mt(tex::FLAT, [1.0, 0.72, 0.42], out).glow(0.9),
         );
     }
-    moon(lights, v3(-6.0, 26.0, 40.0), 95.0, 2.4, ALL);
+    moon(lights, v3(-6.0, 26.0, 40.0), 95.0, 3.4, ALL);
     warm(lights, v3(8.0, 2.4, 13.4), 5.0, 0.8, ALL);
 }
 
@@ -603,14 +603,14 @@ fn figure(m: &mut Mesh, at: V3, yaw: f32, look: &str, t: f32, room: u8, child: b
     person::person(m, &pose, &l, room, true);
     if child {
         shrink(m, s, at, 0.62);
+        crate::people::scale_last(at, 0.62);
     }
 }
 
 fn tuning(m: &mut Mesh, lights: &mut Vec<Light>, t: f32) {
     let room = LIVING;
-    piano(m, v3(4.4, 0.0, 6.06), 0.0, room, true);
-    // Elias, young, at the open piano, a hand in its works.
-    figure(m, v3(4.25, 0.0, 7.05), 0.08, "L10134401", t, room, false);
+    // Elias, young, at his piano (the house's own, against the wall).
+    figure(m, v3(3.45, 0.0, 7.05), 0.08, "L10134401", t, room, false);
     // His wife and his girl at the window, looking out at the lane.
     figure(m, v3(0.5, 0.0, 6.85), 1.75, "L12326400", t, room, false);
     figure(m, v3(0.7, 0.0, 7.45), 1.4, "L13427000", t, room, true);
@@ -677,14 +677,14 @@ fn candle_out(m: &mut Mesh, lights: &mut Vec<Light>, t: f32, local: f32) {
         prev = p;
     }
     // Her, under the blanket in the cot: a small shape, still.
-    let blanket = mt(tex::FABRIC, [0.85, 0.62, 0.7], room).density(2.0);
+    let blanket = mt(tex::FABRIC, [1.0, 0.72, 0.82], room).density(2.0);
     person::egg(
         m,
         v3(4.6, 3.42, 0.62),
         v3(1.0, 0.0, 0.0),
         v3(0.0, 1.0, 0.0),
         v3(0.0, 0.0, 1.0),
-        (0.2, 0.08, 0.4),
+        (0.21, 0.11, 0.4),
         6,
         10,
         blanket,
@@ -702,17 +702,17 @@ fn candle_out(m: &mut Mesh, lights: &mut Vec<Light>, t: f32, local: f32) {
     );
     // A mobile over the cot, turning slowly.
     let thread = mt(tex::FLAT, [0.6, 0.6, 0.6], room);
-    let hub = v3(4.6, 5.0, 0.75);
-    m.prism(hub, hub.add(v3(0.0, 0.95, 0.0)), 0.003, 0.003, 4, thread);
+    let hub = v3(4.6, 4.75, 0.75);
+    m.prism(hub, hub.add(v3(0.0, 1.2, 0.0)), 0.004, 0.004, 4, thread);
     for k in 0..5 {
         let a = k as f32 / 5.0 * PI * 2.0 + t * 0.2;
-        let end = hub.add(v3(a.cos() * 0.22, 0.0, a.sin() * 0.22));
-        m.prism(hub, end, 0.003, 0.003, 4, thread);
-        let hang = end.sub(v3(0.0, 0.2 + 0.05 * k as f32, 0.0));
-        m.prism(end, hang, 0.002, 0.002, 4, thread);
+        let end = hub.add(v3(a.cos() * 0.26, 0.0, a.sin() * 0.26));
+        m.prism(hub, end, 0.004, 0.004, 4, thread);
+        let hang = end.sub(v3(0.0, 0.14 + 0.04 * k as f32, 0.0));
+        m.prism(end, hang, 0.003, 0.003, 4, thread);
         m.cuboid(
-            hang.sub(v3(0.025, 0.04, 0.008)),
-            hang.add(v3(0.025, 0.0, 0.008)),
+            hang.sub(v3(0.05, 0.08, 0.012)),
+            hang.add(v3(0.05, 0.0, 0.012)),
             mt(
                 tex::FLAT,
                 [0.7, 0.55 - k as f32 * 0.06, 0.3 + k as f32 * 0.08],
@@ -723,6 +723,8 @@ fn candle_out(m: &mut Mesh, lights: &mut Vec<Light>, t: f32, local: f32) {
     // Only the moon now, cold through the window.
     moon(lights, v3(3.4, 5.4, -1.6), 7.5, 2.4, bit(NURSERY));
     moon(lights, v3(-2.0, 4.8, 3.0), 6.0, 0.8, bit(NURSERY));
+    // A square of moonlight on the cot: her shape and the mobile over it.
+    moon(lights, v3(4.3, 4.9, 1.2), 2.4, 2.2, bit(NURSERY));
 }
 
 // ---- 4: at her door ---------------------------------------------------------------
@@ -1081,7 +1083,8 @@ fn left_behind(m: &mut Mesh, lights: &mut Vec<Light>, spots: &mut Vec<SpotLight>
         mask: ALL,
     });
     // Moonlight through the window over the bed.
-    moon(lights, v3(17.5, 5.4, 9.0), 9.5, 2.4, bit(MASTER));
+    moon(lights, v3(17.5, 5.4, 9.0), 9.5, 3.4, bit(MASTER));
+    moon(lights, v3(12.5, 5.6, 9.5), 4.5, 1.0, bit(MASTER));
     warm(lights, v3(11.0, 5.2, 6.8), 4.0, 0.15, bit(MASTER));
 }
 
