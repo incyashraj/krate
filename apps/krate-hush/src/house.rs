@@ -2468,6 +2468,102 @@ impl House {
 
 // ---- building it ------------------------------------------------------------------
 
+fn outside_of(rooms: &[Room], lvl: usize, x: f32, z: f32) -> bool {
+    !rooms.iter().enumerate().skip(1).any(|(i, r)| {
+        r.lvl == lvl && i as u8 != PORCH && x >= r.x0 && x < r.x1 && z >= r.z0 && z < r.z1
+    })
+}
+
+/// Damp up the foot of every outside wall: a stained band, ragged at the
+/// top, moss in the corner with the ground, a green streak here and there.
+fn wall_feet(b: &mut Build, rooms: &[Room]) {
+    b.room = OUTSIDE;
+    let stain = mtl(tex::DIRT, [0.2, 0.22, 0.15]).density(1.5);
+    let moss = mtl(tex::LEAF, [0.24, 0.32, 0.18]).density(8.0);
+    let mut rng = Rng::new(5511);
+    for wall in WALLS {
+        if wall.lvl != 1 {
+            continue;
+        }
+        let mut doors: Vec<(f32, f32)> = wall
+            .gaps
+            .iter()
+            .filter(|g| g.bottom < 0.1)
+            .map(|g| (g.at - g.w * 0.5, g.at + g.w * 0.5))
+            .collect();
+        doors.sort_by(|a, c| a.0.partial_cmp(&c.0).unwrap_or(core::cmp::Ordering::Equal));
+        let mut t = wall.a;
+        while t < wall.b - 0.05 {
+            let step = (0.35 + rng.f() * 0.3).min(wall.b - t);
+            let (t0, t1) = (t, t + step);
+            t = t1;
+            if doors.iter().any(|d| t1 > d.0 && t0 < d.1) {
+                continue;
+            }
+            let mid = (t0 + t1) * 0.5;
+            for side in [-1.0f32, 1.0] {
+                let probe = wall.c + side * 0.4;
+                let out = if wall.along_z {
+                    outside_of(rooms, 1, probe, mid)
+                } else {
+                    outside_of(rooms, 1, mid, probe)
+                };
+                if !out {
+                    continue;
+                }
+                let face = wall.c + side * (T * 0.5 + 0.006);
+                let h = 0.25 + rng.f() * 0.35;
+                let at = |s: f32, y: f32| {
+                    if wall.along_z {
+                        v3(face, y, s)
+                    } else {
+                        v3(s, y, face)
+                    }
+                };
+                b.mesh.quad(
+                    [
+                        at(t0, -0.05),
+                        at(t1, -0.05),
+                        at(t1, h),
+                        at(t0, h * 0.85 + 0.03),
+                    ],
+                    [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)],
+                    &stain,
+                );
+                if rng.f() < 0.5 {
+                    let r = 0.05 + rng.f() * 0.07;
+                    let c = at(mid + rng.s() * 0.1, -0.05);
+                    let o = if wall.along_z {
+                        v3(side * r, 0.0, 0.0)
+                    } else {
+                        v3(0.0, 0.0, side * r)
+                    };
+                    b.mesh.bevel(
+                        c.sub(v3(r, 0.0, r)).add(o),
+                        c.add(v3(r, r * 0.9, r)).add(o),
+                        r * 0.5,
+                        &moss,
+                    );
+                }
+                if rng.f() < 0.08 {
+                    let top = 1.2 + rng.f() * 1.4;
+                    let s0 = mid - 0.05;
+                    b.mesh.quad(
+                        [
+                            at(s0, h),
+                            at(s0 + 0.1, h),
+                            at(s0 + 0.08, top),
+                            at(s0 + 0.02, top),
+                        ],
+                        [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)],
+                        &mtl(tex::DIRT, [0.18, 0.22, 0.14]).density(2.0),
+                    );
+                }
+            }
+        }
+    }
+}
+
 pub fn build() -> House {
     let rooms = rooms();
     let mut b = Build {
@@ -2838,6 +2934,272 @@ pub fn build() -> House {
                 &glass,
             );
         }
+        // From outside: a painted frame and glazing bars, a stone sill and
+        // lintel, rain stains under it; some windows boarded from the yard,
+        // some with the glass gone, a shutter hanging; and one, upstairs at
+        // the front, with a faint light behind it that nobody lit.
+        let out_s = -(inner - c).signum();
+        let beyond = if along_z {
+            room_at(&rooms, lvl, c + out_s * 0.5, mid)
+        } else {
+            room_at(&rooms, lvl, mid, c + out_s * 0.5)
+        };
+        if room != OUTSIDE && beyond == OUTSIDE && leaded {
+            // The chapel's windows from outside: a dressed stone surround
+            // following the pointed head, a deep sill, moss on it.
+            let face = c + out_s * T * 0.5;
+            let at = |s: f32, y: f32, o: f32| {
+                if along_z {
+                    v3(face + out_s * o, y, s)
+                } else {
+                    v3(s, y, face + out_s * o)
+                }
+            };
+            let stone = mtl(tex::WEATHERED, [0.6, 0.58, 0.54]).density(2.0);
+            let up = v3(0.0, 1.0, 0.0);
+            let side_dir = if along_z {
+                v3(0.0, 0.0, 1.0)
+            } else {
+                v3(1.0, 0.0, 0.0)
+            };
+            let _ = side_dir;
+            for (s0, s1) in [(g0 - 0.12, g0), (g1, g1 + 0.12)] {
+                let (p, q) = (at(s0, gy0, 0.0), at(s1, gy1, 0.07));
+                b.mesh.cuboid(
+                    v3(p.x.min(q.x), p.y, p.z.min(q.z)),
+                    v3(p.x.max(q.x), q.y, p.z.max(q.z)),
+                    stone,
+                );
+            }
+            for (a0, a1) in [
+                (at(g0 - 0.06, gy1, 0.04), at(mid, gy1 + 0.5, 0.04)),
+                (at(mid, gy1 + 0.5, 0.04), at(g1 + 0.06, gy1, 0.04)),
+            ] {
+                b.mesh.tube(a0, a1, 0.07, 0.07, 4, up, stone);
+            }
+            let (p, q) = (at(g0 - 0.2, gy0 - 0.1, 0.0), at(g1 + 0.2, gy0, 0.18));
+            b.mesh.cuboid(
+                v3(p.x.min(q.x), p.y, p.z.min(q.z)),
+                v3(p.x.max(q.x), q.y, p.z.max(q.z)),
+                stone,
+            );
+            let c2 = at(g0 + 0.1, gy0, 0.1);
+            b.mesh.bevel(
+                c2.sub(v3(0.08, 0.0, 0.08)),
+                c2.add(v3(0.08, 0.05, 0.08)),
+                0.02,
+                &mtl(tex::LEAF, [0.26, 0.34, 0.2]).density(8.0),
+            );
+        }
+        if room != OUTSIDE && beyond == OUTSIDE && !leaded {
+            let face = c + out_s * T * 0.5;
+            let at = |s: f32, y: f32, o: f32| {
+                if along_z {
+                    v3(face + out_s * o, y, s)
+                } else {
+                    v3(s, y, face + out_s * o)
+                }
+            };
+            let block =
+                |b: &mut Build, s0: f32, s1: f32, h0: f32, h1: f32, o0: f32, o1: f32, m: Mtl| {
+                    let (p, q) = (at(s0, h0, o0), at(s1, h1, o1));
+                    b.mesh.cuboid(
+                        v3(p.x.min(q.x), p.y, p.z.min(q.z)),
+                        v3(p.x.max(q.x), q.y, p.z.max(q.z)),
+                        m,
+                    );
+                };
+            let paint = mtl(tex::WEATHERED, [0.5, 0.48, 0.44]).density(4.0);
+            let stone = mtl(tex::WEATHERED, [0.62, 0.6, 0.55]).density(2.0);
+            let hash = ((mid * 12.9898 + c * 78.233 + lvl as f32 * 37.719).sin() * 43758.547)
+                .fract()
+                .abs();
+            // The frame round the opening, and the bars across the glass.
+            block(&mut b, g0 - 0.08, g0, gy0, gy1 + 0.08, 0.0, 0.06, paint);
+            block(&mut b, g1, g1 + 0.08, gy0, gy1 + 0.08, 0.0, 0.06, paint);
+            block(
+                &mut b,
+                g0 - 0.08,
+                g1 + 0.08,
+                gy1,
+                gy1 + 0.08,
+                0.0,
+                0.06,
+                paint,
+            );
+            block(
+                &mut b,
+                mid - 0.02,
+                mid + 0.02,
+                gy0,
+                gy1,
+                -0.07,
+                -0.03,
+                paint,
+            );
+            block(
+                &mut b,
+                g0,
+                g1,
+                (gy0 + gy1) * 0.5 - 0.02,
+                (gy0 + gy1) * 0.5 + 0.02,
+                -0.07,
+                -0.03,
+                paint,
+            );
+            // Stone sill with its drip, and a lintel.
+            block(
+                &mut b,
+                g0 - 0.16,
+                g1 + 0.16,
+                gy0 - 0.09,
+                gy0,
+                0.0,
+                0.16,
+                stone,
+            );
+            block(
+                &mut b,
+                g0 - 0.16,
+                g1 + 0.16,
+                gy0 - 0.12,
+                gy0 - 0.09,
+                0.12,
+                0.16,
+                stone,
+            );
+            block(
+                &mut b,
+                g0 - 0.2,
+                g1 + 0.2,
+                gy1 + 0.08,
+                gy1 + 0.26,
+                0.0,
+                0.05,
+                stone,
+            );
+            // Years of rain off the sill.
+            for (k, w) in [(0.0f32, 0.16f32), (0.35, 0.1), (0.7, 0.13)] {
+                let s0 = g0 + 0.05 + k * (g1 - g0 - 0.2);
+                let len = 0.5 + hash * 0.6 + k * 0.2;
+                block(
+                    &mut b,
+                    s0,
+                    s0 + w,
+                    (gy0 - 0.12 - len).max(y0 + 0.05),
+                    gy0 - 0.12,
+                    0.0,
+                    0.004,
+                    mtl(tex::DIRT, [0.16, 0.16, 0.13]).density(2.0),
+                );
+            }
+            let lit = lvl == 2 && !along_z && (c - 12.0).abs() < 0.2 && (mid - 13.0).abs() < 0.3;
+            if lit {
+                // A low warm glow behind the dirt, as if a candle were left.
+                let p = [
+                    at(g0, gy0, -0.075),
+                    at(g1, gy0, -0.075),
+                    at(g1, gy1, -0.075),
+                    at(g0, gy1, -0.075),
+                ];
+                b.mesh.quad(
+                    p,
+                    [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)],
+                    &mtl(tex::GLASS, [1.0, 0.62, 0.3]).glow(0.9),
+                );
+            } else if hash < 0.3 {
+                // Boarded from the yard too, planks nailed across the frame.
+                for (k, y) in [0.18f32, 0.52, 0.86].iter().enumerate() {
+                    let tilt = [0.05f32, -0.1, 0.03][k];
+                    let (p, ax) = if along_z {
+                        (at(mid, gy0 + y, 0.09), v3(0.0, tilt, 0.72))
+                    } else {
+                        (at(mid, gy0 + y, 0.09), v3(0.72, tilt, 0.0))
+                    };
+                    let thin = if along_z {
+                        v3(0.018, 0.0, 0.0)
+                    } else {
+                        v3(0.0, 0.0, 0.018)
+                    };
+                    if along_z {
+                        b.mesh.obox(
+                            p,
+                            thin,
+                            v3(0.0, 0.1, 0.0),
+                            ax,
+                            mtl(tex::BOARDS, [0.5, 0.46, 0.42]).density(2.0),
+                        );
+                    } else {
+                        b.mesh.obox(
+                            p,
+                            ax,
+                            v3(0.0, 0.1, 0.0),
+                            thin,
+                            mtl(tex::BOARDS, [0.5, 0.46, 0.42]).density(2.0),
+                        );
+                    }
+                }
+            } else if hash < 0.55 {
+                // The glass gone from two panes: black holes with teeth.
+                let dark = mtl(tex::FLAT, [0.01, 0.01, 0.012]);
+                for (s0, s1, h0, h1) in [
+                    (g0, mid, (gy0 + gy1) * 0.5, gy1),
+                    (mid, g1, gy0, (gy0 + gy1) * 0.5),
+                ] {
+                    let q = [
+                        at(s0, h0, -0.074),
+                        at(s1, h0, -0.074),
+                        at(s1, h1, -0.074),
+                        at(s0, h1, -0.074),
+                    ];
+                    b.mesh.quad(q, [(0.0, 0.0); 4], &dark);
+                    let glass = mtl(tex::GLASS, [0.7, 0.76, 0.85]).glow(0.3);
+                    let m2 = (s0 + s1) * 0.5;
+                    b.mesh.tri(
+                        at(s0, h0, -0.076),
+                        at(m2, h0, -0.076),
+                        at(s0 + 0.08, h0 + 0.2, -0.076),
+                        (0.0, 0.0),
+                        (1.0, 0.0),
+                        (0.0, 1.0),
+                        &glass,
+                    );
+                    b.mesh.tri(
+                        at(s1, h1, -0.076),
+                        at(s1 - 0.18, h1, -0.076),
+                        at(s1, h1 - 0.25, -0.076),
+                        (0.0, 0.0),
+                        (1.0, 0.0),
+                        (0.0, 1.0),
+                        &glass,
+                    );
+                }
+            } else if hash < 0.7 {
+                // One shutter left, hanging off its top hinge.
+                let sh = mtl(tex::BOARDS, [0.32, 0.36, 0.3]).density(2.5);
+                let hinge = at(g0 - 0.08, gy1 + 0.05, 0.08);
+                let along = if along_z {
+                    v3(0.0, 0.0, -1.0)
+                } else {
+                    v3(-1.0, 0.0, 0.0)
+                };
+                let drop = v3(0.0, -1.0, 0.0);
+                let tilt = along.scale(0.55).add(drop.scale(0.2));
+                let p = hinge.add(tilt.scale(0.5)).add(drop.scale(0.5));
+                let thin = if along_z {
+                    v3(out_s * 0.02, 0.0, 0.0)
+                } else {
+                    v3(0.0, 0.0, out_s * 0.02)
+                };
+                b.mesh.obox(
+                    p,
+                    tilt.norm().scale(0.27),
+                    drop.add(along.scale(-0.2)).norm().scale(0.55),
+                    thin,
+                    sh,
+                );
+            }
+        }
         // A frame and a sill on the inside, and curtains in the lived-in rooms.
         if room != OUTSIDE {
             let side = if along_z {
@@ -3019,7 +3381,7 @@ pub fn build() -> House {
             None,
             None,
             None,
-            Some(mtl(tex::DIRT, [0.42, 0.43, 0.36]).density(0.5)),
+            Some(mtl(tex::DIRT, [0.36, 0.4, 0.3]).density(0.5)),
             None,
             None,
         ],
@@ -4183,6 +4545,8 @@ pub fn build() -> House {
     // The new rooms, the grounds, and the rot in all of it.
     let mfix = crate::manor::rooms(&mut b, &mut hides, &mut spots, &mut notes, &mut vases);
     crate::manor::grounds(&mut b, &mut spots, &mut notes);
+    crate::manor::outside(&mut b);
+    wall_feet(&mut b, &rooms);
     crate::manor::decay(&mut b, &rooms);
 
     // ---- lamps ---------------------------------------------------------------------
@@ -4270,6 +4634,16 @@ pub fn build() -> House {
         BOILER,
         LampKind::Fire,
     );
+    // The lanterns on the gate posts: someone still lights them.
+    for px in [16.75f32, 21.25] {
+        lamp(
+            v3(px, 4.7, 30.0),
+            [0.9, 0.6, 0.32],
+            6.5,
+            OUTSIDE,
+            LampKind::Flicker,
+        );
+    }
     // The cellar's one bulb, low and yellow, ticking on its flex.
     lamp(
         v3(12.8, -1.25, 9.0),

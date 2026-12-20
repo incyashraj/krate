@@ -72,6 +72,17 @@ fn roof(m: &mut Mesh, lo: (f32, f32), hi: (f32, f32), eave: f32, rise: f32, alon
             v3(x1 + o, top + 0.08, zm + 0.08),
             SLATE.tint([0.15, 0.15, 0.17]),
         );
+        let ya = eave - rise * o / (zm - z0);
+        for (ze, wall_z, s) in [(z0 - o, z0, -1.0f32), (z1 + o, z1, 1.0)] {
+            gutter(
+                m,
+                v3(x0 - o, ya, ze),
+                v3(x1 + o, ya, ze),
+                v3(0.0, 0.0, s),
+                wall_z,
+                true,
+            );
+        }
     } else {
         let xm = (x0 + x1) * 0.5;
         let top = eave + rise;
@@ -104,6 +115,84 @@ fn roof(m: &mut Mesh, lo: (f32, f32), hi: (f32, f32), eave: f32, rise: f32, alon
                 &wall,
             );
         }
+        let ya = eave - rise * o / (xm - x0);
+        for (xe, wall_x, s) in [(x0 - o, x0, -1.0f32), (x1 + o, x1, 1.0)] {
+            gutter(
+                m,
+                v3(xe, ya, z0 - o),
+                v3(xe, ya, z1 + o),
+                v3(s, 0.0, 0.0),
+                wall_x,
+                false,
+            );
+        }
+    }
+}
+
+/// A gutter under an eave from `a` to `b`, `out` away from the wall, with
+/// a fascia board behind it and a downpipe at each end to the ground,
+/// one of them broken off and hanging.
+fn gutter(m: &mut Mesh, a: V3, b: V3, out: V3, wall: f32, along_x: bool) {
+    let iron = mtl(tex::RUST, [0.26, 0.25, 0.24]).density(3.0);
+    let fascia = mtl(tex::WEATHERED, [0.42, 0.4, 0.36]).density(3.0);
+    let up = v3(0.0, 1.0, 0.0);
+    m.cuboid(
+        v3(a.x.min(b.x) - out.x.abs() * 0.0, a.y - 0.16, a.z.min(b.z)).add(out.scale(-0.03)),
+        v3(a.x.max(b.x), a.y, a.z.max(b.z)).add(out.scale(0.0)),
+        fascia,
+    );
+    let ga = a.add(out.scale(0.06)).add(v3(0.0, -0.1, 0.0));
+    let gb = b.add(out.scale(0.06)).add(v3(0.0, -0.1, 0.0));
+    m.prism(ga, gb, 0.06, 0.06, 6, iron);
+    let len = if along_x {
+        (b.x - a.x).abs()
+    } else {
+        (b.z - a.z).abs()
+    };
+    let dir = b.sub(a).scale(1.0 / len.max(0.01));
+    for (k, t) in [0.35f32, len - 0.35].iter().enumerate() {
+        let top = ga.add(dir.scale(*t));
+        let at_wall = if along_x {
+            v3(top.x, top.y - 0.35, wall + out.z * 0.09)
+        } else {
+            v3(wall + out.x * 0.09, top.y - 0.35, top.z)
+        };
+        m.tube(top, at_wall, 0.035, 0.035, 6, up, iron);
+        let foot = if k == 1 { 1.2 } else { -0.05 };
+        m.prism(
+            at_wall,
+            v3(at_wall.x, foot, at_wall.z),
+            0.035,
+            0.035,
+            6,
+            iron,
+        );
+        if k == 1 {
+            // The rest of it lying in the grass.
+            m.tube(
+                v3(at_wall.x + out.x * 0.3, -0.02, at_wall.z + out.z * 0.3),
+                v3(
+                    at_wall.x + out.x * 0.4 + dir.x * 1.0,
+                    -0.02,
+                    at_wall.z + out.z * 0.4 + dir.z * 1.0,
+                ),
+                0.035,
+                0.035,
+                6,
+                up,
+                iron,
+            );
+        } else {
+            m.prism(
+                v3(at_wall.x, 0.15, at_wall.z),
+                v3(at_wall.x, -0.05, at_wall.z).add(out.scale(0.12)),
+                0.04,
+                0.05,
+                6,
+                iron,
+            );
+        }
+        let _ = up;
     }
 }
 
@@ -1670,24 +1759,6 @@ pub(crate) fn grounds(b: &mut Build, spots: &mut Vec<Spot>, notes: &mut Vec<Spot
     // A bench under the tree by the drive, and a wheelbarrow tipped over.
     b.put(24.0, 18.0, 1, Some((0.7, 0.2, 0.5)), |m| bench(m, 1.4));
     spot(spots, 24.0, 0.46, 18.0, OUTSIDE);
-    here(b, |m| {
-        let c = v3(-1.5, 0.0, -6.0);
-        m.obox(
-            c.add(v3(0.0, 0.35, 0.0)),
-            v3(0.35, 0.0, 0.1),
-            v3(0.0, 0.2, 0.0),
-            v3(-0.05, 0.0, 0.5),
-            RUST_M,
-        );
-        m.prism(
-            c.add(v3(-0.1, 0.25, -0.65)),
-            c.add(v3(0.1, 0.25, -0.65)),
-            0.22,
-            0.22,
-            10,
-            BLACK,
-        );
-    });
     notes.push(Spot {
         pos: v3(-11.8, 0.06, 13.6),
         room: OUTSIDE,
@@ -3611,4 +3682,675 @@ pub(crate) fn nav(base: usize) -> (Vec<V3>, Vec<Edge>, Vec<usize>) {
     .map(|i| i + b)
     .collect();
     (nodes, edges, patrol)
+}
+
+// ---- the outside, dressed ----------------------------------------------------------
+
+/// Is (x, z) open ground: inside the wall, off the buildings, the drive,
+/// the paths, the hedges, the graves and the fountain?
+fn open_ground(x: f32, z: f32, margin: f32) -> bool {
+    let (gx0, gz0, gx1, gz1) = GROUNDS;
+    if x < gx0 + 0.4 || x > gx1 - 0.4 || z < gz0 + 0.4 || z > gz1 - 0.4 {
+        return false;
+    }
+    let blocked: [(f32, f32, f32, f32); 12] = [
+        (16.6, 6.0, 21.4, 31.0),
+        (6.8, 16.0, 9.2, 22.0),
+        (9.2, 20.2, 16.6, 22.0),
+        (-3.6, 4.2, 0.0, 5.8),
+        (-3.6, 5.8, -2.0, 14.5),
+        (-2.0, 12.9, 5.0, 14.5),
+        (5.0, 17.0, 6.4, 21.6),
+        (9.6, 17.0, 11.0, 19.6),
+        (12.0, 22.6, 16.0, 23.6),
+        (-14.6, 12.2, -6.8, 18.8),
+        (6.3, 22.8, 9.7, 26.2),
+        (13.4, -7.0, 16.2, -5.0),
+    ];
+    let hit = |r: &(f32, f32, f32, f32)| {
+        x > r.0 - margin && x < r.2 + margin && z > r.1 - margin && z < r.3 + margin
+    };
+    !(FOOTPRINTS.iter().any(hit) || blocked.iter().any(hit))
+}
+
+/// Ivy up a wall facing -x (at `x`), from z0 to z1, kept off the windows.
+fn ivy(
+    m: &mut Mesh,
+    x: f32,
+    z0: f32,
+    z1: f32,
+    top: f32,
+    holes: &[(f32, f32, f32, f32)],
+    seed: u32,
+) {
+    let leaf = mtl(tex::LEAF, [0.32, 0.4, 0.26]).density(6.0);
+    let stem = mtl(tex::WOOD, [0.28, 0.22, 0.16]).density(3.0);
+    let mut rng = Rng::new(seed);
+    let clear = |z: f32, y: f32| {
+        !holes
+            .iter()
+            .any(|h| z > h.0 - 0.1 && z < h.1 + 0.1 && y > h.2 - 0.1 && y < h.3 + 0.1)
+    };
+    let roots = ((z1 - z0) * 0.9) as usize + 2;
+    for r in 0..roots {
+        let mut p = v3(
+            x - 0.03,
+            -0.05,
+            z0 + (r as f32 + rng.f()) * (z1 - z0) / roots as f32,
+        );
+        let mut heading = rng.s() * 0.4;
+        let reach = top * (0.45 + rng.f() * 0.55);
+        while p.y < reach {
+            heading = (heading + rng.s() * 0.35).clamp(-0.8, 0.8);
+            let q = v3(x - 0.03, p.y + 0.22, (p.z + heading * 0.22).clamp(z0, z1));
+            if !clear(q.z, q.y) {
+                heading = -heading;
+                if !clear(q.z, q.y + 0.4) {
+                    break;
+                }
+            }
+            m.tube(p, q, 0.012, 0.01, 3, v3(1.0, 0.0, 0.0), stem);
+            // Leaves either side of the stem, flat to the wall, overlapping.
+            for _ in 0..5 {
+                let c = q.add(v3(-0.02 - rng.f() * 0.05, rng.s() * 0.16, rng.s() * 0.2));
+                if !clear(c.z, c.y) || c.z < z0 || c.z > z1 {
+                    continue;
+                }
+                let s = 0.06 + rng.f() * 0.05;
+                let a = rng.f() * PI;
+                let (ca, sa) = (a.cos() * s, a.sin() * s);
+                m.quad(
+                    [
+                        c.add(v3(0.0, ca, sa)),
+                        c.add(v3(-0.02, -sa * 0.6, ca * 0.6)),
+                        c.add(v3(0.0, -ca, -sa)),
+                        c.add(v3(-0.02, sa * 0.6, -ca * 0.6)),
+                    ],
+                    [(0.5, 0.0), (1.0, 0.5), (0.5, 1.0), (0.0, 0.5)],
+                    &leaf,
+                );
+            }
+            p = q;
+        }
+    }
+}
+
+fn wheelbarrow(m: &mut Mesh, c: V3, yaw: f32) {
+    let rust = mtl(tex::RUST, [0.55, 0.42, 0.34]).density(2.5);
+    let wood = mtl(tex::WOOD, [0.4, 0.33, 0.26]).density(2.0);
+    let tyre = mtl(tex::FLAT, [0.05, 0.05, 0.05]);
+    let mut p = Mesh::new();
+    // The tray: a sloped steel box, open on top, its front lip low.
+    let tray = |u: f32, w: f32, y: f32| v3(u, y, w);
+    let rim = [(-0.45f32, 0.32f32), (0.45, 0.36)];
+    let _ = rim;
+    for (a, b2) in [
+        (
+            [tray(-0.4, -0.3, 0.6), tray(0.35, -0.34, 0.65)],
+            [tray(-0.25, -0.18, 0.32), tray(0.2, -0.2, 0.32)],
+        ),
+        (
+            [tray(0.35, 0.34, 0.65), tray(-0.4, 0.3, 0.6)],
+            [tray(0.2, 0.2, 0.32), tray(-0.25, 0.18, 0.32)],
+        ),
+        (
+            [tray(-0.4, 0.3, 0.6), tray(-0.4, -0.3, 0.6)],
+            [tray(-0.25, 0.18, 0.32), tray(-0.25, -0.18, 0.32)],
+        ),
+        (
+            [tray(0.35, -0.34, 0.65), tray(0.35, 0.34, 0.65)],
+            [tray(0.2, -0.2, 0.32), tray(0.2, 0.2, 0.32)],
+        ),
+        (
+            [tray(-0.25, -0.18, 0.32), tray(0.2, -0.2, 0.32)],
+            [tray(-0.25, 0.18, 0.32), tray(0.2, 0.2, 0.32)],
+        ),
+    ] {
+        p.quad(
+            [a[0], a[1], b2[1], b2[0]],
+            [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)],
+            &rust,
+        );
+    }
+    // Rainwater gone black in the bottom of it.
+    p.cuboid(
+        v3(-0.22, 0.34, -0.16),
+        v3(0.17, 0.36, 0.16),
+        mtl(tex::GLASS, [0.05, 0.06, 0.07]),
+    );
+    // Handles back to the legs, the wheel at the front, flat.
+    for s in [-1.0f32, 1.0] {
+        p.tube(
+            v3(0.5, 0.35, s * 0.2),
+            v3(-1.05, 0.62, s * 0.3),
+            0.022,
+            0.022,
+            6,
+            v3(0.0, 1.0, 0.0),
+            wood,
+        );
+        p.tube(
+            v3(-0.3, 0.42, s * 0.22),
+            v3(-0.35, 0.0, s * 0.24),
+            0.018,
+            0.018,
+            5,
+            v3(1.0, 0.0, 0.0),
+            rust,
+        );
+    }
+    let w = v3(0.55, 0.2, 0.0);
+    for k in 0..12 {
+        let a0 = k as f32 / 12.0 * PI * 2.0;
+        let a1 = (k + 1) as f32 / 12.0 * PI * 2.0;
+        let r = if k == 9 || k == 10 { 0.16 } else { 0.2 };
+        p.tube(
+            w.add(v3(a0.cos() * r, a0.sin() * r - (0.2 - r), 0.0)),
+            w.add(v3(a1.cos() * r, a1.sin() * r - (0.2 - r), 0.0)),
+            0.04,
+            0.04,
+            5,
+            v3(0.0, 0.0, 1.0),
+            tyre,
+        );
+    }
+    p.prism(
+        w.add(v3(0.0, 0.0, -0.06)),
+        w.add(v3(0.0, 0.0, 0.06)),
+        0.05,
+        0.05,
+        8,
+        rust,
+    );
+    m.place(&p, c, yaw);
+}
+
+/// The grounds at night: grass and dead patches, leaves, the drive's
+/// kerbs, puddles, a birdbath, a broken bench, the barrow, the wall's
+/// coping, cracks and creepers, ivy on the old house, its roof and
+/// chimney, the porch's steps and pillars.
+pub(crate) fn outside(b: &mut Build) {
+    b.room = OUTSIDE;
+    b.y = 0.0;
+    let g = -0.05;
+    here(b, |m| {
+        let mut rng = Rng::new(31337);
+        // Grass in tufts, thin over the whole lawn, thicker by the walls.
+        let blades = [
+            mtl(tex::FLAT, [0.09, 0.12, 0.07]),
+            mtl(tex::FLAT, [0.12, 0.13, 0.08]),
+            mtl(tex::FLAT, [0.15, 0.13, 0.08]),
+        ];
+        let mut tufts = 0;
+        let mut tries = 0;
+        while tufts < 4200 && tries < 40000 {
+            tries += 1;
+            let x = -16.0 + rng.f() * 52.0;
+            let z = -12.0 + rng.f() * 42.0;
+            if !open_ground(x, z, 0.15) {
+                continue;
+            }
+            tufts += 1;
+            let col = &blades[rng.below(3)];
+            let n = 4 + rng.below(4);
+            for _ in 0..n {
+                // One blade, one thin triangle, leaning.
+                let base = v3(x + rng.s() * 0.09, g, z + rng.s() * 0.09);
+                let h = 0.1 + rng.f() * 0.24;
+                let a = rng.f() * PI;
+                let w = v3(a.cos() * 0.018, 0.0, a.sin() * 0.018);
+                let tip = base.add(v3(rng.s() * 0.1, h, rng.s() * 0.1));
+                m.tri(
+                    base.sub(w),
+                    base.add(w),
+                    tip,
+                    (0.0, 1.0),
+                    (1.0, 1.0),
+                    (0.5, 0.0),
+                    col,
+                );
+            }
+        }
+        // Dead patches where nothing grows, and the leaves of every autumn
+        // since, in drifts against whatever stands.
+        for _ in 0..55 {
+            let x = -15.0 + rng.f() * 50.0;
+            let z = -11.0 + rng.f() * 40.0;
+            if !open_ground(x, z, 0.6) {
+                continue;
+            }
+            // A ragged patch of bare earth, a fan of uneven points.
+            let r = 0.4 + rng.f() * 1.1;
+            let bare = mtl(tex::DIRT, [0.3, 0.26, 0.2]).density(1.2);
+            let c = v3(x, g + 0.004, z);
+            let k = 11;
+            let rad: Vec<f32> = (0..k).map(|_| r * (0.55 + rng.f() * 0.5)).collect();
+            for i in 0..k {
+                let (a0, a1) = (
+                    i as f32 / k as f32 * PI * 2.0,
+                    (i + 1) as f32 / k as f32 * PI * 2.0,
+                );
+                let (r0, r1) = (rad[i], rad[(i + 1) % k]);
+                m.tri(
+                    c,
+                    c.add(v3(a0.cos() * r0, 0.0, a0.sin() * r0)),
+                    c.add(v3(a1.cos() * r1, 0.0, a1.sin() * r1)),
+                    (0.5, 0.5),
+                    (0.5 + a0.cos() * 0.5, 0.5 + a0.sin() * 0.5),
+                    (0.5 + a1.cos() * 0.5, 0.5 + a1.sin() * 0.5),
+                    &bare,
+                );
+            }
+        }
+        let leaves = [
+            mtl(tex::FABRIC, [0.38, 0.24, 0.1]).density(6.0),
+            mtl(tex::FABRIC, [0.3, 0.27, 0.14]).density(6.0),
+            mtl(tex::FABRIC, [0.45, 0.33, 0.14]).density(6.0),
+            mtl(tex::FABRIC, [0.22, 0.15, 0.08]).density(6.0),
+        ];
+        let mut placed = 0;
+        while placed < 1800 {
+            // Near the walls and the drive, where the wind leaves them.
+            let (x, z) = match rng.below(4) {
+                0 => (-16.0 + rng.f() * 52.0, 29.6 - rng.f() * rng.f() * 3.0),
+                1 => (-15.6 + rng.f() * rng.f() * 3.0, -12.0 + rng.f() * 42.0),
+                2 => (16.6 + rng.f() * 4.8, 6.0 + rng.f() * 24.0),
+                _ => (-16.0 + rng.f() * 52.0, -12.0 + rng.f() * 42.0),
+            };
+            placed += 1;
+            if !(open_ground(x, z, 0.0) || (16.6..21.4).contains(&x) && z > 6.0 && z < 29.5) {
+                continue;
+            }
+            let c = v3(x, g + 0.03 + rng.f() * 0.006, z);
+            let s = 0.04 + rng.f() * 0.04;
+            let a = rng.f() * PI * 2.0;
+            let (ca, sa) = (a.cos() * s, a.sin() * s);
+            let lift = rng.s() * 0.015;
+            m.quad(
+                [
+                    c.add(v3(ca, lift, sa)),
+                    c.add(v3(-sa * 0.55, 0.0, ca * 0.55)),
+                    c.add(v3(-ca, -lift, -sa)),
+                    c.add(v3(sa * 0.55, 0.0, -ca * 0.55)),
+                ],
+                [(0.5, 0.0), (1.0, 0.5), (0.5, 1.0), (0.0, 0.5)],
+                &leaves[rng.below(4)],
+            );
+        }
+        // Kerbs along the drive, sunk and tipped, some gone.
+        let kerb = mtl(tex::WEATHERED, [0.5, 0.49, 0.46]).density(1.5);
+        for x in [16.5f32, 21.5] {
+            let mut z = 6.2;
+            while z < 29.2 {
+                let len = 0.55 + rng.f() * 0.2;
+                if rng.f() > 0.08 {
+                    let sink = rng.f() * 0.06;
+                    let tip = rng.s() * 0.04;
+                    m.obox(
+                        v3(x, g + 0.05 - sink, z + len * 0.5),
+                        v3(0.08, tip, 0.0),
+                        v3(-tip, 0.07, 0.0),
+                        v3(0.0, 0.0, len * 0.5 - 0.02),
+                        kerb,
+                    );
+                }
+                z += len;
+            }
+        }
+        for (x0, x1, z) in [
+            (9.2f32, 16.6f32, 19.95f32),
+            (9.2, 16.6, 22.1),
+            (-2.0, 5.0, 12.8),
+            (-2.0, 5.0, 14.6),
+        ] {
+            let mut x = x0;
+            while x < x1 {
+                let len = 0.5 + rng.f() * 0.2;
+                m.obox(
+                    v3(x + len * 0.5, g + 0.03, z),
+                    v3(len * 0.5 - 0.02, 0.0, 0.0),
+                    v3(0.0, 0.05, 0.0),
+                    v3(0.0, 0.0, 0.07),
+                    kerb,
+                );
+                x += len;
+            }
+        }
+        // Puddles in the low places, black, catching the moon.
+        let water = mtl(tex::GLASS, [0.1, 0.11, 0.13]);
+        for (x, z, r) in [
+            (18.2f32, 12.5f32, 0.9f32),
+            (20.1, 19.0, 0.6),
+            (17.4, 25.5, 1.1),
+            (8.0, 18.5, 0.5),
+            (-2.8, 9.0, 0.45),
+            (3.5, 20.0, 0.8),
+            (27.0, 20.0, 1.0),
+            (-10.0, 8.0, 0.7),
+            (30.0, -6.0, 0.9),
+            (40.0, 18.0, 0.7),
+        ] {
+            m.prism(
+                v3(x, g + 0.031, z),
+                v3(x, g + 0.034, z),
+                r,
+                r * 0.7,
+                14,
+                water,
+            );
+            m.prism(
+                v3(x, g + 0.0305, z),
+                v3(x, g + 0.031, z),
+                r * 1.12,
+                r * 0.8,
+                14,
+                mtl(tex::DIRT, [0.1, 0.08, 0.06]),
+            );
+        }
+        // A birdbath by the graves, green water in its bowl.
+        let c = v3(-10.5, g, 21.0);
+        m.lathe(
+            c,
+            v3(1.0, 0.0, 0.0),
+            v3(0.0, 1.0, 0.0),
+            v3(0.0, 0.0, 1.0),
+            &[
+                (0.0, 0.26, 0.26, 0.0),
+                (0.12, 0.24, 0.24, 0.0),
+                (0.16, 0.09, 0.09, 0.0),
+                (0.75, 0.07, 0.07, 0.0),
+                (0.82, 0.18, 0.18, 0.0),
+                (0.95, 0.42, 0.42, 0.0),
+                (1.0, 0.44, 0.44, 0.0),
+                (0.92, 0.38, 0.38, 0.0),
+            ],
+            14,
+            &|_, _| 0.0,
+            mtl(tex::WEATHERED, [0.58, 0.58, 0.54]).density(1.2),
+        );
+        m.prism(
+            c.add(v3(0.0, 0.93, 0.0)),
+            c.add(v3(0.0, 0.94, 0.0)),
+            0.37,
+            0.37,
+            14,
+            mtl(tex::GLASS, [0.06, 0.09, 0.06]),
+        );
+        // The bench by the chapel, its back broken off, one leg gone.
+        let wood = mtl(tex::WOOD, [0.36, 0.3, 0.24]).density(2.0);
+        let bx = v3(-9.0, g, 24.6);
+        for k in 0..3 {
+            let z = bx.z - 0.15 + k as f32 * 0.15;
+            m.obox(
+                v3(bx.x, bx.y + 0.38 - k as f32 * 0.04, z),
+                v3(0.75, -0.12, 0.0),
+                v3(0.0, 0.02, 0.0),
+                v3(0.0, 0.0, 0.06),
+                wood,
+            );
+        }
+        for (x, z) in [(-9.65f32, 24.45f32), (-9.65, 24.75)] {
+            m.cuboid(
+                v3(x - 0.03, g, z - 0.03),
+                v3(x + 0.03, g + 0.42, z + 0.03),
+                IRON,
+            );
+        }
+        m.obox(
+            v3(-8.4, g + 0.03, 25.2),
+            v3(0.7, 0.0, 0.2),
+            v3(0.0, 0.02, 0.0),
+            v3(-0.05, 0.0, 0.08),
+            wood,
+        );
+        m.obox(
+            v3(-8.6, g + 0.03, 25.45),
+            v3(0.6, 0.0, 0.25),
+            v3(0.0, 0.02, 0.0),
+            v3(-0.06, 0.0, 0.08),
+            wood,
+        );
+        // The barrow, by the greenhouse, half full of rain.
+        wheelbarrow(m, v3(-1.2, g, -6.0), 0.6);
+    });
+    b.solid(v3(-10.95, 0.0, 20.55), v3(-10.05, 1.0, 21.45));
+    b.solid(v3(-9.8, 0.0, 24.3), v3(-8.2, 0.45, 24.9));
+    b.solid(v3(-1.9, 0.0, -6.5), v3(-0.5, 0.7, -5.5));
+
+    // The old house's roof from outside, its chimney, caps on all of them.
+    here(b, |m| {
+        roof(m, (-0.02, 0.0), (16.02, 12.0), 6.08, 3.42, true);
+        let brick = mtl(tex::BRICK, [0.5, 0.36, 0.3]);
+        let cap = mtl(tex::WEATHERED, [0.5, 0.49, 0.47]).density(2.0);
+        let pot = mtl(tex::PLASTER, [0.55, 0.33, 0.24]).density(2.0);
+        m.cuboid(v3(12.1, 7.4, 8.6), v3(12.9, 10.6, 9.4), brick);
+        for (x, z, top) in [
+            (12.5f32, 9.0f32, 10.6f32),
+            (24.0, 3.0, 9.6),
+            (30.5, 9.0, 9.6),
+        ] {
+            m.cuboid(
+                v3(x - 0.48, top - 0.18, z - 0.48),
+                v3(x + 0.48, top - 0.06, z + 0.48),
+                cap,
+            );
+            m.cuboid(
+                v3(x - 0.44, top - 0.06, z - 0.44),
+                v3(x + 0.44, top, z + 0.44),
+                brick,
+            );
+            for dx in [-0.2f32, 0.2] {
+                m.prism(
+                    v3(x + dx, top, z),
+                    v3(x + dx, top + 0.38, z),
+                    0.1,
+                    0.085,
+                    10,
+                    pot,
+                );
+                m.prism(
+                    v3(x + dx, top + 0.38, z),
+                    v3(x + dx, top + 0.44, z),
+                    0.11,
+                    0.11,
+                    10,
+                    pot,
+                );
+            }
+        }
+        // Ivy over the west end of the old house, up past the bedroom.
+        let holes = [
+            (3.0 - 0.55, 3.0 + 0.55, 0.9 - 0.2, 2.3),
+            (7.0 - 0.55, 7.0 + 0.55, 0.9 - 0.2, 2.3),
+            (3.0 - 0.55, 3.0 + 0.55, 3.9 - 0.2, 5.3),
+            (9.0 - 0.55, 9.0 + 0.55, 3.9 - 0.2, 5.3),
+        ];
+        ivy(m, -0.08, 0.1, 11.9, 6.4, &holes, 2024);
+        // The porch: stone steps down to the path, pillars at the front.
+        let step = mtl(tex::WEATHERED, [0.58, 0.56, 0.52]).density(1.5);
+        m.cuboid(v3(6.6, g, 14.4), v3(9.4, g + 0.1, 15.1), step);
+        m.cuboid(v3(6.9, g, 15.1), v3(9.1, g + 0.05, 15.6), step);
+        for x in [5.2f32, 10.8] {
+            m.lathe(
+                v3(x, g, 14.28),
+                v3(1.0, 0.0, 0.0),
+                v3(0.0, 1.0, 0.0),
+                v3(0.0, 0.0, 1.0),
+                &[
+                    (0.0, 0.22, 0.22, 0.0),
+                    (0.18, 0.22, 0.22, 0.0),
+                    (0.22, 0.16, 0.16, 0.0),
+                    (0.3, 0.13, 0.13, 0.0),
+                    (2.4, 0.11, 0.11, 0.0),
+                    (2.5, 0.15, 0.15, 0.0),
+                    (2.6, 0.2, 0.2, 0.0),
+                    (2.75, 0.2, 0.2, 0.0),
+                ],
+                12,
+                &|_, _| 0.0,
+                mtl(tex::WEATHERED, [0.7, 0.68, 0.64]).density(1.2),
+            );
+        }
+        // The perimeter wall: stones along its top, some fallen; cracks
+        // down its faces; creepers coming over from the field side.
+        let (gx0, gz0, gx1, gz1) = GROUNDS;
+        let mut rng = Rng::new(808);
+        let mut lay = |m: &mut Mesh, a: V3, d: V3, len: f32, rng: &mut Rng| {
+            let n = (len / 0.9) as usize;
+            for k in 0..n {
+                let t = (k as f32 + 0.5) * len / n as f32;
+                let p = a.add(d.scale(t));
+                if (16.4..21.6).contains(&p.x) && (p.z - gz1).abs() < 0.5 {
+                    continue;
+                }
+                if rng.f() < 0.05 {
+                    // Fallen into the grass below.
+                    let q = v3(p.x - d.z * 0.6, g + 0.08, p.z + d.x * 0.6);
+                    m.obox(
+                        q,
+                        d.scale(0.4),
+                        v3(0.05, 0.08, 0.0),
+                        v3(-d.z * 0.22, 0.0, d.x * 0.22),
+                        STONE,
+                    );
+                    continue;
+                }
+                let tip = rng.s() * 0.02;
+                m.obox(
+                    p.add(v3(0.0, 3.41, 0.0)),
+                    d.scale(len / n as f32 * 0.5 - 0.02),
+                    v3(0.0, 0.09, tip),
+                    v3(-d.z * 0.24, 0.0, d.x * 0.24),
+                    STONE,
+                );
+            }
+        };
+        lay(m, v3(gx0, 0.0, gz0), v3(1.0, 0.0, 0.0), gx1 - gx0, &mut rng);
+        lay(m, v3(gx0, 0.0, gz1), v3(1.0, 0.0, 0.0), gx1 - gx0, &mut rng);
+        lay(m, v3(gx0, 0.0, gz0), v3(0.0, 0.0, 1.0), gz1 - gz0, &mut rng);
+        lay(m, v3(gx1, 0.0, gz0), v3(0.0, 0.0, 1.0), gz1 - gz0, &mut rng);
+        let crack = mtl(tex::FLAT, [0.03, 0.03, 0.03]);
+        let creeper = mtl(tex::LEAF, [0.28, 0.33, 0.22]).density(6.0);
+        for _ in 0..60 {
+            // Which wall, where along it, which face.
+            let (p, along, out) = match rng.below(4) {
+                0 => (
+                    v3(gx0 + rng.f() * (gx1 - gx0), 0.0, gz0 + 0.16),
+                    v3(1.0, 0.0, 0.0),
+                    v3(0.0, 0.0, 1.0),
+                ),
+                1 => (
+                    v3(gx0 + rng.f() * (gx1 - gx0), 0.0, gz1 - 0.16),
+                    v3(1.0, 0.0, 0.0),
+                    v3(0.0, 0.0, -1.0),
+                ),
+                2 => (
+                    v3(gx0 + 0.16, 0.0, gz0 + rng.f() * (gz1 - gz0)),
+                    v3(0.0, 0.0, 1.0),
+                    v3(1.0, 0.0, 0.0),
+                ),
+                _ => (
+                    v3(gx1 - 0.16, 0.0, gz0 + rng.f() * (gz1 - gz0)),
+                    v3(0.0, 0.0, 1.0),
+                    v3(-1.0, 0.0, 0.0),
+                ),
+            };
+            if (16.0..22.0).contains(&p.x) && p.z > gz1 - 1.0
+                || (17.0..19.5).contains(&p.z) && p.x > gx1 - 1.0
+            {
+                continue;
+            }
+            if rng.f() < 0.5 {
+                // A crack, zigzagging down from the coping.
+                let mut q = p.add(v3(0.0, 3.2, 0.0)).add(out.scale(0.012));
+                let steps = 4 + rng.below(5);
+                for _ in 0..steps {
+                    let r =
+                        q.add(along.scale(rng.s() * 0.25))
+                            .add(v3(0.0, -0.18 - rng.f() * 0.2, 0.0));
+                    let w = along.scale(0.012);
+                    m.quad(
+                        [q.sub(w), q.add(w), r.add(w), r.sub(w)],
+                        [(0.0, 0.0); 4],
+                        &crack,
+                    );
+                    q = r;
+                }
+            } else {
+                // A creeper, from the top over the inside face.
+                let mut q = p.add(v3(0.0, 3.32, 0.0)).add(out.scale(0.02));
+                let len = 1.0 + rng.f() * 2.0;
+                let mut y = 0.0;
+                while y < len {
+                    let r = q.add(along.scale(rng.s() * 0.12)).add(v3(0.0, -0.2, 0.0));
+                    m.tube(q, r, 0.008, 0.007, 3, v3(1.0, 0.0, 0.0), BARK);
+                    for _ in 0..3 {
+                        let c = r
+                            .add(along.scale(rng.s() * 0.12))
+                            .add(v3(0.0, rng.s() * 0.08, 0.0))
+                            .add(out.scale(0.015));
+                        let s = 0.05 + rng.f() * 0.04;
+                        m.quad(
+                            [
+                                c.add(v3(0.0, s, 0.0)),
+                                c.add(along.scale(s)),
+                                c.add(v3(0.0, -s, 0.0)),
+                                c.add(along.scale(-s)),
+                            ],
+                            [(0.5, 0.0), (1.0, 0.5), (0.5, 1.0), (0.0, 0.5)],
+                            &creeper,
+                        );
+                    }
+                    q = r;
+                    y += 0.2;
+                }
+            }
+        }
+        // The sky: a dome round everything, drawn by the sky shader.
+        let skym = mtl(tex::FLAT, [1.0, 1.0, 1.0]).glow(-1.0);
+        let (cx, cz, r) = (10.0f32, 9.0f32, 95.0f32);
+        let seg = 16;
+        let rings = 6;
+        let pt = |i: usize, j: usize| {
+            let a = i as f32 / seg as f32 * PI * 2.0;
+            let e = -0.25 + (j as f32 / rings as f32) * (FRAC_PI_2 + 0.25);
+            v3(
+                cx + a.cos() * e.cos() * r,
+                e.sin() * r,
+                cz + a.sin() * e.cos() * r,
+            )
+        };
+        for j in 0..rings {
+            for i in 0..seg {
+                let (p0, p1, p2, p3) = (pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i, j + 1));
+                m.quad(
+                    [p0, p1, p2, p3],
+                    [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)],
+                    &skym,
+                );
+            }
+        }
+        // Lanterns on the gate posts, their glass lit.
+        for px in [16.75f32, 21.25] {
+            let base = v3(px, 4.5, 30.0);
+            m.prism(base, base.add(v3(0.0, 0.06, 0.0)), 0.12, 0.12, 6, IRON);
+            m.prism(
+                base.add(v3(0.0, 0.06, 0.0)),
+                base.add(v3(0.0, 0.36, 0.0)),
+                0.1,
+                0.11,
+                6,
+                mtl(tex::FLAT, [1.0, 0.72, 0.4]).glow(3.0),
+            );
+            m.prism(
+                base.add(v3(0.0, 0.36, 0.0)),
+                base.add(v3(0.0, 0.5, 0.0)),
+                0.14,
+                0.02,
+                6,
+                IRON,
+            );
+            m.prism(base.add(v3(0.0, -0.05, 0.0)), base, 0.03, 0.03, 6, IRON);
+        }
+    });
 }

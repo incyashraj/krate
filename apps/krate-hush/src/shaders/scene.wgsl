@@ -147,6 +147,56 @@ fn torch_shadow(world: vec3<f32>, n: vec3<f32>, taps: i32) -> f32 {
     return sum / 9.0;
 }
 
+// The night sky, by direction: a moon behind thin moving cloud, a few
+// stars where it is clear. The dome that carries it glows -1 so nothing
+// else is ever mistaken for it.
+const MOON: vec3<f32> = vec3<f32>(0.34, 0.5, 0.8);
+
+fn h21(p: vec2<f32>) -> f32 {
+    return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
+}
+
+fn vnoise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = h21(i);
+    let b = h21(i + vec2<f32>(1.0, 0.0));
+    let c = h21(i + vec2<f32>(0.0, 1.0));
+    let d = h21(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+fn sky(dir: vec3<f32>, t: f32) -> vec3<f32> {
+    let m = normalize(MOON);
+    let up = clamp(dir.y, 0.0, 1.0);
+    var col = mix(vec3<f32>(0.03, 0.036, 0.055), vec3<f32>(0.006, 0.008, 0.016), sqrt(up));
+    let md = max(dot(dir, m), 0.0);
+    // Clouds: a sheet over the house, stretched toward the horizon.
+    let q = dir.xz / (dir.y + 0.18) * 1.6 + vec2<f32>(t * 0.012, t * 0.004);
+    var c = 0.0;
+    var amp = 0.55;
+    var f = 1.0;
+    for (var k = 0; k < 4; k = k + 1) {
+        c = c + vnoise(q * f) * amp;
+        f = f * 2.1;
+        amp = amp * 0.5;
+    }
+    let cover = smoothstep(0.42, 0.78, c) * smoothstep(-0.05, 0.12, dir.y);
+    // Stars in the gaps.
+    let sp = floor(dir * 420.0);
+    let star = step(0.9965, h21(sp.xy + sp.z * 17.0)) * (1.0 - cover) * smoothstep(0.05, 0.3, dir.y);
+    col = col + vec3<f32>(0.5, 0.55, 0.65) * star * 0.35;
+    // The moon, its halo, and the light it throws on the cloud near it.
+    let disc = smoothstep(0.99955, 0.99968, md);
+    let halo = pow(md, 300.0) * 0.35 + pow(md, 24.0) * 0.06;
+    col = col + vec3<f32>(0.85, 0.88, 0.8) * disc * 2.2 * (1.0 - cover * 0.85);
+    col = col + vec3<f32>(0.5, 0.56, 0.7) * halo;
+    let lit = vec3<f32>(0.05, 0.055, 0.07) + vec3<f32>(0.35, 0.38, 0.45) * pow(md, 10.0) * 0.6;
+    col = mix(col, lit, cover * 0.85);
+    return col;
+}
+
 @fragment
 fn fs_scene(in: VsOut) -> @location(0) vec4<f32> {
     let to_eye = frame.cam.xyz - in.world;
@@ -160,6 +210,9 @@ fn fs_scene(in: VsOut) -> @location(0) vec4<f32> {
     let dhy = dpdy(h);
     let dpx = dpdx(in.world);
     let dpy = dpdy(in.world);
+    if (in.glow < -0.5) {
+        return vec4<f32>(sky(normalize(-v), frame.cam.w), 1.0);
+    }
     let albedo = albedo_raw * in.tint;
     let sf = surface(in.layer);
     var n0 = normalize(in.normal);
@@ -179,6 +232,13 @@ fn fs_scene(in: VsOut) -> @location(0) vec4<f32> {
     // cracks and boarded windows, enough to see a room's shape by.
     var diffuse = vec3<f32>(0.82, 0.9, 1.12) * frame.params.x * (0.55 + 0.45 * max(n.y, 0.0) + 0.15 * abs(n.x));
     var spec = vec3<f32>(0.0);
+    // Out under the sky the moon lights everything faintly from the south.
+    if (in.room == 0u) {
+        let mdir = normalize(MOON);
+        let moon = vec3<f32>(0.5, 0.58, 0.82);
+        diffuse = diffuse + moon * (max(dot(n, mdir), 0.0) * 0.14 + 0.025);
+        spec = spec + moon * pow(max(dot(n, normalize(mdir + v)), 0.0), 80.0) * sf.x * 1.6;
+    }
     let nl = frame.counts.x;
     for (var i = 0u; i < nl; i = i + 1u) {
         if ((mask_of(i) & bit) == 0u) {
@@ -257,5 +317,17 @@ fn fs_scene(in: VsOut) -> @location(0) vec4<f32> {
     // Distance swallows everything into near-black.
     let fog = exp(-dist * frame.params.y);
     col = mix(vec3<f32>(0.004, 0.005, 0.008), col, fog);
+    // Standing water outside holds the sky and the moon.
+    if (in.room == 0u && in.layer == 20 && n0.y > 0.9) {
+        let r = reflect(-v, vec3<f32>(0.0, 1.0, 0.0));
+        let fres = 0.25 + 0.6 * pow(1.0 - max(v.y, 0.0), 3.0);
+        col = col * (1.0 - fres) + sky(r, frame.cam.w) * fres * 1.4 * fog;
+    }
+    // A low mist lying on the grounds, thicker with distance.
+    if (in.room == 0u) {
+        let low = exp(-max(in.world.y + 0.05, 0.0) * 1.4);
+        let far = 1.0 - exp(-dist * 0.07);
+        col = mix(col, vec3<f32>(0.06, 0.066, 0.085), low * far * 0.7);
+    }
     return vec4<f32>(col, 1.0);
 }
