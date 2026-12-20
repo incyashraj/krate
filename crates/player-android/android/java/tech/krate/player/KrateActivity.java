@@ -82,6 +82,15 @@ public class KrateActivity extends NativeActivity {
             opened.setComponent(new android.content.ComponentName(this, KrateActivity.class));
         }
         setIntent(opened);
+        // A sign-in handed back after Android ended Krate behind the
+        // browser: kept here, never opened as an app.
+        if (Account.isHandBack(opened)) {
+            Net.init(this);
+            Account.take(opened.getData());
+            Intent main = new Intent(Intent.ACTION_MAIN);
+            main.setComponent(new android.content.ComponentName(this, KrateActivity.class));
+            setIntent(main);
+        }
         super.onCreate(saved);
         // What covers the window's edges, kept as Android says, so an app
         // keeps its text out from under the clock and the gesture bar (K-1039).
@@ -681,6 +690,7 @@ public class KrateActivity extends NativeActivity {
     protected void onResume() {
         super.onResume();
         SignIn.resumed();
+        Home.resumed();
         synchronized (lock) {
             if (exactStep == 2) {
                 exactStep = 3;
@@ -947,6 +957,12 @@ public class KrateActivity extends NativeActivity {
         if (SignIn.redirected(intent)) {
             return;
         }
+        // The Player's own sign-in, handed back by the hub (IC-1015).
+        if (Account.isHandBack(intent)) {
+            Net.init(this);
+            Account.take(intent.getData());
+            return;
+        }
         Log.i(TAG, "opened again while running: " + intent.getAction());
         intent = asOpen(intent);
         if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
@@ -954,7 +970,56 @@ public class KrateActivity extends NativeActivity {
                 setIntent(intent);
                 openedMeanwhile = true;
             }
+            Home.opened();
         }
+    }
+
+    // Krate's home (Home.java): the player's own screens, in a window over
+    // the native surface. The player shows it with the library as JSON,
+    // reads the person's choice back as a home: line, and hides it when an
+    // app opens.
+
+    public void krateHomeShow(String state) {
+        Home.show(this, state);
+    }
+
+    /** The person's choice since the last ask, or "" while they choose. */
+    public String krateHomeAnswer() {
+        return Home.answer();
+    }
+
+    public void krateHomeHide() {
+        Home.hide();
+    }
+
+    public boolean krateHomeShowing() {
+        return Home.showing();
+    }
+
+    /** A message over home; krateHomeNoticeAnswer is -1 until OK. */
+    public void krateHomeNotice(String title, String words) {
+        Home.notice(title, words);
+    }
+
+    public int krateHomeNoticeAnswer() {
+        return Home.noticeAnswer();
+    }
+
+    /** A Krate link pasted on Home opens as if it had been tapped. */
+    public void krateOpenLink(String link) {
+        Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(link));
+        view.setComponent(new android.content.ComponentName(this, KrateActivity.class));
+        synchronized (this) {
+            setIntent(view);
+            openedMeanwhile = true;
+        }
+        Home.opened();
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        Home.configurationChanged();
     }
 
     /**

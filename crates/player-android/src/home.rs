@@ -206,6 +206,8 @@ pub enum HomeAnswer {
     Report,
     /// Something about keeping apps the same on every device (IC-981).
     Sync(SyncAnswer),
+    /// Open sync's own page (apps/krate-home's Sync), from the Account tab.
+    SyncPage,
     /// An answer this Krate does not know (a newer screen): stay home. Only
     /// `home:closed`, or no answer at all, leaves.
     Stay,
@@ -314,6 +316,7 @@ pub fn home_answer(stdout: &str) -> HomeAnswer {
         "home:signout" => return HomeAnswer::SignOut,
         "home:refresh" => return HomeAnswer::Refresh,
         "home:report" => return HomeAnswer::Report,
+        "home:syncpage" => return HomeAnswer::SyncPage,
         _ => {}
     }
     let numbered = |prefix: &str, make: fn(usize) -> HomeAnswer| {
@@ -330,6 +333,64 @@ pub fn home_answer(stdout: &str) -> HomeAnswer {
         } else {
             HomeAnswer::Stay
         })
+}
+
+/// One Library app as Krate's home on Android shows it (Home.java).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct HomeApp {
+    /// Its place in the library: what `home:open:<n>` and the rest name.
+    pub n: usize,
+    pub name: String,
+    /// The SHA-256 of its bytes: the hub's id for it, and its icon's.
+    pub sha: String,
+    /// Its own id (the manifest's), which survives an update.
+    pub id: String,
+    pub size: u64,
+    /// What it keeps on this phone.
+    pub data: u64,
+    pub version: String,
+    pub line: String,
+    pub from_hub: bool,
+    /// When it was kept (milliseconds since 1970), for "Recently opened".
+    pub kept: u64,
+    /// What it may use, in words, and whether it needs each to open.
+    pub uses: Vec<(String, bool)>,
+}
+
+/// Everything Krate's home on Android shows from the player's side, as the
+/// JSON Home.java reads: the library, this phone's storage and version,
+/// and the tab to show, if the player wants one.
+pub fn home_state(apps: &[HomeApp], storage: u64, version: &str, tab: Option<&str>) -> String {
+    let apps: Vec<serde_json::Value> = apps
+        .iter()
+        .map(|a| {
+            serde_json::json!({
+                "n": a.n,
+                "name": a.name,
+                "sha": a.sha,
+                "id": a.id,
+                "size": a.size,
+                "data": a.data,
+                "version": a.version,
+                "line": a.line,
+                "from_hub": a.from_hub,
+                "kept": a.kept,
+                "uses": a.uses.iter().map(|(words, needed)| serde_json::json!({
+                    "words": words,
+                    "needed": needed,
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let mut state = serde_json::json!({
+        "apps": apps,
+        "storage": storage,
+        "version": version,
+    });
+    if let Some(tab) = tab {
+        state["tab"] = serde_json::Value::String(tab.to_string());
+    }
+    state.to_string()
 }
 
 /// A signed-in person, as Krate keeps them on this phone.
@@ -662,6 +723,38 @@ pub fn sync_file(view: &SyncView) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_android_home_reads_the_library_as_json() {
+        let state = home_state(
+            &[HomeApp {
+                n: 0,
+                name: "Trip \"splitter\"".to_string(),
+                sha: "ab".repeat(32),
+                id: "tech.krate.trip".to_string(),
+                size: 120_000,
+                data: 4096,
+                version: "1.2".to_string(),
+                from_hub: true,
+                kept: 1_797_760_855_000,
+                uses: vec![("The internet".to_string(), true)],
+                ..Default::default()
+            }],
+            9_000_000,
+            "0.6.2",
+            Some("library"),
+        );
+        let read: serde_json::Value = serde_json::from_str(&state).expect("json");
+        assert_eq!(read["apps"][0]["name"], "Trip \"splitter\"");
+        assert_eq!(read["apps"][0]["n"], 0);
+        assert_eq!(read["apps"][0]["uses"][0]["words"], "The internet");
+        assert_eq!(read["apps"][0]["uses"][0]["needed"], true);
+        assert_eq!(read["storage"], 9_000_000);
+        assert_eq!(read["tab"], "library");
+        let none = home_state(&[], 0, "0.6.2", None);
+        assert!(serde_json::from_str::<serde_json::Value>(&none).unwrap()["tab"].is_null());
+        assert_eq!(home_answer("home:syncpage"), HomeAnswer::SyncPage);
+    }
 
     #[test]
     fn a_tapped_link_names_the_app_it_opens() {

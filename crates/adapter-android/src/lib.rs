@@ -40,6 +40,7 @@ mod clipboard;
 pub mod dialog;
 pub mod documents;
 mod haptics;
+pub mod home;
 #[cfg(target_os = "android")]
 mod java;
 mod location;

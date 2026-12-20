@@ -1285,6 +1285,21 @@ mod real {
         });
     }
 
+    /// Keep Android's lifecycle answered while Krate's own Java screens
+    /// show (the home, IC-1014) and no Krate window may exist yet: unlike
+    /// [`keep_alive`], it builds the event loop if it has to -- on Krate's
+    /// own thread, where every later app's windows are made -- and drops
+    /// what the pump brings, which belongs to no app. Leaving the home for
+    /// another app and coming back is no background for the next app.
+    pub fn keep_alive_between_apps() {
+        let _ = with_host(|host| {
+            pump(host);
+            host.app.events.clear();
+            Ok(())
+        });
+        BACKGROUNDED.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Pump the native event loop once and drain mapped window events.
     pub fn pump_native_events() -> Result<CollectedNativeEvents, UiAdapterError> {
         if !host_initialized() {
@@ -1468,6 +1483,9 @@ mod stub {
     pub fn take_backgrounded() -> bool {
         false
     }
+
+    /// No Android lifecycle off Android.
+    pub fn keep_alive_between_apps() {}
 
     /// No touch screen to drag on off Android.
     pub fn set_described(_elements: &[krate_adapter_common::ui::AccessElement]) {}
