@@ -131,6 +131,8 @@ import { accountSyncRoute, SyncAccount } from "./account-sync.js";
 // Krate as a remote MCP server (IC-989): the public gallery, read-only.
 import { mcpRoute, mcpCors, mcpPreflight } from "./mcp.js";
 import { systemOfPath, downloadResponse } from "./claude-desktop.js";
+// "Get Krate" on an app opened from a link (IC-1016).
+import { getKrateRoute, getOptions } from "./get-krate.js";
 // ... and its sign-in and builds (IC-989 phase 2).
 import { oauthRoute, bearerOf, connectorsRoute } from "./mcp-oauth.js";
 import { fetchGuide, buildAllowance, noteBuild, compile as compileOnBuilder, jobStatus, jobFile, readRecord, writeRecord } from "./mcp-build.js";
@@ -1034,6 +1036,23 @@ export default {
         headers.set("content-type", "image/png");
         headers.set("cache-control", "public, max-age=86400");
         return new Response(request.method === "HEAD" ? null : icon.body, { status: 200, headers });
+      }
+      // "Get Krate" from an app open in a tab (IC-1016): the Player for
+      // this device with the app in the same download, or the store page.
+      if (request.method === "GET" && pathname === "/get/options") {
+        const base = (env.PUBLIC_BASE || "").replace(/\/$/, "");
+        const answer = json(getOptions(env, await latestRelease(base, env).catch(() => null)));
+        answer.headers.set("cache-control", "public, max-age=300");
+        return cors(answer);
+      }
+      if (request.method === "GET" && pathname.startsWith("/get/")) {
+        const base = (env.PUBLIC_BASE || "").replace(/\/$/, "");
+        const res = await getKrateRoute(request, env, {
+          release: () => latestRelease(base, env),
+          currentHash: (line) => currentHash(env, line),
+          page: htmlPage,
+        });
+        if (res) return res;
       }
       if (request.method === "GET" && /^\/a\/[0-9a-f]{64}\/web$/.test(pathname)) {
         const hash = pathname.slice(3, 67);
