@@ -504,6 +504,7 @@ final class ObAskScene: ObScene {
     override func play(_ c: ObClock) {
         // krSheetIn, then krRowIn for each row, then krAsk with krLgTick.
         c.run(0.5, Ob.ease, delay: 0.15) { [self] in card.alpha = 1; card.transform = .identity }
+        guard ticks.count == rows.count else { return }
         for (n, (row, disc, _, _)) in rows.enumerated() {
             let dn = Double(n) * 0.11
             c.run(0.6, Ob.ease, delay: 0.45 + dn) { row.alpha = 1; row.transform = .identity }
@@ -747,9 +748,10 @@ final class ObPreview: UIView {
     }
 
     func start() {
-        guard !playing else { return }
-        playing = true
+        guard !playing, window != nil else { return }
         layoutIfNeeded()
+        guard laidFor.width > 0 else { return }
+        playing = true
         show(0)
     }
 
@@ -1046,7 +1048,9 @@ final class OnboardingVC: UIViewController {
             UIViewPropertyAnimator(duration: 0.35, timingParameters: Ob.ease).then { a in a.addAnimations { self.dim.alpha = 1 }; a.startAnimation() }
         }
         Motion.play(shadow, 0.6, Ob.spring, from: { $0.alpha = 0; $0.transform = Motion.moved(0, 16, 0.96) })
-        preview?.start()
+        // Only the welcome plays it (a first run opened on the sign-in has
+        // the preview out of the window, never laid out).
+        if step == 0 { preview?.start() }
         UIAccessibility.post(notification: .screenChanged, argument: headlines.first?.0)
         if CommandLine.arguments.contains("-measure") {
             // the card's own views: Home under the blur is measured on its own pages

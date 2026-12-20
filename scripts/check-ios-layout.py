@@ -17,7 +17,8 @@ fails on what a person would see as broken:
     to its end (`-bottom` prints `lastrow` beside `tabbar`);
   - a list cell off the large title's leading edge (one leading edge);
   - sign-in sheet parts (`sheet:*`, `tap:sheet-*`) that do not share one
-    leading edge (the mark and the done mark are centred on purpose);
+    leading edge (the mark and the done mark are centred on purpose; a
+    row of buttons side by side starts at its first);
   - a sheet part or the fine print that runs below the screen;
   - a store picture drawn at another shape than it was taken in (`ratio`
     is the picture's own width over height; 2% is allowed);
@@ -44,7 +45,8 @@ NUM = r"(-?\d+(?:\.\d+)?)"
 BOX = re.compile(rf"^(?P<id>\S+) {NUM} {NUM} {NUM} {NUM}(?P<tail>(?: .*)?)$")
 RATIO_SLACK = 0.02
 # Guideline 4.7: what a store of mini apps must never say on a control.
-NOT_47 = re.compile(r"\b(get|buy|install|purchase|free|top charts?|trending|best ?sellers?)\b|#\s?\d|[$\u20ac\u00a3]\s?\d|\d+[.,]\d\d\s?(usd|eur|chf|gbp)", re.I)
+# "Get started" starts the Player, it acquires nothing, so it is allowed.
+NOT_47 = re.compile(r"\b(get(?!\s+started\b)|buy|install|purchase|free|top charts?|trending|best ?sellers?)\b|#\s?\d|[$\u20ac\u00a3]\s?\d|\d+[.,]\d\d\s?(usd|eur|chf|gbp)", re.I)
 
 
 def tokens(tail):
@@ -84,6 +86,7 @@ def judge(lines):
     margins = {}
     gallery = {}
     shelves = {}
+    rows = {}
     for raw in lines:
         m = LINE.search(raw)
         if not m:
@@ -120,8 +123,9 @@ def judge(lines):
             continue
         if ident == "title":
             titles.setdefault(page, x)
+        rows.setdefault(page, []).append((x, y))
         if (ident.startswith(("sheet:", "tap:sheet-")) and ident not in ("sheet:mark", "sheet:done")) or ident == "fineprint":
-            sheet.setdefault(page, []).append((ident, x, y + h))
+            sheet.setdefault(page, []).append((ident, x, y, y + h))
         sideways = t.get("sideways", False)
         if "ratio" in t and h > 0:
             drawn, own = w / h, t["ratio"]
@@ -155,8 +159,11 @@ def judge(lines):
                 found.append(f"{page}: cells at x {off} are off the title's leading edge {titles[page]:.1f}")
     for page, parts in sheet.items():
         edges = {}
-        for ident, x, bottom in parts:
-            if ident != "fineprint":
+        for ident, x, top, bottom in parts:
+            # A row of buttons side by side (GitHub beside Google, Continue
+            # beside the email field) starts at the row's first box.
+            later = any(abs(oy - top) < 1 and ox < x - 1 for ox, oy in rows.get(page, []))
+            if ident != "fineprint" and not later:
                 edges.setdefault(round(x), []).append(ident)
             if page in heights and bottom > heights[page] + SLACK:
                 found.append(f"{page}: {ident} ends at {bottom:.1f}, below the screen ({heights[page]:.1f})")
@@ -228,6 +235,12 @@ def self_test():
                               "measure[account]: fineprint 20.0 650.0 335.0 30.0"])
     assert len(found) == 2, found
     assert any("2 leading edges" in f for f in found) and any("fineprint ends at 680.0" in f for f in found), found
+    # Buttons side by side in one row share the row's leading edge.
+    found, _ = judge(sheet + ["measure[account]: tap:sheet-github 20.0 420.0 160.0 50.0 hit 160.0 50.0",
+                              "measure[account]: tap:sheet-google 190.0 420.0 165.0 50.0 hit 165.0 50.0",
+                              "measure[account]: email:field 20.0 560.0 200.0 50.0",
+                              "measure[account]: tap:sheet-continue 230.0 560.0 125.0 50.0 hit 125.0 50.0"])
+    assert found == [], found
     # Words in any order after the box: hit before or after sideways.
     found, _ = judge(good + ["measure[account]: tap:x 353.0 300.0 30.0 30.0 sideways hit 30.0 30.0"])
     assert len(found) == 1 and "30 x 30" in found[0], found
@@ -252,7 +265,9 @@ def self_test():
     found, _ = judge(store + ["measure[store]: tap:open 300.0 300.0 60.0 30.0 hit 60.0 44.0 text Open",
                               "measure[store]: page:about 16.0 300.0 343.0 80.0 text Get out of the house before day five"])
     assert found == [], found
-    for words in ["Get", "Buy for $1.99", "Top Charts", "#1 in Games", "Install"]:
+    found, _ = judge(store + ["measure[store]: tap:go 300.0 300.0 60.0 30.0 hit 60.0 44.0 text Get started"])
+    assert found == [], found
+    for words in ["Get", "Get it", "Buy for $1.99", "Top Charts", "#1 in Games", "Install"]:
         found, _ = judge(store + [f"measure[store]: tap:open 300.0 300.0 60.0 30.0 hit 60.0 44.0 text {words}"])
         assert len(found) == 1 and "4.7" in found[0], (words, found)
     found, _ = judge(store + ["measure[store]: header 16.0 100.0 300.0 30.0 text Trending now"])
