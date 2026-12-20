@@ -4,8 +4,10 @@
 // .kr-ob*, .kr-pv*, .kr-ts*, .kr-dots) is the design. The same card over
 // the blurred Home, the same close X, mark, two-line headline and one line,
 // the same preview window playing four scenes on a loop with the dots
-// following, and the same footer: Skip, the dots, the dark pill. The words
-// are the phone's: what a Player does is open apps people send.
+// following, and the same footer: Skip, the dots, "Take the tour". The
+// words are the phone's: what a Player does is open apps people send.
+// "Take the tour" walks the real app with Studio's tour (ObTour, at the
+// end of this file), and Account's "Show the tour again" brings it back.
 //
 // Every number below is Studio's: its sizes at 560 px and under, its
 // --ease (cubic-bezier(.22, 1, .36, 1)) and --spring (.34, 1.56, .64, 1),
@@ -805,6 +807,8 @@ final class ObPreview: UIView {
 /// one an 18 point bar of --ink (width 0.45 s on --ease, colour 0.3 s).
 final class ObDots: UIView {
     var bars: [UIView] = []
+    /// The lit dot: --ink on the welcome, the step's colour on the tour.
+    var on: UIColor = .obInk
     var widths: [NSLayoutConstraint] = []
     init(count: Int) {
         super.init(frame: .zero)
@@ -839,7 +843,7 @@ final class ObDots: UIView {
         }
         w.startAnimation()
         UIView.animate(withDuration: Motion.off ? 0 : 0.3) {
-            for (k, b) in self.bars.enumerated() { b.backgroundColor = k == i ? .obInk : .obLineStrong }
+            for (k, b) in self.bars.enumerated() { b.backgroundColor = k == i ? self.on : .obLineStrong }
         }
     }
 }
@@ -892,14 +896,16 @@ final class ObDots: UIView {
 
 // MARK: - The welcome
 
-/// The first run: Studio's welcome card over the blurred Home. The tabs
-/// sit under it from the first frame (the window's root is this, set
-/// before the window shows), so closing it shows Home already there: the
-/// card leaves as Studio's does and the tabs become the window's root
-/// with nothing redrawn.
+/// The first run: Studio's welcome card over the blurred Home. It has a
+/// window of its own over the app's (both shown before the first frame),
+/// so Home is under it from the start and closing it only takes this
+/// window away: nothing under it is moved or redrawn. (Holding the tabs
+/// as a child and handing them to the window later left every tab that
+/// loaded afterwards drawing its bar under the status bar.)
 final class OnboardingVC: UIViewController {
+    static weak var shown: OnboardingVC?
     let tabs: UIViewController
-    /// Called once the card is gone: the scene makes the tabs its root.
+    /// Called once the card is gone: the scene takes its window away.
     var onDone: (() -> Void)?
     let blur = UIVisualEffectView(effect: nil), dim = UIView()
     let shadow = UIView(), card = UIView(), scroll = UIScrollView(), body = UIView()
@@ -911,7 +917,6 @@ final class OnboardingVC: UIViewController {
     var blurAnimator: UIViewPropertyAnimator?
     var link: CADisplayLink?
     var blurFrom: CGFloat = 0, blurGoal: CGFloat = 0, blurStart: CFTimeInterval = 0, blurSeconds: CFTimeInterval = 0.35
-    var step = 0
     var leaving = false
     var headlines: [(UILabel, String, Bool)] = []
 
@@ -932,12 +937,8 @@ final class OnboardingVC: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         print("first: loaded \(Int((CACurrentMediaTime() - obBorn) * 1000)) ms")
-        view.backgroundColor = .kBg
-        addChild(tabs)
-        tabs.view.frame = view.bounds
-        tabs.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(tabs.view)
-        tabs.didMove(toParent: self)
+        OnboardingVC.shown = self
+        view.backgroundColor = .clear
         // Home stays out of VoiceOver's reach while the card is up.
         tabs.view.accessibilityElementsHidden = true
 
@@ -991,7 +992,7 @@ final class OnboardingVC: UIViewController {
         NSLayoutConstraint.activate([
             shadow.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             shadow.centerYAnchor.constraint(equalTo: g.centerYAnchor),
-            shadow.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -48).withPriority(.defaultHigh),
+            shadow.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -48).withPriority(.required - 1),
             shadow.widthAnchor.constraint(lessThanOrEqualToConstant: 560),
             shadow.heightAnchor.constraint(lessThanOrEqualTo: g.heightAnchor, constant: -48),
             shadow.heightAnchor.constraint(equalTo: body.heightAnchor).withPriority(.defaultHigh),
@@ -1015,19 +1016,12 @@ final class OnboardingVC: UIViewController {
         ])
         body.directionalLayoutMargins = NSDirectionalEdgeInsets(top: wide ? 30 : 26, leading: side, bottom: wide ? 22 : 18, trailing: side)
         show(welcome(), slide: false)
-        if Shots.screen == "first-signin" { show(signIn(), slide: false); step = 1 }
 
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: OnboardingVC, _: UITraitCollection) in self.restyle() }
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: OnboardingVC, _: UITraitCollection) in
             self.card.layer.borderColor = UIColor.obHair.resolvedColor(with: self.traitCollection).cgColor
         }
         card.layer.borderColor = UIColor.obHair.resolvedColor(with: traitCollection).cgColor
-        NotificationCenter.default.addObserver(forName: .kAccount, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.step == 1, Account.shared.signedIn else { return }
-                self.welcomed()
-            }
-        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -1048,13 +1042,21 @@ final class OnboardingVC: UIViewController {
             UIViewPropertyAnimator(duration: 0.35, timingParameters: Ob.ease).then { a in a.addAnimations { self.dim.alpha = 1 }; a.startAnimation() }
         }
         Motion.play(shadow, 0.6, Ob.spring, from: { $0.alpha = 0; $0.transform = Motion.moved(0, 16, 0.96) })
-        // Only the welcome plays it (a first run opened on the sign-in has
-        // the preview out of the window, never laid out).
-        if step == 0 { preview?.start() }
+        preview?.start()
         UIAccessibility.post(notification: .screenChanged, argument: headlines.first?.0)
         if CommandLine.arguments.contains("-measure") {
             // the card's own views: Home under the blur is measured on its own pages
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in Shots.measure(Shots.screen ?? "first", only: self?.card) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                guard let self, !self.leaving else { return }
+                Shots.measure(Shots.screen ?? "first", only: self.card)
+            }
+        }
+        // -screen first-tour:N opens the tour at step N, for its pictures;
+        // first-tour-auto plays the card's whole loop, then walks the tour.
+        if let s = Shots.screen, s.hasPrefix("first-tour") {
+            let auto = s == "first-tour-auto"
+            let n = Int(s.split(separator: ":").last ?? "") ?? 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + (auto ? 14.5 : 0.8)) { [weak self] in self?.leave(tour: true, at: n - 1) }
         }
     }
 
@@ -1088,7 +1090,7 @@ final class OnboardingVC: UIViewController {
         }
     }
 
-    // MARK: the card's two faces
+    // MARK: the card's face
 
     func headline(_ s: String) -> UILabel {
         let l = UILabel()
@@ -1153,7 +1155,7 @@ final class OnboardingVC: UIViewController {
         dots = d
         pv.heightAnchor.constraint(equalToConstant: wide ? 236 : 216).isActive = true
         let skip = obPlain("Skip", id: "tap:ob-skip") { [weak self] in self?.leave() }
-        let go = obDark("Get started", id: "tap:ob-go") { [weak self] in self?.started() }
+        let go = obDark("Take the tour", id: "tap:ob-go") { [weak self] in self?.leave(tour: true) }
         self.skip = skip
         self.go = go
         let f = UIStackView()
@@ -1199,38 +1201,20 @@ final class OnboardingVC: UIViewController {
             mid.addSubview(dots)
             dots.translatesAutoresizingMaskIntoConstraints = false
             for v in [skip, mid, go] { f.addArrangedSubview(v) }
-            // a 1fr auto 1fr grid: the dots sit in the card's middle
-            NSLayoutConstraint.activate([dots.centerXAnchor.constraint(equalTo: f.centerXAnchor), dots.centerYAnchor.constraint(equalTo: mid.centerYAnchor),
-                                         mid.heightAnchor.constraint(equalToConstant: 6), mid.widthAnchor.constraint(greaterThanOrEqualToConstant: 54)])
+            // a 1fr auto 1fr grid: the dots sit in the card's middle, or as
+            // near it as "Take the tour" leaves room for on a small phone
+            NSLayoutConstraint.activate([dots.centerXAnchor.constraint(equalTo: f.centerXAnchor).withPriority(.defaultLow + 1),
+                                         dots.leadingAnchor.constraint(greaterThanOrEqualTo: mid.leadingAnchor, constant: 4),
+                                         dots.trailingAnchor.constraint(lessThanOrEqualTo: mid.trailingAnchor, constant: -12),
+                                         dots.centerYAnchor.constraint(equalTo: mid.centerYAnchor),
+                                         mid.heightAnchor.constraint(equalToConstant: 6), mid.widthAnchor.constraint(greaterThanOrEqualToConstant: 70)])
             skip.setContentHuggingPriority(.required, for: .horizontal)
             go.setContentHuggingPriority(.required, for: .horizontal)
+            skip.setContentCompressionResistancePriority(.required, for: .horizontal)
+            go.setContentCompressionResistancePriority(.required, for: .horizontal)
             mid.setContentHuggingPriority(.defaultLow, for: .horizontal)
         }
         dots.select(max(0, preview?.at ?? 0))
-    }
-
-    /// The sign-in, in the same card: optional, and Not now leaves.
-    func signIn() -> UIView {
-        let h = headline("Your apps,\non every device.")
-        let s = subtitle("Sign in to publish apps you make and find them on all your devices. Opening apps never needs an account.")
-        let buttons = obSignInWays { [weak self] in
-            guard let self, self.view.window != nil else { return }
-            UIView.animate(withDuration: Motion.off ? 0 : 0.3) { self.view.layoutIfNeeded() }
-        }
-        let quiet = obPlain("Not now", id: "tap:ob-notnow") { [weak self] in self?.leave() }
-        let col = UIStackView(arrangedSubviews: [mark(), h, s, buttons, quiet])
-        col.axis = .vertical
-        col.alignment = .center
-        col.setCustomSpacing(14, after: col.arrangedSubviews[0])
-        col.setCustomSpacing(10, after: h)
-        col.setCustomSpacing(22, after: s)
-        col.setCustomSpacing(8, after: buttons)
-        for v in [h, buttons, quiet] { v.widthAnchor.constraint(equalTo: col.widthAnchor).isActive = true }
-        s.widthAnchor.constraint(lessThanOrEqualToConstant: 380).isActive = true
-        s.widthAnchor.constraint(equalTo: col.widthAnchor).withPriority(.defaultHigh).isActive = true
-        Motion.obUp(buttons, delay: 0.3)
-        Motion.obUp(quiet, delay: 0.4)
-        return col
     }
 
     /// Puts a face in the card. A later face slides in 40 points from the
@@ -1275,42 +1259,16 @@ final class OnboardingVC: UIViewController {
     @objc func tappedOut() { leave() }
     override func accessibilityPerformEscape() -> Bool { leave(); return true }
 
-    /// Get started: the sign-in, unless they are signed in already.
-    func started() {
-        if Account.shared.signedIn { return leave() }
-        step = 1
-        preview?.stop()
-        show(signIn(), slide: true)
-        print("first: sign-in")
-    }
-
-    /// Signed in from the card: Studio's done mark, then Home.
-    func welcomed() {
-        guard step == 1 else { return }
-        step = 2
-        let mark = doneMark(side: 64)
-        let said = label("You're signed in", .title3, .semibold, align: .center)
-        let box = UIStackView(arrangedSubviews: [mark, said])
-        box.axis = .vertical
-        box.alignment = .center
-        box.spacing = 16
-        box.isLayoutMarginsRelativeArrangement = true
-        box.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 40, leading: 0, bottom: 40, trailing: 0)
-        show(box, slide: true)
-        Motion.lgIn(said, delay: 0.3)
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in self?.leave() }
-    }
-
     /// The card leaves as Studio's does (krWelCardOut and krWelOut, 0.28 s
-    /// on --ease), then the tabs under it become the window's root.
-    func leave() {
+    /// on --ease), then the tabs under it become the window's root, and
+    /// with "Take the tour" the tour starts over them (Studio's obClose).
+    func leave(tour: Bool = false, at first: Int = 0) {
         guard !leaving else { return }
         leaving = true
         Settings.onboarded = true
         print("first: done")
         if let p = presentedViewController {
-            p.dismiss(animated: true) { [weak self] in self?.leaving = false; self?.leave() }
+            p.dismiss(animated: true) { [weak self] in self?.leaving = false; self?.leave(tour: tour, at: first) }
             leaving = true
             return
         }
@@ -1323,18 +1281,20 @@ final class OnboardingVC: UIViewController {
             self.dim.alpha = 0
         }
         out.startAnimation()
-        blurTo(0, seconds: Motion.off ? 0 : 0.28) { [weak self] in self?.hand() }
+        blurTo(0, seconds: Motion.off ? 0 : 0.28) { [weak self] in
+            guard let self else { return }
+            let tabs = self.tabs
+            self.hand()
+            if tour, let t = tabs as? UITabBarController { ObTour.start(over: t, at: first) }
+        }
     }
 
-    /// Gives the tabs to the window: taken out from under the card and made
-    /// its root in one turn of the run loop, so no frame shows between.
+    /// The card is gone: Home is back to VoiceOver, and the scene takes
+    /// the card's window away.
     func hand() {
         if let a = blurAnimator { a.stopAnimation(true); blurAnimator = nil }
         blur.effect = nil
         tabs.view.accessibilityElementsHidden = false
-        tabs.willMove(toParent: nil)
-        tabs.view.removeFromSuperview()
-        tabs.removeFromParent()
         onDone?()
     }
 
@@ -1351,15 +1311,717 @@ final class OnboardingVC: UIViewController {
     }
 }
 
-/// The ways to sign in, drawn by the app's one shared sign-in component
-/// (the same as the Account tab's): the card only places it. `refit` is
-/// called when its height changes, so the card follows.
-@MainActor func obSignInWays(refit: @escaping () -> Void) -> UIView {
-    let b = SignInButtons.make()
-    b.onChange = refit
-    return b
-}
-
 extension UIViewPropertyAnimator {
     @discardableResult func then(_ f: (UIViewPropertyAnimator) -> Void) -> UIViewPropertyAnimator { f(self); return self }
+}
+
+// MARK: - The tour
+
+/// Studio's tour (redesign.js tourStart / tourShow, .kr-tour in
+/// redesign.css), over the real app: the page dimmed 48 % around a cut-out
+/// that moves from control to control (0.55 s on --ease), a white edge and
+/// a ring pinging out of it in the step's colour (krTrPing), and a bubble
+/// beside it that springs in each time (krTrCard: 0.5 s on --spring, 0.12 s
+/// late) with "1 of 5", the words, the dots, Back and Next. Skip at the top
+/// of every step ends it. The last step is practice: a sample app, where
+/// touching and holding the top really opens Krate's menu, and the tour
+/// waits until it has.
+@MainActor final class ObTour: UIView {
+    struct Step {
+        let c: UIColor
+        let tab: Int?
+        let t: String
+        let p: String
+        var practice = false
+    }
+    static weak var shown: ObTour?
+
+    /// Starts the tour over the tabs (from the welcome, or Account's "Show
+    /// the tour again"), on Home.
+    static func start(over tabs: UITabBarController, at first: Int = 0) {
+        guard shown == nil, let w = tabs.view.window else { return }
+        let t = ObTour(tabs: tabs)
+        t.frame = w.bounds
+        t.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        w.addSubview(t)
+        shown = t
+        print("tour: start")
+        t.begin(at: max(0, min(first, t.steps.count - 1)))
+    }
+
+    let tabs: UITabBarController
+    var steps: [Step] = []
+    var i = -1
+    let dimLayer = CAShapeLayer(), edge = CAShapeLayer(), ping = CAShapeLayer()
+    /// The dim, the edge and the ring: over the practice app, under the bubble.
+    let veil = UIView()
+    var hole = CGRect.zero, holeR: CGFloat = 16
+    let card = UIView(), arrow = CAShapeLayer()
+    let count = UILabel(), title = UILabel(), words = UILabel()
+    var skip: UIButton!, back: UIButton!, nextB: UIButton!
+    var dots: ObDots!
+    var practice: ObPractice?
+    var practiced = false
+    var cardW: NSLayoutConstraint!
+
+    init(tabs: UITabBarController) {
+        self.tabs = tabs
+        super.init(frame: .zero)
+        let signedIn = Account.shared.signedIn
+        steps = [
+            Step(c: .obAccent, tab: 0, t: "Links open here",
+                 p: "When someone sends you a Krate link, tap it in Messages, WhatsApp or Mail. The app opens right here, with nothing to install."),
+            Step(c: .obViolet, tab: 1, t: "Find apps in the Store",
+                 p: "Tap an app's picture to see its page, with what it does and what it can use. Open runs it."),
+            Step(c: .obOrange, tab: 2, t: "Your apps stay here",
+                 p: "Every app you open is kept in Library, so it's one tap away next time."),
+            signedIn
+                ? Step(c: .obGreen, tab: 3, t: "Your account",
+                       p: "Your library and the apps you publish follow you to every device you sign in on.")
+                : Step(c: .obGreen, tab: 3, t: "Sign in, if you like",
+                       p: "An account lets you publish apps and keep your library on every device. Opening apps never needs one."),
+            Step(c: .obPink, tab: nil, t: "Krate's menu", p: "", practice: true),
+        ]
+        isAccessibilityElement = false
+        accessibilityViewIsModal = true
+
+        dimLayer.fillRule = .evenOdd
+        dimLayer.fillColor = UIColor(hex: 0x0a0a10, alpha: 0.48).cgColor
+        edge.fillColor = nil
+        edge.strokeColor = UIColor(white: 1, alpha: 0.7).cgColor
+        edge.lineWidth = 2
+        ping.fillColor = nil
+        ping.lineWidth = 2
+        veil.isUserInteractionEnabled = false
+        veil.layer.addSublayer(dimLayer)
+        veil.layer.addSublayer(edge)
+        veil.layer.addSublayer(ping)
+        addSubview(veil)
+
+        // .kr-tr-card: 16 18 14 padding, 20 point corners, --surface
+        // (#18181c in dark), a hairline and a long shadow.
+        card.backgroundColor = .obTourCard
+        card.layer.cornerRadius = 20
+        card.layer.cornerCurve = .continuous
+        card.layer.borderWidth = 1
+        card.layer.shadowColor = UIColor.black.cgColor
+        card.layer.shadowOpacity = 0.45
+        card.layer.shadowRadius = 30
+        card.layer.shadowOffset = CGSize(width: 0, height: 30)
+        card.accessibilityIdentifier = "tour:card"
+        card.layer.insertSublayer(arrow, at: 0)
+        addSubview(card)
+
+        count.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(for: .systemFont(ofSize: 12, weight: .medium), maximumPointSize: 20)
+        count.adjustsFontForContentSizeCategory = true
+        count.accessibilityIdentifier = "tour:n"
+        title.numberOfLines = 0
+        title.accessibilityTraits = .header
+        title.accessibilityIdentifier = "tour:title"
+        words.numberOfLines = 0
+        words.accessibilityIdentifier = "tour:words"
+        var sc = UIButton.Configuration.plain()
+        sc.baseForegroundColor = .obInk3
+        sc.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)
+        sc.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
+            var a = a
+            a.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .systemFont(ofSize: 13, weight: .medium), maximumPointSize: 22)
+            return a
+        }
+        sc.title = "Skip"
+        skip = UIButton(configuration: sc, primaryAction: UIAction { [weak self] _ in self?.end(done: false) })
+        skip.accessibilityLabel = "Skip the tour"
+        skip.accessibilityIdentifier = "tap:tour-skip"
+        skip.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        back = obPlain("Back", id: "tap:tour-back") { [weak self] in self?.go(-1) }
+        nextB = obDark("Next", id: "tap:tour-next") { [weak self] in self?.go(1) }
+        dots = ObDots(count: steps.count)
+        dots.accessibilityIdentifier = "tour:dots"
+
+        let top = UIStackView(arrangedSubviews: [count, UIView(), skip])
+        top.alignment = .center
+        let foot = UIStackView(arrangedSubviews: [dots, UIView(), back, nextB])
+        foot.alignment = .center
+        foot.spacing = 6
+        foot.setCustomSpacing(0, after: foot.arrangedSubviews[1])
+        let col = UIStackView(arrangedSubviews: [top, title, words, foot])
+        col.axis = .vertical
+        col.setCustomSpacing(0, after: top)
+        col.setCustomSpacing(5, after: title)
+        col.setCustomSpacing(12, after: words)
+        col.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(col)
+        cardW = card.widthAnchor.constraint(equalToConstant: 320)
+        NSLayoutConstraint.activate([
+            cardW,
+            col.topAnchor.constraint(equalTo: card.topAnchor, constant: 6),
+            col.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 18),
+            col.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -8),
+            col.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -10),
+            title.trailingAnchor.constraint(equalTo: col.trailingAnchor, constant: -10),
+            words.trailingAnchor.constraint(equalTo: col.trailingAnchor, constant: -10),
+        ])
+        for v in [col.arrangedSubviews[1], col.arrangedSubviews[2]] { v.translatesAutoresizingMaskIntoConstraints = false }
+        accessibilityElements = [card]
+        card.accessibilityElements = [count, title, words, back!, nextB!, skip!]
+
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]) { (self: ObTour, _: UITraitCollection) in
+            self.paint()
+            if self.i >= 0 { self.place(animated: false) }
+        }
+    }
+    required init?(coder: NSCoder) { nil }
+
+    var step: Step { steps[i] }
+
+    // The tour takes every touch: its bubble's, and the practice app's.
+    override func point(inside p: CGPoint, with e: UIEvent?) -> Bool { true }
+    override func accessibilityPerformEscape() -> Bool { end(done: false); return true }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        veil.frame = bounds
+        if let p = practice {
+            p.bounds = CGRect(origin: .zero, size: bounds.size)
+            p.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        }
+    }
+
+    func paint() {
+        let tc = traitCollection
+        card.layer.borderColor = UIColor.obHair.resolvedColor(with: tc).cgColor
+        arrow.fillColor = UIColor.obTourCard.resolvedColor(with: tc).cgColor
+        guard i >= 0 else { return }
+        let c = step.c.resolvedColor(with: tc)
+        ping.strokeColor = c.withAlphaComponent(0.6).cgColor
+        count.textColor = c
+        dots.on = c
+        let tf = UIFontMetrics(forTextStyle: .headline).scaledFont(for: .systemFont(ofSize: 17, weight: .semibold), maximumPointSize: 28)
+        title.attributedText = NSAttributedString(string: title.text ?? "", attributes: [.font: tf, .kern: -0.02 * tf.pointSize, .foregroundColor: UIColor.obInk])
+        let pf = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .systemFont(ofSize: 14), maximumPointSize: 24)
+        let ps = NSMutableParagraphStyle()
+        ps.minimumLineHeight = pf.pointSize * 1.5
+        ps.maximumLineHeight = pf.pointSize * 1.5
+        words.attributedText = NSAttributedString(string: words.text ?? "", attributes: [.font: pf, .paragraphStyle: ps, .foregroundColor: UIColor.obInk2,
+                                                                                         .baselineOffset: (pf.pointSize * 1.5 - pf.lineHeight) / 4])
+    }
+
+    func begin(at first: Int) {
+        // krTrIn: the dim comes up over 0.4 s.
+        if !Motion.off {
+            let a = CABasicAnimation(keyPath: "opacity")
+            a.fromValue = 0
+            a.duration = 0.4
+            a.timingFunction = Ob.caEase
+            for l in [dimLayer, edge] { l.add(a, forKey: "in") }
+        }
+        i = first
+        show()
+    }
+
+    func go(_ d: Int) {
+        if d > 0, step.practice, !practiced { return }
+        if d > 0, i == steps.count - 1 { return end(done: true) }
+        let n = i + d
+        guard n >= 0, n < steps.count else { return }
+        if step.practice { stopPractice() }
+        i = n
+        show()
+    }
+
+    /// One step: its tab, its words, then the cut-out and the bubble move
+    /// to what it points at.
+    func show() {
+        let st = step
+        print("tour: step \(i + 1) of \(steps.count)")
+        if let t = st.tab, tabs.selectedIndex != t {
+            tabs.selectedIndex = t
+            (tabs.selectedViewController as? UINavigationController)?.popToRootViewController(animated: false)
+        }
+        count.text = "\(i + 1) of \(steps.count)"
+        title.text = st.t
+        words.text = st.p
+        if st.practice { startPractice() }
+        back.isHidden = i == 0
+        nextB.configuration?.title = i == steps.count - 1 ? "Done" : "Next"
+        nextB.isEnabled = !(st.practice && !practiced)
+        paint()
+        dots.select(i)
+        accessibilityIdentifier = "tour:\(i + 1)"
+        // The tab's page lays out first, then the cut-out finds its target.
+        tabs.view.layoutIfNeeded()
+        DispatchQueue.main.async { [weak self] in self?.place(animated: true, tries: 8) }
+        if Shots.screen == "first-tour-auto" {
+            // Pictures only: Next after 3.5 s; on the practice the menu is
+            // opened for it (a real hold is proved by hand, not here).
+            let n = i, practice = st.practice
+            DispatchQueue.main.asyncAfter(deadline: .now() + (practice ? 2.5 : 3.5)) { [weak self] in
+                guard let self, self.i == n else { return }
+                if practice {
+                    self.practice?.showMenu()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in if self?.i == n { self?.go(1) } }
+                } else { self.go(1) }
+            }
+        }
+        if CommandLine.arguments.contains("-measure") {
+            let n = i
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self, self.i == n else { return }
+                Shots.measure("tour-\(n + 1)", only: self.card)
+            }
+        }
+    }
+
+    /// What the step points at, in the tour's own coordinates.
+    func target() -> (CGRect, CGFloat)? {
+        let st = step
+        if st.practice, let p = practice { return practiced ? p.menuHole() : p.bandHole() }
+        let page = tabs.selectedViewController?.view
+        func find(_ id: String, in v: UIView?) -> UIView? {
+            guard let v, !v.isHidden, v.alpha > 0.01 else { return nil }
+            if v.accessibilityIdentifier == id, v.bounds.width > 0 { return v }
+            for s in v.subviews { if let f = find(id, in: s) { return f } }
+            return nil
+        }
+        switch st.tab {
+        case 0:
+            if let v = find("welcome", in: page) {
+                let r = v.convert(v.bounds, to: self)
+                if r.minY > 0, r.maxY < bounds.height - 120 { return (r, max(v.layer.cornerRadius, 16)) }
+            }
+        case 3:
+            if let v = find("account:signin", in: page) ?? find("account:profile", in: page) {
+                var cell: UIView = v
+                while let s = cell.superview, !(cell is UITableViewCell) { cell = s }
+                let box = cell is UITableViewCell ? cell : v
+                return (box.convert(box.bounds, to: self), 22)
+            }
+        default: break
+        }
+        return tabButton(st.tab ?? 0).map { ($0, $0.height / 2) }
+    }
+
+    /// The tab bar's button for tab `n`: the view the system draws for its
+    /// item, found by its label, or the bar's nth part if the system
+    /// draws it some other way.
+    func tabButton(_ n: Int) -> CGRect? {
+        let bar = tabs.tabBar
+        guard let items = bar.items, n < items.count else { return nil }
+        let want = items[n].title ?? ""
+        var best: UIView?
+        func walk(_ v: UIView) {
+            if v !== bar, !v.isHidden, v.bounds.width > 20, v.bounds.width < bar.bounds.width / 2,
+               v.accessibilityLabel == want || (v.isAccessibilityElement && v.accessibilityLabel?.hasPrefix(want) == true) {
+                if best == nil || v.bounds.width * v.bounds.height > best!.bounds.width * best!.bounds.height { best = v }
+            }
+            v.subviews.forEach(walk)
+        }
+        walk(bar)
+        if let b = best {
+            let r = b.convert(b.bounds, to: self)
+            return r.insetBy(dx: max(0, (r.width - 96) / 2), dy: 0)
+        }
+        let r = bar.convert(bar.bounds, to: self)
+        let w = r.width / CGFloat(items.count)
+        return CGRect(x: r.minX + w * CGFloat(n), y: r.minY, width: w, height: min(r.height, 60))
+    }
+
+    /// Moves the cut-out and the bubble to the step's target. Studio pads
+    /// the target by 8 points and rounds the hole to its corners plus 8.
+    func place(animated: Bool, tries: Int = 0) {
+        guard i >= 0 else { return }
+        guard let (r0, rad) = target() else {
+            if tries > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in self?.place(animated: animated, tries: tries - 1) } }
+            return
+        }
+        let pad: CGFloat = step.practice ? 0 : 8
+        let r = r0.insetBy(dx: -pad, dy: -pad)
+        let rr = min(rad + pad, r.height / 2, r.width / 2)
+        moveHole(to: r, radius: rr, animated: animated && hole != .zero && !Motion.off)
+        hole = r
+        holeR = rr
+        placeCard(near: r, animated: animated)
+        startPing()
+    }
+
+    func holePath(_ r: CGRect, _ rad: CGFloat) -> CGPath { CGPath(roundedRect: r, cornerWidth: rad, cornerHeight: rad, transform: nil) }
+
+    func moveHole(to r: CGRect, radius: CGFloat, animated: Bool) {
+        let all = UIBezierPath(rect: bounds.insetBy(dx: -40, dy: -40))
+        all.append(UIBezierPath(cgPath: holePath(r, radius)))
+        let dimTo = all.cgPath, edgeTo = holePath(r, radius)
+        if animated {
+            for (l, to) in [(dimLayer, dimTo), (edge, edgeTo)] {
+                let a = CABasicAnimation(keyPath: "path")
+                a.fromValue = l.presentation()?.path ?? l.path
+                a.toValue = to
+                a.duration = 0.55
+                a.timingFunction = Ob.caEase
+                l.add(a, forKey: "move")
+            }
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        dimLayer.path = dimTo
+        edge.path = edgeTo
+        CATransaction.commit()
+    }
+
+    /// krTrPing: a ring 6 points out from the hole, from 98 % at 0.9 to
+    /// 104 % and gone by 70 % of every 2 seconds.
+    func startPing() {
+        ping.removeAllAnimations()
+        let r = hole.insetBy(dx: -6, dy: -6)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ping.frame = r
+        ping.path = holePath(CGRect(origin: .zero, size: r.size), holeR + 6)
+        ping.opacity = 0
+        CATransaction.commit()
+        guard !Motion.off else { return }
+        let s = CAKeyframeAnimation(keyPath: "transform.scale")
+        s.values = [0.98, 1.04, 1.04]
+        let o = CAKeyframeAnimation(keyPath: "opacity")
+        o.values = [0.9, 0, 0]
+        for k in [s, o] { k.keyTimes = [0, 0.7, 1]; k.timingFunctions = [Ob.caEase, Ob.caEase] }
+        let g = CAAnimationGroup()
+        g.animations = [s, o]
+        g.duration = 2
+        g.repeatCount = .infinity
+        g.beginTime = CACurrentMediaTime() + (hole == .zero ? 0 : 0.55)
+        g.fillMode = .backwards
+        ping.add(g, forKey: "ping")
+    }
+
+    /// Studio's placement: under the target, centred on it and kept 16
+    /// points in from the sides; over it if there is no room under. The
+    /// arrow points at the target's middle.
+    func placeCard(near r: CGRect, animated: Bool) {
+        let W = bounds.width, H = bounds.height
+        let cw = min(320, W - 32)
+        cardW.constant = cw
+        card.transform = .identity
+        let ch = card.systemLayoutSizeFitting(CGSize(width: cw, height: 0), withHorizontalFittingPriority: .required,
+                                              verticalFittingPriority: .fittingSizeLevel).height
+        let x = min(max(16, r.midX - cw / 2), W - cw - 16)
+        var y = r.maxY + 18, below = true
+        if y + ch > H - 16 - safeAreaInsets.bottom * 0.5 { y = max(16 + safeAreaInsets.top, r.minY - ch - 18); below = false }
+        card.frame = CGRect(x: x, y: y, width: cw, height: ch)
+        card.layoutIfNeeded()
+        card.layer.shadowPath = UIBezierPath(roundedRect: card.bounds.insetBy(dx: 20, dy: 20), cornerRadius: 20).cgPath
+        let ax = min(cw - 24, max(18, r.midX - x - 6)) + 6
+        let ay: CGFloat = below ? 0 : ch
+        let d = UIBezierPath()
+        d.move(to: CGPoint(x: ax, y: ay - 7))
+        d.addLine(to: CGPoint(x: ax + 7, y: ay))
+        d.addLine(to: CGPoint(x: ax, y: ay + 7))
+        d.addLine(to: CGPoint(x: ax - 7, y: ay))
+        d.close()
+        arrow.path = d.cgPath
+        guard animated, !Motion.off else { card.alpha = 1; return }
+        // krTrCard: from 6 points low at 97 %, 0.5 s on --spring, 0.12 s late.
+        card.alpha = 0
+        card.transform = Motion.moved(0, 6, 0.97)
+        let a = UIViewPropertyAnimator(duration: 0.5, timingParameters: Ob.spring)
+        a.addAnimations { self.card.alpha = 1; self.card.transform = .identity }
+        a.startAnimation(afterDelay: 0.12)
+        UIAccessibility.post(notification: .screenChanged, argument: title)
+    }
+
+    // MARK: practice
+
+    func practiceWords() {
+        let island = (window?.safeAreaInsets.top ?? 0) > 40
+        if practiced {
+            title.text = "That's Krate's menu"
+            words.text = "Close, Restart, Share, what the app can use, and Report. Every app has it, at the top."
+        } else {
+            title.text = "Krate's menu"
+            words.text = island
+                ? "While an app runs, Krate's menu is at the top. Touch and hold just under the island to open it. Try it now."
+                : "While an app runs, Krate's menu is at the top. Touch and hold the very top of the screen to open it. Try it now."
+        }
+        paint()
+    }
+
+    func startPractice() {
+        if practice == nil {
+            let p = ObPractice(frame: bounds)
+            p.onMenu = { [weak self] in self?.didPractise() }
+            insertSubview(p, belowSubview: veil)
+            practice = p
+            // VoiceOver reaches the sample's top strip too (a double tap
+            // there opens the menu, as a hold does).
+            accessibilityElements = [card, p.band]
+            p.layoutIfNeeded()
+            p.enter()
+        }
+        practiceWords()
+    }
+
+    func stopPractice() {
+        guard let p = practice else { return }
+        practice = nil
+        accessibilityElements = [card]
+        practiced = false
+        UIView.animate(withDuration: Motion.off ? 0 : 0.3, animations: { p.alpha = 0 }, completion: { _ in p.removeFromSuperview() })
+    }
+
+    func didPractise() {
+        guard step.practice, !practiced else { return }
+        practiced = true
+        print("tour: practised")
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        nextB.isEnabled = true
+        practiceWords()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.place(animated: true) }
+    }
+
+    /// Next on the last step, or Skip: the tour fades, Home comes back.
+    func end(done: Bool) {
+        guard i >= 0 else { return }
+        i = -1
+        print(done ? "tour: done" : "tour: skipped")
+        isUserInteractionEnabled = false
+        if tabs.selectedIndex != 0 { tabs.selectedIndex = 0 }
+        UIView.animate(withDuration: Motion.off ? 0 : 0.28, delay: 0, options: [], animations: { self.alpha = 0 }) { _ in
+            self.removeFromSuperview()
+            if done { toast("You're all set. Open a link, or find an app in the Store.", in: self.tabs.view) }
+        }
+    }
+}
+
+extension UIColor {
+    static let obOrange = pair(UIColor(hex: 0xe8873f), UIColor(hex: 0xf39c5b))
+    static let obTourCard = pair(.white, UIColor(hex: 0x18181c))
+}
+
+/// The tour's practice: a sample app, drawn full screen as the Player runs
+/// one, with the Player's hold strip at the top (the system's area, then
+/// 20 points under it) and the Player's own menu (AppVC.showMenu: one
+/// glass bar, five ways, on its 0.86 spring).
+final class ObPractice: UIView {
+    var onMenu: (() -> Void)?
+    let page = UIView(), band = ObBand(), dot = UIView()
+    let shade = UIView()
+    var glass: UIVisualEffectView!
+    var menuShown = false
+    let t = UILabel(), s = UILabel(), total = UILabel()
+    var rows: [(UIView, UIView, UILabel, UILabel)] = []
+    let back = UIView(), backWords = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        overrideUserInterfaceStyle = .light
+        backgroundColor = UIColor(hex: 0xfbfbfd)
+        addSubview(page)
+        t.text = "Bali trip"
+        t.font = .systemFont(ofSize: 28, weight: .bold)
+        t.textColor = UIColor(hex: 0x17171a)
+        s.text = "4 friends \u{00B7} $1,284"
+        s.font = .systemFont(ofSize: 15)
+        s.textColor = UIColor(hex: 0x6b6b73)
+        page.addSubview(t)
+        page.addSubview(s)
+        for (c, what, cost) in [(0xf59e0b, "Villa", "$720"), (0x3b82f6, "Scooters", "$136"), (0x10b981, "Dinner", "$94"), (0xa855f7, "Boat day", "$334")] {
+            let row = UIView(), d = UIView()
+            d.backgroundColor = UIColor(hex: UInt32(c))
+            d.layer.cornerRadius = 6
+            let l = Ob.text(what, 17, .regular, UIColor(hex: 0x17171a))
+            let r = Ob.text(cost, 17, .regular, UIColor(hex: 0x3a3a40))
+            r.font = .monospacedDigitSystemFont(ofSize: 17, weight: .regular)
+            let line = UIView()
+            line.backgroundColor = UIColor(hex: 0xececf0)
+            line.tag = 1
+            for v in [line, d, l, r] { row.addSubview(v) }
+            page.addSubview(row)
+            rows.append((row, d, l, r))
+        }
+        back.backgroundColor = UIColor(hex: 0xdcf5e6)
+        back.layer.cornerRadius = 14
+        let a = NSMutableAttributedString(string: "You get back ", attributes: [.font: UIFont.systemFont(ofSize: 17), .foregroundColor: UIColor(hex: 0x0f5132)])
+        a.append(NSAttributedString(string: "$86", attributes: [.font: UIFont.systemFont(ofSize: 17, weight: .semibold), .foregroundColor: UIColor(hex: 0x0f5132)]))
+        backWords.attributedText = a
+        back.addSubview(backWords)
+        page.addSubview(back)
+        page.isAccessibilityElement = true
+        page.accessibilityLabel = "A sample app: Trip splitter, Bali trip, 4 friends. You get back $86."
+
+        // The finger's spot: right under the island, at its centre.
+        dot.backgroundColor = UIColor(hex: 0x3d6df0, alpha: 0.28)
+        dot.layer.borderColor = UIColor(hex: 0x3d6df0, alpha: 0.55).cgColor
+        dot.layer.borderWidth = 1.5
+        dot.isUserInteractionEnabled = false
+        band.accessibilityIdentifier = "tour:band"
+        band.isAccessibilityElement = true
+        band.accessibilityLabel = "Top of the app"
+        band.accessibilityHint = "Touch and hold for Krate's menu"
+        band.accessibilityTraits = .button
+        band.onActivate = { [weak self] in self?.showMenu() }
+        band.onDown = { [weak self] down in self?.press(down) }
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
+        hold.minimumPressDuration = 0.5
+        hold.allowableMovement = 14
+        band.addGestureRecognizer(hold)
+        addSubview(band)
+        addSubview(dot)
+
+        shade.backgroundColor = UIColor(white: 0, alpha: 0.12)
+        shade.alpha = 0
+        shade.isUserInteractionEnabled = false
+        addSubview(shade)
+        let effect: UIVisualEffect
+        if #available(iOS 26.0, *) { effect = UIGlassEffect() } else { effect = UIBlurEffect(style: .systemMaterial) }
+        glass = UIVisualEffectView(effect: effect)
+        glass.layer.cornerRadius = 26
+        glass.clipsToBounds = true
+        glass.isUserInteractionEnabled = false
+        glass.isHidden = true
+        let row = UIStackView()
+        row.axis = .horizontal
+        row.distribution = .fillEqually
+        row.translatesAutoresizingMaskIntoConstraints = false
+        for (n, (icon, word)) in [("xmark", "Close"), ("arrow.clockwise", "Restart"), ("square.and.arrow.up", "Share"),
+                                  ("checkmark.shield", "Allowed"), ("exclamationmark.bubble", "Report")].enumerated() {
+            var c = UIButton.Configuration.plain()
+            c.image = UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 20))
+            c.imagePlacement = .top
+            c.imagePadding = 6
+            var w = AttributedString(word)
+            w.font = .systemFont(ofSize: 12)
+            c.attributedTitle = w
+            c.baseForegroundColor = n == 0 ? .systemRed : .label
+            row.addArrangedSubview(UIButton(configuration: c))
+        }
+        glass.contentView.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor),
+            row.topAnchor.constraint(equalTo: glass.contentView.topAnchor),
+            row.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
+        ])
+        glass.accessibilityIdentifier = "tour:menu"
+        glass.isAccessibilityElement = true
+        glass.accessibilityLabel = "Krate's menu: Close, Restart, Share, Allowed and Report"
+        addSubview(glass)
+        accessibilityElements = [band, page]
+    }
+    required init?(coder: NSCoder) { nil }
+
+    var safeTop: CGFloat { window?.safeAreaInsets.top ?? 20 }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let W = bounds.width, px: CGFloat = 20
+        page.frame = bounds
+        band.frame = CGRect(x: 0, y: 0, width: W, height: safeTop + AppVC.bandBelowSafe)
+        Ob.place(t, x: px, y: safeTop + AppVC.bandBelowSafe + 24)
+        Ob.place(s, x: px, y: t.frame.maxY + 2)
+        var y = s.frame.maxY + 18
+        for (row, d, l, r) in rows {
+            row.frame = CGRect(x: px, y: y, width: W - 2 * px, height: 52)
+            row.subviews.first { $0.tag == 1 }?.frame = CGRect(x: 0, y: 0, width: row.bounds.width, height: 1)
+            d.frame = CGRect(x: 0, y: 20, width: 12, height: 12)
+            Ob.place(l, x: 24, y: 15)
+            let rf = Ob.place(r, x: 0, y: 15)
+            r.frame.origin.x = row.bounds.width - rf.width
+            y = row.frame.maxY
+        }
+        let bf = backWords.sizeThatFits(CGSize(width: 500, height: 100))
+        back.frame = CGRect(x: px, y: y + 14, width: W - 2 * px, height: ceil(bf.height) + 28)
+        backWords.frame = CGRect(x: 16, y: 14, width: ceil(bf.width), height: ceil(bf.height))
+        dot.bounds = CGRect(x: 0, y: 0, width: 34, height: 34)
+        dot.layer.cornerRadius = 17
+        dot.center = CGPoint(x: W / 2, y: safeTop + AppVC.bandBelowSafe / 2)
+        shade.frame = bounds
+        let mw = min(W - 32, 380), top = safeTop + AppVC.bandBelowSafe + 6
+        glass.frame = CGRect(x: (W - mw) / 2, y: top, width: mw, height: 80)
+    }
+
+    /// The hold strip's middle, where a finger can land: a pill around the
+    /// dot, as wide as the island's neighbourhood.
+    func bandHole() -> (CGRect, CGFloat) {
+        let c = dot.center
+        let r = CGRect(x: c.x - 90, y: c.y - 24, width: 180, height: 48)
+        return (convert(r, to: superview), 24)
+    }
+    func menuHole() -> (CGRect, CGFloat) {
+        (convert(glass.frame.insetBy(dx: -8, dy: -8), to: superview), 34)
+    }
+
+    func enter() {
+        // The sample opens as an app does: up from 3 % low and in.
+        Motion.play(self, 0.45, Ob.ease, from: { $0.alpha = 0; $0.transform = Motion.moved(0, 18, 0.97) })
+        breathe()
+    }
+
+    /// The dot breathes until a finger comes.
+    func breathe() {
+        guard !Motion.off else { return }
+        let k = CAKeyframeAnimation(keyPath: "transform.scale")
+        k.values = [1, 1.18, 1]
+        k.keyTimes = [0, 0.5, 1]
+        k.timingFunctions = [CAMediaTimingFunction(name: .easeInEaseOut), CAMediaTimingFunction(name: .easeInEaseOut)]
+        k.duration = 1.6
+        k.repeatCount = .infinity
+        dot.layer.add(k, forKey: "breathe")
+    }
+
+    /// A finger down on the strip: the dot comes under it and grows; let
+    /// go early and it settles back.
+    func press(_ down: Bool) {
+        guard !menuShown else { return }
+        if down {
+            dot.layer.removeAnimation(forKey: "breathe")
+            UIView.animate(withDuration: Motion.off ? 0 : 0.5, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+                self.dot.transform = CGAffineTransform(scaleX: 1.5, y: 1.5)
+                self.dot.backgroundColor = UIColor(hex: 0x3d6df0, alpha: 0.4)
+            }
+        } else {
+            UIView.animate(withDuration: Motion.off ? 0 : 0.25, delay: 0, options: [.beginFromCurrentState]) {
+                self.dot.transform = .identity
+                self.dot.backgroundColor = UIColor(hex: 0x3d6df0, alpha: 0.28)
+            } completion: { _ in if !self.menuShown { self.breathe() } }
+        }
+    }
+
+    @objc func held(_ g: UILongPressGestureRecognizer) {
+        if g.state == .began { showMenu() }
+    }
+
+    /// AppVC.showMenu, drawn: the glass slides down from above the screen
+    /// on the 0.86 spring (glass that fades in is not drawn), the page
+    /// dims 12 %, and the dot lifts.
+    func showMenu() {
+        guard !menuShown else { return }
+        menuShown = true
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        // The sample app is light; Krate's menu over it follows the phone.
+        glass.overrideUserInterfaceStyle = superview?.traitCollection.userInterfaceStyle ?? .unspecified
+        glass.isHidden = false
+        glass.transform = CGAffineTransform(translationX: 0, y: -(glass.frame.minY + 90))
+        UIView.animate(withDuration: Motion.off ? 0 : 0.32, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0) {
+            self.glass.transform = .identity
+        }
+        UIView.animate(withDuration: Motion.off ? 0 : 0.25) { self.shade.alpha = 1 }
+        UIView.animate(withDuration: Motion.off ? 0 : 0.4, delay: 0.1, options: []) {
+            self.dot.alpha = 0
+            self.dot.transform = CGAffineTransform(scaleX: 1.9, y: 1.9)
+        }
+        accessibilityElements = [glass!, page]
+        UIAccessibility.post(notification: .layoutChanged, argument: glass)
+        print("tour: menu shown")
+        onMenu?()
+    }
+}
+
+/// The practice's hold strip: it says when a finger is down, and VoiceOver
+/// can open the menu from it with a double tap.
+final class ObBand: UIView {
+    var onDown: ((Bool) -> Void)?
+    var onActivate: (() -> Void)?
+    override func touchesBegan(_ t: Set<UITouch>, with e: UIEvent?) { super.touchesBegan(t, with: e); onDown?(true) }
+    override func touchesEnded(_ t: Set<UITouch>, with e: UIEvent?) { super.touchesEnded(t, with: e); onDown?(false) }
+    override func touchesCancelled(_ t: Set<UITouch>, with e: UIEvent?) { super.touchesCancelled(t, with: e); onDown?(false) }
+    override func accessibilityActivate() -> Bool { onActivate?(); return true }
 }

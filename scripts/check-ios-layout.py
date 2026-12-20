@@ -45,8 +45,7 @@ NUM = r"(-?\d+(?:\.\d+)?)"
 BOX = re.compile(rf"^(?P<id>\S+) {NUM} {NUM} {NUM} {NUM}(?P<tail>(?: .*)?)$")
 RATIO_SLACK = 0.02
 # Guideline 4.7: what a store of mini apps must never say on a control.
-# "Get started" starts the Player, it acquires nothing, so it is allowed.
-NOT_47 = re.compile(r"\b(get(?!\s+started\b)|buy|install|purchase|free|top charts?|trending|best ?sellers?)\b|#\s?\d|[$\u20ac\u00a3]\s?\d|\d+[.,]\d\d\s?(usd|eur|chf|gbp)", re.I)
+NOT_47 = re.compile(r"\b(get|buy|install|purchase|free|top charts?|trending|best ?sellers?)\b|#\s?\d|[$\u20ac\u00a3]\s?\d|\d+[.,]\d\d\s?(usd|eur|chf|gbp)", re.I)
 
 
 def tokens(tail):
@@ -265,9 +264,7 @@ def self_test():
     found, _ = judge(store + ["measure[store]: tap:open 300.0 300.0 60.0 30.0 hit 60.0 44.0 text Open",
                               "measure[store]: page:about 16.0 300.0 343.0 80.0 text Get out of the house before day five"])
     assert found == [], found
-    found, _ = judge(store + ["measure[store]: tap:go 300.0 300.0 60.0 30.0 hit 60.0 44.0 text Get started"])
-    assert found == [], found
-    for words in ["Get", "Get it", "Buy for $1.99", "Top Charts", "#1 in Games", "Install"]:
+    for words in ["Get", "Buy for $1.99", "Top Charts", "#1 in Games", "Install"]:
         found, _ = judge(store + [f"measure[store]: tap:open 300.0 300.0 60.0 30.0 hit 60.0 44.0 text {words}"])
         assert len(found) == 1 and "4.7" in found[0], (words, found)
     found, _ = judge(store + ["measure[store]: header 16.0 100.0 300.0 30.0 text Trending now"])

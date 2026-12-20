@@ -4527,6 +4527,9 @@ final class AccountVC: FormVC {
             Row(title: "Report a problem", icon: tile("exclamationmark.bubble.fill", .systemOrange), id: "row:problem") { [weak self] in
                 self?.present(ProblemNav(), animated: true)
             },
+            Row(title: "Show the tour again", icon: tile("sparkles", .systemPurple), id: "row:tour") { [weak self] in
+                if let t = self?.tabBarController { ObTour.start(over: t) }
+            },
         ])
         let about = FormSection(header: "About", rows: [
             Row(title: "About Krate", icon: tile("info", .kAccent), id: "row:about") { [weak self] in self?.push(AboutVC()) },
@@ -5400,6 +5403,8 @@ final class AD: UIResponder, UIApplicationDelegate {
 @objc(KrateSceneDelegate)
 final class SD: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
+    /// The first run's welcome card, over the window while it is up.
+    var firstWindow: UIWindow?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let ws = scene as? UIWindowScene else { return }
@@ -5413,26 +5418,30 @@ final class SD: UIResponder, UIWindowSceneDelegate {
             Shots.go()
         }
         // A first open shows what Krate is, unless it opened from a link or
-        // a file: then the app comes first. The first run is the window's
-        // own root from the start, so the launch screen goes straight to
-        // it (same background) and Home never shows underneath.
+        // a file: then the app comes first.
         let firstRun = (!Settings.onboarded && urls.isEmpty && options.userActivities.isEmpty && Shots.screen == nil)
             || Shots.screen?.hasPrefix("first") == true
-        if firstRun {
-            // Home is under the welcome card from the first frame; when the
-            // card goes, the tabs become the root with nothing redrawn.
-            let first = OnboardingVC(behind: tabs)
-            first.onDone = { [weak w] in
-                w?.rootViewController = tabs
-                later()
-            }
-            w.rootViewController = first
-        } else {
-            w.rootViewController = tabs
-        }
+        w.rootViewController = tabs
         w.tintColor = .kAccent
         w.makeKeyAndVisible()
         window = w
+        if firstRun {
+            // The welcome card has its own window over Home, shown before
+            // the first frame; when the card goes, only that window goes.
+            let cw = UIWindow(windowScene: ws)
+            cw.windowLevel = .normal + 1
+            cw.tintColor = .kAccent
+            let first = OnboardingVC(behind: tabs)
+            first.onDone = { [weak self, weak w] in
+                self?.firstWindow?.isHidden = true
+                self?.firstWindow = nil
+                w?.makeKey()
+                later()
+            }
+            cw.rootViewController = first
+            cw.makeKeyAndVisible()
+            firstWindow = cw
+        }
         applyAppearance()
         if !firstRun { DispatchQueue.main.async { later() } }
     }
@@ -5444,13 +5453,13 @@ final class SD: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, continue activity: NSUserActivity) { take(activity) }
 
     func open(_ url: URL) {
-        (window?.rootViewController as? OnboardingVC)?.leaveNow()
+        OnboardingVC.shown?.leaveNow()
         if url.isFileURL { Router.openFile(url) } else { Router.openLink(url) }
     }
 
     func take(_ activity: NSUserActivity) {
         guard activity.activityType == NSUserActivityTypeBrowsingWeb, let url = activity.webpageURL else { return }
-        (window?.rootViewController as? OnboardingVC)?.leaveNow()
+        OnboardingVC.shown?.leaveNow()
         Router.openLink(url)
     }
 }
@@ -5658,7 +5667,8 @@ final class SD: UIResponder, UIWindowSceneDelegate {
                     t.setContentOffset(CGPoint(x: 0, y: end), animated: false)
                 }
             }
-            if CommandLine.arguments.contains("-measure") {
+            // The first run measures its own card and tour bubbles.
+            if CommandLine.arguments.contains("-measure"), !s.hasPrefix("first") {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 // The same page scrolled is its own page to the check.
                 let i = CommandLine.arguments.firstIndex(of: "-scroll")
