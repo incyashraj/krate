@@ -206,11 +206,15 @@ for (const [label, viewport, ua, touch] of [['phone sideways', { width: 844, hei
   await page.waitForFunction(() => window.__krate && window.__krate.state === 'consent', null, { timeout: 30000 }).catch(() => {});
   const look = await page.evaluate(() => {
     const t = document.getElementById('consentTitle').getBoundingClientRect(), st = document.getElementById('stage').getBoundingClientRect();
-    const k = document.getElementById('inKrate'), kr = k.getBoundingClientRect();
-    return { titleTop: t.top, stageTop: st.top, inKrate: kr.width > 0 && getComputedStyle(k).display !== 'none' };
+    const k = document.getElementById('getKrate'), kr = k.getBoundingClientRect();
+    return { titleTop: t.top, stageTop: st.top, shown: kr.width > 0 && getComputedStyle(k).display !== 'none', href: k.getAttribute('href'), words: k.textContent };
   });
   check(look.titleTop >= look.stageTop - 0.5, `[${label}] the permission card starts at its top, where it can be read`, look);
-  check(look.inKrate === (label === 'desktop'), `[${label}] ${label === 'desktop' ? 'a computer is offered Krate in the bar' : 'Krate for a computer is not offered in the bar'}`, look);
+  // Get Krate (IC-1016): a computer downloads Krate for itself with this
+  // app inside; a phone or a tablet is never handed a computer's download.
+  const forComputer = /^\/get\/[0-9a-f]{64}\/(mac|mac-intel|windows|windows-arm|linux|linux-arm)$/.test(look.href || '');
+  check(label === 'desktop' ? look.shown && forComputer && look.words === 'Get Krate' : !forComputer,
+    `[${label}] ${label === 'desktop' ? 'a computer is offered Krate for itself, with this app, in the bar' : 'Krate for a computer is not offered in the bar'}`, look);
   if (shots && label === 'phone sideways') await page.screenshot({ path: join(shots, 'receive-proof-sideways.png') });
   await context.close();
 }

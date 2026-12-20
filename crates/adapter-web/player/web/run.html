@@ -23,8 +23,9 @@
   <div class="acts">
     <a class="btn ghost small" id="backStudio" href="https://krate.tech/app/" hidden>Back to Studio</a>
     <button class="btn ghost small" id="space" type="button" hidden></button>
-    <a class="btn ghost small" id="inKrate" href="https://krate.tech/open/" rel="noopener">Open in Krate</a>
-    <button class="btn ghost small" id="closeApp" type="button" hidden>Close</button>
+    <!-- Get Krate (IC-1016): the Player for this device with this app in
+         the same download, or the store page; player.js says which. -->
+    <a class="btn dark small" id="getKrate" href="https://krate.tech/open/" rel="noopener" hidden>Get Krate</a>
   </div>
 </header>
 
@@ -117,6 +118,18 @@
   </div>
   <button class="btn dark small" id="keepAdd" type="button" hidden>Add</button>
   <button class="x" id="keepClose" type="button" aria-label="Not now">&times;</button>
+</div>
+
+<!-- What happens after Get Krate, for this device, while the download runs. -->
+<div class="got" id="got" hidden role="status" aria-labelledby="gotTitle">
+  <img class="kicon" src="/player/krate-mark-3d-96.png" alt="" width="36" height="36">
+  <div class="kwords">
+    <b id="gotTitle">Krate is downloading</b>
+    <span id="gotHow"></span>
+    <span class="alt" id="gotAltLine" hidden><a id="gotAlt" href="#"></a></span>
+  </div>
+  <a class="btn dark small" id="gotAct" href="#" hidden></a>
+  <button class="x" id="gotClose" type="button" aria-label="Hide this">&times;</button>
 </div>
 
 <!-- On a phone a running app has the whole screen; this brings Krate's bar

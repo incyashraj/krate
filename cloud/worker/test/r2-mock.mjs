@@ -11,14 +11,17 @@ export async function sha256Hex(bytes) {
 
 export function r2Mock(blobs = new Map()) {
   const uploads = new Map();
-  const object = async (k) => {
-    const v = blobs.get(k);
-    if (!v) return null;
+  const object = async (k, opts = {}) => {
+    const whole = blobs.get(k);
+    if (!whole) return null;
+    // A ranged read answers that part of the object, as R2's does.
+    const r = opts && opts.range;
+    const v = r ? whole.subarray(r.offset || 0, r.length === undefined ? undefined : (r.offset || 0) + r.length) : whole;
     const meta = blobs.get(`${k}\u0000meta`) || {};
     return {
       key: k,
-      size: v.byteLength,
-      checksums: { sha256: meta.sha256 === false ? undefined : await crypto.subtle.digest("SHA-256", v) },
+      size: whole.byteLength,
+      checksums: { sha256: meta.sha256 === false ? undefined : await crypto.subtle.digest("SHA-256", whole) },
       customMetadata: meta.customMetadata || {},
       body: v,
       arrayBuffer: async () => v,
@@ -28,7 +31,7 @@ export function r2Mock(blobs = new Map()) {
     // This machine's stand-in, never R2 itself (publish-corpus.test.mjs, 1823).
     __standIn: true,
     head: (k) => object(k),
-    get: (k) => object(k),
+    get: (k, opts) => object(k, opts),
     put: async (k, v, opts = {}) => {
       const bytes = v instanceof Uint8Array ? v : new Uint8Array(v);
       // R2 refuses bytes whose digest is not the one the caller named.

@@ -180,7 +180,7 @@ async function runEngine(name, type) {
     await page.screenshot({ path: join(shots, `${name}-hello-dark.png`) });
     const darkPixel = await page.evaluate(() => { const c = document.getElementById('screen'); const d = c.getContext('2d').getImageData(c.width - 4, c.height - 4, 1, 1).data; return d[0] + d[1] + d[2]; });
     check(name, 'hello-gui: follows the browser into dark', darkPixel < 200, { corner: darkPixel });
-    await page.click('#closeApp');
+    await page.evaluate(() => window.__krate.close());
     await page.waitForFunction(() => window.__krate.exit !== undefined, null, { timeout: 5000 }).catch(() => {});
     r = await k(page);
     check(name, 'hello-gui: Close asks the app, and it reports what was typed', r.exit === 0 && r.out.includes('typed:hi krat'), { out: r.out, exit: r.exit });
@@ -221,7 +221,7 @@ async function runEngine(name, type) {
     const buttons = ((await k(page)).screen || []).filter((w) => w.kind === 'Button');
     let all = true;
     for (const b of buttons) { if (!(await clickWidget(page, (w) => w.id === b.id))) all = false; }
-    await page.click('#closeApp');
+    await page.evaluate(() => window.__krate.close());
     await page.waitForFunction(() => window.__krate.exit !== undefined, null, { timeout: 5000 }).catch(() => {});
     const r = await k(page);
     check(name, `convert: every preset button (${buttons.length}) answers`, all && buttons.length > 0 && /celsius:-?\d+/.test(r.out), { out: r.out.trim() });
@@ -255,7 +255,7 @@ async function runEngine(name, type) {
     // A new tab, same browser storage: the list is still there.
     const again = await open(browser, `/run/${id('checklist')}`, { storage });
     await waitFrame(again.page, 0);
-    await again.page.click('#closeApp');
+    await again.page.evaluate(() => window.__krate.close());
     await again.page.waitForFunction(() => window.__krate.exit !== undefined, null, { timeout: 5000 }).catch(() => {});
     const r2 = await k(again.page);
     check(name, 'checklist: reopened, it has the saved items', /items:4/.test(r2.out), { out: r2.out.trim() });
