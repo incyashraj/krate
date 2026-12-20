@@ -538,8 +538,14 @@ const LEVEL_NAMES: [&str; 5] = ["lowest", "low", "medium", "high", "highest"];
 /// single long frame (loading a room, the keyboard coming up, the app
 /// coming back from the background) is a hitch and is not counted; a level
 /// steps down only after two slow windows in a row; and a failed level is
-/// barred for 20 s, 40 s, then at most 80 s, after which Auto tries it
+/// barred for 10 s, 20 s, then at most 40 s, after which Auto tries it
 /// again if the frames have room.
+///
+/// A level that slips within its first seconds was caught by the same slow
+/// spell as the one above it, so it is barred only briefly and does not
+/// count as a miss; and a minute with no slow window forgets the misses
+/// (K-1482). Otherwise one pulled-down notification shade or a warm phone
+/// pinned the game at its blurriest for well over a minute.
 struct Quality {
     auto: bool,
     level: usize,
@@ -552,6 +558,8 @@ struct Quality {
     ceiling: usize,
     ceiling_t: f32,
     misses: u32,
+    /// Seconds since the last slow window.
+    calm: f32,
     pub changes: u32,
 }
 
@@ -571,6 +579,7 @@ impl Quality {
             ceiling: LEVELS.len(),
             ceiling_t: 0.0,
             misses: 0,
+            calm: 0.0,
             changes: 0,
         };
         q.choose(setting, touch);
@@ -596,6 +605,7 @@ impl Quality {
         self.ceiling = LEVELS.len();
         self.ceiling_t = 0.0;
         self.misses = 0;
+        self.calm = 0.0;
         self.good_windows = 0;
         self.slow_windows = 0;
     }
@@ -633,15 +643,25 @@ impl Quality {
         if fps < 50.0 && self.level > 0 {
             self.good_windows = 0;
             self.slow_windows += 1;
+            self.calm = 0.0;
             // Far off steps at once, so a slow phone settles fast; just
             // under waits for a second slow window before giving up a level.
             if fps >= 30.0 && self.slow_windows < 2 {
                 return false;
             }
             let down = if fps < 30.0 && self.level > 1 { 2 } else { 1 };
+            // A level that had settled failed on its own; one that slipped
+            // right after a step down was the same spell.
+            let settled = self.since_change > 6.0;
             self.ceiling = self.level;
-            self.ceiling_t = 20.0 * (1u32 << self.misses.min(2)) as f32;
-            self.misses += 1;
+            self.ceiling_t = if settled {
+                10.0 * (1u32 << self.misses.min(2)) as f32
+            } else {
+                4.0
+            };
+            if settled {
+                self.misses += 1;
+            }
             self.level -= down;
             self.since_change = -1.0;
             self.slow_windows = 0;
@@ -649,6 +669,10 @@ impl Quality {
             return true;
         }
         self.slow_windows = 0;
+        self.calm += 1.5;
+        if self.calm >= 60.0 {
+            self.misses = 0;
+        }
         if fps >= 57.0 {
             self.good_windows += 1;
         } else {
