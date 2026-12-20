@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import "./github-stub.mjs";
-import worker, { Org } from "../src/index.js";
+import worker, { Org, PhoneIndex } from "../src/index.js";
 import { r2Mock } from "./r2-mock.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -88,6 +88,28 @@ export function orgNamespace(env) {
   return ns;
 }
 
+/* The phones' index (IC-1015, K-1448): the REAL PhoneIndex object over
+ * SQLite, one per name, as idFromName + get would give. */
+export function phoneIndexNamespace(env) {
+  const objects = new Map();
+  return {
+    requests: 0,
+    objects,
+    idFromName: (name) => name,
+    get(id) {
+      if (!objects.has(id)) objects.set(id, new PhoneIndex({ storage: sqlStorage() }, env));
+      const object = objects.get(id);
+      const ns = this;
+      return {
+        fetch: (url, init) => {
+          ns.requests += 1;
+          return object.fetch(new Request(url, init));
+        },
+      };
+    },
+  };
+}
+
 /* The worker's env: KV and R2 mocks, and the organisation namespace. The
  * logins are Krate sessions, which verifyGitHub already accepts, so no
  * request goes to GitHub. */
@@ -120,6 +142,7 @@ export function orgEnv(extra = {}) {
     ...extra,
   };
   env.ORGS = orgNamespace(env);
+  if (!env.PHONE_INDEX) env.PHONE_INDEX = phoneIndexNamespace(env);
   return env;
 }
 

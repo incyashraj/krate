@@ -261,3 +261,12 @@ body.peek .imenu { top: calc(60px + env(safe-area-inset-top, 0px)); opacity: 1; 
 .copyask .cw { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 13px ui-monospace, "SF Mono", Menlo, monospace; }
 .copyask .btn { height: 36px; min-width: 64px; }
 .copyask .x { flex: none; width: 32px; height: 32px; border-radius: 50%; font-size: 18px; color: var(--ink-3); }
+
+/* Inside the Krate Player's own app (K-1446): the host has the title bar,
+   Report and Block, so the page's footer, its second Report, the Krate
+   button over a full-screen app, the "keep this app" and "open in Krate"
+   prompts and the bar's own links give way. The bar stays only while it
+   says something about the app (syncing, a space). */
+.in-player .made, .in-player #immersiveMenu, .in-player .keep, .in-player .notice,
+.in-player .bar .brand, .in-player #inKrate, .in-player #backStudio, .in-player #closeApp { display: none !important; }
+.in-player .bar:not(:has(#sync:not([hidden]), #space:not([hidden]), #who:not([hidden]))) { display: none; }

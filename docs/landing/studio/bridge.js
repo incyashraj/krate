@@ -2310,6 +2310,8 @@ const COMMANDS = {
     const rooms = asks.some((c) => c.startsWith("net.connect:hub.krate.tech"));
     const voice = asks.some((c) => c.startsWith("audio.capture")) && asks.some((c) => c.startsWith("net."));
     if (typeof age.strangers !== "boolean" && (rooms || voice)) age.strangers = true;
+    // Taking real money needs the internet; an app with no network cannot.
+    if (typeof age.money !== "boolean" && !asks.some((c) => c.startsWith("net."))) age.money = false;
     const words = [
       ["audio.capture", "Uses the microphone"], ["camera", "Uses the camera"],
       ["location", "Uses your location"], ["contacts", "Reads your contacts"],

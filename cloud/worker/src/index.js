@@ -6794,6 +6794,7 @@ export { Crowd } from "./crowd.js";
 // One live game room: two seats, or up to four for a game that asks
 // (src/room.js).
 export { Room } from "./room.js";
+export { PhoneIndex } from "./phone-index.js";
 
 // ================================================================= no paid plans
 //

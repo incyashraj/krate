@@ -9522,11 +9522,11 @@ async function mockInvoke(cmd, args) {
       return { url: "https://hub.krate.tech/a/v0f2deb8a764", version: 1, updated: false };
     case "app_versions":
       return null;
-    // What the AI wrote in the app's listing.toml (IC-1015): one answer
-    // left blank, so the sheet's "still to answer" line shows too.
+    // What the AI wrote in the app's listing.toml (IC-1015): all four
+    // answered, as the authoring pack asks and check-app holds it to.
     case "publish_declaration":
       return { listing: { v: 1, category: "productivity", summary: "Tick off daily habits and see your streaks",
-        data: ["Keeps your habits on this device"], age: { scary: false, adult: false, strangers: false } } };
+        data: ["Keeps your habits on this device"], age: { scary: false, adult: false, strangers: false, money: false } } };
     default:
       return;
   }

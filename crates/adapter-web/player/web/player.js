@@ -36,6 +36,11 @@ const report = (window.__krate = { marks: {}, frames: 0, latencies: [], paintLat
 const mark = (name) => { report.marks[name] = performance.now(); };
 const SITE = 'https://krate.tech';
 const params = new URLSearchParams(location.search);
+// Inside the Krate Player on a phone (the iOS 4.7 Player's web view says
+// `KratePlayer/` in its user agent, K-1446): the host draws the bar, Report
+// and Block, so this page draws only the app and its permission sheet.
+const IN_PLAYER = /\bKratePlayer\//.test(navigator.userAgent) || params.get('host') === 'player';
+if (IN_PLAYER) document.documentElement.classList.add('in-player');
 // /run/<hash> opens one release; /run/org/<slug>/<app-id> opens an
 // organisation's app as it is now, and /run/v<line> a public app as it is
 // now (IC-976): the addresses a home screen keeps, so an update reaches it.

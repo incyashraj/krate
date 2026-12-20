@@ -153,6 +153,11 @@ impl Listing {
         if self.age.strangers.is_none() && online_with_others {
             self.age.strangers = Some(true);
         }
+        // Taking real money needs the internet: an app that asks for no
+        // network at all cannot charge anyone.
+        if self.age.money.is_none() && !caps.iter().any(|c| c.starts_with("net.")) {
+            self.age.money = Some(false);
+        }
         if self.data.is_empty() {
             self.data = manifest
                 .capabilities
@@ -287,6 +292,7 @@ mod tests {
         let l = Listing::default().prefilled(&m);
         assert_eq!(l.age.strangers, Some(true));
         assert_eq!(l.age.scary, None, "nothing in the permissions says scary");
+        assert_eq!(l.age.money, None, "an app online could take money");
         assert_eq!(
             l.data,
             vec![
@@ -297,6 +303,25 @@ mod tests {
         assert!(l.unanswered().contains(&"scary or violent"));
         assert!(l.unanswered().contains(&"category"));
         assert!(!l.unanswered().contains(&"chat with strangers"));
+    }
+
+    #[test]
+    fn an_app_with_no_network_cannot_take_real_money() {
+        let m = manifest(&[("store.kv", "Keep your habits")]);
+        let l = Listing::default().prefilled(&m);
+        assert_eq!(l.age.money, Some(false));
+        let given = Listing {
+            age: Age {
+                money: Some(true),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            given.prefilled(&m).age.money,
+            Some(true),
+            "an answer is kept"
+        );
     }
 
     #[test]

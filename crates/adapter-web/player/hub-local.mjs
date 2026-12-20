@@ -41,7 +41,11 @@ const answers = {};
 async function seedHub() {
   for (const p of seed.publish || []) {
     const bytes = new Uint8Array(readFileSync(p.file));
-    const res = await call(env, p.who || 'alice', 'POST', '/publish', { bytes, headers: { 'x-krate-name': p.name || '' } });
+    // `listing` is the declaration a publish screen sends (IC-1015), so a
+    // seeded app can be on the phones' index.
+    const headers = { 'x-krate-name': p.name || '', 'x-krate-encoding': 'uri' };
+    if (p.listing) headers['x-krate-listing'] = encodeURIComponent(JSON.stringify(p.listing));
+    const res = await call(env, p.who || 'alice', 'POST', '/publish', { bytes, headers });
     answers[p.label] = { status: res.status, id: res.body && res.body.id, body: res.status === 200 ? undefined : res.body };
   }
   // Bytes placed in the store directly, as a compromised store would hold

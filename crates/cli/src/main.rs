@@ -25373,6 +25373,7 @@ fn check_app(dir: &Path, shoot: Option<&Path>, no_run: bool, json: bool) -> Resu
     match &outcome {
         Ok(summary) => {
             let link = link_notes(dir);
+            let listing = listing_notes(dir);
             if json {
                 println!(
                     "{}",
@@ -25384,6 +25385,7 @@ fn check_app(dir: &Path, shoot: Option<&Path>, no_run: bool, json: bool) -> Resu
                         "shoot": summary.shoot.as_ref().map(|p| p.display().to_string()),
                         "usability_notes": summary.usability_notes,
                         "link_notes": link,
+                        "listing_notes": listing,
                         "source_changes": summary.source_changes,
                         "reused_pass_secs": summary.reused_secs,
                     })
@@ -25407,7 +25409,7 @@ fn check_app(dir: &Path, shoot: Option<&Path>, no_run: bool, json: bool) -> Resu
                 for note in &summary.usability_notes {
                     println!("  note: {note}");
                 }
-                for note in &link {
+                for note in link.iter().chain(&listing) {
                     println!("  note: {note}");
                 }
             }
@@ -25559,6 +25561,32 @@ fn package_app_dir(dir: &Path, output: Option<&Path>) -> Result<serde_json::Valu
 /// (`Capability::works_in_a_tab`). A note, not a failure: the app still
 /// opens from a link and says plainly when it reaches that part. Said so an
 /// author knows before a person on a phone finds out.
+/// What listing.toml still leaves for the person to answer (IC-1015),
+/// said where the AI reads its results: the person publishes these answers
+/// as their own, and an unanswered one keeps the app off phones. Nothing for
+/// a folder with no listing.toml -- an app made by hand is asked on the
+/// publish screen instead.
+fn listing_notes(dir: &Path) -> Vec<String> {
+    let Ok(text) = fs::read_to_string(dir.join(krate_bundle::LISTING_FILE)) else {
+        return Vec::new();
+    };
+    let listing = match toml::from_str::<krate_bundle::Listing>(&text)
+        .map_err(|err| err.message().to_string())
+        .and_then(|l| l.check().map(|_| l))
+    {
+        Ok(listing) => listing,
+        Err(why) => return vec![format!("listing.toml does not read ({why}); fix it")],
+    };
+    let left = listing.unanswered();
+    if left.is_empty() {
+        return Vec::new();
+    }
+    vec![format!(
+        "listing.toml leaves {} unanswered; answer every one (each [age] question true or false), or the app stays off phones",
+        left.join(", ")
+    )]
+}
+
 fn link_notes(dir: &Path) -> Vec<String> {
     let Ok(manifest) = krate_manifest::Manifest::parse_file(dir.join("manifest.toml")) else {
         return Vec::new();
@@ -35320,6 +35348,32 @@ mod storage_identity_tests {
 #[cfg(test)]
 mod link_note_tests {
     use super::*;
+
+    #[test]
+    fn check_app_names_what_listing_toml_leaves_unanswered() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            listing_notes(dir.path()).is_empty(),
+            "no listing.toml, no note"
+        );
+        let path = dir.path().join("listing.toml");
+        fs::write(
+            &path,
+            "category = \"productivity\"\nsummary = \"Ticks off habits\"\n[age]\nscary = false\nadult = false\nstrangers = false\n",
+        )
+        .unwrap();
+        let notes = listing_notes(dir.path());
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("real-money spending"), "{notes:?}");
+        fs::write(
+            &path,
+            "category = \"productivity\"\nsummary = \"Ticks off habits\"\n[age]\nscary = false\nadult = false\nstrangers = false\nmoney = false\n",
+        )
+        .unwrap();
+        assert!(listing_notes(dir.path()).is_empty());
+        fs::write(&path, "category = \"casino\"\n").unwrap();
+        assert!(listing_notes(dir.path())[0].contains("does not read"));
+    }
 
     #[test]
     fn check_app_says_what_a_link_cannot_run_and_nothing_when_all_can() {

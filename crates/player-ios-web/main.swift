@@ -227,6 +227,10 @@ final class AppVC: UIViewController, WKUIDelegate {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
+        // The hub's run page reads this and leaves the bar, footer and its
+        // own Report to this host (K-1446). "Mobile/15E148" is what Safari
+        // carries there, kept so the page still reads as a phone.
+        config.applicationNameForUserAgent = "Mobile/15E148 KratePlayer/1"
         web = WKWebView(frame: .zero, configuration: config)
         web.uiDelegate = self
         web.isInspectable = true

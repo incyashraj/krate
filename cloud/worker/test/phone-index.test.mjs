@@ -101,3 +101,56 @@ test("unanswered questions publish the app and keep it off the phones, saying wh
   assert.equal((await call(env2, null, "GET", "/phone/apps?age=4")).body.apps.length, 0);
   assert.equal((await call(env2, null, "GET", "/phone/apps?age=9")).body.apps.length, 1);
 });
+
+test("two publishes in the same moment both land on the index, and a new version replaces its row (K-1448)", async () => {
+  const env = hubEnv();
+  // KV answers over the network: a read takes a few milliseconds, which is
+  // the gap two publishes fell into when the index was one KV value.
+  const get = env.APPS.get;
+  env.APPS.get = async (k) => {
+    const v = await get(k);
+    await new Promise((r) => setTimeout(r, 5));
+    return v;
+  };
+  // A KV value read and rewritten would keep only the last of these. Each
+  // is a different maker's app, so its own link.
+  const makers = ["alice", "bob", "carol", "dan", "erin", "frank"];
+  const names = ["Tide Clock", "Dinner Split", "Plant Water", "Bus Times", "Chore Wheel", "Tip Jar"];
+  const outs = await Promise.all(
+    names.map((name, i) =>
+      call(env, makers[i], "POST", "/publish", {
+        bytes,
+        headers: {
+          "x-krate-name": name,
+          "x-krate-encoding": "uri",
+          "x-krate-listing": encodeURIComponent(JSON.stringify(answered)),
+        },
+      }),
+    ),
+  );
+  for (const out of outs) assert.equal(out.status, 200, JSON.stringify(out.body));
+  const listed = (await call(env, null, "GET", "/phone/apps")).body.apps;
+  const urls = new Set(outs.map((o) => o.body.url));
+  assert.equal(urls.size, names.length, "six apps, six links");
+  assert.equal(urls.size, listed.length, `every publish is one row: ${listed.map((a) => a.name)}`);
+  for (const url of urls) assert.ok(listed.some((a) => a.url === url), `${url} is listed`);
+  // A new version of alice's app: still one row for its link, now first.
+  const again = await call(env, "alice", "POST", "/publish", {
+    bytes: new Uint8Array(readFileSync(join(here, "fixtures", "notes-0.2.0-repacked.krate"))),
+    headers: {
+      "x-krate-name": "Tide Clock",
+      "x-krate-encoding": "uri",
+      "x-krate-listing": encodeURIComponent(JSON.stringify({ ...answered, summary: "Tides, now with moon times" })),
+    },
+  });
+  assert.equal(again.status, 200, JSON.stringify(again.body));
+  assert.equal(again.body.url, outs[0].body.url, "the same app's link");
+  const after = (await call(env, null, "GET", "/phone/apps")).body.apps;
+  assert.equal(after.filter((a) => a.url === again.body.url).length, 1);
+  assert.equal(after[0].url, again.body.url, "newest first");
+  assert.equal(after[0].summary, "Tides, now with moon times");
+  assert.equal(after.length, names.length);
+  // The index lives in its Durable Object, not in KV.
+  assert.equal(env._kv.has("phone-index"), false);
+  assert.ok(env.PHONE_INDEX.requests > 0);
+});

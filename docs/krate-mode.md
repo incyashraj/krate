@@ -114,8 +114,10 @@ app, and one plain line for each thing it does with a person's data:
     strangers = false  # talks or plays with people the person may not know
     money = false      # real-money spending
 
-`strangers` is `true` for any app that joins a room on `hub.krate.tech` or
-sends a voice online. `summary` is under 140 characters, about the finished
+Answer all four, every time, with `true` or `false`: a missing answer keeps
+the app off phones until the person answers it. `strangers` is `true` for any
+app that joins a room on `hub.krate.tech` or sends a voice online; `money` is
+`true` only when the app takes real money or sells something. `summary` is under 140 characters, about the finished
 app in the third person, never the request. One `data` line per permission
 that touches the person's data, in the words of its rationale; none for an app
 that touches none.

@@ -18,7 +18,6 @@ export const CATEGORIES = ["games", "productivity", "tools", "media", "learning"
 const SUMMARY_MAX = 140;
 const DATA_LINES_MAX = 12;
 const DATA_LINE_MAX = 160;
-const INDEX_KEY = "phone-index";
 const INDEX_MAX = 5000;
 
 /// The rating four answers give, or null while one is unanswered. The same
@@ -148,42 +147,120 @@ export function judgeDeclaration(raw, { caps, name, unlisted }) {
   return { listed: true, age: ratingOf(age), why: "", listing: { ...listing, summary, data } };
 }
 
-async function readIndex(env) {
-  try {
-    const raw = await env.APPS.get(INDEX_KEY);
-    const rows = JSON.parse(raw || "[]");
-    return Array.isArray(rows) ? rows : [];
-  } catch (_) {
-    return [];
+// ---- the index itself: one Durable Object --------------------------------
+//
+// One SQLite-backed object ("phones") holds the rows, one per app link.
+// Every publish and every report is its own statement there, run one at a
+// time, so two publishes in the same second both land (K-1448: a single KV
+// key, read and rewritten, dropped one of them), and a read after a write
+// sees it at once (KV's edge cache could hide a new row for about 60 s).
+
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS apps (
+     url TEXT PRIMARY KEY,
+     hash TEXT NOT NULL,
+     row TEXT NOT NULL,
+     at INTEGER NOT NULL
+   )`,
+  "CREATE INDEX IF NOT EXISTS apps_hash ON apps(hash)",
+  "CREATE INDEX IF NOT EXISTS apps_at ON apps(at)",
+];
+
+export class PhoneIndex {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.sql = ctx.storage.sql;
+    this.seq = 0;
+    for (const statement of SCHEMA) this.sql.exec(statement);
   }
+
+  // Newest first, ties broken by the order they came in.
+  stamp() {
+    const now = Date.now() * 1000;
+    this.seq = Math.max(this.seq + 1, now);
+    return this.seq;
+  }
+
+  async fetch(request) {
+    const { pathname } = new URL(request.url);
+    const body = request.method === "POST" ? await request.json() : {};
+    let out;
+    if (pathname === "/put") {
+      const url = String(body.url || "");
+      if (!url) return Response.json({ error: "no url" }, { status: 400 });
+      if (body.row) {
+        this.sql.exec(
+          "INSERT INTO apps (url, hash, row, at) VALUES (?, ?, ?, ?) " +
+            "ON CONFLICT(url) DO UPDATE SET hash = excluded.hash, row = excluded.row, at = excluded.at",
+          url,
+          String(body.hash || ""),
+          JSON.stringify(body.row),
+          this.stamp(),
+        );
+        const count = this.sql.exec("SELECT COUNT(*) AS n FROM apps").toArray()[0].n;
+        if (count > INDEX_MAX) {
+          this.sql.exec(
+            "DELETE FROM apps WHERE url IN (SELECT url FROM apps ORDER BY at ASC LIMIT ?)",
+            count - INDEX_MAX,
+          );
+        }
+      } else {
+        this.sql.exec("DELETE FROM apps WHERE url = ?", url);
+      }
+      out = { ok: true };
+    } else if (pathname === "/hold") {
+      const before = this.sql.exec("SELECT COUNT(*) AS n FROM apps WHERE hash = ?", String(body.hash || "")).toArray()[0].n;
+      this.sql.exec("DELETE FROM apps WHERE hash = ?", String(body.hash || ""));
+      out = { held: before };
+    } else if (pathname === "/list") {
+      out = {
+        rows: this.sql
+          .exec("SELECT row FROM apps ORDER BY at DESC")
+          .toArray()
+          .map((r) => JSON.parse(r.row)),
+      };
+    } else {
+      return Response.json({ error: "not found" }, { status: 404 });
+    }
+    return Response.json(out);
+  }
+}
+
+async function index(env, path, body) {
+  const ns = env.PHONE_INDEX;
+  const stub = ns.get(ns.idFromName("phones"));
+  const answer = await stub.fetch(`https://phone-index${path}`, {
+    method: body ? "POST" : "GET",
+    headers: body ? { "content-type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!answer.ok) throw new Error(`phone index ${path}: ${answer.status}`);
+  return answer.json();
 }
 
 /// Put an app on the index, or take it off when it no longer passes. Keyed
 /// by the app's own link, so a new version replaces its row.
 export async function indexPut(env, { url, hash, meta, phone }) {
-  const rows = (await readIndex(env)).filter((r) => r.url !== url);
-  if (phone.listed) {
-    rows.unshift({
-      url,
-      hash,
-      name: String(meta.name || "Untitled app").slice(0, 80),
-      summary: phone.listing.summary,
-      category: phone.listing.category,
-      age: phone.age,
-      data: phone.listing.data,
-      author: meta.author || "",
-      published: meta.published || Math.floor(Date.now() / 1000),
-    });
-  }
-  await env.APPS.put(INDEX_KEY, JSON.stringify(rows.slice(0, INDEX_MAX)));
+  const row = phone.listed
+    ? {
+        url,
+        hash,
+        name: String(meta.name || "Untitled app").slice(0, 80),
+        summary: phone.listing.summary,
+        category: phone.listing.category,
+        age: phone.age,
+        data: phone.listing.data,
+        author: meta.author || "",
+        published: meta.published || Math.floor(Date.now() / 1000),
+      }
+    : null;
+  await index(env, "/put", { url, hash, row });
 }
 
 /// A report takes an app off the index at once. Its link keeps working.
 export async function indexHold(env, hash) {
-  const rows = await readIndex(env);
-  const kept = rows.filter((r) => r.hash !== hash);
-  if (kept.length !== rows.length) await env.APPS.put(INDEX_KEY, JSON.stringify(kept));
-  return rows.length - kept.length;
+  return (await index(env, "/hold", { hash })).held;
 }
 
 /// GET /phone/apps?q=&category=&age=: the list, newest first. `age` is the
@@ -193,7 +270,7 @@ export async function phoneIndex(env, url) {
   const category = String(url.searchParams.get("category") || "");
   const limit = parseInt(String(url.searchParams.get("age") || "18").replace("+", ""), 10);
   const over = (age) => parseInt(String(age), 10) > (Number.isFinite(limit) ? limit : 18);
-  const apps = (await readIndex(env)).filter(
+  const apps = (await index(env, "/list")).rows.filter(
     (r) =>
       (!category || r.category === category) &&
       !over(r.age) &&
