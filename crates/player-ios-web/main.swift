@@ -33,15 +33,18 @@ enum Settings {
         return UserDefaults.standard.string(forKey: "hub") ?? "https://hub.krate.tech"
     }
     static var age: String {
-        get { UserDefaults.standard.string(forKey: "age") ?? "13+" }
+        get { UserDefaults.standard.string(forKey: "age") ?? "18+" }
         set { UserDefaults.standard.set(newValue, forKey: "age") }
     }
     static var blocked: [String] {
         get { UserDefaults.standard.stringArray(forKey: "blocked") ?? [] }
         set { UserDefaults.standard.set(newValue, forKey: "blocked") }
     }
+    /// An app with no declared rating (published before declarations) is
+    /// not held back; the phone list only shows declared apps anyway.
     static func allows(_ rating: String) -> Bool {
-        (Int(rating.dropLast()) ?? 18) <= (Int(age.dropLast()) ?? 13)
+        guard let rated = Int(rating.dropLast()) else { return true }
+        return rated <= (Int(age.dropLast()) ?? 18)
     }
 }
 
@@ -299,7 +302,7 @@ final class AppVC: UIViewController, WKUIDelegate, UIGestureRecognizerDelegate {
         // runs, so the bar and its back button stay.
         guard Settings.allows(age) else {
             let note = UILabel()
-            note.text = "\(name) is rated \(age). Your setting shows apps up to \(Settings.age); change it under You."
+            note.text = "\(name) is rated \(age), and this phone only opens apps rated up to \(Settings.age). Whoever looks after this phone can change that in Krate's settings."
             note.numberOfLines = 0
             note.textAlignment = .center
             note.textColor = .secondaryLabel
@@ -572,14 +575,10 @@ struct MetaAnswer: Decodable {
 }
 
 final class AD: UIResponder, UIApplicationDelegate {
-    var window: UIWindow?
     var nav: UINavigationController!
 
     func application(_ a: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         nav = UINavigationController(rootViewController: IndexVC(style: .insetGrouped))
-        window = UIWindow(frame: UIScreen.main.bounds)
-        window!.rootViewController = nav
-        window!.makeKeyAndVisible()
         return true
     }
 
@@ -629,7 +628,7 @@ final class AD: UIResponder, UIApplicationDelegate {
                 self.nav.popToRootViewController(animated: false)
                 self.nav.pushViewController(
                     AppVC(hash: hash, name: meta.meta.name ?? "App", author: meta.meta.author ?? "",
-                          age: meta.meta.phone?.age ?? "18+", uses: meta.meta.phone?.data ?? []),
+                          age: meta.meta.phone?.age ?? "", uses: meta.meta.phone?.data ?? []),
                     animated: true)
             }
         }.resume()
@@ -652,12 +651,47 @@ final class AD: UIResponder, UIApplicationDelegate {
                 self.nav.popToRootViewController(animated: false)
                 self.nav.pushViewController(
                     AppVC(hash: meta.id, name: meta.meta.name ?? "App", author: meta.meta.author ?? "",
-                          age: meta.meta.phone?.age ?? "18+", uses: meta.meta.phone?.data ?? []),
+                          age: meta.meta.phone?.age ?? "", uses: meta.meta.phone?.data ?? []),
                     animated: true)
             }
         }.resume()
         print("link: \(id)")
         return true
+    }
+}
+
+/// The window lives in a scene: apps built with the iOS 26 SDK must adopt
+/// the scene life cycle or UIKit refuses to launch them. Links and files
+/// arrive here, on a cold start and while running, and go to the app
+/// delegate's openLink / openFile as before. The Objective-C name is fixed
+/// so the Info.plist names it the same whatever the module is called.
+@objc(KrateSceneDelegate)
+final class SD: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+    var app: AD { UIApplication.shared.delegate as! AD }
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+               options: UIScene.ConnectionOptions) {
+        guard let ws = scene as? UIWindowScene else { return }
+        let w = UIWindow(windowScene: ws)
+        w.rootViewController = app.nav
+        w.makeKeyAndVisible()
+        window = w
+        if let ctx = options.urlContexts.first { open(ctx.url) }
+        for activity in options.userActivities { take(activity) }
+    }
+
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        if let ctx = contexts.first { open(ctx.url) }
+    }
+
+    func scene(_ scene: UIScene, continue activity: NSUserActivity) { take(activity) }
+
+    func open(_ url: URL) { _ = url.isFileURL ? app.openFile(url) : app.openLink(url) }
+
+    func take(_ activity: NSUserActivity) {
+        guard activity.activityType == NSUserActivityTypeBrowsingWeb, let url = activity.webpageURL else { return }
+        _ = app.openLink(url)
     }
 }
 

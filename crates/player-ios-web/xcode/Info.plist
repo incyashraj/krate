@@ -77,6 +77,23 @@
 	<string>An app you opened in Krate asked to add a picture to your Photos, and you allowed it on Krate's sheet. It can add pictures, never see your library.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>An app you opened in Krate asked to turn speech into text. Apple's recognizer does it, on this phone where it can.</string>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>Default</string>
+					<key>UISceneDelegateClassName</key>
+					<string>KrateSceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

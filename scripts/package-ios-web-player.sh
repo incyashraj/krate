@@ -42,6 +42,16 @@ $P -c "Delete :NSAppTransportSecurity" "$OUT/Info.plist" 2>/dev/null || true
 $P -c "Add :NSAppTransportSecurity dict" "$OUT/Info.plist"
 $P -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$OUT/Info.plist"
 $P -c "Delete :UIFileSharingEnabled" "$OUT/Info.plist" 2>/dev/null || true
+# The scene life cycle: apps built with the iOS 26 SDK that do not adopt it
+# are refused at launch. main.swift's KrateSceneDelegate owns the window.
+$P -c "Delete :UIApplicationSceneManifest" "$OUT/Info.plist" 2>/dev/null || true
+$P -c "Add :UIApplicationSceneManifest dict" "$OUT/Info.plist"
+$P -c "Add :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes bool false" "$OUT/Info.plist"
+$P -c "Add :UIApplicationSceneManifest:UISceneConfigurations dict" "$OUT/Info.plist"
+$P -c "Add :UIApplicationSceneManifest:UISceneConfigurations:UIWindowSceneSessionRoleApplication array" "$OUT/Info.plist"
+$P -c "Add :UIApplicationSceneManifest:UISceneConfigurations:UIWindowSceneSessionRoleApplication:0 dict" "$OUT/Info.plist"
+$P -c "Add :UIApplicationSceneManifest:UISceneConfigurations:UIWindowSceneSessionRoleApplication:0:UISceneConfigurationName string Default" "$OUT/Info.plist"
+$P -c "Add :UIApplicationSceneManifest:UISceneConfigurations:UIWindowSceneSessionRoleApplication:0:UISceneDelegateClassName string KrateSceneDelegate" "$OUT/Info.plist"
 
 cat > "$OUT/../KratePlayer.entitlements" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
