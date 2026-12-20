@@ -19,7 +19,7 @@ Open the apps people send you. One link, and it asks before it uses anything.
 ## Full description (4000)
 
 ```
-Someone sends you an app. A packing list for a trip, a score keeper for game night, a little tool a friend made for their shop. Normally that means an account, an install, and a pile of permissions you never read.
+Someone sends you an app. A packing list for a trip, a horror game to play with three friends, the tool a friend built to run their shop. Normally that means an account, an install, and a pile of permissions you never read.
 
 With Krate it's one tap. Open the link and the app is there.
 
@@ -31,7 +31,7 @@ Open apps from a link
 Tap a krate.tech link in a message, an email or a page and the app opens in Krate. You can also open a .krate file from your phone's files, or one someone shared with you.
 
 Browse the Store
-Find apps people have made and published: tools, games, trackers, little helpers for everyday things. Each one has its own page with screenshots, its maker and what it asks for.
+Find apps people have made and published: games, tools, trackers, live dashboards and the things people use every day. Each one has its own page with screenshots, its maker and what it asks for.
 
 Keep them in your Library
 Every app you open stays on your phone. Open it again later, even with no connection.
