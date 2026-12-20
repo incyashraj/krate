@@ -23,7 +23,8 @@
 //   3.1    nothing is bought or sold here: no prices, no payment links.
 //
 // Built without Xcode by scripts/package-ios-web-player.sh, and with Xcode
-// from crates/player-ios-web/xcode. One file, so both build it the same.
+// from crates/player-ios-web/xcode, from the same files (this one,
+// Store.swift and Onboarding.swift, the first run), so both build it the same.
 
 import AuthenticationServices
 import CryptoKit
@@ -4615,6 +4616,9 @@ final class AccountVC: FormVC {
             Row(title: "Report a problem", icon: tile("exclamationmark.bubble.fill", .systemOrange), id: "row:problem") { [weak self] in
                 self?.present(ProblemNav(), animated: true)
             },
+            Row(title: "Show the tour again", icon: tile("sparkles", .systemPurple), id: "row:tour") { [weak self] in
+                if let t = self?.tabBarController { ObTour.start(over: t) }
+            },
         ])
         let about = FormSection(header: "About", rows: [
             Row(title: "About Krate", icon: tile("info", .kAccent), id: "row:about") { [weak self] in self?.push(AboutVC()) },
@@ -5406,490 +5410,7 @@ final class Shimmer: UIView {
 
 // MARK: - First run
 
-/// Studio's first run, on the phone: the same fan of real apps springing
-/// open, the same rise of the words and the one dark button, the same
-/// slide between steps and the same dots. Three steps say what Krate is,
-/// then an optional sign-in. Skip at the top leaves at any time.
-final class FirstRunVC: UIViewController {
-    var onDone: (() -> Void)?
-    let stage = UIView()
-    let dots = StepDots(count: 4)
-    var skip: UIButton!
-    var at = -1
-    var scene: UIView?
-
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .kBg
-        var sc = UIButton.Configuration.plain()
-        sc.title = "Skip"
-        sc.baseForegroundColor = .kInk2
-        sc.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14)
-        skip = UIButton(configuration: sc, primaryAction: UIAction { [weak self] _ in self?.finish() })
-        skip.accessibilityIdentifier = "tap:skip"
-        for v in [stage, dots, skip!] as [UIView] {
-            view.addSubview(v)
-            v.translatesAutoresizingMaskIntoConstraints = false
-        }
-        NSLayoutConstraint.activate([
-            skip.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
-            skip.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
-            skip.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            stage.topAnchor.constraint(equalTo: skip.bottomAnchor),
-            stage.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            stage.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            stage.bottomAnchor.constraint(equalTo: dots.topAnchor, constant: -12),
-            dots.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            dots.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -18),
-        ])
-        for (dir, sel) in [(UISwipeGestureRecognizer.Direction.left, #selector(swipedOn)), (.right, #selector(swipedBack))] {
-            let g = UISwipeGestureRecognizer(target: self, action: sel)
-            g.direction = dir
-            view.addGestureRecognizer(g)
-        }
-        NotificationCenter.default.addObserver(forName: .kAccount, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.at == 3, Account.shared.signedIn else { return }
-                self.welcomed()
-            }
-        }
-    }
-
-    // Built as soon as the screen has its size, before its first frame.
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        if at < 0, view.bounds.width > 0 { go(0) }
-    }
-
-    @objc func swipedOn() { if at < 3 { go(at + 1) } }
-    @objc func swipedBack() { if at > 0 { go(at - 1, back: true) } }
-
-    func forward() {
-        // Signed in already: no sign-in step to show.
-        if at >= 2 && Account.shared.signedIn { return finish() }
-        if at >= 3 { return finish() }
-        go(at + 1)
-    }
-
-    func go(_ i: Int, back: Bool = false) {
-        let old = scene
-        at = i
-        dots.select(i)
-        UIView.animate(withDuration: 0.2) { self.skip.alpha = i == 3 ? 0 : 1 }
-        let next = build(i)
-        stage.addSubview(next)
-        next.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            next.topAnchor.constraint(equalTo: stage.topAnchor),
-            next.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
-            next.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
-            next.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
-        ])
-        stage.layoutIfNeeded()
-        scene = next
-        // The first step is there from the first frame; later ones slide.
-        if old != nil { Motion.obIn(next, back: back) }
-        if let old {
-            UIView.animate(withDuration: Motion.off ? 0 : 0.22, animations: {
-                old.alpha = 0
-                old.transform = CGAffineTransform(translationX: back ? 24 : -24, y: 0)
-            }, completion: { _ in old.removeFromSuperview() })
-        }
-        UIAccessibility.post(notification: .screenChanged, argument: next)
-        print("first: step \(i + 1)")
-    }
-
-    /// One step: its picture, its headline and line, its button; each
-    /// rises in on Studio's timings (0.35, 0.44, 0.55 s).
-    func build(_ i: Int) -> UIView {
-        let page = UIView()
-        let w = view.bounds.width
-        let picture: UIView
-        let title: String, words: String
-        switch i {
-        case 0:
-            picture = Fan(width: w)
-            title = "Apps people send you open here"
-            words = "Tap a Krate link or a .krate file in Messages, WhatsApp or Mail. It opens in seconds, with nothing to install."
-        case 1:
-            picture = AsksCard(width: w)
-            title = "Every app asks first"
-            words = "Before an app opens, Krate shows what it wants to use. You decide, every time."
-        case 2:
-            picture = MenuPicture(width: w)
-            title = "You're in charge"
-            words = "Touch and hold the top of any app for Krate's menu. Close it, report it, or block its maker."
-        default:
-            let mark = UIImageView(image: UIImage(named: "KrateMark.png") ?? UIImage(contentsOfFile: Bundle.main.path(forResource: "KrateMark", ofType: "png") ?? ""))
-            mark.contentMode = .scaleAspectFit
-            mark.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([mark.widthAnchor.constraint(equalToConstant: 72), mark.heightAnchor.constraint(equalToConstant: 72)])
-            Motion.bootIn(mark, delay: 0.15)
-            picture = mark
-            title = "Keep your apps with you"
-            words = "Sign in to publish your own apps and find them on every device. You don't need an account to open apps."
-        }
-        let h = UILabel()
-        h.attributedText = NSAttributedString(string: title, attributes: [
-            .font: UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: .systemFont(ofSize: 30, weight: .semibold), maximumPointSize: 40),
-            .kern: -0.8, .foregroundColor: UIColor.kInk,
-        ])
-        h.numberOfLines = 0
-        h.textAlignment = .center
-        h.adjustsFontForContentSizeCategory = true
-        h.accessibilityTraits = .header
-        let para = NSMutableParagraphStyle()
-        para.lineSpacing = 3
-        para.alignment = .center
-        let p = UILabel()
-        p.attributedText = NSAttributedString(string: words, attributes: [
-            .font: UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 16), maximumPointSize: 24),
-            .foregroundColor: UIColor.kInk2, .paragraphStyle: para,
-        ])
-        p.numberOfLines = 0
-        p.adjustsFontForContentSizeCategory = true
-        let text = stack([h, p], spacing: 12, align: .fill)
-        var parts: [UIView] = [picture, text]
-        if i < 3 {
-            let cta = PillButton(title: "Continue") { [weak self] in self?.forward() }
-            cta.accessibilityIdentifier = "tap:continue"
-            parts.append(cta)
-            Motion.obUp(cta, delay: 0.55)
-        } else {
-            let buttons = SignInButtons.make()
-            var qc = UIButton.Configuration.plain()
-            qc.title = "Not now"
-            qc.baseForegroundColor = .kInk2
-            let quiet = UIButton(configuration: qc, primaryAction: UIAction { [weak self] _ in self?.finish() })
-            quiet.accessibilityIdentifier = "tap:notnow"
-            quiet.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-            let box = stack([buttons, quiet], spacing: 10, align: .fill)
-            parts.append(box)
-            Motion.obUp(buttons, delay: 0.55)
-            Motion.obUp(quiet, delay: 0.7)
-        }
-        Motion.obUp(h, delay: 0.35)
-        Motion.obUp(p, delay: 0.44)
-        let column = stack(parts, spacing: 0, align: .center)
-        column.setCustomSpacing(i == 3 ? 28 : 34, after: picture)
-        column.setCustomSpacing(30, after: text)
-        page.addSubview(column)
-        column.translatesAutoresizingMaskIntoConstraints = false
-        let m: CGFloat = w >= 428 ? 32 : 24
-        NSLayoutConstraint.activate([
-            column.centerYAnchor.constraint(equalTo: page.centerYAnchor),
-            column.leadingAnchor.constraint(equalTo: page.leadingAnchor, constant: m),
-            column.trailingAnchor.constraint(equalTo: page.trailingAnchor, constant: -m),
-            column.topAnchor.constraint(greaterThanOrEqualTo: page.topAnchor),
-            text.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
-            text.widthAnchor.constraint(equalTo: column.widthAnchor).withPriority(.defaultHigh),
-        ])
-        if i == 3, let box = parts.last {
-            box.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
-        }
-        return page
-    }
-
-    /// Signed in on the last step: Studio's done mark, then Home.
-    func welcomed() {
-        guard let scene else { return }
-        let mark = doneMark(side: 64)
-        let said = label("You're signed in", .title3, .semibold, align: .center)
-        let box = stack([mark, said], spacing: 16, align: .center)
-        scene.subviews.forEach { v in UIView.animate(withDuration: 0.25) { v.alpha = 0 } }
-        scene.addSubview(box)
-        box.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([box.centerXAnchor.constraint(equalTo: scene.centerXAnchor),
-                                     box.centerYAnchor.constraint(equalTo: scene.centerYAnchor)])
-        Motion.lgIn(said, delay: 0.3)
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in self?.finish() }
-    }
-
-    func finish() {
-        Settings.onboarded = true
-        if presentingViewController != nil {
-            dismiss(animated: true) { [weak self] in self?.onDone?() }
-        } else {
-            onDone?()
-        }
-    }
-}
-
-/// Studio's dark pill with its arrow: presses in to 98%.
-final class PillButton: UIButton {
-    init(title: String, action: @escaping () -> Void) {
-        super.init(frame: .zero)
-        var c = UIButton.Configuration.filled()
-        var t = AttributedString(title)
-        t.font = UIFontMetrics(forTextStyle: .headline).scaledFont(for: .systemFont(ofSize: 16, weight: .semibold), maximumPointSize: 22)
-        c.attributedTitle = t
-        c.image = UIImage(systemName: "arrow.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
-        c.imagePlacement = .trailing
-        c.imagePadding = 8
-        c.cornerStyle = .capsule
-        c.baseBackgroundColor = .kInk
-        c.baseForegroundColor = .systemBackground
-        c.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 28, bottom: 14, trailing: 26)
-        configuration = c
-        addAction(UIAction { _ in action() }, for: .primaryActionTriggered)
-        heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
-        configurationUpdateHandler = { b in
-            let down = b.isHighlighted
-            UIView.animate(withDuration: 0.16, delay: 0, usingSpringWithDamping: 0.6, initialSpringVelocity: 0) {
-                b.transform = down ? CGAffineTransform(scaleX: 0.98, y: 0.98) : .identity
-            }
-        }
-    }
-    required init?(coder: NSCoder) { nil }
-}
-
-/// The step dots: the current one a 22 point bar, 0.5 s on --ease.
-final class StepDots: UIView {
-    var bars: [UIView] = []
-    var widths: [NSLayoutConstraint] = []
-    init(count: Int) {
-        super.init(frame: .zero)
-        let row = UIStackView()
-        row.spacing = 6
-        row.alignment = .center
-        for _ in 0..<count {
-            let b = UIView()
-            b.backgroundColor = .kInk3
-            b.layer.cornerRadius = 3
-            b.translatesAutoresizingMaskIntoConstraints = false
-            let w = b.widthAnchor.constraint(equalToConstant: 6)
-            NSLayoutConstraint.activate([w, b.heightAnchor.constraint(equalToConstant: 6)])
-            bars.append(b)
-            widths.append(w)
-            row.addArrangedSubview(b)
-        }
-        addSubview(row)
-        row.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([row.topAnchor.constraint(equalTo: topAnchor), row.bottomAnchor.constraint(equalTo: bottomAnchor),
-                                     row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(equalTo: trailingAnchor)])
-        isAccessibilityElement = true
-        accessibilityTraits = .updatesFrequently
-    }
-    required init?(coder: NSCoder) { nil }
-    func select(_ i: Int) {
-        accessibilityLabel = "Step \(i + 1) of \(bars.count)"
-        let a = UIViewPropertyAnimator(duration: Motion.off ? 0.01 : 0.5, timingParameters: Motion.ease)
-        a.addAnimations {
-            for (k, w) in self.widths.enumerated() {
-                w.constant = k == i ? 22 : 6
-                self.bars[k].backgroundColor = k == i ? .kInk : .kInk3.withAlphaComponent(0.45)
-            }
-            self.layoutIfNeeded()
-        }
-        a.startAnimation()
-    }
-}
-
-/// Studio's fan: five real apps fly from a stack into a fan on the spring,
-/// the middle one lifted, then breathe.
-final class Fan: UIView {
-    init(width: CGFloat) {
-        super.init(frame: .zero)
-        let k = min(1, width / 400)
-        let cw = 170 * k, ch = 111 * k
-        translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: ch * 1.08 + 56).isActive = true
-        widthAnchor.constraint(equalToConstant: width).isActive = true
-        // x, y, degrees, scale -- redesign.css at 760 px and under.
-        let spots: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [(-150, 34, -12, 0.86), (-85, 8, -6, 0.94), (0, -6, 0, 1.08), (85, 8, 6, 0.94), (150, 34, 12, 0.86)]
-        let order = [0, 4, 1, 3, 2]
-        isAccessibilityElement = true
-        accessibilityLabel = "Five Krate apps: Aurora, a chess game, Weather, a music player and Flow Field"
-        for n in order {
-            let (x, y, r, s) = spots[n]
-            let card = UIImageView(image: UIImage(named: "FirstRunCard\(n + 1)"))
-            card.contentMode = .scaleAspectFill
-            card.clipsToBounds = true
-            card.layer.cornerRadius = 16 * k
-            card.layer.cornerCurve = .continuous
-            card.layer.borderWidth = 1 / UIScreen.main.scale
-            card.layer.borderColor = UIColor.kLine.cgColor
-            let shadow = UIView()
-            shadow.layer.shadowColor = UIColor.black.cgColor
-            shadow.layer.shadowOpacity = traitCollection.userInterfaceStyle == .dark ? 0.6 : 0.22
-            shadow.layer.shadowRadius = 22
-            shadow.layer.shadowOffset = CGSize(width: 0, height: 18)
-            shadow.addSubview(card)
-            card.frame = CGRect(x: 0, y: 0, width: cw, height: ch)
-            shadow.bounds = card.frame
-            shadow.layer.shadowPath = UIBezierPath(roundedRect: card.frame, cornerRadius: 16 * k).cgPath
-            addSubview(shadow)
-            shadow.center = CGPoint(x: width / 2, y: ch / 2 + 30)
-            let place = CGAffineTransform(translationX: x * k, y: y * k).rotated(by: r * .pi / 180).scaledBy(x: s, y: s)
-            // fanIn: from 30 points low at 90%, 1 s on the spring, each 70
-            // ms after the last from 0.2 s (the outside pair first).
-            let at = [0, 1, 2, 1, 0][n]
-            Motion.play(shadow, 1, Motion.spring, delay: 0.2 + Double(at) * 0.07, from: {
-                $0.alpha = 0
-                $0.transform = Motion.moved(0, 30, 0.9)
-            }, to: {
-                $0.alpha = 1
-                $0.transform = place
-            })
-            Motion.drift(shadow, delay: 1.4 + Double(n) * 0.4)
-        }
-    }
-    required init?(coder: NSCoder) { nil }
-}
-
-/// The second step's picture: the sheet an app shows before it opens,
-/// settling in, its rows arriving and their ticks springing up.
-final class AsksCard: UIView {
-    init(width: CGFloat) {
-        super.init(frame: .zero)
-        let card = UIView()
-        card.backgroundColor = .kPanel
-        card.layer.cornerRadius = 22
-        card.layer.cornerCurve = .continuous
-        card.layer.shadowColor = UIColor.black.cgColor
-        card.layer.shadowOpacity = traitCollection.userInterfaceStyle == .dark ? 0.5 : 0.12
-        card.layer.shadowRadius = 24
-        card.layer.shadowOffset = CGSize(width: 0, height: 14)
-        let icon = UIImageView(image: docIcon)
-        icon.contentMode = .scaleAspectFit
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([icon.widthAnchor.constraint(equalToConstant: 34), icon.heightAnchor.constraint(equalToConstant: 34)])
-        let head = stack([icon, label("\u{201C}Weather\u{201D} wants to:", .headline, .semibold)], axis: .horizontal, spacing: 10, align: .center)
-        var rows: [UIView] = [head]
-        let asks = [("see where you are", "Show the weather where you are"), ("send you notifications", "Tell you before it rains")]
-        for (n, (what, why)) in asks.enumerated() {
-            let disc = UIView()
-            disc.backgroundColor = .kGreen
-            disc.layer.cornerRadius = 11
-            disc.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([disc.widthAnchor.constraint(equalToConstant: 22), disc.heightAnchor.constraint(equalToConstant: 22)])
-            disc.frame = CGRect(x: 0, y: 0, width: 22, height: 22)
-            Motion.tick(in: disc, width: 2.2, delay: 1.1 + Double(n) * 0.11)
-            Motion.ask(disc, delay: 1.0 + Double(n) * 0.11)
-            let words = stack([label(what, .subheadline, .medium), label(why, .footnote, color: .kInk2)], spacing: 2)
-            let row = stack([disc, words], axis: .horizontal, spacing: 12, align: .top)
-            Motion.rowIn(row, delay: 0.45 + Double(n) * 0.11)
-            rows.append(row)
-        }
-        let allow = UILabel()
-        allow.text = "Allow and open"
-        allow.font = kFont(.subheadline, .semibold)
-        allow.textColor = .kBtnInk
-        allow.textAlignment = .center
-        allow.backgroundColor = .kBtn
-        allow.layer.cornerRadius = 20
-        allow.layer.cornerCurve = .continuous
-        allow.clipsToBounds = true
-        allow.heightAnchor.constraint(equalToConstant: 40).isActive = true
-        rows.append(allow)
-        let col = stack(rows, spacing: 14, align: .fill)
-        col.setCustomSpacing(16, after: head)
-        card.addSubview(col)
-        addSubview(card)
-        for v in [card, col] { v.translatesAutoresizingMaskIntoConstraints = false }
-        let cw = min(310, width - 64)
-        NSLayoutConstraint.activate([
-            card.widthAnchor.constraint(equalToConstant: cw),
-            card.centerXAnchor.constraint(equalTo: centerXAnchor),
-            card.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            card.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
-            col.topAnchor.constraint(equalTo: card.topAnchor, constant: 18),
-            col.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -16),
-            col.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 18),
-            col.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -18),
-            widthAnchor.constraint(equalToConstant: width),
-        ])
-        isAccessibilityElement = true
-        accessibilityLabel = "A Weather app asking to see where you are and to send notifications, with Allow and open"
-        Motion.sheetIn(card, delay: 0.2, seconds: 0.5)
-    }
-    required init?(coder: NSCoder) { nil }
-}
-
-/// The third step's picture: the top of a phone, a finger holding it, and
-/// Krate's menu springing open there.
-final class MenuPicture: UIView {
-    init(width: CGFloat) {
-        super.init(frame: .zero)
-        let phone = UIView()
-        phone.layer.cornerRadius = 46
-        phone.layer.cornerCurve = .continuous
-        phone.layer.borderWidth = 2
-        phone.layer.borderColor = UIColor.kLine.cgColor
-        phone.backgroundColor = .kPanel
-        phone.clipsToBounds = true
-        let island = UIView()
-        island.backgroundColor = .black
-        island.layer.cornerRadius = 13
-        let ring = UIView()
-        ring.backgroundColor = UIColor.kAccent.withAlphaComponent(0.22)
-        ring.layer.cornerRadius = 22
-        let menu = UIView()
-        menu.backgroundColor = .kRaised
-        menu.layer.cornerRadius = 20
-        menu.layer.cornerCurve = .continuous
-        let items: [(String, String)] = [("xmark", "Close"), ("arrow.clockwise", "Restart"), ("square.and.arrow.up", "Share"),
-                                         ("checkmark.shield", "Allowed"), ("exclamationmark.bubble", "Report")]
-        let row = UIStackView()
-        row.distribution = .fillEqually
-        for (n, (icon, word)) in items.enumerated() {
-            let g = UIImageView(image: UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15)))
-            g.tintColor = n == 0 ? .systemRed : .kInk
-            g.contentMode = .center
-            let l = label(word, .caption2, color: n == 0 ? .systemRed : .kInk)
-            l.textAlignment = .center
-            l.adjustsFontSizeToFitWidth = true
-            l.minimumScaleFactor = 0.8
-            row.addArrangedSubview(stack([g, l], spacing: 4, align: .center))
-        }
-        menu.addSubview(row)
-        for v in [island, ring, menu] { phone.addSubview(v) }
-        addSubview(phone)
-        for v in [phone, island, ring, menu, row] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false }
-        let pw = min(300, width - 72)
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: width),
-            heightAnchor.constraint(equalToConstant: 200),
-            phone.centerXAnchor.constraint(equalTo: centerXAnchor),
-            phone.widthAnchor.constraint(equalToConstant: pw),
-            phone.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            phone.heightAnchor.constraint(equalToConstant: 260),
-            island.topAnchor.constraint(equalTo: phone.topAnchor, constant: 12),
-            island.centerXAnchor.constraint(equalTo: phone.centerXAnchor),
-            island.widthAnchor.constraint(equalToConstant: 86),
-            island.heightAnchor.constraint(equalToConstant: 26),
-            ring.centerXAnchor.constraint(equalTo: island.centerXAnchor),
-            ring.topAnchor.constraint(equalTo: island.bottomAnchor, constant: 4),
-            ring.widthAnchor.constraint(equalToConstant: 44),
-            ring.heightAnchor.constraint(equalToConstant: 44),
-            menu.topAnchor.constraint(equalTo: island.bottomAnchor, constant: 14),
-            menu.leadingAnchor.constraint(equalTo: phone.leadingAnchor, constant: 12),
-            menu.trailingAnchor.constraint(equalTo: phone.trailingAnchor, constant: -12),
-            row.topAnchor.constraint(equalTo: menu.topAnchor, constant: 10),
-            row.bottomAnchor.constraint(equalTo: menu.bottomAnchor, constant: -10),
-            row.leadingAnchor.constraint(equalTo: menu.leadingAnchor, constant: 4),
-            row.trailingAnchor.constraint(equalTo: menu.trailingAnchor, constant: -4),
-        ])
-        // The bottom of the phone fades into the page.
-        let fade = CAGradientLayer()
-        fade.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
-        fade.locations = [0, 0.55, 0.78]
-        fade.frame = CGRect(x: 0, y: 0, width: width, height: 200)
-        layer.mask = fade
-        isAccessibilityElement = true
-        accessibilityLabel = "Krate's menu at the top of a running app: Close, Restart, Share, Allowed and Report"
-        // The finger presses (a ring grows and settles), then the menu
-        // springs open under it (krPopIn2) and the ring lifts.
-        Motion.play(ring, 0.5, Motion.ease, delay: 0.3, from: { $0.alpha = 0; $0.transform = CGAffineTransform(scaleX: 0.4, y: 0.4) },
-                    to: { $0.alpha = 1; $0.transform = .identity })
-        Motion.popIn(menu, delay: 0.95)
-        Motion.play(ring, 0.4, Motion.ease, delay: 1.25, from: { _ in }, to: { $0.alpha = 0; $0.transform = CGAffineTransform(scaleX: 1.3, y: 1.3) })
-    }
-    required init?(coder: NSCoder) { nil }
-}
+// The first run is Studio's welcome card: Onboarding.swift (OnboardingVC).
 
 // MARK: - The app
 
@@ -5972,6 +5493,8 @@ final class AD: UIResponder, UIApplicationDelegate {
 @objc(KrateSceneDelegate)
 final class SD: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
+    /// The first run's welcome card, over the window while it is up.
+    var firstWindow: UIWindow?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let ws = scene as? UIWindowScene else { return }
@@ -5985,26 +5508,30 @@ final class SD: UIResponder, UIWindowSceneDelegate {
             Shots.go()
         }
         // A first open shows what Krate is, unless it opened from a link or
-        // a file: then the app comes first. The first run is the window's
-        // own root from the start, so the launch screen goes straight to
-        // it (same background) and Home never shows underneath.
+        // a file: then the app comes first.
         let firstRun = (!Settings.onboarded && urls.isEmpty && options.userActivities.isEmpty && Shots.screen == nil)
-            || Shots.screen == "first"
-        if firstRun {
-            let first = FirstRunVC()
-            first.onDone = { [weak w] in
-                guard let w else { return }
-                UIView.transition(with: w, duration: Motion.off ? 0 : 0.45, options: [.transitionCrossDissolve, .allowAnimatedContent]) {
-                    w.rootViewController = tabs
-                } completion: { _ in later() }
-            }
-            w.rootViewController = first
-        } else {
-            w.rootViewController = tabs
-        }
+            || Shots.screen?.hasPrefix("first") == true
+        w.rootViewController = tabs
         w.tintColor = .kAccent
         w.makeKeyAndVisible()
         window = w
+        if firstRun {
+            // The welcome card has its own window over Home, shown before
+            // the first frame; when the card goes, only that window goes.
+            let cw = UIWindow(windowScene: ws)
+            cw.windowLevel = .normal + 1
+            cw.tintColor = .kAccent
+            let first = OnboardingVC(behind: tabs)
+            first.onDone = { [weak self, weak w] in
+                self?.firstWindow?.isHidden = true
+                self?.firstWindow = nil
+                w?.makeKey()
+                later()
+            }
+            cw.rootViewController = first
+            cw.makeKeyAndVisible()
+            firstWindow = cw
+        }
         applyAppearance()
         if !firstRun { DispatchQueue.main.async { later() } }
     }
@@ -6016,11 +5543,13 @@ final class SD: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, continue activity: NSUserActivity) { take(activity) }
 
     func open(_ url: URL) {
+        OnboardingVC.shown?.leaveNow()
         if url.isFileURL { Router.openFile(url) } else { Router.openLink(url) }
     }
 
     func take(_ activity: NSUserActivity) {
         guard activity.activityType == NSUserActivityTypeBrowsingWeb, let url = activity.webpageURL else { return }
+        OnboardingVC.shown?.leaveNow()
         Router.openLink(url)
     }
 }
@@ -6229,7 +5758,8 @@ final class SD: UIResponder, UIWindowSceneDelegate {
                     t.setContentOffset(CGPoint(x: 0, y: end), animated: false)
                 }
             }
-            if CommandLine.arguments.contains("-measure") {
+            // The first run measures its own card and tour bubbles.
+            if CommandLine.arguments.contains("-measure"), !s.hasPrefix("first") {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 // The same page scrolled is its own page to the check.
                 let i = CommandLine.arguments.firstIndex(of: "-scroll")
@@ -6241,8 +5771,8 @@ final class SD: UIResponder, UIWindowSceneDelegate {
     /// -measure: every key view's frame in window points, each tap target's
     /// touch size, and any one-line label too narrow for its own text, for
     /// scripts/check-ios-layout.py to judge. Placement by measurement.
-    static func measure(_ tag: String) {
-        guard let w = Router.tabs?.view.window else { return }
+    static func measure(_ tag: String, only: UIView? = nil) {
+        guard let w = Router.tabs?.view.window ?? only?.window else { return }
         var out = ["screen \(n(w.bounds.width)) \(n(w.bounds.height)) margin \(n(sideMargin(w.bounds.width)))"]
         func box(_ f: CGRect) -> String { "\(n(f.minX)) \(n(f.minY)) \(n(f.width)) \(n(f.height))" }
         func inBar(_ v: UIView) -> Bool {
@@ -6283,10 +5813,10 @@ final class SD: UIResponder, UIWindowSceneDelegate {
             if let c = v as? UITableViewCell, onScreen { out.append("cell \(box(f))") }
             for s in v.subviews { walk(s) }
         }
-        walk(w)
+        walk(only ?? w)
         // The tab bar, and, on a list scrolled to its end, its last row:
         // the check fails a row that ends behind the bar.
-        if let tabs = Router.tabs, tabs.presentedViewController == nil, !tabs.tabBar.isHidden {
+        if only == nil, let tabs = Router.tabs, tabs.presentedViewController == nil, !tabs.tabBar.isHidden {
             out.append("tabbar \(box(tabs.tabBar.convert(tabs.tabBar.bounds, to: w)))")
             if let t = ((tabs.selectedViewController as? UINavigationController)?.topViewController as? UITableViewController)?.tableView,
                t.contentOffset.y >= t.contentSize.height + t.adjustedContentInset.bottom - t.bounds.height - 1,
