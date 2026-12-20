@@ -10,8 +10,7 @@ import java.io.FileOutputStream;
 /**
  * The screen the person came from, small and blurred, for Krate's
  * permission sheet to sit over (F-314). An app opened from the home used to
- * reach the sheet with nothing behind it, so the sheet washed a colour
- * picked from the app's name. Now the home leaves `wall/behind.rgba` as the
+ * reach the sheet with nothing behind it. Now the home leaves `wall/behind.rgba` as the
  * Rust side does after a Restart (adapter-android behind.rs): an 8-byte
  * header of width and height, little-endian, then RGBA, a third of its
  * size in points, three box passes of radius 4.

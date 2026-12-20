@@ -227,7 +227,7 @@ final class Ask {
         final String hash = o.optString("hash", "");
         final JSONArray rows = o.optJSONArray("rows") == null ? new JSONArray() : o.optJSONArray("rows");
 
-        backdrop(a, s.root, hash);
+        backdrop(a, s.root);
 
         final LinearLayout column = Ui.column(a);
         final LinearLayout card = Ui.column(a);
@@ -364,11 +364,14 @@ final class Ask {
     }
 
     /**
-     * What the sheet sits over, blurred: the app as it was when the person
-     * restarted it from Krate's menu (wall/behind.rgba, F-314), else the
-     * app's own picture from the Store, washed, as its page's header has it.
+     * What the sheet sits over: the screen the person came from, blurred
+     * (wall/behind.rgba, F-314: Krate's home, or the app they restarted from
+     * Krate's menu), else the theme's own page colour, light or dark, as the
+     * iPhone's sheet has it. Never a picture or colour from the app itself: a
+     * cold open from a link has no screen behind it, and a wash of the app's
+     * icon read as a flat pink sheet for Hush.
      */
-    private static void backdrop(KrateActivity a, FrameLayout root, String hash) {
+    private static void backdrop(KrateActivity a, FrameLayout root) {
         Bitmap behind = recent(new File(new File(a.getFilesDir(), "wall"), "behind.rgba"));
         if (behind != null) {
             ImageView pic = new ImageView(a);
@@ -382,20 +385,10 @@ final class Ask {
                     ViewGroup.LayoutParams.MATCH_PARENT));
             return;
         }
-        if (hash.isEmpty()) {
-            return;
-        }
-        FrameLayout back = new FrameLayout(a);
-        back.setBackgroundColor(Ui.bg());
-        root.addView(back, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+        View page = new View(a);
+        page.setBackgroundColor(Ui.bg());
+        root.addView(page, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
-        try {
-            JSONObject app = new JSONObject();
-            app.put("hash", hash);
-            Backdrop.behind(back, app);
-        } catch (Exception e) {
-            // The plain surface, then.
-        }
     }
 
     /** wall/behind.rgba, when written in the last 20 seconds. */

@@ -4,7 +4,7 @@
 //! then RGBA. On Android the screen Krate can see is its own -- the app the
 //! person was in when they chose Restart or Ask again from Krate's menu --
 //! so that is the picture kept; a cold start, from another app, has none
-//! and the sheet sits on its soft wash.
+//! and the sheet sits on the theme's page colour, as the iPhone's does.
 
 use std::sync::Mutex;
 

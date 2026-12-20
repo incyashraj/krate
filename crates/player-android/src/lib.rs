@@ -110,7 +110,8 @@ mod player {
     fn run_player(data_root: &Path, handles: crate::intent::ActivityHandles) {
         // The picture the permission sheet sits over is the app the person
         // just restarted from Krate's menu, written moments ago; any older
-        // one belongs to another visit, and the sheet sits on its wash.
+        // one belongs to another visit, and the sheet sits on the theme's
+        // page colour (Ask.java's backdrop), never a colour from the app.
         let behind = data_root.join("wall").join("behind.rgba");
         let fresh = std::fs::metadata(&behind)
             .and_then(|m| m.modified())
