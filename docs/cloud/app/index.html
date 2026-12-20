@@ -29,7 +29,39 @@
 #app .shot::before { content: ""; position: absolute; inset: 0 0 auto; height: 30px; border-bottom: 1px solid var(--line);
   background: radial-gradient(circle at 16px 15px, #ff5f57 4px, transparent 4.6px), radial-gradient(circle at 30px 15px, #febc2e 4px, transparent 4.6px), radial-gradient(circle at 44px 15px, #28c840 4px, transparent 4.6px), var(--s1); }
 #app .shot > img { width: 100%; aspect-ratio: 16 / 10.5; object-fit: cover; object-position: top center; border-radius: 0; box-shadow: none; }
-#app .shot .none { display: grid; place-items: center; aspect-ratio: 16 / 10.5; font-size: 13.5px; color: var(--ink-3); background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 10%, var(--s2)), color-mix(in srgb, var(--violet) 10%, var(--s2))); }
+#app .shot > button { display: block; width: 100%; cursor: zoom-in; }
+#app .shot > button > img { width: 100%; height: auto; aspect-ratio: 16 / 10.5; object-fit: cover; object-position: top center; }
+/* a phone's picture, or none at all: the window's stage, with the phone screen or the app's icon on it */
+#app .shot .stage { display: grid; place-items: center; aspect-ratio: 16 / 10.5; background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 10%, var(--s2)), color-mix(in srgb, var(--violet) 10%, var(--s2))); }
+#app .shot .stage > button { display: block; height: 86%; cursor: zoom-in; }
+#app .shot .stage > button > img { height: 100%; width: auto; border-radius: 16px; box-shadow: 0 0 0 1px var(--hair), var(--sh-2); }
+#app .shot .stage > .big-icon { width: clamp(72px, 22%, 112px); height: auto; aspect-ratio: 1; border-radius: 24%; object-fit: cover; box-shadow: 0 0 0 1px var(--hair), var(--sh-2); }
+
+/* every picture, at its own shape: a row for the phone, a row for the computer */
+#app .pics { margin-top: 44px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; min-width: 0; animation: up .9s var(--ease) .12s both; }
+#app .pics h3 { margin: 0 0 12px; font-size: 13px; font-weight: 500; color: var(--ink-3); }
+#app .strip { display: flex; gap: 14px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: thin; margin: -12px -12px 0; padding: 12px 12px 14px; }
+#app .strip > button { flex: none; display: block; scroll-snap-align: start; border-radius: 16px; cursor: zoom-in; transition: transform .45s var(--ease), box-shadow .3s; }
+#app .strip > button:hover { transform: translateY(-3px); }
+#app .strip img { display: block; width: auto; max-width: none; border-radius: 16px; background: var(--s2); box-shadow: 0 0 0 1px var(--hair), var(--sh-1); }
+#app .strip.phone img { height: 440px; }
+#app .strip.desktop img { height: 300px; border-radius: 12px; }
+#app .strip.desktop > button { border-radius: 12px; }
+
+/* the full-size view */
+.viewer { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: color-mix(in srgb, var(--bg) 86%, transparent); -webkit-backdrop-filter: blur(18px) saturate(160%); backdrop-filter: blur(18px) saturate(160%); color: var(--ink); }
+.viewer[open] { display: grid; place-items: center; animation: vin .3s var(--ease); }
+.viewer::backdrop { background: transparent; }
+@keyframes vin { from { opacity: 0; } }
+.viewer figure { display: grid; justify-items: center; gap: 14px; margin: 0; padding: 64px 72px 24px; max-width: 100%; max-height: 100%; }
+.viewer img { max-width: min(92vw, 100%); max-height: calc(100vh - 140px); max-height: calc(100dvh - 140px); width: auto; height: auto; border-radius: 14px; box-shadow: 0 0 0 1px var(--hair), var(--sh-2); }
+.viewer figure:focus { outline: none; }
+.viewer figcaption { font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.viewer .vb { position: absolute; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--ink); background: var(--s1); box-shadow: var(--sh-1); transition: box-shadow .2s, transform .2s var(--ease); }
+.viewer .vb:hover { box-shadow: var(--sh-2); }
+.viewer .vb.close { top: 16px; right: 16px; }
+.viewer .vb.prev { left: 16px; top: 50%; transform: translateY(-50%); }
+.viewer .vb.next { right: 16px; top: 50%; transform: translateY(-50%); }
 #app .meta { margin: 0; font-size: 15px; color: var(--ink); animation: up .9s var(--ease) .08s both; }
 #app .name-row { display: flex; align-items: center; gap: 14px; }
 #app .app-icon { flex: none; width: 56px; height: 56px; border-radius: 15px; display: grid; place-items: center; font-size: 20px; font-weight: 600; color: rgba(255,255,255,.94); box-shadow: inset 0 0 0 1px rgba(255,255,255,.1), 0 8px 18px -8px rgba(24,24,27,.4); }
@@ -47,14 +79,15 @@
 
 /* sections: open it (left), what it asks for (right, a card), for developers (left) */
 #app > h2 { margin-top: 64px; font-size: 22px; line-height: 1.25; letter-spacing: -.025em; }
-#app > h2:nth-of-type(1) { grid-column: 1; grid-row: 2; }
-#app > .steps { grid-column: 1; grid-row: 3; }
-#app > h2:nth-of-type(2) { grid-column: 2; grid-row: 2; align-self: end; margin-top: 64px; padding: 22px 24px 0; border-radius: 22px 22px 0 0; background: var(--soft); font-size: 17px; }
-#app > #perms { grid-column: 2; grid-row: 3 / span 4; align-self: start; padding: 10px 24px 20px; border-radius: 0 0 22px 22px; background: var(--soft); }
-#app > h2:nth-of-type(3) { grid-column: 1; grid-row: 4; margin-top: 48px; }
-#app > .run-row { grid-column: 1; grid-row: 5; }
-#app > .devnote { grid-column: 1; grid-row: 6; }
-#app > .foot { grid-row: 7; }
+#app > .pics { grid-row: 2; }
+#app > h2:nth-of-type(1) { grid-column: 1; grid-row: 3; }
+#app > .steps { grid-column: 1; grid-row: 4; }
+#app > h2:nth-of-type(2) { grid-column: 2; grid-row: 3; align-self: end; margin-top: 64px; padding: 22px 24px 0; border-radius: 22px 22px 0 0; background: var(--soft); font-size: 17px; }
+#app > #perms { grid-column: 2; grid-row: 4 / span 4; align-self: start; padding: 10px 24px 20px; border-radius: 0 0 22px 22px; background: var(--soft); }
+#app > h2:nth-of-type(3) { grid-column: 1; grid-row: 5; margin-top: 48px; }
+#app > .run-row { grid-column: 1; grid-row: 6; }
+#app > .devnote { grid-column: 1; grid-row: 7; }
+#app > .foot { grid-row: 8; }
 
 #app .steps { list-style: none; counter-reset: step; display: grid; gap: 10px; margin-top: 18px; }
 #app .steps li { counter-increment: step; display: flex; gap: 16px; align-items: flex-start; padding: 18px 20px; border-radius: 18px; background: var(--s1); box-shadow: var(--sh-1); line-height: 1.55; }
@@ -107,6 +140,15 @@
   #app .run-row { flex-direction: column; align-items: stretch; gap: 6px; padding: 10px 12px; }
   #app .run-row button { align-self: flex-start; min-height: 44px; }
   #app .foot .report { margin-left: 0; }
+  #app .pics { margin-top: 32px; }
+  #app .strip { gap: 10px; margin: -12px -24px 0; padding: 12px 24px 14px; scroll-padding: 0 24px; scrollbar-width: none; }
+  #app .strip.phone img { height: 360px; border-radius: 14px; }
+  #app .strip.desktop img { height: 190px; border-radius: 10px; }
+  .viewer figure { padding: 64px 12px 92px; }
+  .viewer img { max-height: calc(100vh - 176px); max-height: calc(100dvh - 176px); }
+  .viewer .vb.prev, .viewer .vb.next { top: auto; bottom: 24px; transform: none; }
+  .viewer .vb.prev { left: calc(50% - 54px); }
+  .viewer .vb.next { right: calc(50% - 54px); }
 }
 @media (pointer: coarse) { #app .run-row button, #app .foot a { min-height: 44px; } }
 </style>
@@ -247,6 +289,9 @@
       }
 
       let app;
+      // Every picture comes from the app's own record (IC-1015), asked at
+      // the same time as the gallery: phone ones first, each with its size.
+      const pictures = fetch(HUB + "/meta/" + id).then((r) => r.ok ? r.json() : null).catch(() => null);
       try {
         const { apps } = await fetch(HUB + "/apps").then((r) => r.json());
         app = apps.find((a) => a.id === id);
@@ -277,13 +322,36 @@
         + "&body=" + encodeURIComponent(
             `App: ${m.name || ""}\nBy: ${m.author || ""}\nLink: ${app.url}\n\nWhat is wrong:\n`);
 
+      // Only the hub's own picture addresses are drawn.
+      const ownShot = new RegExp("^" + HUB.replace(/[.]/g, "\\.") + "/shot/[0-9a-f]{64}(/\\d{1,2})?$");
+      const own = (s) => s && ownShot.test(String(s.url || ""));
+      const record = await pictures;
+      let shots = (record && Array.isArray(record.shots) ? record.shots : []).filter(own);
+      if (!shots.length && app.shot) shots = [{ url: app.shot, kind: "desktop" }];
+      // The one at the top: a computer's fills the window; a phone's stands
+      // on its stage; with none, the app's icon does, so the page is whole.
+      const hero = shots.find((s) => s.kind === "desktop") || shots[0] || null;
+      const at = (s) => shots.indexOf(s);
+      const dims = (s) => s.w && s.h ? ` width="${s.w}" height="${s.h}"` : "";
+      const label = (s) => `${name} on a ${s.kind === "phone" ? "phone" : "computer"}`;
+      const pic = (s, lazy) => `<button type="button" data-at="${at(s)}" aria-label="See ${esc(label(s))} full size"><img src="${esc(s.url)}"${dims(s)} alt="${esc(label(s))}"${lazy ? ' loading="lazy" decoding="async"' : ""} /></button>`;
+      const heroHtml = !hero
+        ? `<div class="stage"><img class="big-icon" src="${esc(app.icon || DOC_ICON)}" width="112" height="112" alt="${esc(name)}" onerror="this.onerror=null;this.src='${DOC_ICON}'" /></div>`
+        : hero.kind === "phone"
+          ? `<div class="stage">${pic(hero, false)}</div>`
+          : pic(hero, false);
+      // Every picture, at its shape, once there is more than the one above.
+      const rows = [["phone", "On a phone"], ["desktop", "On a computer"]]
+        .map(([kind, words]) => [kind, words, shots.filter((s) => (s.kind === "phone") === (kind === "phone"))])
+        .filter(([, , list]) => list.length);
+      const picsHtml = shots.length > 1
+        ? `<section class="pics" aria-label="Pictures of ${esc(name)}">${rows.map(([kind, words, list]) =>
+            `<div>${rows.length > 1 ? `<h3>${words}</h3>` : ""}<div class="strip ${kind}">${list.map((s) => pic(s, true)).join("")}</div></div>`).join("")}</section>`
+        : "";
+
       root.innerHTML = `
         <div class="head">
-          <div class="shot">
-            ${app.shot
-              ? `<img src="${esc(app.shot)}" alt="${esc(name)} running" />`
-              : '<span class="none">no screenshot yet</span>'}
-          </div>
+          <div class="shot">${heroHtml}</div>
           <div class="meta">
             <div class="name-row">
               <img class="app-icon" src="${esc(app.icon || DOC_ICON)}" alt="${esc(name)} icon" onerror="this.onerror=null;this.src='${DOC_ICON}'" style="object-fit:cover" />
@@ -302,6 +370,7 @@
             </div>
           </div>
         </div>
+        ${picsHtml}
 
         <h2>Open it</h2>
         <ol class="steps">
@@ -325,6 +394,52 @@
           <a href="/cloud/">All apps</a>
           <a class="report" href="${issue}" rel="noopener">Report this app</a>
         </div>`;
+
+      // A picture pressed opens it full size; arrows and swipes go through
+      // them all, Escape or the backdrop closes.
+      if (shots.length) {
+        const viewer = document.createElement("dialog");
+        viewer.className = "viewer";
+        viewer.setAttribute("aria-label", `Pictures of ${name}`);
+        viewer.innerHTML = `<figure tabindex="-1" autofocus><img alt="" /><figcaption></figcaption></figure>
+          <button type="button" class="vb close" aria-label="Close"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
+          ${shots.length > 1 ? `<button type="button" class="vb prev" aria-label="Previous picture"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg></button>
+          <button type="button" class="vb next" aria-label="Next picture"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5L10.5 8 6 12.5"/></svg></button>` : ""}`;
+        document.body.appendChild(viewer);
+        const big = viewer.querySelector("img");
+        let now = 0;
+        const show = (i) => {
+          now = (i + shots.length) % shots.length;
+          const s = shots[now];
+          big.src = s.url;
+          if (s.w && s.h) { big.width = s.w; big.height = s.h; } else { big.removeAttribute("width"); big.removeAttribute("height"); }
+          big.alt = label(s);
+          viewer.querySelector("figcaption").textContent = shots.length > 1 ? `${now + 1} of ${shots.length}` : label(s);
+        };
+        root.addEventListener("click", (e) => {
+          const b = e.target.closest("button[data-at]");
+          if (!b) return;
+          show(Number(b.dataset.at));
+          viewer.showModal();
+        });
+        viewer.addEventListener("click", (e) => {
+          if (e.target.closest(".close") || e.target === viewer || e.target.tagName === "FIGURE") viewer.close();
+          else if (e.target.closest(".prev")) show(now - 1);
+          else if (e.target.closest(".next")) show(now + 1);
+        });
+        viewer.addEventListener("keydown", (e) => {
+          if (e.key === "ArrowLeft") show(now - 1);
+          if (e.key === "ArrowRight") show(now + 1);
+        });
+        let x0 = null;
+        viewer.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; }, { passive: true });
+        viewer.addEventListener("touchend", (e) => {
+          if (x0 === null || shots.length < 2) return;
+          const dx = e.changedTouches[0].clientX - x0;
+          if (Math.abs(dx) > 40) show(now + (dx < 0 ? 1 : -1));
+          x0 = null;
+        });
+      }
 
       document.getElementById("copy").onclick = () => {
         navigator.clipboard.writeText(cmd);

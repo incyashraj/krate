@@ -3,7 +3,7 @@
 //
 //   node cloud/site/site-test.mjs
 import assert from "node:assert/strict";
-import site, { desktopDownload, invitePage } from "./site.js";
+import site, { desktopDownload, invitePage, appCardTags, appPage } from "./site.js";
 import { inviteFor, checkInvite, seal } from "./invite.js";
 
 assert.equal(desktopDownload("/claude/krate-mac.mcpb"), "https://hub.krate.tech/claude/krate-mac.mcpb");
@@ -64,5 +64,53 @@ assert.equal(asked, "/claude/");
   // The Worker routes both addresses here.
   const viaWorker = await site.fetch(new Request(`https://krate.tech/cofounders/?i=${maya}`), env);
   assert.equal(viaWorker.status, 404, "the committed page is sealed with the real secret, not the test one");
+}
+
+// An app's gallery page carries its own link card (IC-1015): the name, a
+// line, its best picture at its real size. A chat's previewer runs no
+// script, so the page's own drawing never reaches it.
+{
+  const id = "a".repeat(64);
+  const shot = (n, w, h, kind) => ({ url: `https://hub.krate.tech/shot/${id}/${n}`, w, h, kind });
+  const rec = (shots, over = {}) => ({ id, icon: `https://hub.krate.tech/player/krate-document-icon.png`, icon_own: false,
+    shots, meta: { name: "Krate Nova", description: "Dodge and shoot through a field of stars.", ...over } });
+  const tagOf = (tags, prop) => (tags.find((t) => t.includes(`"${prop}"`)) || "").replace(/.*content="([^"]*)".*/, "$1") || null;
+
+  let card = appCardTags(id, rec([shot(0, 1206, 2622, "phone"), shot(1, 2560, 1600, "desktop")]));
+  assert.equal(tagOf(card.tags, "og:image"), `https://hub.krate.tech/shot/${id}/1`, "a computer's picture first");
+  assert.equal(tagOf(card.tags, "og:image:width"), "2560");
+  assert.equal(tagOf(card.tags, "og:image:height"), "1600");
+  assert.equal(tagOf(card.tags, "twitter:card"), "summary_large_image");
+  assert.equal(tagOf(card.tags, "og:title"), "Krate Nova");
+  assert.equal(tagOf(card.tags, "og:url"), `https://krate.tech/cloud/app/?id=${id}`);
+  assert.equal(card.title, "Krate Nova | Krate gallery");
+
+  card = appCardTags(id, rec([shot(0, 1206, 2622, "phone")]));
+  assert.equal(tagOf(card.tags, "og:image"), `https://hub.krate.tech/shot/${id}/0`);
+  assert.equal(tagOf(card.tags, "twitter:card"), "summary", "a phone's picture as a thumbnail, not a strip");
+
+  card = appCardTags(id, rec([], { description: "make me a weather app" }));
+  assert.equal(tagOf(card.tags, "og:image"), "https://hub.krate.tech/player/krate-card.png", "no picture: Krate's card");
+  assert.equal(tagOf(card.tags, "og:image:width"), "1200");
+  assert.ok(!card.description.includes("make me"), "the request that made it describes nothing");
+  card = appCardTags(id, rec([{ url: "https://evil.example/x.png", kind: "desktop" }], { name: '"><script>' }));
+  assert.equal(tagOf(card.tags, "og:image"), "https://hub.krate.tech/player/krate-card.png", "only the hub's own pictures");
+  assert.ok(card.tags.every((t) => !t.includes("<script>")), "the name is escaped");
+  assert.equal(appCardTags(id, rec([], { name: "" })), null, "no name, no card");
+
+  // The page itself: the card written into its head; the page as it was
+  // when the hub is away or the address names no app.
+  const html = '<head><title>App | Krate gallery</title>\n<meta name="description" content="What this app does." />\n</head><body>page</body>';
+  const env = { ASSETS: { fetch: () => new Response(html, { status: 200, headers: { "content-type": "text/html" } }) } };
+  const hub = (body, status = 200) => async (u) => { assert.equal(u, `https://hub.krate.tech/meta/${id}`); return new Response(JSON.stringify(body), { status }); };
+  const open = (q, f) => { const url = new URL(`https://krate.tech/cloud/app/${q}`); return appPage(new Request(url), env, url, f); };
+  const written = await (await open(`?id=${id}`, hub(rec([shot(1, 2560, 1600, "desktop")])))).text();
+  assert.match(written, /<title>Krate Nova \| Krate gallery<\/title>/);
+  assert.match(written, /<meta name="description" content="Dodge and shoot through a field of stars." \/>/);
+  assert.ok(written.includes(`<meta property="og:image" content="https://hub.krate.tech/shot/${id}/1">\n<meta property="og:image:width" content="2560">`));
+  assert.ok(written.indexOf("og:title") < written.indexOf("</head>"));
+  assert.equal(await (await open(`?id=${id}`, hub({}, 404))).text(), html, "an app the hub does not know: the page as it is");
+  assert.equal(await (await open(`?id=${id}`, async () => { throw new Error("offline"); })).text(), html, "the hub away: the page as it is");
+  assert.equal(await (await open("?id=nothex", () => { throw new Error("never asked"); })).text(), html, "no app named: the hub is not asked");
 }
 console.log("site-test: ok");

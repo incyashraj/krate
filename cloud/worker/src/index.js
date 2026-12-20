@@ -138,7 +138,7 @@ import { getKrateRoute, getOptions } from "./get-krate.js";
 import { oauthRoute, bearerOf, connectorsRoute } from "./mcp-oauth.js";
 import { appLinksRoute, playerLink } from "./app-links.js";
 import { declarationOf, judgeDeclaration, withScreen, screenOf, biggerWhy, indexPut, indexHold, indexRows, phoneIndex, BIGGER_SCREENS } from "./phone-index.js";
-import { NOTES_MAX, pngSize, shotsFor, readShots, shotsAnswer, putNumberedShot, notedLegacyShot, getNumberedShot, deleteShots, phoneStore, phoneSearch, phoneMaker, phoneApp } from "./phone-store.js";
+import { NOTES_MAX, pngSize, shotsFor, cardPicture, readShots, shotsAnswer, putNumberedShot, notedLegacyShot, getNumberedShot, deleteShots, phoneStore, phoneSearch, phoneMaker, phoneApp } from "./phone-store.js";
 import { fetchGuide, buildAllowance, noteBuild, compile as compileOnBuilder, jobStatus, jobFile, readRecord, writeRecord } from "./mcp-build.js";
 export { SyncAccount };
 // The organisation store (IC-946), one SQLite-backed Durable Object per
@@ -3224,13 +3224,24 @@ async function mobileLanding(hash, env, via = "-") {
     }
   }
   const base = (env.PUBLIC_BASE || "").replace(/\/$/, "");
-  const shot = (await env.BUNDLES.head(`shot:${hash}`))
-    ? `${base}/shot/${hash}`
-    : null;
   // The app's icon above its name (IC-1017), or the Krate document icon.
   const { icon } = await iconOf(env, base, hash);
   const esc = (s) =>
-    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  // Its pictures (IC-1015): on a phone, the phone ones, side by side to
+  // swipe through, as a store page shows them; else the computer's one.
+  const { shots } = await shotsFor(env, base, hash).catch(() => ({ shots: [] }));
+  const phoneShots = shots.filter((s) => s.kind === "phone");
+  const size = (s) => (s.w && s.h ? ` width="${s.w}" height="${s.h}"` : "");
+  let pictures = "";
+  if (phoneShots.length) {
+    pictures = `<div class="pics">${phoneShots
+      .map((s, i) => `<img src="${esc(s.url)}"${size(s)} alt="${esc(name)} on a phone"${i ? ' loading="lazy"' : ""}>`)
+      .join("")}</div>`;
+  } else {
+    const wide = shots[0] || ((await env.BUNDLES.head(`shot:${hash}`)) ? { url: `${base}/shot/${hash}` } : null);
+    if (wide) pictures = `<div class="card"><img src="${esc(wide.url)}"${size(wide)} alt="${esc(name)}"></div>`;
+  }
 
   const html = `<!doctype html>
 <html lang="en">
@@ -3244,10 +3255,19 @@ async function mobileLanding(hash, env, via = "-") {
   body { margin: 0; background: #0a0a0a; color: #fff; font-family: -apple-system, system-ui, sans-serif;
          min-height: 100vh; display: flex; align-items: center; justify-content: center;
          -webkit-font-smoothing: antialiased; }
-  main { max-width: 340px; padding: 32px 24px; text-align: center; }
+  main { box-sizing: border-box; width: 100%; max-width: 388px; padding: 32px 24px; text-align: center; }
   .card { border: 1px solid #1f2228; border-radius: 16px; background: #0f1012; overflow: hidden;
           margin-bottom: 20px; box-shadow: 0 20px 60px rgba(0,0,0,0.5); }
-  .card img { width: 100%; display: block; }
+  .card img { width: 100%; height: auto; display: block; }
+  .pics { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none;
+          margin: 0 -24px 22px; padding: 0 24px; }
+  .pics::-webkit-scrollbar { display: none; }
+  .pics img { flex: none; display: block; height: min(36vh, 380px); width: auto; border-radius: 18px;
+              border: 1px solid #1f2228; background: #0f1012; scroll-snap-align: center;
+              box-shadow: 0 20px 60px rgba(0,0,0,0.5); }
+  @media (max-height: 640px) { .pics img { height: 26vh; border-radius: 12px; } }
+  .pics img:first-child { margin-left: auto; }
+  .pics img:last-child { margin-right: auto; }
   .icon { display: block; width: 76px; height: 76px; border-radius: 18px; margin: 0 auto 14px; object-fit: cover; }
   h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; margin: 0 0 4px; }
   .by { color: rgba(255,255,255,0.45); font-size: 14px; margin: 0 0 18px; }
@@ -3262,7 +3282,7 @@ async function mobileLanding(hash, env, via = "-") {
 </head>
 <body>
 <main>
-  ${shot ? `<div class="card"><img src="${shot}" alt=""></div>` : ""}
+  ${pictures}
   <img class="icon" src="${esc(icon)}" alt="" width="76" height="76">
   <h1>${esc(name)}</h1>
   ${author ? `<p class="by">by ${esc(author)}</p>` : ""}
@@ -3729,12 +3749,17 @@ async function list(env, url) {
   const images = new Map(
     await Promise.all(
       ids.map(async (id) => {
-        const [shot, icon] = await Promise.all([
+        const [shot, icon, pictures] = await Promise.all([
           env.BUNDLES.head(`shot:${id}`),
           env.BUNDLES.head(`icon:${id}`),
+          shotsFor(env, base, id).catch(() => ({ shots: [] })),
         ]);
         return [id, {
           shot: shot ? `${base}/shot/${id}` : null,
+          // The picture a gallery card wears (IC-1015): a computer's, else
+          // a phone's, with its size so the card can draw it at its shape.
+          // `shot` stays the old single picture, for every older Studio.
+          cover: cardPicture(pictures.shots),
           // Always an address (IC-1017): the app's own icon, else the Krate
           // document icon, so no surface draws a blank or a letter.
           icon: icon ? `${base}/icon/${id}` : docIcon(base),

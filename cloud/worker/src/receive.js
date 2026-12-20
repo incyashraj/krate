@@ -22,6 +22,7 @@ import { tellFirstOpen } from "./mail.js";
 
 import { WEB_PACK_TAG } from "./web-player.js";
 import { versionOf } from "./lines.js";
+import { shotsFor, cardPicture } from "./phone-store.js";
 
 /// One quiet line for a page that holds an older version of an app
 /// (IC-976): which version this is, that a newer one is current, and the
@@ -133,10 +134,17 @@ export async function linkCard(env, hash, { privateOrg = null } = {}) {
     description = cardDescription(title, meta.description, await opensIn(env, hash));
     const ownIcon = await env.BUNDLES.head(`icon:${hash}`);
     if (ownIcon) icon = `${base}/icon/${hash}`;
-    if (await env.BUNDLES.head(`shot:${hash}`)) {
-      image = `${base}/shot/${hash}`;
+    // The best of its pictures (IC-1015): a computer's fills the wide card
+    // every chat draws; a phone's is shown as a thumbnail beside the words,
+    // where a tall picture is not cut to a strip. Its real size goes with
+    // it, so WhatsApp and Facebook draw it on the first share.
+    const { shots } = await shotsFor(env, base, hash).catch(() => ({ shots: [] }));
+    const pick = cardPicture(shots) || ((await env.BUNDLES.head(`shot:${hash}`)) ? { url: `${base}/shot/${hash}`, kind: "desktop" } : null);
+    if (pick) {
+      image = pick.url;
       alt = `${title}, a Krate app`;
-      large = null;
+      large = pick.w && pick.h ? { width: pick.w, height: pick.h } : null;
+      summary = pick.kind === "phone";
     } else if (ownIcon) {
       // A square icon is shown small beside the words, as an app is.
       image = icon;
