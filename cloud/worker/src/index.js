@@ -4634,7 +4634,10 @@ function signInStart(from, nonce, appNonce) {
   const player = /^player:(?:[0-9a-f]{64}|org\/[a-z][a-z0-9-]{1,38}\/[a-z0-9][a-z0-9._-]{0,127})$/.test(from || "") ? from : null;
   // `oauth`: a connector's consent page on this hub (IC-989), which takes
   // the session only with its own nonce, as /login/done does.
-  const fixed = from === "app" || from === "oauth" ? from : null;
+  // `phone`: the Krate Player for iPhone and Android, which takes the
+  // session at its own address (krate-player://signed-in) and only when
+  // its own nonce comes back with it.
+  const fixed = from === "app" || from === "oauth" || from === "phone" ? from : null;
   return { from: fixed || player || "web", nonce: ok(nonce), app_nonce: ok(appNonce) };
 }
 
@@ -4680,6 +4683,9 @@ async function parkLink(env, start, provider, stableId, profile) {
   });
 }
 
+/// Where a sign-in started on a phone Player lands.
+const PHONE_SIGNED_IN = "krate-player://signed-in";
+
 /// Deliver a finished sign-in to wherever it started. Everything rides in
 /// the fragment, which never leaves the browser.
 function deliver(start, user, token) {
@@ -4705,6 +4711,15 @@ function deliver(start, user, token) {
     return new Response(null, {
       status: 302,
       headers: { location: `/oauth/authorize/done#${hand.toString()}`, "cache-control": "no-store" },
+    });
+  }
+  // The phone Player (IC-1015): its own scheme, caught by the sign-in
+  // sheet it opened (ASWebAuthenticationSession) or, for an emailed link
+  // opened in the browser, by the Player itself. The nonce is the Player's.
+  if (start.from === "phone") {
+    return new Response(null, {
+      status: 302,
+      headers: { location: `${PHONE_SIGNED_IN}#${hand.toString()}`, "cache-control": "no-store" },
     });
   }
   const suffix = start.from === "app" ? "?app=1" : "";

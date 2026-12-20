@@ -25,9 +25,28 @@ const port = Number(process.argv[2] || 8911);
 const seed = process.argv[3] ? JSON.parse(readFileSync(process.argv[3], 'utf8')) : { publish: [] };
 const base = `http://127.0.0.1:${port}`;
 
+// LOCAL_MAIL=<file>: the hub's mail is caught here, never sent. Each
+// message's first link is appended to <file>, so a proof can follow an
+// emailed sign-in link the way a person would.
+const mailFile = process.env.LOCAL_MAIL || '';
+if (mailFile) {
+  const { appendFileSync } = await import('node:fs');
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String((input && input.url) || input);
+    if (url !== 'https://api.resend.com/emails') return realFetch(input, init);
+    const sent = JSON.parse(init.body || '{}');
+    const link = (String(sent.text || '').match(/https?:\/\/\S+/) || [''])[0];
+    appendFileSync(mailFile, `${link}\n`);
+    console.log(`mail: caught "${sent.subject}"`);
+    return new Response(JSON.stringify({ id: 'caught' }), { headers: { 'content-type': 'application/json' } });
+  };
+}
+
 const env = orgEnv({
   PUBLIC_BASE: base,
   SITE_BASE: 'https://krate.tech',
+  ...(mailFile ? { RESEND_API_KEY: 'caught-locally' } : {}),
   ASSETS: {
     async fetch(request) {
       const name = normalize(new URL(request.url).pathname).replace(/^\/+/, '');
@@ -47,6 +66,13 @@ async function seedHub() {
     if (p.listing) headers['x-krate-listing'] = encodeURIComponent(JSON.stringify(p.listing));
     const res = await call(env, p.who || 'alice', 'POST', '/publish', { bytes, headers });
     answers[p.label] = { status: res.status, id: res.body && res.body.id, body: res.status === 200 ? undefined : res.body };
+    // `shot` / `icon`: a PNG for the app's picture and icon, put the way
+    // the publisher's own Studio puts them.
+    for (const kind of ['shot', 'icon']) {
+      if (!p[kind] || res.status !== 200) continue;
+      const put = await call(env, p.who || 'alice', 'POST', `/${kind}/${res.body.id}`, { bytes: new Uint8Array(readFileSync(p[kind])) });
+      answers[p.label][kind] = put.status;
+    }
   }
   // Bytes placed in the store directly, as a compromised store would hold
   // them: the door never saw them, so only the tab's own checks stand.

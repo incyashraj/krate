@@ -25,7 +25,31 @@ esac
 BUNDLE_ID="${BUNDLE_ID:-tech.krate.player}"
 
 rm -rf "$OUT" && mkdir -p "$OUT"
-xcrun -sdk "$SDK" swiftc -O -target "$TARGET" -o "$OUT/KratePlayer" \
+# A simulator build carries its entitlements inside the binary, as Xcode
+# links them: an app identifier and a keychain group. Without them the
+# Keychain refuses the sign-in token and the Player forgets the account at
+# every launch, which no phone build does.
+LINK=""
+if [ "$PLATFORM" = iphonesimulator ]; then
+  SIMENT="$OUT/../KratePlayer-sim.entitlements"
+  cat > "$SIMENT" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>application-identifier</key>
+  <string>SIMULATOR.$BUNDLE_ID</string>
+  <key>keychain-access-groups</key>
+  <array>
+    <string>SIMULATOR.$BUNDLE_ID</string>
+  </array>
+</dict>
+</plist>
+EOF
+  LINK="-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker $SIMENT"
+fi
+# shellcheck disable=SC2086
+xcrun -sdk "$SDK" swiftc -O -target "$TARGET" -o "$OUT/KratePlayer" $LINK \
   crates/player-ios-web/main.swift 2>&1 | grep -v "^$" || true
 [ -x "$OUT/KratePlayer" ] || { echo "error: the Swift build failed" >&2; exit 1; }
 
@@ -42,6 +66,12 @@ $P -c "Delete :NSAppTransportSecurity" "$OUT/Info.plist" 2>/dev/null || true
 $P -c "Add :NSAppTransportSecurity dict" "$OUT/Info.plist"
 $P -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$OUT/Info.plist"
 $P -c "Delete :UIFileSharingEnabled" "$OUT/Info.plist" 2>/dev/null || true
+# A sign-in from the Account tab comes back to krate-player://signed-in
+# (the hub's `from=phone` delivery, cloud/worker/src/index.js deliver).
+$P -c "Add :CFBundleURLTypes:1 dict" "$OUT/Info.plist"
+$P -c "Add :CFBundleURLTypes:1:CFBundleURLName string tech.krate.player.signed-in" "$OUT/Info.plist"
+$P -c "Add :CFBundleURLTypes:1:CFBundleURLSchemes array" "$OUT/Info.plist"
+$P -c "Add :CFBundleURLTypes:1:CFBundleURLSchemes:0 string krate-player" "$OUT/Info.plist"
 # The scene life cycle: apps built with the iOS 26 SDK that do not adopt it
 # are refused at launch. main.swift's KrateSceneDelegate owns the window.
 $P -c "Delete :UIApplicationSceneManifest" "$OUT/Info.plist" 2>/dev/null || true

@@ -1,249 +1,1817 @@
 // The Krate Player for the App Store (IC-1015): a mini-app host under
 // guideline 4.7. It runs every Krate app in WebKit through the web Player
 // (crates/adapter-web/player/web, served by the hub at /run/<hash>), and
-// does nothing WebKit cannot do itself.
+// does nothing WebKit cannot do itself. Every screen around the apps is
+// native (guideline 4.2): Home, Search, Library, Account, Settings, About,
+// an app's own page, the launch screen and the error screens.
 //
-// What 4.7 asks of a host, and where it is here:
-//   4.7.1  filter, report and block   -- the age setting, Report in
-//          Krate's menu (touch and hold the top) over every app, sent to
-//          the hub's /report/app/<hash>, and Block its publisher there.
-//   4.7.3  consent every time         -- the web Player's own permission
-//          sheet opens before every app; nothing is remembered.
-//   4.7.4  an index of the mini apps  -- the Apps tab: a plain list with
-//          search and a few categories, an Open button. No charts, ranks
-//          or paid places.
-//   4.7.5  an age gate                -- apps rated above the person's
-//          setting are left out of the list and refused at a link.
+// What the App Store asks, and where it is here:
+//   4.7.1  filter, report and block   -- the age setting; Report on every
+//          app's page and in Krate's menu over a running app (touch and
+//          hold the top), sent to the hub's /report/app/<hash>; Block its
+//          maker there. Blocked makers and sent reports are in Settings.
+//   4.7.3  consent every time         -- the web Player's permission sheet
+//          opens before every app; nothing is remembered.
+//   4.7.4  an index of the mini apps  -- Home and Search: a plain list with
+//          categories and an Open button. No charts, ranks or paid places.
+//   4.7.5  an age gate                -- apps rated above the setting are
+//          left out of the list and refused at a link or a file.
+//   4.8    sign in with Apple beside Google and GitHub, or neither of them
+//          (AccountVC, SignInPanel), through the hub's own sign-in pages.
+//   5.1.1(v) delete the account inside the app (DeleteAccountVC).
+//   3.1    nothing is bought or sold here: no prices, no payment links.
 //
-// Built without Xcode: scripts/package-ios-web-player.sh.
+// Built without Xcode by scripts/package-ios-web-player.sh, and with Xcode
+// from crates/player-ios-web/xcode. One file, so both build it the same.
 
+import AuthenticationServices
 import CryptoKit
+import Security
 import UIKit
+import UniformTypeIdentifiers
 import WebKit
 
-// MARK: - Settings
+// MARK: - Look: Krate's colours and type
+
+extension UIColor {
+    convenience init(hex: UInt32, alpha: CGFloat = 1) {
+        self.init(red: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255,
+                  blue: CGFloat(hex & 0xff) / 255, alpha: alpha)
+    }
+    static func pair(_ light: UIColor, _ dark: UIColor) -> UIColor {
+        UIColor { $0.userInterfaceStyle == .dark ? dark : light }
+    }
+    // The site's and Studio's tokens (docs/landing, studio/ui/redesign.css).
+    static let kAccent = pair(UIColor(hex: 0x3d6df0), UIColor(hex: 0x6f94ff))
+    static let kButton = pair(UIColor(hex: 0x3d6df0), UIColor(hex: 0x4f7bff))
+    static let kAccentSoft = pair(UIColor(hex: 0xeaf0fe), UIColor(hex: 0x6f94ff, alpha: 0.16))
+    static let kBg = pair(UIColor(hex: 0xf5f5f7), UIColor(hex: 0x0b0b0d))
+    static let kPanel = pair(.white, UIColor(hex: 0x18181b))
+    static let kRaised = pair(UIColor(hex: 0xefeff2), UIColor(hex: 0x242429))
+    static let kLine = pair(UIColor(hex: 0xe2e2e6), UIColor(hex: 0x2a2a30))
+    static let kInk = pair(UIColor(hex: 0x1c1c1e), UIColor(hex: 0xf4f4f5))
+    static let kInk2 = pair(UIColor(hex: 0x52525b), UIColor(hex: 0xa1a1aa))
+    static let kInk3 = pair(UIColor(hex: 0x71717a), UIColor(hex: 0x8a8a93))
+    static let kDanger = pair(UIColor(hex: 0xd93036), UIColor(hex: 0xff6b70))
+    static let kOrange = pair(UIColor(hex: 0xe8873f), UIColor(hex: 0xf39c5b))
+    static let kGreen = pair(UIColor(hex: 0x1f9d55), UIColor(hex: 0x4ade80))
+}
+
+/// The system face at a text style's size, in a weight, growing with
+/// Dynamic Type.
+@MainActor func kFont(_ style: UIFont.TextStyle, _ weight: UIFont.Weight = .regular) -> UIFont {
+    let size = UIFontDescriptor.preferredFontDescriptor(
+        withTextStyle: style, compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)).pointSize
+    return UIFontMetrics(forTextStyle: style).scaledFont(for: .systemFont(ofSize: size, weight: weight))
+}
+
+@MainActor func label(_ text: String = "", _ style: UIFont.TextStyle, _ weight: UIFont.Weight = .regular,
+                      color: UIColor = .kInk, lines: Int = 0, align: NSTextAlignment = .natural) -> UILabel {
+    let l = UILabel()
+    l.text = text
+    l.font = kFont(style, weight)
+    l.adjustsFontForContentSizeCategory = true
+    l.textColor = color
+    l.numberOfLines = lines
+    l.textAlignment = align
+    return l
+}
+
+@MainActor func stack(_ views: [UIView], axis: NSLayoutConstraint.Axis = .vertical, spacing: CGFloat = 8,
+                      align: UIStackView.Alignment = .fill) -> UIStackView {
+    let s = UIStackView(arrangedSubviews: views)
+    s.axis = axis
+    s.spacing = spacing
+    s.alignment = align
+    return s
+}
+
+enum ButtonLook { case filled, tinted, plain, danger, dark }
+
+/// Krate's buttons: one filled way on, tinted and plain ways around it.
+@MainActor func button(_ title: String, _ look: ButtonLook = .filled, image: String? = nil, big: Bool = true,
+                       action: @escaping () -> Void) -> UIButton {
+    var c: UIButton.Configuration
+    switch look {
+    case .filled:
+        c = .filled()
+        c.baseBackgroundColor = .kButton
+        c.baseForegroundColor = .white
+    case .danger:
+        c = .filled()
+        c.baseBackgroundColor = .kDanger
+        c.baseForegroundColor = .white
+    case .dark:
+        c = .filled()
+        c.baseBackgroundColor = .kInk
+        c.baseForegroundColor = .pair(.white, UIColor(hex: 0x0b0b0d))
+    case .tinted:
+        c = .filled()
+        c.baseBackgroundColor = .kAccentSoft
+        c.baseForegroundColor = .kAccent
+    case .plain:
+        c = .plain()
+        c.baseForegroundColor = .kAccent
+    }
+    c.title = title
+    c.cornerStyle = big ? .large : .capsule
+    c.titleLineBreakMode = .byTruncatingTail
+    c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
+        var a = a
+        a.font = kFont(big ? .headline : .subheadline, .semibold)
+        return a
+    }
+    if let image {
+        c.image = UIImage(systemName: image, withConfiguration: UIImage.SymbolConfiguration(textStyle: .headline))
+        c.imagePadding = 8
+    }
+    c.contentInsets = big ? NSDirectionalEdgeInsets(top: 14, leading: 20, bottom: 14, trailing: 20)
+        : NSDirectionalEdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16)
+    let b = UIButton(configuration: c, primaryAction: UIAction { _ in action() })
+    b.titleLabel?.adjustsFontForContentSizeCategory = true
+    if big { b.heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true }
+    return b
+}
+
+/// A raised card: Krate's panel colour, a hairline, rounded corners.
+final class Panel: UIView {
+    init(radius: CGFloat = 18, color: UIColor = .kPanel) {
+        super.init(frame: .zero)
+        backgroundColor = color
+        layer.cornerRadius = radius
+        layer.cornerCurve = .continuous
+        layer.borderWidth = 0.5
+        paint()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Panel, _: UITraitCollection) in self.paint() }
+    }
+    required init?(coder: NSCoder) { nil }
+    func paint() { layer.borderColor = UIColor.kLine.resolvedColor(with: traitCollection).cgColor }
+}
+
+/// A Settings-style icon: a white symbol on a coloured rounded square.
+@MainActor func tile(_ symbol: String, _ color: UIColor) -> UIImage {
+    let s: CGFloat = 30
+    return UIGraphicsImageRenderer(size: CGSize(width: s, height: s)).image { _ in
+        color.setFill()
+        UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: s, height: s), cornerRadius: 7.5).fill()
+        let cfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        if let img = UIImage(systemName: symbol, withConfiguration: cfg)?.withTintColor(.white, renderingMode: .alwaysOriginal) {
+            img.draw(in: CGRect(x: (s - img.size.width) / 2, y: (s - img.size.height) / 2,
+                                width: img.size.width, height: img.size.height))
+        }
+    }
+}
+
+let palette: [UInt32] = [0x3d6df0, 0x7c5cff, 0x0e9f9a, 0xe8873f, 0xd94f70, 0x1f9d55, 0x0f8ccf, 0xc2560c]
+func paletteColor(_ name: String) -> UIColor {
+    let h = name.unicodeScalars.reduce(7) { ($0 &* 31 &+ Int($1.value)) & 0xffff }
+    return UIColor(hex: palette[h % palette.count])
+}
+
+/// An app with no icon of its own: its first letter on its colour.
+@MainActor func monogram(_ name: String, side: CGFloat = 120) -> UIImage {
+    let base = paletteColor(name)
+    let letter = String(name.trimmingCharacters(in: .whitespaces).first ?? "K").uppercased()
+    return UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { ctx in
+        let top = base.withAlphaComponent(0.78)
+        let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [top.cgColor, base.cgColor] as CFArray,
+                           locations: [0, 1])!
+        ctx.cgContext.drawLinearGradient(g, start: .zero, end: CGPoint(x: 0, y: side), options: [])
+        let font = UIFont.systemFont(ofSize: side * 0.5, weight: .bold)
+        let a: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.white]
+        let size = (letter as NSString).size(withAttributes: a)
+        (letter as NSString).draw(at: CGPoint(x: (side - size.width) / 2, y: (side - size.height) / 2), withAttributes: a)
+    }
+}
+
+/// An app's picture when it has no screenshot: its colour, its letter.
+@MainActor func cover(_ name: String) -> UIImage {
+    let w: CGFloat = 640, h: CGFloat = 360
+    let base = paletteColor(name)
+    return UIGraphicsImageRenderer(size: CGSize(width: w, height: h)).image { ctx in
+        let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                           colors: [base.withAlphaComponent(0.20).cgColor, base.withAlphaComponent(0.42).cgColor] as CFArray,
+                           locations: [0, 1])!
+        ctx.cgContext.drawLinearGradient(g, start: .zero, end: CGPoint(x: w, y: h), options: [])
+        let icon = monogram(name, side: 132)
+        let r = CGRect(x: (w - 132) / 2, y: (h - 132) / 2, width: 132, height: 132)
+        UIBezierPath(roundedRect: r, cornerRadius: 30).addClip()
+        icon.draw(in: r)
+    }
+}
+
+/// An app's icon: its own from the hub, else its monogram.
+final class IconView: UIImageView {
+    var shown = ""
+    init(side: CGFloat) {
+        super.init(frame: .zero)
+        contentMode = .scaleAspectFill
+        clipsToBounds = true
+        layer.cornerCurve = .continuous
+        isAccessibilityElement = false
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: side), heightAnchor.constraint(equalToConstant: side)])
+        layer.cornerRadius = side * 0.225
+    }
+    required init?(coder: NSCoder) { nil }
+    func show(_ app: AppInfo) {
+        shown = app.hash
+        image = monogram(app.name)
+        Task { [weak self] in
+            if let img = await Pics.get("icon", app.hash), self?.shown == app.hash { self?.image = img }
+        }
+    }
+}
+
+/// A short note at the bottom of the screen that goes by itself.
+@MainActor func toast(_ words: String, in view: UIView? = nil) {
+    guard let host = view ?? Router.top?.view else { return }
+    let l = PaddedLabel()
+    l.text = words
+    l.font = kFont(.subheadline, .medium)
+    l.textColor = .pair(.white, UIColor(hex: 0x0b0b0d))
+    l.backgroundColor = .kInk
+    l.numberOfLines = 0
+    l.textAlignment = .center
+    l.layer.cornerRadius = 18
+    l.layer.cornerCurve = .continuous
+    l.clipsToBounds = true
+    l.translatesAutoresizingMaskIntoConstraints = false
+    host.addSubview(l)
+    NSLayoutConstraint.activate([
+        l.centerXAnchor.constraint(equalTo: host.centerXAnchor),
+        l.widthAnchor.constraint(lessThanOrEqualTo: host.widthAnchor, constant: -48),
+        l.bottomAnchor.constraint(equalTo: host.safeAreaLayoutGuide.bottomAnchor, constant: -24),
+    ])
+    UIAccessibility.post(notification: .announcement, argument: words)
+    l.alpha = 0
+    UIView.animate(withDuration: 0.25) { l.alpha = 1 }
+    UIView.animate(withDuration: 0.3, delay: 2.4, options: []) { l.alpha = 0 } completion: { _ in l.removeFromSuperview() }
+}
+
+/// A label with room around its words.
+final class PaddedLabel: UILabel {
+    var inset = UIEdgeInsets(top: 9, left: 16, bottom: 9, right: 16)
+    override func drawText(in rect: CGRect) { super.drawText(in: rect.inset(by: inset)) }
+    override var intrinsicContentSize: CGSize {
+        let s = super.intrinsicContentSize
+        return CGSize(width: s.width + inset.left + inset.right, height: s.height + inset.top + inset.bottom)
+    }
+    override func textRect(forBounds b: CGRect, limitedToNumberOfLines n: Int) -> CGRect {
+        let r = super.textRect(forBounds: b.inset(by: inset), limitedToNumberOfLines: n)
+        return r.inset(by: UIEdgeInsets(top: -inset.top, left: -inset.left, bottom: -inset.bottom, right: -inset.right))
+    }
+}
+
+// MARK: - What the Player keeps
+
+struct AppInfo: Codable, Hashable {
+    var hash: String
+    var name: String
+    var summary = ""
+    var category = ""
+    var age = ""
+    var author = ""
+    var data: [String] = []
+    var url = ""
+
+    init(hash: String, name: String, summary: String = "", category: String = "", age: String = "",
+         author: String = "", data: [String] = [], url: String = "") {
+        self.hash = hash
+        self.name = name
+        self.summary = summary
+        self.category = category
+        self.age = age
+        self.author = author
+        self.data = data
+        self.url = url
+    }
+
+    enum CodingKeys: String, CodingKey { case hash, name, summary, category, age, author, data, url }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        hash = try c.decode(String.self, forKey: .hash)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "App"
+        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? ""
+        age = try c.decodeIfPresent(String.self, forKey: .age) ?? ""
+        author = try c.decodeIfPresent(String.self, forKey: .author) ?? ""
+        data = try c.decodeIfPresent([String].self, forKey: .data) ?? []
+        url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+    }
+
+    var link: String { url.isEmpty ? "\(Settings.hub)/a/\(hash)" : url }
+    var categoryWord: String { categories.first { $0.0 == category }?.1 ?? (category.isEmpty ? "" : category.capitalized) }
+    var metaLine: String { [age, categoryWord, author].filter { !$0.isEmpty }.joined(separator: " · ") }
+}
+
+let categories: [(String, String, String)] = [
+    ("", "All", "square.grid.2x2"), ("games", "Games", "gamecontroller"), ("productivity", "Productivity", "checklist"),
+    ("tools", "Tools", "wrench.and.screwdriver"), ("media", "Media", "play.rectangle"),
+    ("learning", "Learning", "book"), ("apps", "Other", "square.stack"),
+]
+
+/// An app this phone opened: the Library and "Recently opened".
+struct Opened: Codable, Hashable {
+    var app: AppInfo
+    var at: Date
+    /// Where the web Player keeps its data (its storage key).
+    var store: String?
+    /// What the person allowed on its sheet the last time, in its words.
+    var allowed: [String]?
+}
+
+struct SentReport: Codable, Hashable {
+    var hash: String
+    var name: String
+    var why: String
+    var at: Date
+}
+
+extension Notification.Name {
+    static let kList = Notification.Name("krate.list")
+    static let kLibrary = Notification.Name("krate.library")
+    static let kAccount = Notification.Name("krate.account")
+}
 
 enum Settings {
+    static let d = UserDefaults.standard
     static let ages = ["4+", "9+", "13+", "16+", "18+"]
+    static let ageWords = ["4+": "For everyone", "9+": "For ages 9 and up", "13+": "For ages 13 and up",
+                           "16+": "For ages 16 and up", "18+": "Every app, whatever its rating"]
     /// The hub; a launch argument `-hub <url>` points it at a local one.
     static var hub: String {
         if let i = CommandLine.arguments.firstIndex(of: "-hub"), i + 1 < CommandLine.arguments.count {
             return CommandLine.arguments[i + 1]
         }
-        return UserDefaults.standard.string(forKey: "hub") ?? "https://hub.krate.tech"
+        return d.string(forKey: "hub") ?? "https://hub.krate.tech"
     }
     static var age: String {
-        get { UserDefaults.standard.string(forKey: "age") ?? "18+" }
-        set { UserDefaults.standard.set(newValue, forKey: "age") }
+        get { d.string(forKey: "age") ?? "18+" }
+        set { d.set(newValue, forKey: "age"); post(.kList) }
     }
     static var blocked: [String] {
-        get { UserDefaults.standard.stringArray(forKey: "blocked") ?? [] }
-        set { UserDefaults.standard.set(newValue, forKey: "blocked") }
+        get { d.stringArray(forKey: "blocked") ?? [] }
+        set { d.set(newValue, forKey: "blocked"); post(.kList) }
     }
-    /// An app with no declared rating (published before declarations) is
-    /// not held back; the phone list only shows declared apps anyway.
+    /// 0 follows the iPhone, 1 light, 2 dark.
+    static var appearance: Int {
+        get { d.integer(forKey: "appearance") }
+        set { d.set(newValue, forKey: "appearance") }
+    }
+    static var onboarded: Bool {
+        get { d.bool(forKey: "onboarded") }
+        set { d.set(newValue, forKey: "onboarded") }
+    }
+    /// Testing options (the hub), shown after seven taps on the version.
+    static var testing: Bool {
+        get { d.bool(forKey: "testing") }
+        set { d.set(newValue, forKey: "testing") }
+    }
+    static var library: [Opened] {
+        get { load("library") ?? [] }
+        set { save(newValue, "library"); post(.kLibrary) }
+    }
+    static var reports: [SentReport] {
+        get { load("reports") ?? [] }
+        set { save(newValue, "reports") }
+    }
+    /// An app with no declared rating is not held back; the phone list
+    /// only shows declared apps anyway.
     static func allows(_ rating: String) -> Bool {
         guard let rated = Int(rating.dropLast()) else { return true }
         return rated <= (Int(age.dropLast()) ?? 18)
     }
+    static func opened(_ app: AppInfo, store: String?, allowed: [String]?) {
+        let old = library.first { $0.app.hash == app.hash }
+        var list = library.filter { $0.app.hash != app.hash }
+        list.insert(Opened(app: app, at: Date(), store: store ?? old?.store, allowed: allowed ?? old?.allowed), at: 0)
+        library = Array(list.prefix(200))
+    }
+    static func load<T: Decodable>(_ key: String) -> T? {
+        d.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+    }
+    static func save<T: Encodable>(_ value: T, _ key: String) { d.set(try? JSONEncoder().encode(value), forKey: key) }
+    static func post(_ name: Notification.Name) { NotificationCenter.default.post(name: name, object: nil) }
 }
 
-// MARK: - The index
-
-struct Listed: Decodable {
-    let url: String
-    let hash: String
-    let name: String
-    let summary: String
-    let category: String
-    let age: String
-    let author: String
-    let data: [String]?
+@MainActor func applyAppearance() {
+    let style: UIUserInterfaceStyle = [.unspecified, .light, .dark][max(0, min(2, Settings.appearance))]
+    for scene in UIApplication.shared.connectedScenes {
+        for w in (scene as? UIWindowScene)?.windows ?? [] { w.overrideUserInterfaceStyle = style }
+    }
 }
 
-struct IndexAnswer: Decodable { let apps: [Listed] }
+// MARK: - The hub
 
-let categories: [(String, String)] = [
-    ("", "All"), ("games", "Games"), ("productivity", "Productivity"), ("tools", "Tools"),
-    ("media", "Media"), ("learning", "Learning"), ("apps", "Other"),
-]
+enum HubError: Error { case offline, status(Int, [String: Any]) }
 
-final class AppCell: UITableViewCell {
-    let open = UIButton(type: .system)
+enum Hub {
+    static func url(_ path: String) -> URL { URL(string: Settings.hub + path)! }
+
+    static func request(_ path: String, method: String = "GET", body: Any? = nil, signed: Bool = false) -> URLRequest {
+        var r = URLRequest(url: url(path), timeoutInterval: 20)
+        r.httpMethod = method
+        if let body {
+            r.setValue("application/json", forHTTPHeaderField: "content-type")
+            r.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        if signed, let token = Keychain.token { r.setValue("Bearer \(token)", forHTTPHeaderField: "authorization") }
+        return r
+    }
+
+    /// One JSON answer. Throws `.offline` when the hub is out of reach, and
+    /// `.status` with the hub's own answer for anything but a 2xx.
+    static func json(_ path: String, method: String = "GET", body: Any? = nil, signed: Bool = false) async throws -> (Int, [String: Any]) {
+        let data: Data, response: URLResponse
+        do { (data, response) = try await URLSession.shared.data(for: request(path, method: method, body: body, signed: signed)) }
+        catch { throw HubError.offline }
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        guard (200..<300).contains(code) else { throw HubError.status(code, object) }
+        return (code, object)
+    }
+
+    static func decode<T: Decodable>(_ type: T.Type, _ path: String) async throws -> T {
+        let data: Data, response: URLResponse
+        do { (data, response) = try await URLSession.shared.data(for: request(path)) }
+        catch { throw HubError.offline }
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else { throw HubError.status(code, [:]) }
+        do { return try JSONDecoder().decode(T.self, from: data) } catch { throw HubError.status(code, [:]) }
+    }
+
+    struct Index: Decodable { let apps: [AppInfo] }
+
+    static func list(q: String = "", category: String = "") async throws -> [AppInfo] {
+        var parts = URLComponents(string: Settings.hub + "/phone/apps")!
+        parts.queryItems = [URLQueryItem(name: "age", value: Settings.age), URLQueryItem(name: "q", value: q),
+                            URLQueryItem(name: "category", value: category)]
+        let path = String(parts.url!.absoluteString.dropFirst(Settings.hub.count))
+        let blocked = Set(Settings.blocked)
+        return try await decode(Index.self, path).apps.filter { !blocked.contains($0.author) && Settings.allows($0.age) }
+    }
+
+    struct Meta: Decodable {
+        struct Inner: Decodable {
+            let name: String?
+            let author: String?
+            let description: String?
+            let phone: Phone?
+        }
+        struct Phone: Decodable { let age: String?; let data: [String]? }
+        let id: String
+        let meta: Inner
+        var app: AppInfo {
+            AppInfo(hash: id, name: meta.name ?? "App", summary: meta.description ?? "", age: meta.phone?.age ?? "",
+                    author: meta.author ?? "", data: meta.phone?.data ?? [])
+        }
+    }
+
+    static func meta(_ id: String) async throws -> AppInfo { try await decode(Meta.self, "/meta/\(id)").app }
+}
+
+/// Pictures from the hub, kept for the session.
+@MainActor enum Pics {
+    static let cache = NSCache<NSString, UIImage>()
+    static var missing = Set<String>()
+    static func get(_ kind: String, _ hash: String) async -> UIImage? {
+        let key = "\(Settings.hub)/\(kind)/\(hash)"
+        if let img = cache.object(forKey: key as NSString) { return img }
+        if missing.contains(key) { return nil }
+        guard let url = URL(string: key), let (data, response) = try? await URLSession.shared.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200, let img = UIImage(data: data) else {
+            missing.insert(key)
+            return nil
+        }
+        cache.setObject(img, forKey: key as NSString)
+        return img
+    }
+}
+
+/// The session token, in the Keychain.
+enum Keychain {
+    static let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                       kSecAttrService as String: "tech.krate.player",
+                                       kSecAttrAccount as String: "session"]
+    /// When the Keychain cannot be used (an unsigned simulator build), the
+    /// token lives only as long as the Player runs.
+    static var held: String?
+    static var token: String? {
+        var q = query
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: AnyObject?
+        if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data { return String(decoding: d, as: UTF8.self) }
+        return held
+    }
+    static func set(_ token: String?) {
+        SecItemDelete(query as CFDictionary)
+        held = nil
+        guard let token else { return }
+        var q = query
+        q[kSecValueData as String] = Data(token.utf8)
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let status = SecItemAdd(q as CFDictionary, nil)
+        if status != errSecSuccess {
+            held = token
+            print("keychain: \(status), held in memory")
+        }
+    }
+}
+
+// MARK: - Opening apps, links and files
+
+/// The way to every screen from anywhere: links, files, the age gate,
+/// Block, and the running app.
+@MainActor enum Router {
+    static weak var tabs: UITabBarController?
+    static var top: UIViewController? {
+        var v: UIViewController? = tabs
+        while let p = v?.presentedViewController, !p.isBeingDismissed { v = p }
+        return v
+    }
+
+    static func say(_ title: String, _ words: String, actions: [UIAlertAction] = []) {
+        let alert = UIAlertController(title: title, message: words, preferredStyle: .alert)
+        for a in actions { alert.addAction(a) }
+        if actions.isEmpty { alert.addAction(UIAlertAction(title: "OK", style: .default)) }
+        top?.present(alert, animated: true)
+    }
+
+    /// An app's own page, pushed on the tab the person is in.
+    static func page(_ app: AppInfo, from vc: UIViewController) {
+        vc.navigationController?.pushViewController(AppPageVC(app: app), animated: true)
+    }
+
+    /// Run an app, through the gate and the block list.
+    static func run(_ app: AppInfo) {
+        if !app.author.isEmpty && Settings.blocked.contains(app.author) {
+            say("You blocked \(app.author)", "Unblock them to open \(app.name). You can block them again from Krate's menu.", actions: [
+                UIAlertAction(title: "Unblock and open", style: .default) { _ in
+                    Settings.blocked.removeAll { $0 == app.author }
+                    run(app)
+                },
+                UIAlertAction(title: "Cancel", style: .cancel),
+            ])
+            return
+        }
+        guard Settings.allows(app.age) else {
+            print("gate: \(app.name) \(app.age) over \(Settings.age)")
+            say("\(app.name) is rated \(app.age)", "This iPhone opens apps rated up to \(Settings.age). You can change that in Settings.", actions: [
+                UIAlertAction(title: "Open Settings", style: .default) { _ in showSettings() },
+                UIAlertAction(title: "OK", style: .cancel),
+            ])
+            return
+        }
+        let vc = AppVC(app: app)
+        vc.modalPresentationStyle = .fullScreen
+        if let running = top as? AppVC {
+            running.stop()
+            running.dismiss(animated: false) { top?.present(vc, animated: true) }
+        } else {
+            top?.present(vc, animated: true)
+        }
+    }
+
+    static func showSettings() {
+        let nav = UINavigationController(rootViewController: SettingsVC())
+        nav.topViewController?.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak nav] _ in
+            nav?.dismiss(animated: true)
+        })
+        top?.present(nav, animated: true)
+    }
+
+    /// krate.tech/a/<id>, hub.krate.tech/run/<hash>, krate://..., or the
+    /// Player's own krate-player://signed-in after a sign-in.
+    @discardableResult static func openLink(_ url: URL) -> Bool {
+        if url.scheme == "krate-player" { return Account.shared.take(url) }
+        guard let id = linkId(url) else { return false }
+        print("link: \(id)")
+        Task {
+            do { run(try await Hub.meta(id)) }
+            catch HubError.offline {
+                say("Krate can't reach the internet", "Check Wi-Fi or mobile data, then open the link again.")
+            } catch {
+                say("This link doesn't lead to an app", "The app may have been taken down, or the link is cut short. Ask whoever sent it for the link again.")
+            }
+        }
+        return true
+    }
+
+    /// A .krate sent in a chat (WhatsApp, Telegram, Mail, Messages) or
+    /// picked from Files. Known by its bytes, never its name -- WhatsApp
+    /// hands it over as "nova", typed data -- and run from the hub by its
+    /// hash, so only an app the hub has checked runs here.
+    static func openFile(_ url: URL) {
+        let reading = url.startAccessingSecurityScopedResource()
+        defer { if reading { url.stopAccessingSecurityScopedResource() } }
+        guard let bytes = try? Data(contentsOf: url) else {
+            say("This file didn't open", "It couldn't be read. Ask whoever sent it to send it again.")
+            return
+        }
+        // iOS copied it into Documents/Inbox for us; it is ours to remove.
+        if url.path.contains("/Inbox/") { try? FileManager.default.removeItem(at: url) }
+        guard looksLikeKrate(bytes) else {
+            print("file: not a Krate app (\(bytes.count) bytes)")
+            say("This isn't a Krate app", "It's a different kind of file. Ask whoever sent it for the Krate app itself, or its link.")
+            return
+        }
+        let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        print("file: a Krate app \(hash.prefix(12))")
+        Task {
+            do { run(try await Hub.meta(hash)) }
+            catch HubError.offline {
+                say("Krate can't reach the internet", "Check Wi-Fi or mobile data, then open the file again.")
+            } catch {
+                say("This app isn't on Krate yet", "On iPhone, Krate opens apps that are published on Krate, where every app is checked first. Ask whoever sent it to publish it and send you the link.")
+            }
+        }
+    }
+
+    /// Files: pick a .krate (or anything; the bytes decide).
+    static func pickFile() {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
+        picker.delegate = FilePicked.shared
+        top?.present(picker, animated: true)
+    }
+
+    /// Words a person pasted or typed: the Krate link inside them.
+    static func openPasted(_ words: String?) {
+        let text = (words ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let found = text.split(whereSeparator: { $0.isWhitespace }).map(String.init).compactMap { word -> URL? in
+            let w = word.contains("://") ? word : "https://" + word
+            guard let u = URL(string: w), linkId(u) != nil else { return nil }
+            return u
+        }.first
+        guard let found else {
+            say("That isn't a Krate link", "Krate links look like krate.tech/a/ and a code. Ask whoever sent it for the app's link.")
+            return
+        }
+        openLink(found)
+    }
+}
+
+final class FilePicked: NSObject, UIDocumentPickerDelegate {
+    static let shared = FilePicked()
+    func documentPicker(_ c: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        if let u = urls.first { DispatchQueue.main.async { Router.openFile(u) } }
+    }
+}
+
+/// The same test as krate_bundle::looks_like_krate: a ZIP whose first entry
+/// is `krate-profile`, or, for an older app, whose last 64 KB name
+/// `manifest.toml`.
+func looksLikeKrate(_ d: Data) -> Bool {
+    let b = [UInt8](d.prefix(64))
+    guard b.count >= 30, b[0] == 0x50, b[1] == 0x4b, b[2] == 0x03, b[3] == 0x04 else { return false }
+    let n = Int(b[26]) | Int(b[27]) << 8
+    if d.count >= 30 + n, String(decoding: d.subdata(in: 30..<(30 + n)), as: UTF8.self) == "krate-profile" {
+        return true
+    }
+    return d.suffix(64 * 1024).range(of: Data("manifest.toml".utf8)) != nil
+}
+
+/// The app a link names: krate.tech/a/<id>, hub.krate.tech/a/<id> or
+/// /run/<64hex>, or the same as krate://hub.krate.tech/a/<id>.
+func linkId(_ url: URL) -> String? {
+    let parts = url.path.split(separator: "/").map(String.init)
+    guard parts.count == 2, ["a", "run"].contains(parts[0]) else { return nil }
+    let id = parts[1].lowercased()
+    let hex = { (s: Substring) in s.allSatisfy { $0.isHexDigit } }
+    if id.count == 64 && hex(Substring(id)) { return id }
+    if parts[0] == "a" && id.count == 12 && id.hasPrefix("v") && hex(id.dropFirst()) { return id }
+    return nil
+}
+
+// MARK: - Cells shared by Home and Search
+
+/// One app in the list: its picture, icon, name, one line, rating, maker,
+/// and Open. A tap anywhere else opens its page.
+final class AppCard: UICollectionViewCell {
+    let panel = Panel(radius: 20)
+    let shot = UIImageView()
+    let icon = IconView(side: 48)
+    let name = label("", .headline, .semibold, lines: 1)
+    let line = label("", .subheadline, color: .kInk2, lines: 2)
+    let meta = label("", .footnote, color: .kInk3, lines: 1)
+    var open: UIButton!
     var onOpen: (() -> Void)?
-    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
-        super.init(style: .subtitle, reuseIdentifier: reuseIdentifier)
-        var config = UIButton.Configuration.gray()
-        config.title = "Open"
-        config.cornerStyle = .capsule
-        open.configuration = config
-        open.addAction(UIAction { [weak self] _ in self?.onOpen?() }, for: .primaryActionTriggered)
-        open.sizeToFit()
-        accessoryView = open
-        textLabel?.font = .preferredFont(forTextStyle: .headline)
-        detailTextLabel?.numberOfLines = 0
-        detailTextLabel?.textColor = .secondaryLabel
+    var shown = ""
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        open = button("Open", .tinted, big: false) { [weak self] in self?.onOpen?() }
+        open.setContentHuggingPriority(.required, for: .horizontal)
+        open.setContentCompressionResistancePriority(.required, for: .horizontal)
+        shot.contentMode = .scaleAspectFill
+        shot.clipsToBounds = true
+        shot.backgroundColor = .kRaised
+        let words = stack([name, line, meta], spacing: 2)
+        let row = stack([icon, words, open], axis: .horizontal, spacing: 12, align: .center)
+        let all = stack([shot, row], spacing: 0)
+        all.setCustomSpacing(14, after: shot)
+        all.isLayoutMarginsRelativeArrangement = true
+        all.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 14, trailing: 0)
+        row.isLayoutMarginsRelativeArrangement = true
+        row.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 14)
+        panel.clipsToBounds = true
+        contentView.addSubview(panel)
+        panel.addSubview(all)
+        for v in [panel, all] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false }
+        NSLayoutConstraint.activate([
+            panel.topAnchor.constraint(equalTo: contentView.topAnchor),
+            panel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            panel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            panel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            all.topAnchor.constraint(equalTo: panel.topAnchor),
+            all.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
+            all.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
+            all.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
+            shot.heightAnchor.constraint(equalTo: shot.widthAnchor, multiplier: 0.5),
+        ])
+        isAccessibilityElement = false
     }
     required init?(coder: NSCoder) { nil }
+
+    func show(_ app: AppInfo) {
+        shown = app.hash
+        name.text = app.name
+        line.text = app.summary.isEmpty ? "A Krate app" : app.summary
+        meta.text = app.metaLine
+        icon.show(app)
+        shot.image = cover(app.name)
+        open.accessibilityLabel = "Open \(app.name)"
+        panel.isAccessibilityElement = true
+        panel.accessibilityLabel = "\(app.name). \(line.text ?? ""). \(app.metaLine)"
+        panel.accessibilityHint = "Shows the app's page"
+        panel.accessibilityTraits = .button
+        accessibilityElements = [panel, open!]
+        Task { [weak self] in
+            if let img = await Pics.get("shot", app.hash), self?.shown == app.hash { self?.shot.image = img }
+        }
+    }
+
+    override var isHighlighted: Bool {
+        didSet { UIView.animate(withDuration: 0.18) { self.panel.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.98, y: 0.98) : .identity } }
+    }
 }
 
-final class IndexVC: UITableViewController, UISearchResultsUpdating {
-    var apps: [Listed] = []
+/// An empty, offline or error state, with the action that fixes it.
+final class StatusCell: UICollectionViewCell {
+    func show(_ config: UIContentUnavailableConfiguration) {
+        var c = config
+        c.textProperties.font = kFont(.title3, .semibold)
+        c.textProperties.color = .kInk
+        c.secondaryTextProperties.color = .kInk2
+        c.imageProperties.tintColor = .kInk3
+        contentConfiguration = c
+    }
+}
+
+final class Header: UICollectionReusableView {
+    let title = label("", .title3, .bold, lines: 1)
+    var more: UIButton?
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        title.accessibilityTraits = .header
+        addSubview(title)
+        title.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -90),
+            title.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            title.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+        ])
+    }
+    required init?(coder: NSCoder) { nil }
+    func show(_ words: String, more: (String, () -> Void)? = nil) {
+        title.text = words
+        self.more?.removeFromSuperview()
+        self.more = nil
+        guard let more else { return }
+        let b = button(more.0, .plain, big: false, action: more.1)
+        addSubview(b)
+        b.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([b.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+                                     b.centerYAnchor.constraint(equalTo: title.centerYAnchor)])
+        self.more = b
+    }
+}
+
+@MainActor func cardsSection(_ env: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection {
+    let width = env.container.effectiveContentSize.width
+    let columns = width > 700 ? 2 : 1
+    let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(300)))
+    let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(300)),
+                                                   repeatingSubitem: item, count: columns)
+    group.interItemSpacing = .fixed(14)
+    let s = NSCollectionLayoutSection(group: group)
+    s.interGroupSpacing = 14
+    s.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: 24, trailing: 16)
+    return s
+}
+
+@MainActor func headerItem() -> NSCollectionLayoutBoundarySupplementaryItem {
+    NSCollectionLayoutBoundarySupplementaryItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(36)),
+                                                elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)
+}
+
+@MainActor func offlineState(retry: @escaping () -> Void) -> UIContentUnavailableConfiguration {
+    var c = UIContentUnavailableConfiguration.empty()
+    c.image = UIImage(systemName: "wifi.slash")
+    c.text = "Krate can't reach the internet"
+    c.secondaryText = "Check Wi-Fi or mobile data, then try again."
+    var b = UIButton.Configuration.filled()
+    b.title = "Try again"
+    b.baseBackgroundColor = .kButton
+    b.cornerStyle = .capsule
+    c.button = b
+    c.buttonProperties.primaryAction = UIAction { _ in retry() }
+    return c
+}
+
+// MARK: - Home
+
+final class HomeVC: UIViewController, UICollectionViewDelegate {
+    enum Sec: Hashable { case paste, recent, chips, apps, status }
+    enum Item: Hashable { case paste, recent(String), chip(String), app(String), status(String) }
+    enum Load { case loading, ok, offline }
+
+    var cv: UICollectionView!
+    var ds: UICollectionViewDiffableDataSource<Sec, Item>!
+    var apps: [AppInfo] = []
+    var byHash: [String: AppInfo] = [:]
+    var recent: [Opened] = []
     var category = ""
-    var query = ""
-    let search = UISearchController(searchResultsController: nil)
-    let shelf = UISegmentedControl(items: categories.map { $0.1 })
-    let empty = UILabel()
+    var load: Load = .loading
+    var pasteShown = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "Apps"
-        navigationController?.navigationBar.prefersLargeTitles = true
-        search.searchResultsUpdater = self
-        search.obscuresBackgroundDuringPresentation = false
-        search.searchBar.placeholder = "Search apps"
-        navigationItem.searchController = search
-        navigationItem.hidesSearchBarWhenScrolling = false
-        tableView.register(AppCell.self, forCellReuseIdentifier: "app")
-        shelf.selectedSegmentIndex = 0
-        shelf.apportionsSegmentWidthsByContent = true
-        shelf.addAction(UIAction { [weak self] _ in
+        view.backgroundColor = .kBg
+        title = "Home"
+        navigationItem.title = ""
+        navigationItem.backButtonTitle = "Home"
+        navigationItem.leftBarButtonItem = UIBarButtonItem(customView: brand())
+        let gear = UIBarButtonItem(image: UIImage(systemName: "gearshape"), primaryAction: UIAction { [weak self] _ in
+            self?.navigationController?.pushViewController(SettingsVC(), animated: true)
+        })
+        gear.accessibilityLabel = "Settings"
+        let more = UIBarButtonItem(image: UIImage(systemName: "doc.badge.plus"), primaryAction: UIAction { _ in Router.pickFile() })
+        more.accessibilityLabel = "Open a file"
+        navigationItem.rightBarButtonItems = [gear, more]
+        pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.url.identifier, UTType.plainText.identifier])
+
+        cv = UICollectionView(frame: view.bounds, collectionViewLayout: layout())
+        cv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        cv.backgroundColor = .kBg
+        cv.delegate = self
+        cv.alwaysBounceVertical = true
+        cv.refreshControl = UIRefreshControl()
+        cv.refreshControl?.addAction(UIAction { [weak self] _ in self?.reload() }, for: .valueChanged)
+        view.addSubview(cv)
+        makeSource()
+        for n in [Notification.Name.kList, .kLibrary] {
+            NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reload() }
+            }
+        }
+        for n in [UIPasteboard.changedNotification, UIApplication.didBecomeActiveNotification] {
+            NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.checkPasteboard() }
+            }
+        }
+        reload()
+        checkPasteboard()
+    }
+
+    /// The header: Krate's mark and its name.
+    func brand() -> UIView {
+        let mark = UIImageView(image: UIImage(named: "KrateMark"))
+        mark.contentMode = .scaleAspectFit
+        mark.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([mark.widthAnchor.constraint(equalToConstant: 28), mark.heightAnchor.constraint(equalToConstant: 28)])
+        let word = UILabel()
+        word.text = "Krate"
+        word.font = .systemFont(ofSize: 22, weight: .bold)
+        word.textColor = .kInk
+        let s = stack([mark, word], axis: .horizontal, spacing: 8, align: .center)
+        s.isAccessibilityElement = true
+        s.accessibilityLabel = "Krate"
+        s.accessibilityTraits = .header
+        return s
+    }
+
+    func layout() -> UICollectionViewLayout {
+        UICollectionViewCompositionalLayout { [weak self] index, env in
+            guard let self, let sec = self.ds?.sectionIdentifier(for: index) else { return cardsSection(env) }
+            switch sec {
+            case .paste, .status:
+                let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(120)))
+                let group = NSCollectionLayoutGroup.vertical(layoutSize: item.layoutSize, subitems: [item])
+                let s = NSCollectionLayoutSection(group: group)
+                s.contentInsets = NSDirectionalEdgeInsets(top: sec == .paste ? 8 : 24, leading: 16, bottom: 8, trailing: 16)
+                return s
+            case .recent:
+                let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .absolute(84), heightDimension: .estimated(110)))
+                let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .absolute(84), heightDimension: .estimated(110)), subitems: [item])
+                let s = NSCollectionLayoutSection(group: group)
+                s.orthogonalScrollingBehavior = .continuous
+                s.interGroupSpacing = 10
+                s.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 16, bottom: 18, trailing: 16)
+                s.boundarySupplementaryItems = [headerItem()]
+                s.supplementaryContentInsetsReference = .none
+                return s
+            case .chips:
+                let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .estimated(80), heightDimension: .absolute(40)))
+                let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .estimated(80), heightDimension: .absolute(40)), subitems: [item])
+                let s = NSCollectionLayoutSection(group: group)
+                s.orthogonalScrollingBehavior = .continuous
+                s.interGroupSpacing = 8
+                s.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 16, bottom: 14, trailing: 16)
+                s.boundarySupplementaryItems = [headerItem()]
+                s.supplementaryContentInsetsReference = .none
+                return s
+            case .apps:
+                return cardsSection(env)
+            }
+        }
+    }
+
+    func makeSource() {
+        let card = UICollectionView.CellRegistration<AppCard, String> { [weak self] cell, _, hash in
+            guard let app = self?.byHash[hash] else { return }
+            cell.show(app)
+            cell.onOpen = { Router.run(app) }
+        }
+        let recentCell = UICollectionView.CellRegistration<RecentCell, String> { [weak self] cell, _, hash in
+            if let o = self?.recent.first(where: { $0.app.hash == hash }) { cell.show(o.app) }
+        }
+        let chip = UICollectionView.CellRegistration<ChipCell, String> { [weak self] cell, _, key in
+            let word = categories.first { $0.0 == key }?.1 ?? key
+            cell.show(word, on: self?.category == key)
+        }
+        let paste = UICollectionView.CellRegistration<PasteCell, Item> { [weak self] cell, _, _ in
+            cell.show(target: self)
+        }
+        let status = UICollectionView.CellRegistration<StatusCell, String> { [weak self] cell, _, _ in
             guard let self else { return }
-            self.category = categories[self.shelf.selectedSegmentIndex].0
-            self.load()
-        }, for: .valueChanged)
-        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 44))
-        scroll.showsHorizontalScrollIndicator = false
-        shelf.frame.origin = CGPoint(x: 16, y: 6)
-        shelf.sizeToFit()
-        scroll.addSubview(shelf)
-        scroll.contentSize = CGSize(width: shelf.frame.width + 32, height: 44)
-        tableView.tableHeaderView = scroll
-        empty.textAlignment = .center
-        empty.numberOfLines = 0
-        empty.textColor = .secondaryLabel
-        refreshControl = UIRefreshControl()
-        refreshControl?.addAction(UIAction { [weak self] _ in self?.load() }, for: .valueChanged)
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
-            title: "You", image: UIImage(systemName: "person.crop.circle"), primaryAction: nil,
-            menu: youMenu())
-        load()
-    }
-
-    // Back from an app: a report or a block there changes the list.
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        if isMovingToParent == false { load() }
-    }
-
-    func youMenu() -> UIMenu {
-        let ages = Settings.ages.map { a in
-            UIAction(title: "Show apps up to \(a)", state: a == Settings.age ? .on : .off) { [weak self] _ in
-                Settings.age = a
-                self?.navigationItem.rightBarButtonItem?.menu = self?.youMenu()
-                self?.load()
+            cell.show(self.statusConfig())
+        }
+        ds = UICollectionViewDiffableDataSource<Sec, Item>(collectionView: cv) { cv, path, item in
+            switch item {
+            case .app(let h): return cv.dequeueConfiguredReusableCell(using: card, for: path, item: h)
+            case .recent(let h): return cv.dequeueConfiguredReusableCell(using: recentCell, for: path, item: h)
+            case .chip(let k): return cv.dequeueConfiguredReusableCell(using: chip, for: path, item: k)
+            case .paste: return cv.dequeueConfiguredReusableCell(using: paste, for: path, item: item)
+            case .status(let s): return cv.dequeueConfiguredReusableCell(using: status, for: path, item: s)
             }
         }
-        let blocked = Settings.blocked.map { who in
-            UIAction(title: "Unblock \(who)") { [weak self] _ in
-                Settings.blocked.removeAll { $0 == who }
-                self?.navigationItem.rightBarButtonItem?.menu = self?.youMenu()
-                self?.load()
+        let header = UICollectionView.SupplementaryRegistration<Header>(elementKind: UICollectionView.elementKindSectionHeader) { [weak self] h, _, path in
+            guard let self, let sec = self.ds.sectionIdentifier(for: path.section) else { return }
+            switch sec {
+            case .recent:
+                h.show("Recently opened", more: ("See all", { [weak self] in self?.tabBarController?.selectedIndex = 2 }))
+            case .chips:
+                h.show("Apps on Krate")
+            default: h.show("")
             }
         }
-        return UIMenu(children: [
-            UIMenu(title: "Age", options: .displayInline, children: ages),
-            UIMenu(title: blocked.isEmpty ? "No one blocked" : "Blocked", options: .displayInline,
-                   children: blocked.isEmpty ? [UIAction(title: "No one blocked", attributes: .disabled) { _ in }] : blocked),
-        ])
+        ds.supplementaryViewProvider = { cv, _, path in cv.dequeueConfiguredReusableSupplementary(using: header, for: path) }
     }
 
-    func updateSearchResults(for controller: UISearchController) {
-        let q = controller.searchBar.text ?? ""
-        if q == query { return }
-        query = q
-        load()
+    func statusConfig() -> UIContentUnavailableConfiguration {
+        if load == .offline { return offlineState { [weak self] in self?.reload() } }
+        if load == .loading { return UIContentUnavailableConfiguration.loading() }
+        var c = UIContentUnavailableConfiguration.empty()
+        if category.isEmpty {
+            c.image = UIImage(systemName: "paperplane")
+            c.text = "Open an app someone sent you"
+            c.secondaryText = "Tap a Krate link in Messages, WhatsApp or Mail, or open a .krate file from Files. It opens here in seconds."
+            var b = UIButton.Configuration.filled()
+            b.title = "Open a file"
+            b.baseBackgroundColor = .kButton
+            b.cornerStyle = .capsule
+            c.button = b
+            c.buttonProperties.primaryAction = UIAction { _ in Router.pickFile() }
+        } else {
+            let word = categories.first { $0.0 == category }?.1 ?? ""
+            c.image = UIImage(systemName: categories.first { $0.0 == category }?.2 ?? "square.grid.2x2")
+            c.text = "No \(word.lowercased()) apps yet"
+            c.secondaryText = "New apps are added all the time. See everything on Krate for now."
+            var b = UIButton.Configuration.tinted()
+            b.title = "Show all apps"
+            b.cornerStyle = .capsule
+            c.button = b
+            c.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.pick("") }
+        }
+        return c
     }
 
-    func load() {
-        var parts = URLComponents(string: Settings.hub + "/phone/apps")!
-        parts.queryItems = [
-            URLQueryItem(name: "age", value: Settings.age),
-            URLQueryItem(name: "q", value: query),
-            URLQueryItem(name: "category", value: category),
-        ]
-        URLSession.shared.dataTask(with: parts.url!) { [weak self] data, _, error in
-            let answer = data.flatMap { try? JSONDecoder().decode(IndexAnswer.self, from: $0) }
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.refreshControl?.endRefreshing()
-                let blocked = Set(Settings.blocked)
-                self.apps = (answer?.apps ?? []).filter { !blocked.contains($0.author) && Settings.allows($0.age) }
-                self.empty.text = error != nil
-                    ? "Krate's list is out of reach right now. Pull down to try again."
-                    : (self.query.isEmpty ? "No apps here yet." : "No apps match \u{201C}\(self.query)\u{201D}.")
-                self.tableView.backgroundView = self.apps.isEmpty ? self.empty : nil
-                self.tableView.reloadData()
-                print("index: \(self.apps.count) apps, age \(Settings.age), category \(self.category.isEmpty ? "all" : self.category), q \(self.query)")
+    func apply() {
+        var snap = NSDiffableDataSourceSnapshot<Sec, Item>()
+        if pasteShown { snap.appendSections([.paste]); snap.appendItems([.paste]) }
+        if !recent.isEmpty {
+            snap.appendSections([.recent])
+            snap.appendItems(recent.prefix(12).map { .recent($0.app.hash) })
+        }
+        snap.appendSections([.chips])
+        snap.appendItems(categories.map { .chip($0.0) })
+        if apps.isEmpty {
+            snap.appendSections([.status])
+            let key = "\(load)-\(category)"
+            snap.appendItems([.status(key)])
+            snap.reconfigureItems([.status(key)])
+        } else {
+            snap.appendSections([.apps])
+            snap.appendItems(apps.map { .app($0.hash) })
+        }
+        snap.reconfigureItems(categories.map { .chip($0.0) })
+        ds.apply(snap, animatingDifferences: false)
+    }
+
+    func pick(_ key: String) {
+        guard key != category else { return }
+        category = key
+        UISelectionFeedbackGenerator().selectionChanged()
+        reload()
+    }
+
+    func reload() {
+        recent = Settings.library.filter { Settings.allows($0.app.age) && !Settings.blocked.contains($0.app.author) }
+        if apps.isEmpty { load = .loading }
+        apply()
+        Task {
+            do {
+                apps = try await Hub.list(category: category)
+                load = .ok
+            } catch {
+                apps = []
+                load = .offline
             }
-        }.resume()
+            byHash = Dictionary(apps.map { ($0.hash, $0) }, uniquingKeysWith: { a, _ in a })
+            cv.refreshControl?.endRefreshing()
+            apply()
+            print("index: \(apps.count) apps, age \(Settings.age), category \(category.isEmpty ? "all" : category)")
+        }
     }
 
-    override func tableView(_ t: UITableView, numberOfRowsInSection s: Int) -> Int { apps.count }
-    override func tableView(_ t: UITableView, cellForRowAt i: IndexPath) -> UITableViewCell {
-        let cell = t.dequeueReusableCell(withIdentifier: "app", for: i) as! AppCell
-        let app = apps[i.row]
-        cell.textLabel?.text = app.name
-        cell.detailTextLabel?.text = "\(app.summary)\n\(app.age) · \(app.author)"
-        cell.onOpen = { [weak self] in self?.openApp(app) }
-        cell.open.accessibilityLabel = "Open \(app.name)"
-        return cell
-    }
-    override func tableView(_ t: UITableView, didSelectRowAt i: IndexPath) {
-        t.deselectRow(at: i, animated: true)
-        openApp(apps[i.row])
+    func collectionView(_ cv: UICollectionView, didSelectItemAt path: IndexPath) {
+        guard let item = ds.itemIdentifier(for: path) else { return }
+        switch item {
+        case .app(let h): if let app = byHash[h] { Router.page(app, from: self) }
+        case .recent(let h): if let o = recent.first(where: { $0.app.hash == h }) { Router.run(o.app) }
+        case .chip(let k): pick(k)
+        default: break
+        }
     }
 
-    func openApp(_ app: Listed) {
-        navigationController?.pushViewController(
-            AppVC(hash: app.hash, name: app.name, author: app.author, age: app.age, uses: app.data ?? []), animated: true)
+    // MARK: the link you copied
+
+    /// Whether the clipboard holds a link, asked without reading it, so iOS
+    /// shows no paste prompt. The Paste button reads it, by the person's tap.
+    func checkPasteboard() {
+        let pb = UIPasteboard.general
+        guard pb.changeCount != Settings.d.integer(forKey: "pasteSeen"), pb.hasURLs || pb.hasStrings else {
+            setPaste(false)
+            return
+        }
+        pb.detectPatterns(for: [.probableWebURL]) { [weak self] result in
+            let yes = (try? result.get())?.contains(.probableWebURL) ?? false
+            DispatchQueue.main.async { self?.setPaste(yes) }
+        }
+    }
+
+    func setPaste(_ on: Bool) {
+        guard on != pasteShown else { return }
+        pasteShown = on
+        apply()
+    }
+
+    override func canPaste(_ itemProviders: [NSItemProvider]) -> Bool { true }
+
+    override func paste(itemProviders: [NSItemProvider]) {
+        Settings.d.set(UIPasteboard.general.changeCount, forKey: "pasteSeen")
+        setPaste(false)
+        guard let p = itemProviders.first else { return }
+        if p.canLoadObject(ofClass: URL.self) {
+            _ = p.loadObject(ofClass: URL.self) { url, _ in DispatchQueue.main.async { Router.openPasted(url?.absoluteString) } }
+        } else {
+            _ = p.loadObject(ofClass: String.self) { s, _ in DispatchQueue.main.async { Router.openPasted(s) } }
+        }
     }
 }
 
-// MARK: - One app, in WebKit
+final class RecentCell: UICollectionViewCell {
+    let icon = IconView(side: 64)
+    let name = label("", .caption1, .medium, lines: 2, align: .center)
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        let s = stack([icon, name], spacing: 6, align: .center)
+        contentView.addSubview(s)
+        s.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            s.topAnchor.constraint(equalTo: contentView.topAnchor),
+            s.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            s.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            s.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+        ])
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityHint = "Opens it"
+    }
+    required init?(coder: NSCoder) { nil }
+    func show(_ app: AppInfo) {
+        icon.show(app)
+        name.text = app.name
+        accessibilityLabel = app.name
+    }
+}
 
-/// One app, full screen, the way the other Krate Players run one: no bar
-/// over it, and Krate's menu under the clock -- touch and hold the top --
-/// with Close, Restart, Share, Access and Report (Report carries Block).
-/// A grab bar and, the first three times, "Touch and hold the top for
-/// Krate's menu" show as an app opens, then fade (crates/adapter-ios
-/// uikit_native.rs show_grab, Menu.java showGrab).
-final class AppVC: UIViewController, WKUIDelegate, UIGestureRecognizerDelegate {
-    let appHash: String
-    let name: String
-    let author: String
-    let age: String
-    /// What it does with a person's data, from its declaration.
-    let uses: [String]
-    var web: WKWebView!
-    /// The strip under the clock that holds Krate's menu.
-    let band = UIView()
-    static let bandBelowClock: CGFloat = 20
-    var menuShade: UIView?
+final class ChipCell: UICollectionViewCell {
+    let word = PaddedLabel()
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        word.inset = UIEdgeInsets(top: 9, left: 16, bottom: 9, right: 16)
+        word.font = kFont(.subheadline, .semibold)
+        word.adjustsFontForContentSizeCategory = true
+        word.layer.cornerRadius = 20
+        word.clipsToBounds = true
+        contentView.addSubview(word)
+        word.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            word.topAnchor.constraint(equalTo: contentView.topAnchor),
+            word.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            word.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            word.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+        ])
+        isAccessibilityElement = true
+    }
+    required init?(coder: NSCoder) { nil }
+    func show(_ text: String, on: Bool) {
+        word.text = text
+        word.backgroundColor = on ? .kInk : .kPanel
+        word.textColor = on ? .pair(.white, UIColor(hex: 0x0b0b0d)) : .kInk
+        accessibilityLabel = text
+        accessibilityTraits = on ? [.button, .selected] : .button
+    }
+}
 
-    init(hash: String, name: String, author: String, age: String, uses: [String] = []) {
-        self.appHash = hash
-        self.name = name
-        self.author = author
-        self.age = age
-        self.uses = uses
+/// "Open the link you copied", with the system's Paste button: iOS reads
+/// the clipboard for the tap, and asks nothing.
+final class PasteCell: UICollectionViewCell {
+    var control: UIPasteControl?
+    let panel = Panel(radius: 18, color: .kAccentSoft)
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        panel.layer.borderWidth = 0
+        let glyph = UIImageView(image: UIImage(systemName: "link", withConfiguration: UIImage.SymbolConfiguration(textStyle: .title3, scale: .medium)))
+        glyph.tintColor = .kAccent
+        glyph.setContentHuggingPriority(.required, for: .horizontal)
+        let title = label("Open the link you copied", .headline, .semibold)
+        let words = label("Someone sent you a Krate app? It opens right here.", .subheadline, color: .kInk2)
+        var cfg = UIPasteControl.Configuration()
+        cfg.displayMode = .iconAndLabel
+        cfg.cornerStyle = .capsule
+        cfg.baseBackgroundColor = .kButton
+        cfg.baseForegroundColor = .white
+        let pc = UIPasteControl(configuration: cfg)
+        pc.setContentHuggingPriority(.required, for: .horizontal)
+        pc.setContentCompressionResistancePriority(.required, for: .horizontal)
+        control = pc
+        let text = stack([title, words], spacing: 2)
+        let row = stack([glyph, text, pc], axis: .horizontal, spacing: 12, align: .center)
+        contentView.addSubview(panel)
+        panel.addSubview(row)
+        for v in [panel, row] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false }
+        NSLayoutConstraint.activate([
+            panel.topAnchor.constraint(equalTo: contentView.topAnchor),
+            panel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            panel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            panel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            row.topAnchor.constraint(equalTo: panel.topAnchor, constant: 14),
+            row.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 16),
+            row.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -14),
+            row.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -14),
+            pc.heightAnchor.constraint(equalToConstant: 40),
+            pc.widthAnchor.constraint(greaterThanOrEqualToConstant: 92),
+        ])
+    }
+    required init?(coder: NSCoder) { nil }
+    func show(target: UIResponder?) { control?.target = target }
+}
+
+// MARK: - Search
+
+final class SearchVC: UIViewController, UICollectionViewDelegate, UISearchResultsUpdating, UISearchBarDelegate {
+    enum Sec: Hashable { case browse, results, status }
+    enum Item: Hashable { case browse(String), app(String), status(String) }
+    var cv: UICollectionView!
+    var ds: UICollectionViewDiffableDataSource<Sec, Item>!
+    let search = UISearchController(searchResultsController: nil)
+    var query = ""
+    var category = ""
+    var results: [AppInfo] = []
+    var byHash: [String: AppInfo] = [:]
+    var state = "idle"
+    var pending: Task<Void, Never>?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Search"
+        view.backgroundColor = .kBg
+        navigationController?.navigationBar.prefersLargeTitles = true
+        navigationItem.largeTitleDisplayMode = .always
+        search.searchResultsUpdater = self
+        search.obscuresBackgroundDuringPresentation = false
+        search.searchBar.placeholder = "Apps, makers and more"
+        search.searchBar.delegate = self
+        navigationItem.searchController = search
+        navigationItem.hidesSearchBarWhenScrolling = false
+        cv = UICollectionView(frame: view.bounds, collectionViewLayout: UICollectionViewCompositionalLayout { [weak self] index, env in
+            guard let self, let sec = self.ds?.sectionIdentifier(for: index) else { return cardsSection(env) }
+            switch sec {
+            case .browse:
+                let columns = env.container.effectiveContentSize.width > 600 ? 3 : 2
+                let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1 / CGFloat(columns)), heightDimension: .estimated(96)))
+                let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(96)),
+                                                               repeatingSubitem: item, count: columns)
+                group.interItemSpacing = .fixed(12)
+                let s = NSCollectionLayoutSection(group: group)
+                s.interGroupSpacing = 12
+                s.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 16, bottom: 24, trailing: 16)
+                s.boundarySupplementaryItems = [headerItem()]
+                s.supplementaryContentInsetsReference = .none
+                return s
+            case .results:
+                let s = cardsSection(env)
+                s.boundarySupplementaryItems = [headerItem()]
+                s.supplementaryContentInsetsReference = .none
+                return s
+            case .status:
+                let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(300)))
+                let s = NSCollectionLayoutSection(group: .vertical(layoutSize: item.layoutSize, subitems: [item]))
+                s.contentInsets = NSDirectionalEdgeInsets(top: 24, leading: 16, bottom: 24, trailing: 16)
+                return s
+            }
+        })
+        cv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        cv.backgroundColor = .kBg
+        cv.delegate = self
+        cv.keyboardDismissMode = .onDrag
+        view.addSubview(cv)
+        let card = UICollectionView.CellRegistration<AppCard, String> { [weak self] cell, _, hash in
+            guard let app = self?.byHash[hash] else { return }
+            cell.show(app)
+            cell.onOpen = { Router.run(app) }
+        }
+        let tileCell = UICollectionView.CellRegistration<BrowseCell, String> { cell, _, key in
+            if let c = categories.first(where: { $0.0 == key }) { cell.show(c.1, symbol: c.2) }
+        }
+        let status = UICollectionView.CellRegistration<StatusCell, String> { [weak self] cell, _, _ in
+            guard let self else { return }
+            cell.show(self.statusConfig())
+        }
+        ds = UICollectionViewDiffableDataSource<Sec, Item>(collectionView: cv) { cv, path, item in
+            switch item {
+            case .app(let h): return cv.dequeueConfiguredReusableCell(using: card, for: path, item: h)
+            case .browse(let k): return cv.dequeueConfiguredReusableCell(using: tileCell, for: path, item: k)
+            case .status(let s): return cv.dequeueConfiguredReusableCell(using: status, for: path, item: s)
+            }
+        }
+        let header = UICollectionView.SupplementaryRegistration<Header>(elementKind: UICollectionView.elementKindSectionHeader) { [weak self] h, _, path in
+            guard let self, let sec = self.ds.sectionIdentifier(for: path.section) else { return }
+            if sec == .browse { h.show("Browse by category") }
+            else {
+                let word: String = categories.first(where: { $0.0 == self.category })?.1 ?? ""
+                let title: String = self.query.isEmpty ? word : "Results"
+                if self.category.isEmpty || !self.query.isEmpty {
+                    h.show(title)
+                } else {
+                    let clear: () -> Void = { [weak self] in self?.choose("") }
+                    h.show(title, more: ("Clear", clear))
+                }
+            }
+        }
+        ds.supplementaryViewProvider = { cv, _, path in cv.dequeueConfiguredReusableSupplementary(using: header, for: path) }
+        NotificationCenter.default.addObserver(forName: .kList, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.find() }
+        }
+        apply()
+    }
+
+    func statusConfig() -> UIContentUnavailableConfiguration {
+        switch state {
+        case "offline": return offlineState { [weak self] in self?.find() }
+        case "loading": return .loading()
+        default:
+            var c = UIContentUnavailableConfiguration.search()
+            c.text = query.isEmpty ? "Nothing here yet" : "No apps match \u{201C}\(query)\u{201D}"
+            c.secondaryText = query.isEmpty ? "New apps are added all the time." : "Check the spelling, or try a maker's name or a category."
+            return c
+        }
+    }
+
+    func apply() {
+        var snap = NSDiffableDataSourceSnapshot<Sec, Item>()
+        if query.isEmpty && category.isEmpty {
+            snap.appendSections([.browse])
+            snap.appendItems(categories.dropFirst().map { .browse($0.0) })
+        } else if results.isEmpty {
+            snap.appendSections([.status])
+            let key = "\(state)-\(query)-\(category)"
+            snap.appendItems([.status(key)])
+        } else {
+            snap.appendSections([.results])
+            snap.appendItems(results.map { .app($0.hash) })
+            snap.reloadSections([.results])
+        }
+        ds.apply(snap, animatingDifferences: false)
+    }
+
+    func choose(_ key: String) {
+        category = key
+        find()
+    }
+
+    func updateSearchResults(for controller: UISearchController) {
+        let q = (controller.searchBar.text ?? "").trimmingCharacters(in: .whitespaces)
+        guard q != query else { return }
+        query = q
+        pending?.cancel()
+        pending = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            if Task.isCancelled { return }
+            self?.find()
+        }
+    }
+
+    func find() {
+        guard !(query.isEmpty && category.isEmpty) else {
+            results = []
+            apply()
+            return
+        }
+        state = "loading"
+        if results.isEmpty { apply() }
+        let q = query, c = category
+        Task {
+            do {
+                let found = try await Hub.list(q: q, category: c)
+                guard q == query, c == category else { return }
+                results = found
+                state = "ok"
+            } catch {
+                results = []
+                state = "offline"
+            }
+            byHash = Dictionary(results.map { ($0.hash, $0) }, uniquingKeysWith: { a, _ in a })
+            apply()
+        }
+    }
+
+    func collectionView(_ cv: UICollectionView, didSelectItemAt path: IndexPath) {
+        switch ds.itemIdentifier(for: path) {
+        case .browse(let k): choose(k)
+        case .app(let h): if let app = byHash[h] { Router.page(app, from: self) }
+        default: break
+        }
+    }
+}
+
+final class BrowseCell: UICollectionViewCell {
+    let panel = Panel(radius: 18)
+    let glyph = UIImageView()
+    let word = label("", .headline, .semibold, lines: 2)
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .title2, scale: .medium)
+        glyph.tintColor = .kAccent
+        glyph.contentMode = .left
+        let s = stack([glyph, word], spacing: 10, align: .leading)
+        contentView.addSubview(panel)
+        panel.addSubview(s)
+        for v in [panel, s] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false }
+        NSLayoutConstraint.activate([
+            panel.topAnchor.constraint(equalTo: contentView.topAnchor),
+            panel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            panel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            panel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            s.topAnchor.constraint(equalTo: panel.topAnchor, constant: 16),
+            s.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 16),
+            s.trailingAnchor.constraint(lessThanOrEqualTo: panel.trailingAnchor, constant: -12),
+            s.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -16),
+        ])
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+    }
+    required init?(coder: NSCoder) { nil }
+    func show(_ text: String, symbol: String) {
+        word.text = text
+        glyph.image = UIImage(systemName: symbol)
+        accessibilityLabel = text
+    }
+}
+
+// MARK: - An app's page
+
+final class AppPageVC: UIViewController {
+    var app: AppInfo
+    let scroll = UIScrollView()
+    let shot = UIImageView()
+
+    init(app: AppInfo) {
+        self.app = app
         super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { nil }
 
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .kBg
+        navigationItem.largeTitleDisplayMode = .never
+        let share = UIBarButtonItem(image: UIImage(systemName: "square.and.arrow.up"), primaryAction: UIAction { [weak self] _ in self?.shareLink() })
+        share.accessibilityLabel = "Share link"
+        navigationItem.rightBarButtonItem = share
+        scroll.alwaysBounceVertical = true
+        view.addSubview(scroll)
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: view.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        build()
+        // The list carries what a card needs; the page asks for the rest.
+        Task {
+            if let fuller = try? await Hub.meta(app.hash) {
+                var a = app
+                if a.summary.isEmpty { a.summary = fuller.summary }
+                if a.data.isEmpty { a.data = fuller.data }
+                if a.age.isEmpty { a.age = fuller.age }
+                if a != app { app = a; build() }
+            }
+        }
+    }
+
+    func build() {
+        scroll.subviews.forEach { $0.removeFromSuperview() }
+        let icon = IconView(side: 96)
+        icon.show(app)
+        let name = label(app.name, .title2, .bold)
+        name.accessibilityTraits = .header
+        let maker = label(app.author.isEmpty ? "Krate app" : app.author, .subheadline, color: .kInk2)
+        let allowed = Settings.allows(app.age)
+        let open = button(allowed ? "Open" : "Rated \(app.age)", .filled, big: false) { [weak self] in
+            guard let self else { return }
+            Router.run(self.app)
+        }
+        open.accessibilityLabel = allowed ? "Open \(app.name)" : "\(app.name) is rated \(app.age)"
+        let openRow = stack([open, UIView()], axis: .horizontal)
+        let words = stack([name, maker, openRow], spacing: 4, align: .fill)
+        words.setCustomSpacing(12, after: maker)
+        let head = stack([icon, words], axis: .horizontal, spacing: 16, align: .center)
+
+        // Rating, category and maker in one strip, as a store page reads.
+        let facts = stack([], axis: .horizontal, spacing: 0)
+        facts.distribution = .fillEqually
+        for (title, value) in [("Rating", app.age.isEmpty ? "Any age" : app.age), ("Category", app.categoryWord.isEmpty ? "App" : app.categoryWord),
+                               ("Maker", app.author.isEmpty ? "Unknown" : app.author)] {
+            let t = label(title.uppercased(), .caption2, .semibold, color: .kInk3, lines: 1, align: .center)
+            let v = label(value, .headline, .semibold, color: .kInk2, lines: 1, align: .center)
+            v.adjustsFontSizeToFitWidth = true
+            v.minimumScaleFactor = 0.7
+            let cell = stack([t, v], spacing: 4, align: .fill)
+            cell.isAccessibilityElement = true
+            cell.accessibilityLabel = "\(title): \(value)"
+            facts.addArrangedSubview(cell)
+        }
+        let factsBox = Panel(radius: 16)
+        factsBox.addSubview(facts)
+        facts.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            facts.topAnchor.constraint(equalTo: factsBox.topAnchor, constant: 12),
+            facts.leadingAnchor.constraint(equalTo: factsBox.leadingAnchor, constant: 8),
+            facts.trailingAnchor.constraint(equalTo: factsBox.trailingAnchor, constant: -8),
+            facts.bottomAnchor.constraint(equalTo: factsBox.bottomAnchor, constant: -12),
+        ])
+
+        shot.image = cover(app.name)
+        shot.contentMode = .scaleAspectFill
+        shot.clipsToBounds = true
+        shot.layer.cornerRadius = 18
+        shot.layer.cornerCurve = .continuous
+        shot.isAccessibilityElement = true
+        shot.accessibilityLabel = "Picture of \(app.name)"
+        shot.heightAnchor.constraint(equalTo: shot.widthAnchor, multiplier: 0.56).isActive = true
+        Task { [weak self] in if let img = await Pics.get("shot", self?.app.hash ?? "") { self?.shot.image = img } }
+
+        var parts: [UIView] = [head, factsBox, shot]
+        if !allowed {
+            let note = label("This iPhone opens apps rated up to \(Settings.age). You can change that in Settings.", .footnote, color: .kInk2)
+            parts.insert(note, at: 1)
+        }
+        parts.append(section("About", [label(app.summary.isEmpty ? "\(app.name) is a Krate app by \(app.author.isEmpty ? "its maker" : app.author)." : app.summary, .body)]))
+
+        var can: [UIView] = app.data.map { line(symbol: "checkmark.shield", $0) }
+        if can.isEmpty { can = [line(symbol: "checkmark.shield", "It keeps nothing about you, and asks before it uses anything on this iPhone.")] }
+        can.append(label("Before it opens, Krate shows what it wants to use, and you decide. It asks every time.", .footnote, color: .kInk3))
+        parts.append(section("What it can do", can))
+
+        let report = button("Report a problem", .tinted, image: "exclamationmark.bubble", big: true) { [weak self] in self?.report() }
+        let share = button("Share link", .tinted, image: "square.and.arrow.up", big: true) { [weak self] in self?.shareLink() }
+        let actions = stack([share, report], axis: .vertical, spacing: 10)
+        parts.append(actions)
+        parts.append(label("Every app on Krate is checked before it's listed. Report anything that looks wrong and Krate will look at it.", .footnote, color: .kInk3))
+
+        let all = stack(parts, spacing: 20)
+        all.setCustomSpacing(16, after: head)
+        scroll.addSubview(all)
+        all.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            all.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 12),
+            all.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 20),
+            all.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -20),
+            all.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -32),
+            all.widthAnchor.constraint(lessThanOrEqualToConstant: 720),
+        ])
+    }
+
+    func section(_ title: String, _ body: [UIView]) -> UIView {
+        let t = label(title, .title3, .bold)
+        t.accessibilityTraits = .header
+        return stack([t] + body, spacing: 10)
+    }
+
+    func line(symbol: String, _ words: String) -> UIView {
+        let g = UIImageView(image: UIImage(systemName: symbol))
+        g.tintColor = .kGreen
+        g.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
+        g.setContentHuggingPriority(.required, for: .horizontal)
+        let l = label(words, .body)
+        let row = stack([g, l], axis: .horizontal, spacing: 10, align: .firstBaseline)
+        row.isAccessibilityElement = true
+        row.accessibilityLabel = words
+        return row
+    }
+
+    func shareLink() {
+        guard let url = URL(string: app.link) else { return }
+        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = view
+        present(sheet, animated: true)
+    }
+
+    func report() {
+        let r = ReportVC(app: app)
+        r.onBlocked = { [weak self] in self?.navigationController?.popToRootViewController(animated: true) }
+        present(UINavigationController(rootViewController: r), animated: true)
+    }
+}
+
+// MARK: - Report and Block
+
+final class ReportVC: UIViewController {
+    let app: AppInfo
+    var onBlocked: (() -> Void)?
+    let reasons = [("scam", "It's a scam or misleading", "Asks for money, passwords or personal details"),
+                   ("harmful", "It's harmful or offensive", "Violence, hate, or not right for its rating"),
+                   ("copyright", "It copies someone else's work", "Their app, name, art or music"),
+                   ("broken", "It doesn't work", "It won't open, or stops working"),
+                   ("other", "Something else", "Tell Krate in a few words below")]
+    var picked: String?
+    var rows: [UIButton] = []
+    let note = UITextView()
+    var send: UIButton!
+    let content = UIStackView()
+
+    init(app: AppInfo) {
+        self.app = app
+        super.init(nibName: nil, bundle: nil)
+        if let s = sheetPresentationController {
+            s.detents = [.large()]
+            s.prefersGrabberVisible = true
+        }
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .kBg
+        title = "Report"
+        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+        let scroll = UIScrollView()
+        scroll.keyboardDismissMode = .interactive
+        scroll.followsKeyboard()
+        view.addSubview(scroll)
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        content.axis = .vertical
+        content.spacing = 10
+        scroll.addSubview(content)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: view.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            content.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 16),
+            content.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 20),
+            content.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -20),
+            content.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
+        ])
+        askView()
+    }
+
+    func askView() {
+        content.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let head = label("What's wrong with \(app.name)?", .title2, .bold)
+        head.accessibilityTraits = .header
+        content.addArrangedSubview(head)
+        content.addArrangedSubview(label("Krate reads every report. You don't need an account, and the maker isn't told who sent it.", .subheadline, color: .kInk2))
+        content.setCustomSpacing(18, after: content.arrangedSubviews.last!)
+        rows = reasons.map { why, title, hint in
+            var c = UIButton.Configuration.filled()
+            c.baseBackgroundColor = .kPanel
+            c.baseForegroundColor = .kInk
+            c.cornerStyle = .large
+            c.title = title
+            c.subtitle = hint
+            c.titleAlignment = .leading
+            c.image = UIImage(systemName: "circle")
+            c.imagePlacement = .leading
+            c.imagePadding = 12
+            c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in var a = a; a.font = kFont(.body, .semibold); return a }
+            c.subtitleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
+                var a = a
+                a.font = kFont(.footnote)
+                a.foregroundColor = .kInk2
+                return a
+            }
+            c.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14)
+            let b = UIButton(configuration: c, primaryAction: UIAction { [weak self] _ in self?.choose(why) })
+            b.contentHorizontalAlignment = .leading
+            b.accessibilityLabel = title
+            b.accessibilityHint = hint
+            return b
+        }
+        rows.forEach { content.addArrangedSubview($0) }
+        content.setCustomSpacing(18, after: rows.last!)
+        content.addArrangedSubview(label("Anything else? (optional)", .subheadline, .semibold, color: .kInk2))
+        note.font = kFont(.body)
+        note.adjustsFontForContentSizeCategory = true
+        note.backgroundColor = .kPanel
+        note.textColor = .kInk
+        note.layer.cornerRadius = 14
+        note.layer.cornerCurve = .continuous
+        note.textContainerInset = UIEdgeInsets(top: 12, left: 10, bottom: 12, right: 10)
+        note.heightAnchor.constraint(greaterThanOrEqualToConstant: 96).isActive = true
+        note.isScrollEnabled = false
+        note.accessibilityLabel = "Anything else, optional"
+        content.addArrangedSubview(note)
+        content.setCustomSpacing(18, after: note)
+        send = button("Send report", .filled) { [weak self] in self?.sendReport() }
+        send.isEnabled = false
+        content.addArrangedSubview(send)
+        if !app.author.isEmpty {
+            content.addArrangedSubview(button("Block \(app.author)", .plain, big: true) { [weak self] in self?.confirmBlock() })
+        }
+    }
+
+    func choose(_ why: String) {
+        picked = why
+        UISelectionFeedbackGenerator().selectionChanged()
+        for (i, b) in rows.enumerated() {
+            let on = reasons[i].0 == why
+            var c = b.configuration!
+            c.image = UIImage(systemName: on ? "checkmark.circle.fill" : "circle")
+            c.baseBackgroundColor = on ? .kAccentSoft : .kPanel
+            c.imageColorTransformer = UIConfigurationColorTransformer { _ in on ? .kAccent : .kInk3 }
+            b.configuration = c
+            b.accessibilityTraits = on ? [.button, .selected] : .button
+        }
+        send.isEnabled = true
+    }
+
+    func sendReport() {
+        guard let why = picked else { return }
+        send.configuration?.showsActivityIndicator = true
+        send.isEnabled = false
+        let words = note.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            let sent = (try? await Hub.json("/report/app/\(app.hash)", method: "POST",
+                                            body: ["why": why == "broken" ? "other" : why,
+                                                   "note": ([why == "broken" ? "It doesn't work." : "", words].filter { !$0.isEmpty }.joined(separator: " ")) + " (from the iPhone Player)"])) != nil
+            print("report: \(why) \(sent ? "sent" : "failed")")
+            if sent {
+                var list = Settings.reports
+                list.insert(SentReport(hash: app.hash, name: app.name, why: reasons.first { $0.0 == why }?.1 ?? why, at: Date()), at: 0)
+                Settings.reports = Array(list.prefix(100))
+                Settings.post(.kList)
+                doneView()
+            } else {
+                send.configuration?.showsActivityIndicator = false
+                send.isEnabled = true
+                Router.say("Your report didn't send", "Check Wi-Fi or mobile data, then tap Send report again.")
+            }
+        }
+    }
+
+    func doneView() {
+        content.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let glyph = UIImageView(image: UIImage(systemName: "checkmark.circle.fill"))
+        glyph.tintColor = .kGreen
+        glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 56)
+        glyph.contentMode = .center
+        content.addArrangedSubview(glyph)
+        content.addArrangedSubview(label("Thanks. Krate will look at it.", .title2, .bold, align: .center))
+        content.addArrangedSubview(label("\(app.name) is off the list while Krate reviews your report. You'll find it under Reports you've sent in Settings.", .body, color: .kInk2, align: .center))
+        content.setCustomSpacing(24, after: content.arrangedSubviews.last!)
+        content.addArrangedSubview(button("Done", .filled) { [weak self] in self?.dismiss(animated: true) })
+        if !app.author.isEmpty && !Settings.blocked.contains(app.author) {
+            content.addArrangedSubview(button("Also block \(app.author)", .tinted) { [weak self] in self?.confirmBlock() })
+        }
+        UIAccessibility.post(notification: .screenChanged, argument: content.arrangedSubviews[1])
+    }
+
+    func confirmBlock() {
+        let a = UIAlertController(title: "Block \(app.author)?",
+                                  message: "You won't see their apps, and their links won't open here. You can unblock them in Settings.",
+                                  preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "Block", style: .destructive) { [weak self] _ in self?.block() })
+        a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        present(a, animated: true)
+    }
+
+    func block() {
+        if !Settings.blocked.contains(app.author) { Settings.blocked.append(app.author) }
+        print("block: \(app.author)")
+        let who = app.author
+        let after = onBlocked
+        dismiss(animated: true) {
+            after?()
+            toast("\(who) is blocked")
+        }
+    }
+}
+
+// MARK: - One app, running
+
+/// The page's state, read every quarter second while an app opens: the
+/// web Player keeps it in window.__krate (player.js `report`).
+let probe = """
+const r = window.__krate || {};
+const failed = r.exit !== undefined || !!r.trap || r.state === 'refused' || !!r.error || !!r.sceneRefused;
+let gpu = null;
+if (r.needs3d && failed) {
+  try { gpu = !!(navigator.gpu && await navigator.gpu.requestAdapter()); } catch (e) { gpu = false; }
+}
+const rows = r.state === 'consent'
+  ? [...document.querySelectorAll('#consentRows li:not(.away) span b')].map((b) => b.textContent.trim()).filter(Boolean)
+  : [];
+return JSON.stringify({
+  state: r.state || '', words: (document.getElementById('loadingWords') || {}).textContent || '',
+  exit: r.exit === undefined ? null : r.exit, trap: r.trap || null, refused: r.refused || null,
+  scene: r.sceneRefused || null, error: r.error ? String(r.error).slice(0, 300) : null,
+  store: r.storeKey || null, needs3d: !!r.needs3d, gpu, rows,
+});
+"""
+
+/// One app, full screen, the way the other Krate Players run one: Krate's
+/// launch screen while it opens, then no bar over it, and Krate's menu
+/// under the clock -- touch and hold the top -- with Close, Restart,
+/// Share, Allowed and Report (Report carries Block). Anything that goes
+/// wrong is said in plain words with the button that fixes it.
+final class AppVC: UIViewController, WKUIDelegate, WKNavigationDelegate, UIGestureRecognizerDelegate {
+    var app: AppInfo
+    var web: WKWebView!
+    let band = UIView()
+    static let bandBelowClock: CGFloat = 20
+    var menuShade: UIView?
+    let launch = LaunchView()
+    var problem: UIView?
+    var poll: Timer?
+    var started = Date()
+    var lastState = ""
+    var rows: [String] = []
+    var store: String?
+    var settled = false
+    var done = false
+
+    init(app: AppInfo) {
+        self.app = app
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .allButUpsideDown }
+    override var prefersHomeIndicatorAutoHidden: Bool { settled }
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { settled ? .bottom : [] }
+
     override func loadView() {
         let root = UIView()
-        root.backgroundColor = .black
+        root.backgroundColor = .kBg
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
@@ -253,15 +1821,21 @@ final class AppVC: UIViewController, WKUIDelegate, UIGestureRecognizerDelegate {
         config.applicationNameForUserAgent = "Mobile/15E148 KratePlayer/1"
         web = WKWebView(frame: .zero, configuration: config)
         web.uiDelegate = self
+        web.navigationDelegate = self
         web.isInspectable = true
+        web.isOpaque = false
+        web.backgroundColor = .kBg
+        web.scrollView.backgroundColor = .kBg
         web.translatesAutoresizingMaskIntoConstraints = false
         band.translatesAutoresizingMaskIntoConstraints = false
         band.isAccessibilityElement = true
         band.accessibilityLabel = "Krate's menu"
-        band.accessibilityHint = "Touch and hold for Close, Restart, Share, Access and Report"
+        band.accessibilityHint = "Touch and hold for Close, Restart, Share, Allowed and Report"
         band.accessibilityTraits = .button
+        launch.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(web)
         root.addSubview(band)
+        root.addSubview(launch)
         // The app keeps out of the band under the clock, as on the native
         // Players: the hold there is Krate's, never the app's.
         NSLayoutConstraint.activate([
@@ -273,51 +1847,242 @@ final class AppVC: UIViewController, WKUIDelegate, UIGestureRecognizerDelegate {
             web.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             web.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             web.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            launch.topAnchor.constraint(equalTo: root.topAnchor),
+            launch.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            launch.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            launch.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
         hold.minimumPressDuration = 0.5
         hold.allowableMovement = 14
         band.addGestureRecognizer(hold)
+        launch.onClose = { [weak self] in self?.close() }
         view = root
-    }
-
-    override var prefersStatusBarHidden: Bool { false }
-    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
-
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        navigationController?.setNavigationBarHidden(Settings.allows(age), animated: animated)
-    }
-
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        navigationController?.setNavigationBarHidden(false, animated: animated)
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = name
-        navigationItem.largeTitleDisplayMode = .never
-        // The age gate at the door, for an app reached by a link. No app
-        // runs, so the bar and its back button stay.
-        guard Settings.allows(age) else {
-            let note = UILabel()
-            note.text = "\(name) is rated \(age), and this phone only opens apps rated up to \(Settings.age). Whoever looks after this phone can change that in Krate's settings."
-            note.numberOfLines = 0
-            note.textAlignment = .center
-            note.textColor = .secondaryLabel
-            note.backgroundColor = .systemBackground
-            view = note
-            print("gate: \(name) \(age) over \(Settings.age)")
-            return
-        }
-        web.load(URLRequest(url: URL(string: "\(Settings.hub)/run/\(appHash)")!))
-        print("open: \(name) \(appHash.prefix(12))")
+        start()
     }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        if Settings.allows(age) { showGrab() }
+    func start() {
+        problem?.removeFromSuperview()
+        problem = nil
+        launch.show(app)
+        settled = false
+        done = false
+        lastState = ""
+        rows = []
+        started = Date()
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
+        web.load(URLRequest(url: Hub.url("/run/\(app.hash)")))
+        print("open: \(app.name) \(app.hash.prefix(12))")
+        every(0.25)
+    }
+
+    func every(_ seconds: TimeInterval) {
+        poll?.invalidate()
+        poll = Timer.scheduledTimer(withTimeInterval: seconds, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+    }
+
+    func stop() {
+        poll?.invalidate()
+        poll = nil
+        web.stopLoading()
+        web.loadHTMLString("", baseURL: nil)
+    }
+
+    func close() {
+        stop()
+        dismiss(animated: true)
+    }
+
+    func tick() {
+        guard !done else { return }
+        web.callAsyncJavaScript(probe, arguments: [:], in: nil, in: .page) { [weak self] result in
+            guard let self, case .success(let v) = result, let s = v as? String,
+                  let o = (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any] else { return }
+            self.saw(o)
+        }
+        if !settled && problem == nil && lastState != "consent" && Date().timeIntervalSince(started) > 30 { slow() }
+    }
+
+    func saw(_ o: [String: Any]) {
+        guard !done else { return }
+        let state = o["state"] as? String ?? ""
+        if let s = o["store"] as? String { store = s }
+        if state == "consent", let r = o["rows"] as? [String], !r.isEmpty { rows = r }
+        let exit = o["exit"] as? Int
+        let trap = o["trap"] as? String
+        let refused = o["refused"] as? [String: Any]
+        let failed = exit != nil || trap != nil || state == "refused" || o["error"] is String
+        defer { lastState = state }
+
+        // A 3D app on a phone with no 3D device: said as that, never as a crash.
+        if (o["needs3d"] as? Bool) == true, (o["gpu"] as? Bool) == false, failed || o["scene"] is String {
+            print("problem: no 3D device")
+            return needs3D()
+        }
+        if state == "refused" {
+            let title = refused?["title"] as? String ?? ""
+            // Cancel on the permission sheet: the person said no; close.
+            if title == "Not opened" { print("consent: cancelled"); return close() }
+            print("problem: refused \(title)")
+            return show(problem: ProblemView(symbol: "exclamationmark.triangle", tint: .kOrange,
+                                             title: title.isEmpty ? "\(app.name) didn't open" : title,
+                                             words: refused?["words"] as? String ?? "Something stopped it opening.",
+                                             actions: [("Try again", .filled, { [weak self] in self?.start() }),
+                                                       ("Close", .plain, { [weak self] in self?.close() })]))
+        }
+        if let exit {
+            print("problem: exit \(exit)")
+            return exit == 0 ? ended() : crashed()
+        }
+        if trap != nil { print("problem: trap"); return crashed() }
+        if o["error"] is String, !settled { print("problem: page error"); return crashed() }
+
+        switch state {
+        case "consent":
+            // The page's own sheet rises from the bottom: Krate's launch
+            // screen steps aside for it.
+            if lastState != "consent" { launch.hide() }
+            remember(allowed: nil)
+        case "app", "signin", "file":
+            if lastState == "consent" { remember(allowed: rows) }
+            else if !settled { remember(allowed: rows.isEmpty ? [] : rows) }
+            if !settled { settle() }
+        default:
+            launch.progress(o["words"] as? String ?? "", since: started)
+        }
+    }
+
+    func remember(allowed: [String]?) {
+        Settings.opened(app, store: store, allowed: allowed)
+    }
+
+    func settle() {
+        settled = true
+        every(1)
+        launch.hide()
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
+        setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+        showGrab()
+        UIAccessibility.post(notification: .screenChanged, argument: web)
+    }
+
+    // MARK: plain words when it goes wrong
+
+    func show(problem view: UIView) {
+        done = true
+        poll?.invalidate()
+        problem?.removeFromSuperview()
+        launch.hide()
+        problem = view
+        view.translatesAutoresizingMaskIntoConstraints = false
+        self.view.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.topAnchor.constraint(equalTo: self.view.topAnchor),
+            view.leadingAnchor.constraint(equalTo: self.view.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: self.view.trailingAnchor),
+            view.bottomAnchor.constraint(equalTo: self.view.bottomAnchor),
+        ])
+        view.alpha = 0
+        UIView.animate(withDuration: 0.25) { view.alpha = 1 }
+        UIAccessibility.post(notification: .screenChanged, argument: view)
+    }
+
+    func needs3D() {
+        let newer: Bool
+        if #available(iOS 26.0, *) { newer = true } else { newer = false }
+        show(problem: ProblemView(
+            symbol: "cube.transparent", tint: .kAccent,
+            title: "\(app.name) needs 3D graphics this iPhone can't give it yet",
+            words: newer ? "It runs on iPhone models with 3D graphics for apps, and on a computer from its link."
+                : "It runs on iPhone with iOS 26. Update this iPhone in Settings, General, Software Update.",
+            actions: [("Share link", .tinted, { [weak self] in self?.menuShare() }),
+                      ("Close", .plain, { [weak self] in self?.close() })]))
+    }
+
+    func crashed() {
+        show(problem: ProblemView(
+            symbol: "exclamationmark.triangle", tint: .kOrange,
+            title: "\(app.name) stopped working",
+            words: "Something inside the app went wrong. Try again, and if it keeps happening, let Krate know.",
+            actions: [("Try again", .filled, { [weak self] in self?.start() }),
+                      ("Report a problem", .tinted, { [weak self] in self?.menuReport() }),
+                      ("Close", .plain, { [weak self] in self?.close() })]))
+    }
+
+    func ended() {
+        show(problem: ProblemView(
+            symbol: "checkmark.circle", tint: .kGreen, title: "\(app.name) has finished",
+            words: "It closed itself. You can open it again whenever you like.",
+            actions: [("Open again", .filled, { [weak self] in self?.start() }),
+                      ("Close", .plain, { [weak self] in self?.close() })]))
+    }
+
+    func offline() {
+        show(problem: ProblemView(
+            symbol: "wifi.slash", tint: .kInk3, title: "Krate can't reach the internet",
+            words: "\(app.name) opens from Krate over the internet. Check Wi-Fi or mobile data, then try again.",
+            actions: [("Try again", .filled, { [weak self] in self?.start() }),
+                      ("Close", .plain, { [weak self] in self?.close() })]))
+    }
+
+    func slow() {
+        show(problem: ProblemView(
+            symbol: "hourglass", tint: .kInk3, title: "This is taking longer than usual",
+            words: "The connection may be slow. Keep waiting, or try again.",
+            actions: [("Keep waiting", .filled, { [weak self] in
+                guard let self else { return }
+                self.problem?.removeFromSuperview()
+                self.problem = nil
+                self.done = false
+                self.started = Date()
+                self.launch.show(self.app)
+                self.every(0.25)
+            }), ("Try again", .tinted, { [weak self] in self?.start() }),
+               ("Close", .plain, { [weak self] in self?.close() })]))
+    }
+
+    func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { failedLoad(e) }
+    func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { failedLoad(e) }
+    func failedLoad(_ e: Error) {
+        let code = (e as NSError).code
+        guard code != NSURLErrorCancelled, code != 102 /* frame load interrupted */ else { return }
+        print("problem: load \(code)")
+        offline()
+    }
+
+    /// The app's own links leave for Safari; the hub's pages stay here.
+    func webView(_ w: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = action.request.url, action.targetFrame?.isMainFrame ?? true else { return decisionHandler(.allow) }
+        let home = URL(string: Settings.hub)?.host
+        if url.scheme == "about" || url.host == home || lastState == "signin" || action.navigationType == .other && url.host == nil {
+            return decisionHandler(.allow)
+        }
+        if ["http", "https", "mailto", "tel", "sms"].contains(url.scheme ?? "") {
+            UIApplication.shared.open(url)
+            return decisionHandler(.cancel)
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for action: WKNavigationAction,
+                 windowFeatures f: WKWindowFeatures) -> WKWebView? {
+        if let url = action.request.url { UIApplication.shared.open(url) }
+        return nil
+    }
+
+    // Camera and microphone: the web Player's own sheet asked already, and
+    // iOS asks once more for the app. Nothing is granted silently.
+    func webView(_ w: WKWebView, requestMediaCapturePermissionFor o: WKSecurityOrigin,
+                 initiatedByFrame f: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        decisionHandler(.prompt)
     }
 
     @objc func held(_ g: UILongPressGestureRecognizer) {
@@ -344,6 +2109,7 @@ final class AppVC: UIViewController, WKUIDelegate, UIGestureRecognizerDelegate {
         if shown < 3 {
             UserDefaults.standard.set(shown + 1, forKey: "krate-menu-hints")
             let hint = PaddedLabel()
+            hint.inset = UIEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
             hint.text = "Touch and hold the top for Krate's menu"
             hint.font = .systemFont(ofSize: 13)
             hint.textColor = .white
@@ -393,7 +2159,7 @@ final class AppVC: UIViewController, WKUIDelegate, UIGestureRecognizerDelegate {
             ("xmark", "Close", "Close", #selector(menuClose)),
             ("arrow.clockwise", "Restart", "Restart", #selector(menuRestart)),
             ("square.and.arrow.up", "Share", "Share this app", #selector(menuShare)),
-            ("checkmark.shield", "Access", "What it can use", #selector(menuAccess)),
+            ("checkmark.shield", "Allowed", "What it can use", #selector(menuAccess)),
             ("exclamationmark.bubble", "Report", "Report a problem", #selector(menuReport)),
         ]
         for (i, (icon, word, said, action)) in items.enumerated() {
@@ -429,6 +2195,7 @@ final class AppVC: UIViewController, WKUIDelegate, UIGestureRecognizerDelegate {
         UIView.animate(withDuration: 0.32, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0) {
             glass.transform = .identity
         }
+        UIAccessibility.post(notification: .screenChanged, argument: row.arrangedSubviews.first)
         print("menu: shown")
     }
 
@@ -445,17 +2212,17 @@ final class AppVC: UIViewController, WKUIDelegate, UIGestureRecognizerDelegate {
 
     @objc func menuClose() {
         liftMenu()
-        navigationController?.popViewController(animated: true)
+        close()
     }
 
     @objc func menuRestart() {
         liftMenu()
-        web.reload()
+        start()
     }
 
     @objc func menuShare() {
         liftMenu()
-        let link = URL(string: "\(Settings.hub)/run/\(appHash)")!
+        guard let link = URL(string: app.link) else { return }
         let sheet = UIActivityViewController(activityItems: [link], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = view
         present(sheet, animated: true)
@@ -463,10 +2230,11 @@ final class AppVC: UIViewController, WKUIDelegate, UIGestureRecognizerDelegate {
 
     @objc func menuAccess() {
         liftMenu()
-        let said = uses.isEmpty
-            ? "It asks before it uses anything: the sheet before it opens names each thing, every time."
-            : uses.map { "\u{2022} \($0)" }.joined(separator: "\n")
-        let alert = UIAlertController(title: "What \(name) can use", message: said, preferredStyle: .alert)
+        let lines = rows.isEmpty ? app.data : rows
+        let said = lines.isEmpty
+            ? "Nothing. It asked for nothing on this iPhone, and keeps nothing about you."
+            : lines.map { "\u{2022} \($0)" }.joined(separator: "\n")
+        let alert = UIAlertController(title: rows.isEmpty ? "What \(app.name) can use" : "You allowed \(app.name) to", message: said, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default))
         present(alert, animated: true)
     }
@@ -475,210 +2243,1707 @@ final class AppVC: UIViewController, WKUIDelegate, UIGestureRecognizerDelegate {
     /// about an app they do not want.
     @objc func menuReport() {
         liftMenu()
-        let sheet = UIAlertController(title: "Report \(name)", message: "Tell Krate what is wrong with it. No account needed.",
-                                      preferredStyle: .actionSheet)
-        let reasons = [("scam", "It is a scam"), ("harmful", "It is harmful or offensive"),
-                       ("copyright", "It copies someone else's work"), ("other", "Something else")]
-        for (why, words) in reasons {
-            sheet.addAction(UIAlertAction(title: words, style: .default) { [weak self] _ in self?.report(why) })
+        let r = ReportVC(app: app)
+        r.onBlocked = { [weak self] in self?.close() }
+        present(UINavigationController(rootViewController: r), animated: true)
+    }
+}
+
+/// Krate's launch screen while an app opens: its icon, name and maker over
+/// a bar that fills. While the permission sheet is up it steps back to
+/// the top and lets touches through to the sheet.
+final class LaunchView: UIView {
+    let icon = IconView(side: 96)
+    let name = label("", .title2, .bold, lines: 2, align: .center)
+    let maker = label("", .subheadline, color: .kInk2, lines: 1, align: .center)
+    let bar = UIProgressView(progressViewStyle: .default)
+    let words = label("", .footnote, color: .kInk3, lines: 2, align: .center)
+    let shut = UIButton(type: .system)
+    var onClose: (() -> Void)?
+    var groupY: NSLayoutConstraint!
+    var passThrough = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .kBg
+        bar.progressTintColor = .kAccent
+        bar.trackTintColor = .kRaised
+        bar.layer.cornerRadius = 2
+        bar.clipsToBounds = true
+        let group = stack([icon, name, maker, bar, words], spacing: 8, align: .center)
+        group.setCustomSpacing(18, after: icon)
+        group.setCustomSpacing(22, after: maker)
+        addSubview(group)
+        group.translatesAutoresizingMaskIntoConstraints = false
+        var c = UIButton.Configuration.gray()
+        c.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .bold))
+        c.cornerStyle = .capsule
+        c.baseForegroundColor = .kInk2
+        shut.configuration = c
+        shut.accessibilityLabel = "Close"
+        shut.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .primaryActionTriggered)
+        addSubview(shut)
+        shut.translatesAutoresizingMaskIntoConstraints = false
+        groupY = group.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -20)
+        NSLayoutConstraint.activate([
+            groupY,
+            group.centerXAnchor.constraint(equalTo: centerXAnchor),
+            group.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -64),
+            bar.widthAnchor.constraint(equalToConstant: 180),
+            bar.heightAnchor.constraint(equalToConstant: 4),
+            shut.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 8),
+            shut.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            shut.widthAnchor.constraint(equalToConstant: 36),
+            shut.heightAnchor.constraint(equalToConstant: 36),
+        ])
+        accessibilityViewIsModal = false
+    }
+    required init?(coder: NSCoder) { nil }
+
+    func show(_ app: AppInfo) {
+        icon.show(app)
+        name.text = app.name
+        maker.text = app.author.isEmpty ? "" : "by \(app.author)"
+        maker.isHidden = app.author.isEmpty
+        bar.setProgress(0.08, animated: false)
+        bar.isHidden = false
+        words.isHidden = false
+        words.text = "Opening\u{2026}"
+        passThrough = false
+        backgroundColor = .kBg
+        groupY.constant = -20
+        isHidden = false
+        alpha = 1
+        bar.isAccessibilityElement = true
+        bar.accessibilityLabel = "Opening \(app.name)"
+    }
+
+    /// The page's own words for each step, and a bar that keeps moving.
+    func progress(_ said: String, since: Date) {
+        let step: Float
+        switch said {
+        case let s where s.hasPrefix("Starting"): step = 0.85
+        case let s where s.hasPrefix("Checking"): step = 0.55
+        case let s where s.hasPrefix("Getting"): step = 0.65
+        case let s where s.hasPrefix("Opening the file"), let s where s.hasPrefix("Opening the app"): step = 0.3
+        default: step = 0.15
         }
-        sheet.addAction(UIAlertAction(title: author.isEmpty ? "Block this publisher" : "Block \(author)",
-                                      style: .destructive) { [weak self] _ in self?.block() })
+        let creep = Float(min(0.9, Date().timeIntervalSince(since) / 10))
+        let p = max(bar.progress, min(0.92, max(step, creep)))
+        bar.setProgress(p, animated: true)
+        let text = said.replacingOccurrences(of: "...", with: "\u{2026}")
+        if !text.isEmpty, text != words.text { words.text = text }
+    }
+
+    func toConsent() {
+        bar.setProgress(1, animated: true)
+        passThrough = true
+        UIView.animate(withDuration: 0.35, delay: 0, options: [.curveEaseOut]) {
+            self.bar.isHidden = true
+            self.words.isHidden = true
+            self.backgroundColor = .clear
+            self.groupY.constant = -self.bounds.height * 0.27
+            self.layoutIfNeeded()
+        }
+    }
+
+    func hide() {
+        bar.setProgress(1, animated: true)
+        UIView.animate(withDuration: 0.3) { self.alpha = 0 } completion: { _ in self.isHidden = true }
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        if passThrough && hit !== shut && !(hit?.isDescendant(of: shut) ?? false) { return nil }
+        return hit
+    }
+}
+
+/// A full-screen problem: a symbol, plain words, and the buttons that fix it.
+final class ProblemView: UIView {
+    init(symbol: String, tint: UIColor, title: String, words: String,
+         actions: [(String, ButtonLook, () -> Void)]) {
+        super.init(frame: .zero)
+        backgroundColor = .kBg
+        let glyph = UIImageView(image: UIImage(systemName: symbol))
+        glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 34, weight: .semibold)
+        glyph.tintColor = tint
+        glyph.contentMode = .center
+        let disc = UIView()
+        disc.backgroundColor = tint.withAlphaComponent(0.14)
+        disc.layer.cornerRadius = 40
+        disc.addSubview(glyph)
+        disc.translatesAutoresizingMaskIntoConstraints = false
+        glyph.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            disc.widthAnchor.constraint(equalToConstant: 80), disc.heightAnchor.constraint(equalToConstant: 80),
+            glyph.centerXAnchor.constraint(equalTo: disc.centerXAnchor), glyph.centerYAnchor.constraint(equalTo: disc.centerYAnchor),
+        ])
+        let t = label(title, .title2, .bold, align: .center)
+        t.accessibilityTraits = .header
+        let w = label(words, .body, color: .kInk2, align: .center)
+        let buttons = actions.map { button($0.0, $0.1, action: $0.2) }
+        let column = stack(buttons, spacing: 10)
+        let group = stack([disc, t, w], spacing: 10, align: .center)
+        group.setCustomSpacing(20, after: disc)
+        let all = stack([group, column], spacing: 28)
+        let scroll = UIScrollView()
+        addSubview(scroll)
+        scroll.addSubview(all)
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        all.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            all.centerXAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerXAnchor),
+            all.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -56),
+            all.widthAnchor.constraint(lessThanOrEqualToConstant: 440).withPriority(.required),
+            all.topAnchor.constraint(greaterThanOrEqualTo: scroll.contentLayoutGuide.topAnchor, constant: 24),
+            all.bottomAnchor.constraint(lessThanOrEqualTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
+            all.centerYAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerYAnchor).withPriority(.defaultHigh),
+            scroll.contentLayoutGuide.heightAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.heightAnchor),
+        ])
+        accessibilityViewIsModal = true
+    }
+    required init?(coder: NSCoder) { nil }
+}
+
+extension NSLayoutConstraint {
+    func withPriority(_ p: UILayoutPriority) -> NSLayoutConstraint {
+        priority = p
+        return self
+    }
+}
+
+// MARK: - Library
+
+final class LibraryVC: UITableViewController {
+    var items: [Opened] = []
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Library"
+        navigationController?.navigationBar.prefersLargeTitles = true
+        tableView.backgroundColor = .kBg
+        tableView.register(LibraryCell.self, forCellReuseIdentifier: "lib")
+        let gear = UIBarButtonItem(image: UIImage(systemName: "gearshape"), primaryAction: UIAction { [weak self] _ in
+            self?.navigationController?.pushViewController(SettingsVC(), animated: true)
+        })
+        gear.accessibilityLabel = "Settings"
+        let file = UIBarButtonItem(image: UIImage(systemName: "doc.badge.plus"), primaryAction: UIAction { _ in Router.pickFile() })
+        file.accessibilityLabel = "Open a file"
+        navigationItem.rightBarButtonItems = [gear, file]
+        NotificationCenter.default.addObserver(forName: .kLibrary, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reload() }
+        }
+        reload()
+    }
+
+    func reload() {
+        items = Settings.library
+        tableView.reloadData()
+        if items.isEmpty {
+            var c = UIContentUnavailableConfiguration.empty()
+            c.image = UIImage(systemName: "square.stack")
+            c.text = "Apps you open show up here"
+            c.secondaryText = "Open a Krate link someone sent you, or a .krate file from Files, Messages or WhatsApp."
+            c.textProperties.font = kFont(.title3, .semibold)
+            c.secondaryTextProperties.color = .kInk2
+            var b = UIButton.Configuration.filled()
+            b.title = "Open a file"
+            b.baseBackgroundColor = .kButton
+            b.cornerStyle = .capsule
+            c.button = b
+            c.buttonProperties.primaryAction = UIAction { _ in Router.pickFile() }
+            contentUnavailableConfiguration = c
+        } else {
+            contentUnavailableConfiguration = nil
+        }
+    }
+
+    override func numberOfSections(in t: UITableView) -> Int { 1 }
+    override func tableView(_ t: UITableView, numberOfRowsInSection s: Int) -> Int { items.count }
+    override func tableView(_ t: UITableView, titleForFooterInSection s: Int) -> String? {
+        items.isEmpty ? nil : "Swipe left on an app to remove it or clear what it keeps on this iPhone."
+    }
+
+    override func tableView(_ t: UITableView, cellForRowAt i: IndexPath) -> UITableViewCell {
+        let cell = t.dequeueReusableCell(withIdentifier: "lib", for: i) as! LibraryCell
+        let o = items[i.row]
+        cell.show(o)
+        cell.onOpen = { Router.run(o.app) }
+        return cell
+    }
+
+    override func tableView(_ t: UITableView, didSelectRowAt i: IndexPath) {
+        t.deselectRow(at: i, animated: true)
+        Router.page(items[i.row].app, from: self)
+    }
+
+    override func tableView(_ t: UITableView, trailingSwipeActionsConfigurationForRowAt i: IndexPath) -> UISwipeActionsConfiguration? {
+        let o = items[i.row]
+        let remove = UIContextualAction(style: .destructive, title: "Remove") { _, _, done in
+            Settings.library.removeAll { $0.app.hash == o.app.hash }
+            done(true)
+        }
+        remove.image = UIImage(systemName: "trash")
+        let clear = UIContextualAction(style: .normal, title: "Clear data") { [weak self] _, _, done in
+            self?.confirmClear(o)
+            done(true)
+        }
+        clear.backgroundColor = .kOrange
+        clear.image = UIImage(systemName: "eraser")
+        return UISwipeActionsConfiguration(actions: [remove, clear])
+    }
+
+    override func tableView(_ t: UITableView, contextMenuConfigurationForRowAt i: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
+        let o = items[i.row]
+        return UIContextMenuConfiguration(actionProvider: { [weak self] _ in
+            UIMenu(children: [
+                UIAction(title: "Open", image: UIImage(systemName: "play.fill")) { _ in Router.run(o.app) },
+                UIAction(title: "About this app", image: UIImage(systemName: "info.circle")) { _ in
+                    if let self { Router.page(o.app, from: self) }
+                },
+                UIAction(title: "Permissions and storage", image: UIImage(systemName: "externaldrive")) { _ in
+                    self?.navigationController?.pushViewController(AppDataVC(opened: o), animated: true)
+                },
+                UIAction(title: "Clear its data", image: UIImage(systemName: "eraser")) { _ in self?.confirmClear(o) },
+                UIAction(title: "Remove from Library", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
+                    Settings.library.removeAll { $0.app.hash == o.app.hash }
+                },
+            ])
+        })
+    }
+
+    func confirmClear(_ o: Opened) {
+        confirmClearData(o, from: self)
+    }
+}
+
+/// "Clear its data", the same wherever it is asked.
+@MainActor func confirmClearData(_ o: Opened, from vc: UIViewController, after: (() -> Void)? = nil) {
+    guard let store = o.store else {
+        toast("\(o.app.name) keeps nothing on this iPhone")
+        return
+    }
+    let a = UIAlertController(title: "Clear \(o.app.name)'s data?",
+                              message: "Everything it keeps on this iPhone is deleted: its settings, saved work and files. This can't be undone.",
+                              preferredStyle: .alert)
+    a.addAction(UIAlertAction(title: "Clear data", style: .destructive) { _ in
+        Task {
+            let freed = await DataTool.shared.usage(store: store, clear: true)
+            toast(freed == nil ? "Krate couldn't reach its data. Try again in a moment." : "\(o.app.name)'s data is cleared")
+            after?()
+        }
+    })
+    a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+    vc.present(a, animated: true)
+}
+
+final class LibraryCell: UITableViewCell {
+    let icon = IconView(side: 52)
+    let name = label("", .headline, .semibold, lines: 1)
+    let when = label("", .subheadline, color: .kInk2, lines: 1)
+    var open: UIButton!
+    var onOpen: (() -> Void)?
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        backgroundColor = .kPanel
+        open = button("Open", .tinted, big: false) { [weak self] in self?.onOpen?() }
+        open.setContentHuggingPriority(.required, for: .horizontal)
+        open.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let words = stack([name, when], spacing: 2)
+        let row = stack([icon, words, open], axis: .horizontal, spacing: 14, align: .center)
+        contentView.addSubview(row)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: contentView.layoutMarginsGuide.topAnchor, constant: 2),
+            row.bottomAnchor.constraint(equalTo: contentView.layoutMarginsGuide.bottomAnchor, constant: -2),
+            row.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
+        ])
+        separatorInset = UIEdgeInsets(top: 0, left: 86, bottom: 0, right: 0)
+    }
+    required init?(coder: NSCoder) { nil }
+    func show(_ o: Opened) {
+        icon.show(o.app)
+        name.text = o.app.name
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .full
+        let ago = Date().timeIntervalSince(o.at) < 60 ? "just now" : f.localizedString(for: o.at, relativeTo: Date())
+        when.text = [o.app.author, "Opened \(ago)"].filter { !$0.isEmpty }.joined(separator: " · ")
+        accessibilityLabel = "\(o.app.name), opened \(ago)"
+        accessibilityHint = "Shows the app's page"
+        open.accessibilityLabel = "Open \(o.app.name)"
+    }
+}
+
+/// An app's data in the web Player's storage (IndexedDB 'krate-player' and
+/// the krate-apps/ folder), measured or cleared from a hidden page on the
+/// hub's origin, where the app kept it.
+@MainActor final class DataTool: NSObject, WKNavigationDelegate {
+    static let shared = DataTool()
+    var web: WKWebView?
+    var ready = false
+    var waiting: [CheckedContinuation<Bool, Never>] = []
+
+    func page() async -> WKWebView? {
+        if let web, ready { return web }
+        if web == nil {
+            let w = WKWebView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+            w.navigationDelegate = self
+            web = w
+            w.load(URLRequest(url: Hub.url("/phone/apps?q=%20&age=4%2B")))
+        }
+        let ok = await withCheckedContinuation { waiting.append($0) }
+        return ok ? web : nil
+    }
+
+    func finish(_ ok: Bool) {
+        ready = ok
+        if !ok { web = nil }
+        waiting.forEach { $0.resume(returning: ok) }
+        waiting = []
+    }
+
+    nonisolated func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
+        Task { @MainActor in self.finish(true) }
+    }
+    nonisolated func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) {
+        Task { @MainActor in self.finish(false) }
+    }
+
+    static let script = """
+    const folder = String(store).replace(/[^A-Za-z0-9._~@-]/g, '_').slice(0, 200) || 'app';
+    let bytes = 0;
+    const size = (v) => {
+      if (v == null) return 0;
+      if (v instanceof Blob) return v.size;
+      if (v instanceof ArrayBuffer) return v.byteLength;
+      if (ArrayBuffer.isView(v)) return v.byteLength;
+      if (typeof v === 'string') return v.length;
+      try { return JSON.stringify(v).length; } catch (e) { return 0; }
+    };
+    const range = IDBKeyRange.bound([store], [store, []]);
+    try {
+      const db = await new Promise((ok, no) => {
+        const r = indexedDB.open('krate-player', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('kv');
+        r.onsuccess = () => ok(r.result);
+        r.onerror = () => no(r.error);
+      });
+      bytes += await new Promise((ok) => {
+        let n = 0;
+        const c = db.transaction('kv').objectStore('kv').openCursor(range);
+        c.onsuccess = () => { const cur = c.result; if (!cur) return ok(n); n += size(cur.value); cur.continue(); };
+        c.onerror = () => ok(n);
+      });
+      if (clear) await new Promise((ok) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').delete(range); t.oncomplete = ok; t.onerror = ok; });
+      db.close();
+    } catch (e) {}
+    try {
+      const top = await navigator.storage.getDirectory();
+      const apps = await top.getDirectoryHandle('krate-apps');
+      const walk = async (dir) => { let n = 0; for await (const [, h] of dir.entries()) n += h.kind === 'file' ? (await h.getFile()).size : await walk(h); return n; };
+      const mine = await apps.getDirectoryHandle(folder);
+      bytes += await walk(mine);
+      if (clear) await apps.removeEntry(folder, { recursive: true });
+    } catch (e) {}
+    if (clear) for (const k of Object.keys(localStorage)) if (k.includes(store)) localStorage.removeItem(k);
+    if (forget) localStorage.removeItem('krate.consent.' + store);
+    return bytes;
+    """
+
+    /// Bytes it keeps (and, with `clear`, deletes them). Nil when the hub
+    /// page could not be reached.
+    func usage(store: String, clear: Bool = false, forget: Bool = false) async -> Int? {
+        guard let w = await page() else { return nil }
+        return await withCheckedContinuation { (k: CheckedContinuation<Int?, Never>) in
+            w.callAsyncJavaScript(DataTool.script, arguments: ["store": store, "clear": clear, "forget": forget], in: nil, in: .page) { r in
+                if case .success(let v) = r { k.resume(returning: (v as? NSNumber)?.intValue ?? 0) } else { k.resume(returning: nil) }
+            }
+        }
+    }
+}
+
+// MARK: - Lists of settings
+
+struct Row {
+    enum Kind { case nav, check(Bool), button, danger, info, link }
+    var title: String
+    var detail: String? = nil
+    var value: String? = nil
+    var icon: UIImage? = nil
+    var kind: Kind = .nav
+    var action: (() -> Void)? = nil
+}
+
+struct FormSection {
+    var header: String? = nil
+    var footer: String? = nil
+    var rows: [Row]
+}
+
+/// A grouped list in Settings' own style, built from rows.
+class FormVC: UITableViewController {
+    var sections: [FormSection] = []
+    init() { super.init(style: .insetGrouped) }
+    required init?(coder: NSCoder) { nil }
+    func build() -> [FormSection] { [] }
+    func reload() {
+        sections = build()
+        tableView.reloadData()
+    }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        tableView.backgroundColor = .kBg
+        navigationItem.largeTitleDisplayMode = .never
+        reload()
+    }
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        reload()
+    }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // A header view sized by its own constraints.
+        guard let h = tableView.tableHeaderView else { return }
+        let size = h.systemLayoutSizeFitting(CGSize(width: tableView.bounds.width, height: 0),
+                                             withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+        if abs(h.frame.height - size.height) > 0.5 {
+            h.frame.size.height = size.height
+            tableView.tableHeaderView = h
+        }
+    }
+    override func numberOfSections(in t: UITableView) -> Int { sections.count }
+    override func tableView(_ t: UITableView, numberOfRowsInSection s: Int) -> Int { sections[s].rows.count }
+    override func tableView(_ t: UITableView, titleForHeaderInSection s: Int) -> String? { sections[s].header }
+    override func tableView(_ t: UITableView, titleForFooterInSection s: Int) -> String? { sections[s].footer }
+    override func tableView(_ t: UITableView, cellForRowAt i: IndexPath) -> UITableViewCell {
+        let r = sections[i.section].rows[i.row]
+        let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
+        var c: UIListContentConfiguration = r.detail != nil ? .subtitleCell() : (r.value != nil ? .valueCell() : .cell())
+        c.text = r.title
+        c.secondaryText = r.detail ?? r.value
+        c.image = r.icon
+        c.textProperties.font = kFont(.body)
+        c.secondaryTextProperties.font = kFont(r.detail != nil ? .subheadline : .body)
+        c.secondaryTextProperties.color = .kInk2
+        c.textProperties.color = .kInk
+        cell.backgroundColor = .kPanel
+        cell.accessoryType = .none
+        switch r.kind {
+        case .nav: cell.accessoryType = .disclosureIndicator
+        case .check(let on): cell.accessoryType = on ? .checkmark : .none
+            cell.accessibilityTraits = on ? [.button, .selected] : .button
+        case .button: c.textProperties.color = .kAccent
+        case .danger: c.textProperties.color = .kDanger
+        case .info: cell.selectionStyle = .none
+        case .link:
+            let arrow = UIImageView(image: UIImage(systemName: "arrow.up.right"))
+            arrow.tintColor = .kInk3
+            cell.accessoryView = arrow
+            cell.accessibilityTraits = .link
+        }
+        cell.tintColor = .kAccent
+        cell.contentConfiguration = c
+        return cell
+    }
+    override func tableView(_ t: UITableView, didSelectRowAt i: IndexPath) {
+        t.deselectRow(at: i, animated: true)
+        sections[i.section].rows[i.row].action?()
+    }
+    override func tableView(_ t: UITableView, shouldHighlightRowAt i: IndexPath) -> Bool {
+        sections[i.section].rows[i.row].action != nil
+    }
+    func push(_ vc: UIViewController) { navigationController?.pushViewController(vc, animated: true) }
+}
+
+@MainActor func openWeb(_ s: String) { if let u = URL(string: s) { UIApplication.shared.open(u) } }
+
+let bytesWords: (Int) -> String = { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }
+
+// MARK: - Settings
+
+final class SettingsVC: FormVC {
+    override func viewDidLoad() {
+        title = "Settings"
+        super.viewDidLoad()
+    }
+
+    override func build() -> [FormSection] {
+        let styles = ["Match iPhone", "Light", "Dark"]
+        var out: [FormSection] = [
+            FormSection(header: "Who it's for", footer: "Apps rated higher are hidden from the list and won't open from a link or a file.", rows: [
+                Row(title: "Open apps rated up to", value: Settings.age, icon: tile("person.2.fill", .systemGreen)) { [weak self] in self?.push(AgeVC()) },
+            ]),
+            FormSection(header: "Safety", rows: [
+                Row(title: "Blocked makers", value: Settings.blocked.isEmpty ? "None" : "\(Settings.blocked.count)",
+                    icon: tile("hand.raised.fill", .systemRed)) { [weak self] in self?.push(BlockedVC()) },
+                Row(title: "Reports you've sent", value: Settings.reports.isEmpty ? "None" : "\(Settings.reports.count)",
+                    icon: tile("exclamationmark.bubble.fill", .systemOrange)) { [weak self] in self?.push(ReportsVC()) },
+            ]),
+            FormSection(header: "Apps", footer: "What each app may use, and what it keeps on this iPhone.", rows: [
+                Row(title: "Permissions and storage", icon: tile("externaldrive.fill", .systemBlue)) { [weak self] in self?.push(AppsDataVC()) },
+                Row(title: "Camera, microphone and more", detail: "Krate's own access, in iPhone Settings", icon: tile("camera.fill", .systemGray), kind: .link) {
+                    openWeb(UIApplication.openSettingsURLString)
+                },
+            ]),
+            FormSection(header: "Appearance", rows: styles.enumerated().map { i, word in
+                Row(title: word, kind: .check(Settings.appearance == i)) { [weak self] in
+                    Settings.appearance = i
+                    applyAppearance()
+                    self?.reload()
+                }
+            }),
+            FormSection(rows: [
+                Row(title: "About Krate", icon: tile("info", .kAccent)) { [weak self] in self?.push(AboutVC()) },
+            ]),
+        ]
+        if Settings.testing {
+            out.append(FormSection(header: "Testing", footer: "For trying Krate against another hub. Everyday use never needs this.", rows: [
+                Row(title: "Hub", value: URL(string: Settings.hub)?.host ?? Settings.hub, icon: tile("server.rack", .systemIndigo)) { [weak self] in self?.editHub() },
+                Row(title: "Hide testing options", kind: .button) { [weak self] in Settings.testing = false; self?.reload() },
+            ]))
+        }
+        return out
+    }
+
+    func editHub() {
+        let a = UIAlertController(title: "Hub", message: "The Krate hub this iPhone lists and opens apps from.", preferredStyle: .alert)
+        a.addTextField { f in
+            f.text = Settings.hub
+            f.keyboardType = .URL
+            f.autocapitalizationType = .none
+            f.autocorrectionType = .no
+        }
+        a.addAction(UIAlertAction(title: "Use Krate's hub", style: .default) { [weak self] _ in
+            Settings.d.removeObject(forKey: "hub")
+            Settings.post(.kList)
+            self?.reload()
+        })
+        a.addAction(UIAlertAction(title: "Save", style: .default) { [weak self, weak a] _ in
+            let v = (a?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespaces)
+            if URL(string: v)?.scheme?.hasPrefix("http") == true {
+                Settings.d.set(v.hasSuffix("/") ? String(v.dropLast()) : v, forKey: "hub")
+                Settings.post(.kList)
+            }
+            self?.reload()
+        })
+        a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        present(a, animated: true)
+    }
+}
+
+final class AgeVC: FormVC {
+    override func viewDidLoad() {
+        title = "Age rating"
+        super.viewDidLoad()
+    }
+    override func build() -> [FormSection] {
+        [FormSection(header: "Open apps rated up to",
+                     footer: "Every app on Krate says who it's for when it's published: whether it has scary or violent parts, adult themes, chat with strangers, or real-money spending.",
+                     rows: Settings.ages.map { a in
+                         Row(title: a, detail: Settings.ageWords[a], kind: .check(Settings.age == a)) { [weak self] in
+                             Settings.age = a
+                             self?.reload()
+                         }
+                     })]
+    }
+}
+
+final class BlockedVC: FormVC {
+    override func viewDidLoad() {
+        title = "Blocked makers"
+        super.viewDidLoad()
+    }
+    override func build() -> [FormSection] {
+        if Settings.blocked.isEmpty {
+            return [FormSection(footer: "When you block a maker from an app's Report button, their apps are hidden here and their links won't open.",
+                                rows: [Row(title: "You haven't blocked anyone", kind: .info)])]
+        }
+        return [FormSection(footer: "Their apps are hidden, and their links won't open. Unblock to see them again.",
+                            rows: Settings.blocked.map { who in
+                                Row(title: who, value: "Unblock", kind: .button) { [weak self] in
+                                    Settings.blocked.removeAll { $0 == who }
+                                    toast("\(who) is unblocked")
+                                    self?.reload()
+                                }
+                            })]
+    }
+}
+
+final class ReportsVC: FormVC {
+    override func viewDidLoad() {
+        title = "Reports you've sent"
+        super.viewDidLoad()
+    }
+    override func build() -> [FormSection] {
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        f.timeStyle = .short
+        if Settings.reports.isEmpty {
+            return [FormSection(footer: "Report any app from its page, or from Krate's menu while it's open: touch and hold the top of the screen.",
+                                rows: [Row(title: "You haven't sent a report", kind: .info)])]
+        }
+        return [FormSection(footer: "Krate reads every report. An app you reported stays off the list while Krate looks at it.",
+                            rows: Settings.reports.map { r in
+                                Row(title: r.name, detail: "\(r.why) · \(f.string(from: r.at))", kind: .info)
+                            })]
+    }
+}
+
+final class AppsDataVC: FormVC {
+    override func viewDidLoad() {
+        title = "Permissions and storage"
+        super.viewDidLoad()
+    }
+    override func build() -> [FormSection] {
+        let list = Settings.library
+        if list.isEmpty { return [FormSection(rows: [Row(title: "No apps opened on this iPhone yet", kind: .info)])] }
+        return [FormSection(footer: "Krate asks before an app uses anything, every time it opens.", rows: list.map { o in
+            Row(title: o.app.name, detail: o.allowed.map { $0.isEmpty ? "Asked for nothing" : "Allowed: \($0.joined(separator: ", "))" } ?? "Not opened yet",
+                icon: monogramTile(o.app.name)) { [weak self] in self?.push(AppDataVC(opened: o)) }
+        })]
+    }
+}
+
+@MainActor func monogramTile(_ name: String) -> UIImage {
+    let s: CGFloat = 30
+    return UIGraphicsImageRenderer(size: CGSize(width: s, height: s)).image { _ in
+        UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: s, height: s), cornerRadius: 7.5).addClip()
+        monogram(name, side: s).draw(in: CGRect(x: 0, y: 0, width: s, height: s))
+    }
+}
+
+/// One app: what you allowed it last time (with Reset), what it keeps on
+/// this iPhone (with Clear), and Remove.
+final class AppDataVC: FormVC {
+    var opened: Opened
+    var used: Int?
+    var measuring = true
+
+    init(opened: Opened) {
+        self.opened = opened
+        super.init()
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        title = opened.app.name
+        super.viewDidLoad()
+        measure()
+    }
+
+    func measure() {
+        guard let store = opened.store else { measuring = false; reload(); return }
+        Task {
+            used = await DataTool.shared.usage(store: store)
+            measuring = false
+            reload()
+        }
+    }
+
+    override func build() -> [FormSection] {
+        let allowed = opened.allowed ?? []
+        var permissions: [Row] = allowed.map { Row(title: $0, icon: tile("checkmark", .systemGreen), kind: .info) }
+        if allowed.isEmpty { permissions = [Row(title: opened.allowed == nil ? "It hasn't asked for anything yet" : "It asked for nothing", kind: .info)] }
+        if !allowed.isEmpty {
+            permissions.append(Row(title: "Reset permissions", kind: .button) { [weak self] in self?.reset() })
+        }
+        let size = measuring ? "Measuring\u{2026}" : used.map { $0 == 0 ? "Nothing" : bytesWords($0) } ?? "Can't measure right now"
+        return [
+            FormSection(header: "You allowed it, last time", footer: "Krate asks before \(opened.app.name) uses anything, every time it opens.", rows: permissions),
+            FormSection(header: "On this iPhone", rows: [
+                Row(title: "Its data", value: size, kind: .info),
+                Row(title: "Clear its data", kind: .danger) { [weak self] in
+                    guard let self else { return }
+                    confirmClearData(self.opened, from: self) { [weak self] in self?.measuring = true; self?.reload(); self?.measure() }
+                },
+            ]),
+            FormSection(rows: [
+                Row(title: "Open \(opened.app.name)", kind: .button) { [weak self] in if let a = self?.opened.app { Router.run(a) } },
+                Row(title: "Remove from Library", kind: .danger) { [weak self] in
+                    guard let self else { return }
+                    Settings.library.removeAll { $0.app.hash == self.opened.app.hash }
+                    self.navigationController?.popViewController(animated: true)
+                },
+            ]),
+        ]
+    }
+
+    func reset() {
+        var list = Settings.library
+        if let i = list.firstIndex(where: { $0.app.hash == opened.app.hash }) {
+            list[i].allowed = nil
+            opened = list[i]
+            Settings.library = list
+        }
+        if let store = opened.store { Task { _ = await DataTool.shared.usage(store: store, forget: true) } }
+        toast("Permissions reset. \(opened.app.name) will ask again.")
+        reload()
+    }
+}
+
+// MARK: - About
+
+final class AboutVC: FormVC {
+    var taps = 0
+    override func viewDidLoad() {
+        title = "About Krate"
+        super.viewDidLoad()
+        let mark = UIImageView(image: UIImage(named: "KrateMark"))
+        mark.contentMode = .scaleAspectFit
+        mark.heightAnchor.constraint(equalToConstant: 72).isActive = true
+        let name = label("Krate", .title1, .bold, align: .center)
+        let words = label("Every app here is one small file someone made with Krate. Krate checks each one before it's listed, and every app asks before it uses anything on your iPhone.",
+                          .subheadline, color: .kInk2, align: .center)
+        let s = stack([mark, name, words], spacing: 8, align: .fill)
+        s.isLayoutMarginsRelativeArrangement = true
+        s.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 20, leading: 28, bottom: 8, trailing: 28)
+        let header = UIView()
+        header.addSubview(s)
+        s.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            s.topAnchor.constraint(equalTo: header.topAnchor), s.bottomAnchor.constraint(equalTo: header.bottomAnchor),
+            s.leadingAnchor.constraint(equalTo: header.leadingAnchor), s.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+        ])
+        tableView.tableHeaderView = header
+    }
+    override func build() -> [FormSection] {
+        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        return [
+            FormSection(rows: [
+                Row(title: "Version", value: "\(v) (\(b))", kind: .info) { [weak self] in self?.tapVersion() },
+            ]),
+            FormSection(rows: [
+                Row(title: "Privacy policy", icon: tile("hand.raised.fill", .systemBlue), kind: .link) { openWeb("https://krate.tech/privacy/") },
+                Row(title: "Terms of use", icon: tile("doc.text.fill", .systemGray), kind: .link) { openWeb("https://krate.tech/terms/") },
+                Row(title: "Open source licences", icon: tile("chevron.left.forwardslash.chevron.right", .systemIndigo)) { [weak self] in self?.push(LicencesVC()) },
+            ]),
+            FormSection(header: "Help", rows: [
+                Row(title: "Contact support", icon: tile("questionmark.bubble.fill", .systemGreen), kind: .link) { openWeb("https://krate.tech/contact/") },
+            ]),
+            FormSection(footer: "Made with Krate. Make your own app at krate.tech on a computer, then send the link to anyone.", rows: [
+                Row(title: "krate.tech", icon: tile("globe", .kAccent), kind: .link) { openWeb("https://krate.tech/") },
+            ]),
+        ]
+    }
+    func tapVersion() {
+        taps += 1
+        if taps == 7 {
+            Settings.testing.toggle()
+            toast(Settings.testing ? "Testing options are on, in Settings" : "Testing options are off")
+            taps = 0
+        }
+    }
+}
+
+final class LicencesVC: UIViewController {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Open source licences"
+        view.backgroundColor = .kBg
+        let text = UITextView()
+        text.isEditable = false
+        text.backgroundColor = .kBg
+        text.textColor = .kInk
+        text.font = kFont(.footnote)
+        text.adjustsFontForContentSizeCategory = true
+        text.textContainerInset = UIEdgeInsets(top: 20, left: 16, bottom: 32, right: 16)
+        text.dataDetectorTypes = [.link]
+        text.text = """
+        Krate is open source. You may use it under the MIT License or the Apache License 2.0, whichever you choose. The source is at github.com/incyashraj/krate.
+
+        Krate's app runtime is written in Rust and uses open source crates published under the MIT and Apache 2.0 licences. Each one, with its licence, is listed in the source.
+
+        SQLite, which keeps apps' data, is in the public domain.
+
+        The Geist typeface is used under the SIL Open Font License 1.1.
+
+        Apps run in WebKit, part of iOS.
+
+        MIT License
+
+        Copyright (c) 2026 OneOS contributors
+
+        Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+        The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+        THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+        Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
+        """
+        view.addSubview(text)
+        text.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            text.topAnchor.constraint(equalTo: view.topAnchor), text.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            text.leadingAnchor.constraint(equalTo: view.leadingAnchor), text.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+    }
+}
+
+// MARK: - Account
+
+/// The hub's sign-in, from this iPhone: its own pages in a sign-in sheet
+/// (ASWebAuthenticationSession), back to krate-player://signed-in with the
+/// session and this Player's nonce. The same account as the web and
+/// Studio; the first sign-in makes it.
+final class Account: NSObject, ASWebAuthenticationPresentationContextProviding {
+    static let shared = Account()
+    var sheet: ASWebAuthenticationSession?
+    var me: [String: Any]? {
+        get { Settings.d.dictionary(forKey: "me") }
+        set { Settings.d.set(newValue, forKey: "me") }
+    }
+    var signedIn: Bool { Keychain.token != nil }
+    var ways: [String: Bool]?
+
+    func newNonce() -> String {
+        let n = (0..<24).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
+        var pending = Settings.d.stringArray(forKey: "nonces") ?? []
+        pending.append(n)
+        Settings.d.set(Array(pending.suffix(5)), forKey: "nonces")
+        return n
+    }
+
+    func loadWays() async -> [String: Bool]? {
+        if let ways { return ways }
+        guard let (_, o) = try? await Hub.json("/login/ways") else { return nil }
+        let w = o.compactMapValues { $0 as? Bool }
+        ways = w
+        return w
+    }
+
+    /// Apple, Google or GitHub, in the sign-in sheet.
+    @MainActor func start(_ way: String, done: @escaping (String?) -> Void) {
+        let path = ["github": "/login/start", "google": "/login/google/start", "apple": "/login/apple/start"][way] ?? "/login/start"
+        let url = Hub.url("\(path)?from=phone&nonce=\(newNonce())")
+        let s = ASWebAuthenticationSession(url: url, callbackURLScheme: "krate-player") { [weak self] back, error in
+            DispatchQueue.main.async {
+                if let back, self?.take(back) == true { return done(nil) }
+                if let e = error as? ASWebAuthenticationSessionError, e.code == .canceledLogin { return done("") }
+                done("Signing in didn't finish. Try again.")
+            }
+        }
+        s.presentationContextProvider = self
+        sheet = s
+        s.start()
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        MainActor.assumeIsolated { Router.tabs?.view.window ?? ASPresentationAnchor() }
+    }
+
+    /// An emailed sign-in link. Its link opens in Safari and comes back here.
+    func email(_ address: String) async -> String? {
+        do {
+            _ = try await Hub.json("/login/email", method: "POST", body: ["email": address, "from": "phone", "nonce": newNonce()])
+            return nil
+        } catch HubError.offline {
+            return "Krate can't reach the internet. Check Wi-Fi or mobile data."
+        } catch HubError.status(_, let o) {
+            return o["message"] as? String ?? "That email didn't work. Check it and try again."
+        } catch { return "That email didn't work. Check it and try again." }
+    }
+
+    /// krate-player://signed-in#token=...&nonce=...: only with a nonce this
+    /// Player made, so a link someone else made cannot sign it in.
+    @discardableResult func take(_ url: URL) -> Bool {
+        guard url.scheme == "krate-player", url.host == "signed-in", let frag = url.fragment else { return false }
+        var parts = URLComponents()
+        parts.percentEncodedQuery = frag
+        let field = { (k: String) in parts.queryItems?.first { $0.name == k }?.value }
+        var pending = Settings.d.stringArray(forKey: "nonces") ?? []
+        guard let token = field("token"), let nonce = field("nonce"), let i = pending.firstIndex(of: nonce) else {
+            print("signin: refused, no matching nonce")
+            return false
+        }
+        pending.remove(at: i)
+        Settings.d.set(pending, forKey: "nonces")
+        Keychain.set(token)
+        me = ["name": field("name") ?? "", "login": field("login") ?? "", "avatar_url": field("avatar_url") ?? ""]
+        Settings.d.set(Date().timeIntervalSince1970, forKey: "signedInAt")
+        print("signin: signed in as \(field("login") ?? "")")
+        DispatchQueue.main.async {
+            Settings.post(.kAccount)
+            if Router.top is AccountVC || Router.tabs?.selectedIndex == 3 { return }
+            Router.tabs?.selectedIndex = 3
+        }
+        return true
+    }
+
+    func refresh() async -> Bool? {
+        guard signedIn else { return nil }
+        do {
+            let (_, o) = try await Hub.json("/me", signed: true)
+            if let u = o["user"] as? [String: Any] { me = u.compactMapValues { $0 is NSNull ? nil : $0 } }
+            return true
+        } catch HubError.status(401, _) {
+            forget()
+            return false
+        } catch { return nil }
+    }
+
+    func forget() {
+        Keychain.set(nil)
+        me = nil
+        Settings.d.removeObject(forKey: "signedInAt")
+        DispatchQueue.main.async { Settings.post(.kAccount) }
+    }
+
+    /// Sign out here: the hub ends this session, then the Player forgets it.
+    func signOut() async {
+        if let (_, o) = try? await Hub.json("/account/sessions", signed: true),
+           let list = o["sessions"] as? [[String: Any]], let mine = list.first(where: { ($0["current"] as? Bool) == true }),
+           let id = mine["id"] as? String {
+            _ = try? await Hub.json("/account/sessions/\(id)", method: "DELETE", signed: true)
+        }
+        forget()
+    }
+}
+
+/// The ways to sign in, the same in Account and wherever a sign-in is
+/// asked again (deleting an account).
+final class SignInPanel: UIView, UITextFieldDelegate {
+    let field = UITextField()
+    let said = label("", .footnote, color: .kInk2, align: .center)
+    let buttons = UIStackView()
+    var sendButton: UIButton!
+    var ways: [String: Bool] = [:]
+
+    init(title: String, words: String) {
+        super.init(frame: .zero)
+        let mark = UIImageView(image: UIImage(named: "KrateMark"))
+        mark.contentMode = .scaleAspectFit
+        mark.heightAnchor.constraint(equalToConstant: 56).isActive = true
+        let t = label(title, .title2, .bold, align: .center)
+        t.accessibilityTraits = .header
+        let w = label(words, .subheadline, color: .kInk2, align: .center)
+        buttons.axis = .vertical
+        buttons.spacing = 10
+        field.placeholder = "Email address"
+        field.keyboardType = .emailAddress
+        field.textContentType = .emailAddress
+        field.autocapitalizationType = .none
+        field.autocorrectionType = .no
+        field.returnKeyType = .send
+        field.delegate = self
+        field.font = kFont(.body)
+        field.adjustsFontForContentSizeCategory = true
+        field.backgroundColor = .kPanel
+        field.textColor = .kInk
+        field.layer.cornerRadius = 12
+        field.layer.cornerCurve = .continuous
+        field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 14, height: 10))
+        field.leftViewMode = .always
+        field.heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
+        field.accessibilityLabel = "Email address"
+        sendButton = button("Email me a sign-in link", .tinted) { [weak self] in self?.sendLink() }
+        let fine = UITextView()
+        fine.isEditable = false
+        fine.isScrollEnabled = false
+        fine.backgroundColor = .clear
+        let p = NSMutableParagraphStyle()
+        p.alignment = .center
+        let s = NSMutableAttributedString(string: "Signing in the first time makes your Krate account. By continuing you agree to the ",
+                                          attributes: [.font: kFont(.footnote), .foregroundColor: UIColor.kInk3, .paragraphStyle: p])
+        s.append(NSAttributedString(string: "Terms", attributes: [.link: URL(string: "https://krate.tech/terms/")!, .font: kFont(.footnote), .paragraphStyle: p]))
+        s.append(NSAttributedString(string: " and ", attributes: [.font: kFont(.footnote), .foregroundColor: UIColor.kInk3, .paragraphStyle: p]))
+        s.append(NSAttributedString(string: "Privacy Policy", attributes: [.link: URL(string: "https://krate.tech/privacy/")!, .font: kFont(.footnote), .paragraphStyle: p]))
+        s.append(NSAttributedString(string: ".", attributes: [.font: kFont(.footnote), .foregroundColor: UIColor.kInk3, .paragraphStyle: p]))
+        fine.attributedText = s
+        fine.linkTextAttributes = [.foregroundColor: UIColor.kAccent]
+        said.isHidden = true
+        let all = stack([mark, t, w, buttons, field, sendButton, said, fine], spacing: 10)
+        all.setCustomSpacing(4, after: mark)
+        all.setCustomSpacing(20, after: w)
+        all.setCustomSpacing(18, after: buttons)
+        addSubview(all)
+        all.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            all.topAnchor.constraint(equalTo: topAnchor, constant: 20),
+            all.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            all.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
+            all.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
+        ])
+        Task { await loadWays() }
+    }
+    required init?(coder: NSCoder) { nil }
+
+    func loadWays() async {
+        let w = await Account.shared.loadWays() ?? [:]
+        ways = w
+        buttons.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        // Guideline 4.8: Google and GitHub only beside Sign in with Apple.
+        if w["apple"] == true {
+            let apple = button("Continue with Apple", .dark, image: "applelogo") { [weak self] in self?.go("apple") }
+            buttons.addArrangedSubview(apple)
+            if w["google"] == true { buttons.addArrangedSubview(button("Continue with Google", .tinted) { [weak self] in self?.go("google") }) }
+            if w["github"] == true { buttons.addArrangedSubview(button("Continue with GitHub", .tinted) { [weak self] in self?.go("github") }) }
+        }
+        let email = w["email"] == true || w.isEmpty
+        field.isHidden = !email
+        sendButton.isHidden = !email
+        if w.isEmpty {
+            said.text = "Krate can't reach the internet right now. Check Wi-Fi or mobile data."
+            said.isHidden = false
+        }
+        superview?.setNeedsLayout()
+        (owner(of: FormVC.self))?.view.setNeedsLayout()
+    }
+
+    func owner<T>(of: T.Type) -> T? {
+        var r: UIResponder? = self
+        while let n = r?.next { if let t = n as? T { return t }; r = n }
+        return nil
+    }
+
+    func go(_ way: String) {
+        said.isHidden = true
+        Account.shared.start(way) { [weak self] problem in
+            guard let problem, !problem.isEmpty else { return }
+            self?.say(problem)
+        }
+    }
+
+    func textFieldShouldReturn(_ f: UITextField) -> Bool {
+        sendLink()
+        return true
+    }
+
+    func sendLink() {
+        let address = (field.text ?? "").trimmingCharacters(in: .whitespaces)
+        guard address.contains("@"), address.contains(".") else {
+            say("Type your email address, like name@example.com.")
+            return
+        }
+        field.resignFirstResponder()
+        sendButton.configuration?.showsActivityIndicator = true
+        Task {
+            let problem = await Account.shared.email(address)
+            sendButton.configuration?.showsActivityIndicator = false
+            if let problem { return say(problem) }
+            say("Check your email. We sent a sign-in link to \(address). Open it on this iPhone and you're in.")
+            sendButton.configuration?.title = "Send it again"
+        }
+    }
+
+    func say(_ words: String) {
+        said.text = words
+        said.isHidden = false
+        UIAccessibility.post(notification: .announcement, argument: words)
+        owner(of: FormVC.self)?.view.setNeedsLayout()
+    }
+}
+
+final class AccountVC: FormVC {
+    var mine: [[String: Any]]?
+    var appsProblem = false
+
+    override func viewDidLoad() {
+        title = "Account"
+        super.viewDidLoad()
+        navigationController?.navigationBar.prefersLargeTitles = true
+        navigationItem.largeTitleDisplayMode = .always
+        let gear = UIBarButtonItem(image: UIImage(systemName: "gearshape"), primaryAction: UIAction { [weak self] _ in self?.push(SettingsVC()) })
+        gear.accessibilityLabel = "Settings"
+        navigationItem.rightBarButtonItem = gear
+        tableView.keyboardDismissMode = .interactive
+        NotificationCenter.default.addObserver(forName: .kAccount, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.mine = nil
+                self?.header()
+                self?.reload()
+                self?.refresh()
+            }
+        }
+        header()
+        refresh()
+    }
+
+    func refresh() {
+        guard Account.shared.signedIn else { return }
+        Task {
+            let ok = await Account.shared.refresh()
+            if ok == false { toast("Your sign-in ended. Sign in again.") }
+            header()
+            if Account.shared.signedIn {
+                do {
+                    let (_, o) = try await Hub.json("/my/apps", signed: true)
+                    mine = o["apps"] as? [[String: Any]] ?? []
+                    appsProblem = false
+                } catch { appsProblem = true }
+            }
+            reload()
+        }
+    }
+
+    func header() {
+        if !Account.shared.signedIn {
+            tableView.tableHeaderView = SignInPanel(title: "Your Krate account",
+                                                    words: "Sign in to see the apps you've published. You don't need an account to open apps.")
+        } else {
+            let me = Account.shared.me ?? [:]
+            let name = (me["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (me["login"] as? String) ?? "You"
+            let sub = (me["email"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (me["login"] as? String).map { "@\($0)" } ?? ""
+            let avatar = UIImageView(image: monogram(name, side: 144))
+            avatar.layer.cornerRadius = 40
+            avatar.clipsToBounds = true
+            avatar.contentMode = .scaleAspectFill
+            avatar.widthAnchor.constraint(equalToConstant: 80).isActive = true
+            avatar.heightAnchor.constraint(equalToConstant: 80).isActive = true
+            if let s = me["avatar_url"] as? String, let u = URL(string: s), !s.isEmpty {
+                Task { if let (d, _) = try? await URLSession.shared.data(from: u), let img = UIImage(data: d) { avatar.image = img } }
+            }
+            let n = label(name, .title2, .bold, align: .center)
+            let e = label(sub, .subheadline, color: .kInk2, align: .center)
+            let s = stack([avatar, n, e], spacing: 6, align: .center)
+            s.setCustomSpacing(12, after: avatar)
+            let h = UIView()
+            h.addSubview(s)
+            s.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                s.topAnchor.constraint(equalTo: h.topAnchor, constant: 8), s.bottomAnchor.constraint(equalTo: h.bottomAnchor, constant: -4),
+                s.leadingAnchor.constraint(equalTo: h.leadingAnchor, constant: 20), s.trailingAnchor.constraint(equalTo: h.trailingAnchor, constant: -20),
+            ])
+            tableView.tableHeaderView = h
+        }
+        view.setNeedsLayout()
+    }
+
+    override func build() -> [FormSection] {
+        let general = FormSection(rows: [
+            Row(title: "Settings", icon: tile("gearshape.fill", .systemGray)) { [weak self] in self?.push(SettingsVC()) },
+            Row(title: "About Krate", icon: tile("info", .kAccent)) { [weak self] in self?.push(AboutVC()) },
+        ])
+        guard Account.shared.signedIn else { return [general] }
+        var apps: [Row]
+        if appsProblem {
+            apps = [Row(title: "Your apps didn't load", detail: "Tap to try again", kind: .button) { [weak self] in self?.refresh() }]
+        } else if let mine {
+            let f = DateFormatter()
+            f.dateStyle = .medium
+            apps = mine.map { a in
+                let name = a["name"] as? String ?? "App"
+                let when = (a["published"] as? Double).map { f.string(from: Date(timeIntervalSince1970: $0 > 1e11 ? $0 / 1000 : $0)) }
+                let detail = [(a["unlisted"] as? Bool) == true ? "Unlisted" : nil, when.map { "Published \($0)" }].compactMap { $0 }.joined(separator: " · ")
+                return Row(title: name, detail: detail.isEmpty ? nil : detail, icon: monogramTile(name)) { [weak self] in self?.mineActions(a) }
+            }
+            if apps.isEmpty { apps = [Row(title: "You haven't published an app yet", kind: .info)] }
+        } else {
+            apps = [Row(title: "Loading your apps\u{2026}", kind: .info)]
+        }
+        return [
+            FormSection(header: "Your apps", footer: mine?.isEmpty == true ? "Make an app at krate.tech on a computer and publish it. It shows up here." : nil, rows: apps),
+            general,
+            FormSection(rows: [Row(title: "Sign out", kind: .button) { [weak self] in self?.confirmSignOut() }]),
+            FormSection(footer: "Deletes your Krate account and what's in it. You'll see exactly what goes before anything is deleted.",
+                        rows: [Row(title: "Delete account", kind: .danger) { [weak self] in self?.push(DeleteAccountVC()) }]),
+        ]
+    }
+
+    func mineActions(_ a: [String: Any]) {
+        guard let hash = a["hash"] as? String else { return }
+        let name = a["name"] as? String ?? "App"
+        let me = Account.shared.me ?? [:]
+        let app = AppInfo(hash: hash, name: name, summary: a["description"] as? String ?? "", author: me["login"] as? String ?? "")
+        let sheet = UIAlertController(title: name, message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "Open", style: .default) { _ in Router.run(app) })
+        sheet.addAction(UIAlertAction(title: "Share link", style: .default) { [weak self] _ in
+            guard let u = URL(string: app.link) else { return }
+            let s = UIActivityViewController(activityItems: [u], applicationActivities: nil)
+            s.popoverPresentationController?.sourceView = self?.view
+            self?.present(s, animated: true)
+        })
+        sheet.addAction(UIAlertAction(title: "Copy link", style: .default) { _ in
+            UIPasteboard.general.string = app.link
+            Settings.d.set(UIPasteboard.general.changeCount, forKey: "pasteSeen")
+            toast("Link copied")
+        })
         sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         sheet.popoverPresentationController?.sourceView = view
         present(sheet, animated: true)
     }
 
-    func block() {
-        if !author.isEmpty && !Settings.blocked.contains(author) {
-            Settings.blocked.append(author)
+    func confirmSignOut() {
+        let a = UIAlertController(title: "Sign out of Krate?", message: "Apps still open without an account.", preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "Sign out", style: .destructive) { _ in
+            Task { await Account.shared.signOut(); toast("Signed out") }
+        })
+        a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        present(a, animated: true)
+    }
+}
+
+/// A sign-in asked again, in a sheet: for deleting an account, which wants
+/// a fresh sign-in.
+final class SignInSheetVC: UIViewController {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .kBg
+        title = "Sign in again"
+        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+        let scroll = UIScrollView()
+        scroll.keyboardDismissMode = .interactive
+        scroll.followsKeyboard()
+        let panel = SignInPanel(title: "Sign in again", words: "For your safety, Krate asks you to sign in again before your account is deleted.")
+        view.addSubview(scroll)
+        scroll.addSubview(panel)
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: view.topAnchor), scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            panel.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            panel.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            panel.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
+            panel.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor),
+        ])
+        NotificationCenter.default.addObserver(forName: .kAccount, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dismiss(animated: true) }
         }
-        print("block: \(author)")
-        navigationController?.popToRootViewController(animated: true)
-        (navigationController?.viewControllers.first as? IndexVC)?.load()
-    }
-
-    func report(_ why: String) {
-        var request = URLRequest(url: URL(string: "\(Settings.hub)/report/app/\(appHash)")!)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "content-type")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: ["why": why, "note": "from the iPhone Player"])
-        URLSession.shared.dataTask(with: request) { [weak self] _, response, _ in
-            let ok = (response as? HTTPURLResponse)?.statusCode == 200
-            print("report: \(why) \(ok ? "sent" : "failed")")
-            DispatchQueue.main.async {
-                let alert = UIAlertController(
-                    title: ok ? "Thanks, Krate will look at it" : "The report did not send",
-                    message: ok ? "It is off the list while Krate reviews it." : "Check the connection and try again.",
-                    preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: "OK", style: .default))
-                self?.present(alert, animated: true)
-            }
-        }.resume()
-    }
-
-    // Camera and microphone: the web Player's own sheet asked already, and
-    // iOS asks once more for the app. Nothing is granted silently.
-    func webView(_ w: WKWebView, requestMediaCapturePermissionFor o: WKSecurityOrigin,
-                 initiatedByFrame f: WKFrameInfo, type: WKMediaCaptureType,
-                 decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-        decisionHandler(.prompt)
     }
 }
 
-/// The hint's chip: a label with room around its words.
-final class PaddedLabel: UILabel {
-    let inset = UIEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
-    override func drawText(in rect: CGRect) { super.drawText(in: rect.inset(by: inset)) }
-    override var intrinsicContentSize: CGSize {
-        let s = super.intrinsicContentSize
-        return CGSize(width: s.width + inset.left + inset.right, height: s.height + inset.top + inset.bottom)
+/// Delete the account, inside the app (guideline 5.1.1(v)): what goes and
+/// what stays, a choice for the apps, the phrase typed, then the hub's
+/// own deletion (cloud/worker/src/account-delete.js).
+extension UIScrollView {
+    /// Keeps the field being typed in, and the button under it, above the
+    /// keyboard: the scroll view shrinks with the keyboard but does not move
+    /// to the field by itself.
+    func followsKeyboard() {
+        NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { [weak self] note in
+            let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
+            MainActor.assumeIsolated { self?.keyboard(at: end) }
+        }
+        NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.keyboard(at: .zero) }
+        }
+        NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.revealTyping() }
+        }
+    }
+
+    /// The part of this scroll view the keyboard covers becomes space to
+    /// scroll into, past what the safe area already keeps clear.
+    func keyboard(at screenFrame: CGRect) {
+        guard let w = window else { return }
+        let mine = convert(bounds, to: w)
+        let covered = screenFrame == .zero ? 0 : max(0, mine.maxY - w.convert(screenFrame, from: nil).minY)
+        let extra = max(0, covered - safeAreaInsets.bottom)
+        contentInset.bottom = extra
+        verticalScrollIndicatorInsets.bottom = extra
+    }
+
+    func revealTyping() {
+        guard window != nil, let f = typingView(in: self) else { return }
+        // By offset: content pinned to the frame's width has a content
+        // width of 0, and scrollRectToVisible clips its target to nothing.
+        let r = f.convert(f.bounds, to: self)
+        let want = r.maxY + 76 + 12 - (bounds.height - adjustedContentInset.bottom)
+        let most = max(-adjustedContentInset.top, contentSize.height + adjustedContentInset.bottom - bounds.height)
+        let y = min(most, want)
+        if y > contentOffset.y { setContentOffset(CGPoint(x: contentOffset.x, y: y), animated: true) }
     }
 }
 
-// MARK: - Links
-
-/// The same test as krate_bundle::looks_like_krate: a ZIP whose first entry
-/// is `krate-profile`, or, for an older app, whose last 64 KB name
-/// `manifest.toml`.
-func looksLikeKrate(_ d: Data) -> Bool {
-    let b = [UInt8](d.prefix(64))
-    guard b.count >= 30, b[0] == 0x50, b[1] == 0x4b, b[2] == 0x03, b[3] == 0x04 else { return false }
-    let n = Int(b[26]) | Int(b[27]) << 8
-    if d.count >= 30 + n, String(decoding: d.subdata(in: 30..<(30 + n)), as: UTF8.self) == "krate-profile" {
-        return true
-    }
-    return d.suffix(64 * 1024).range(of: Data("manifest.toml".utf8)) != nil
-}
-
-/// The app a link names: krate.tech/a/<id>, hub.krate.tech/a/<id> or
-/// /run/<64hex>, or the same as krate://hub.krate.tech/a/<id>.
-func linkId(_ url: URL) -> String? {
-    let parts = url.path.split(separator: "/").map(String.init)
-    guard parts.count == 2, ["a", "run"].contains(parts[0]) else { return nil }
-    let id = parts[1].lowercased()
-    let hex = { (s: Substring) in s.allSatisfy { $0.isHexDigit } }
-    if id.count == 64 && hex(Substring(id)) { return id }
-    if parts[0] == "a" && id.count == 12 && id.hasPrefix("v") && hex(id.dropFirst()) { return id }
+func typingView(in v: UIView) -> UIView? {
+    if v.isFirstResponder { return v }
+    for s in v.subviews { if let f = typingView(in: s) { return f } }
     return nil
 }
 
-struct MetaAnswer: Decodable {
-    struct Meta: Decodable {
-        let name: String?
-        let author: String?
-        let phone: Phone?
+final class DeleteAccountVC: UIViewController, UITextFieldDelegate {
+    let content = UIStackView()
+    var preview: [String: Any]?
+    var removeApps = true
+    let field = UITextField()
+    var deleteButton: UIButton!
+    var phrase = "delete my account"
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Delete account"
+        view.backgroundColor = .kBg
+        navigationItem.largeTitleDisplayMode = .never
+        let scroll = UIScrollView()
+        scroll.keyboardDismissMode = .interactive
+        scroll.followsKeyboard()
+        view.addSubview(scroll)
+        content.axis = .vertical
+        content.spacing = 12
+        scroll.addSubview(content)
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        content.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: view.topAnchor), scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            content.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 12),
+            content.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -32),
+            content.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 20),
+            content.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -20),
+        ])
+        NotificationCenter.default.addObserver(forName: .kAccount, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.load() }
+        }
+        load()
     }
-    struct Phone: Decodable { let age: String?; let data: [String]? }
-    let id: String
-    let meta: Meta
+
+    func load() {
+        content.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let spin = UIActivityIndicatorView(style: .medium)
+        spin.startAnimating()
+        content.addArrangedSubview(spin)
+        Task {
+            do {
+                let (_, o) = try await Hub.json("/me/delete", signed: true)
+                preview = o
+                build()
+            } catch HubError.offline {
+                problem("Krate can't reach the internet", "Check Wi-Fi or mobile data, then try again.")
+            } catch HubError.status(401, _) {
+                Account.shared.forget()
+                navigationController?.popViewController(animated: true)
+            } catch {
+                problem("This page didn't load", "Try again in a moment.")
+            }
+        }
+    }
+
+    func problem(_ title: String, _ words: String) {
+        content.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        content.addArrangedSubview(label(title, .title3, .bold))
+        content.addArrangedSubview(label(words, .body, color: .kInk2))
+        content.addArrangedSubview(button("Try again", .filled) { [weak self] in self?.load() })
+    }
+
+    func bullets(_ title: String, _ lines: [String], symbol: String, tint: UIColor) -> UIView {
+        let box = Panel(radius: 16)
+        let t = label(title, .headline, .semibold)
+        t.accessibilityTraits = .header
+        var rows: [UIView] = [t]
+        for l in lines {
+            let g = UIImageView(image: UIImage(systemName: symbol))
+            g.tintColor = tint
+            g.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .subheadline)
+            g.setContentHuggingPriority(.required, for: .horizontal)
+            g.setContentCompressionResistancePriority(.required, for: .horizontal)
+            let r = stack([g, label(l, .subheadline, color: .kInk2)], axis: .horizontal, spacing: 10, align: .firstBaseline)
+            rows.append(r)
+        }
+        let s = stack(rows, spacing: 8)
+        box.addSubview(s)
+        s.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            s.topAnchor.constraint(equalTo: box.topAnchor, constant: 14), s.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -14),
+            s.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 16), s.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -16),
+        ])
+        return box
+    }
+
+    func build() {
+        guard let p = preview else { return }
+        content.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        phrase = p["confirm_phrase"] as? String ?? phrase
+        let head = label("Delete your Krate account", .title2, .bold)
+        head.accessibilityTraits = .header
+        content.addArrangedSubview(head)
+        content.addArrangedSubview(label("This deletes your account for good. It can't be undone.", .body, color: .kInk2))
+        let fresh = (p["fresh"] as? Bool) ?? false
+        if !fresh {
+            let box = Panel(radius: 16, color: .kAccentSoft)
+            box.layer.borderWidth = 0
+            let s = stack([label("Sign in again first", .headline, .semibold),
+                           label("For your safety, Krate asks you to sign in again before deleting. It only takes a moment.", .subheadline, color: .kInk2),
+                           button("Sign in again", .filled, big: true) { [weak self] in
+                               self?.present(UINavigationController(rootViewController: SignInSheetVC()), animated: true)
+                           }], spacing: 8)
+            box.addSubview(s)
+            s.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                s.topAnchor.constraint(equalTo: box.topAnchor, constant: 14), s.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -14),
+                s.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 16), s.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -16),
+            ])
+            content.addArrangedSubview(box)
+        }
+        content.addArrangedSubview(bullets("What's deleted", p["deletes"] as? [String] ?? [], symbol: "xmark.circle.fill", tint: .kDanger))
+        if let stays = p["stays"] as? [String], !stays.isEmpty {
+            content.addArrangedSubview(bullets("What stays", stays, symbol: "circle.fill", tint: .kInk3))
+        }
+        let apps = p["apps"] as? [[String: Any]] ?? []
+        if !apps.isEmpty {
+            content.addArrangedSubview(label("Your \(apps.count == 1 ? "app" : "\(apps.count) apps")", .headline, .semibold))
+            let choice = UISegmentedControl(items: ["Remove them", "Keep them at their links"])
+            choice.selectedSegmentIndex = removeApps ? 0 : 1
+            choice.addAction(UIAction { [weak self, weak choice] _ in
+                self?.removeApps = choice?.selectedSegmentIndex == 0
+                self?.build()
+            }, for: .valueChanged)
+            content.addArrangedSubview(choice)
+            content.addArrangedSubview(label(removeApps ? "Their links stop working, and they're taken off Krate."
+                                                 : (p["keep_apps_means"] as? String ?? "They stay at their links, with your name on them."),
+                                             .footnote, color: .kInk2))
+        }
+        if let blocked = p["blocked"] as? [String: Any] {
+            content.addArrangedSubview(label(blocked["message"] as? String ?? "An organisation you own needs another owner first.", .body, color: .kDanger))
+        }
+        if let sub = p["subscription"] as? [String: Any], let m = sub["message"] as? String {
+            content.addArrangedSubview(label(m, .body, color: .kInk2))
+        }
+        content.setCustomSpacing(22, after: content.arrangedSubviews.last!)
+        content.addArrangedSubview(label("To confirm, type \u{201C}\(phrase)\u{201D}", .subheadline, .semibold, color: .kInk2))
+        field.placeholder = phrase
+        field.autocapitalizationType = .none
+        field.autocorrectionType = .no
+        field.spellCheckingType = .no
+        field.returnKeyType = .done
+        field.delegate = self
+        field.font = kFont(.body)
+        field.backgroundColor = .kPanel
+        field.textColor = .kInk
+        field.layer.cornerRadius = 12
+        field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 14, height: 10))
+        field.leftViewMode = .always
+        field.heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
+        field.accessibilityLabel = "Type \(phrase) to confirm"
+        field.addAction(UIAction { [weak self] _ in self?.check() }, for: .editingChanged)
+        field.isEnabled = fresh
+        content.addArrangedSubview(field)
+        deleteButton = button("Delete my account", .danger) { [weak self] in self?.delete() }
+        content.addArrangedSubview(deleteButton)
+        check()
+    }
+
+    func check() {
+        let fresh = (preview?["fresh"] as? Bool) ?? false
+        let typed = (field.text ?? "").trimmingCharacters(in: .whitespaces).lowercased() == phrase
+        // JSON null arrives as NSNull, not nil: only a real answer blocks.
+        let blocked = preview?["blocked"] as? [String: Any]
+        deleteButton?.isEnabled = fresh && typed && blocked == nil
+    }
+
+    func textFieldShouldReturn(_ f: UITextField) -> Bool {
+        f.resignFirstResponder()
+        return true
+    }
+
+    func delete(resume: String? = nil) {
+        deleteButton.configuration?.showsActivityIndicator = true
+        deleteButton.isEnabled = false
+        field.resignFirstResponder()
+        Task {
+            var body: [String: Any] = ["confirm": phrase, "apps": removeApps ? "remove" : "keep"]
+            if let resume { body = ["resume": resume] }
+            do {
+                let (code, o) = try await Hub.json("/me/delete", method: "POST", body: body, signed: true)
+                if code == 202, let key = o["resume"] as? String { return delete(resume: key) }
+                print("delete: done")
+                Account.shared.forget()
+                navigationController?.popToRootViewController(animated: true)
+                Router.say("Your account is deleted", (o["github_note"] as? String) ?? "Everything listed is gone. Apps still open on this iPhone without an account.")
+            } catch HubError.status(403, _) {
+                deleteButton.configuration?.showsActivityIndicator = false
+                present(UINavigationController(rootViewController: SignInSheetVC()), animated: true)
+            } catch HubError.status(_, let o) {
+                deleteButton.configuration?.showsActivityIndicator = false
+                if let key = o["resume"] as? String {
+                    Router.say("Deleting stopped part of the way", o["message"] as? String ?? "Tap Delete again to finish.", actions: [
+                        UIAlertAction(title: "Finish deleting", style: .destructive) { [weak self] _ in self?.delete(resume: key) },
+                        UIAlertAction(title: "Cancel", style: .cancel),
+                    ])
+                } else {
+                    Router.say("Your account wasn't deleted", o["message"] as? String ?? "Try again in a moment.")
+                }
+                check()
+            } catch {
+                deleteButton.configuration?.showsActivityIndicator = false
+                Router.say("Krate can't reach the internet", "Nothing was deleted. Check Wi-Fi or mobile data, then try again.")
+                check()
+            }
+        }
+    }
+}
+
+// MARK: - First run
+
+final class FirstRunVC: UIViewController, UIScrollViewDelegate {
+    let pages: [(String, String, String)] = [
+        ("paperplane.fill", "Apps people send you open here", "Tap a Krate link or a .krate file in Messages, WhatsApp or Mail. It opens in seconds, with nothing to install."),
+        ("hand.raised.fill", "Every app asks first", "Before an app opens, Krate shows what it wants to use. You decide, every time."),
+        ("checkmark.shield.fill", "You're in charge", "Touch and hold the top of any app for Krate's menu. Close it, report it, or block its maker."),
+    ]
+    let scroll = UIScrollView()
+    let dots = UIPageControl()
+    var nextButton: UIButton!
+    var onDone: (() -> Void)?
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .kBg
+        scroll.isPagingEnabled = true
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.delegate = self
+        scroll.contentInsetAdjustmentBehavior = .never
+        let row = stack([], axis: .horizontal, spacing: 0)
+        row.distribution = .fillEqually
+        for (symbol, title, words) in pages {
+            let disc = UIView()
+            disc.backgroundColor = .kAccentSoft
+            disc.layer.cornerRadius = 56
+            let g = UIImageView(image: UIImage(systemName: symbol))
+            g.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 44, weight: .semibold)
+            g.tintColor = .kAccent
+            disc.addSubview(g)
+            disc.translatesAutoresizingMaskIntoConstraints = false
+            g.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                disc.widthAnchor.constraint(equalToConstant: 112), disc.heightAnchor.constraint(equalToConstant: 112),
+                g.centerXAnchor.constraint(equalTo: disc.centerXAnchor), g.centerYAnchor.constraint(equalTo: disc.centerYAnchor),
+            ])
+            let t = label(title, .title1, .bold, align: .center)
+            t.accessibilityTraits = .header
+            let w = label(words, .body, color: .kInk2, align: .center)
+            let s = stack([disc, t, w], spacing: 14, align: .center)
+            s.setCustomSpacing(28, after: disc)
+            let page = UIView()
+            page.addSubview(s)
+            s.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                s.centerYAnchor.constraint(equalTo: page.centerYAnchor, constant: -30),
+                s.leadingAnchor.constraint(equalTo: page.leadingAnchor, constant: 32),
+                s.trailingAnchor.constraint(equalTo: page.trailingAnchor, constant: -32),
+            ])
+            row.addArrangedSubview(page)
+        }
+        scroll.addSubview(row)
+        dots.numberOfPages = pages.count
+        dots.currentPageIndicatorTintColor = .kAccent
+        dots.pageIndicatorTintColor = .kLine
+        dots.isUserInteractionEnabled = false
+        nextButton = button("Continue", .filled) { [weak self] in self?.forward() }
+        var sc = UIButton.Configuration.plain()
+        sc.title = "Skip"
+        sc.baseForegroundColor = .kInk2
+        let skip = UIButton(configuration: sc, primaryAction: UIAction { [weak self] _ in self?.finish() })
+        for v in [scroll, dots, nextButton!, skip] as [UIView] {
+            view.addSubview(v)
+            v.translatesAutoresizingMaskIntoConstraints = false
+        }
+        row.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            skip.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+            skip.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
+            scroll.topAnchor.constraint(equalTo: skip.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: dots.topAnchor, constant: -8),
+            row.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            row.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            row.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
+            row.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, multiplier: CGFloat(pages.count)),
+            dots.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            dots.bottomAnchor.constraint(equalTo: nextButton.topAnchor, constant: -16),
+            nextButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 24),
+            nextButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -24),
+            nextButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+        ])
+    }
+
+    func scrollViewDidScroll(_ s: UIScrollView) {
+        guard s.bounds.width > 0 else { return }
+        let page = Int((s.contentOffset.x / s.bounds.width).rounded())
+        dots.currentPage = page
+        nextButton.configuration?.title = page == pages.count - 1 ? "Get started" : "Continue"
+    }
+
+    func forward() {
+        let page = Int((scroll.contentOffset.x / max(1, scroll.bounds.width)).rounded())
+        if page >= pages.count - 1 { return finish() }
+        scroll.setContentOffset(CGPoint(x: CGFloat(page + 1) * scroll.bounds.width, y: 0), animated: true)
+    }
+
+    func finish() {
+        Settings.onboarded = true
+        dismiss(animated: true) { [weak self] in self?.onDone?() }
+    }
+}
+
+// MARK: - The app
+
+@MainActor func makeTabs() -> UITabBarController {
+    let tabs = PortraitTabs()
+    let pages: [(UIViewController, String, String)] = [
+        (HomeVC(), "Home", "house"),
+        (SearchVC(), "Search", "magnifyingglass"),
+        (LibraryVC(style: .insetGrouped), "Library", "square.stack"),
+        (AccountVC(), "Account", "person.crop.circle"),
+    ]
+    tabs.viewControllers = pages.map { vc, title, symbol in
+        let nav = UINavigationController(rootViewController: vc)
+        nav.tabBarItem = UITabBarItem(title: title, image: UIImage(systemName: symbol), selectedImage: UIImage(systemName: symbol + ".fill") ?? UIImage(systemName: symbol))
+        nav.navigationBar.tintColor = .kAccent
+        return nav
+    }
+    tabs.tabBar.tintColor = .kAccent
+    return tabs
+}
+
+/// Krate's own screens stand upright on a phone; a running app turns.
+final class PortraitTabs: UITabBarController {
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        traitCollection.userInterfaceIdiom == .pad ? .all : .portrait
+    }
 }
 
 final class AD: UIResponder, UIApplicationDelegate {
-    var nav: UINavigationController!
-
-    func application(_ a: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        nav = UINavigationController(rootViewController: IndexVC(style: .insetGrouped))
-        return true
-    }
-
-    // Universal links: krate.tech/a/ and hub.krate.tech/run/ (associated
-    // domains, served by the hub's apple-app-site-association).
-    func application(_ a: UIApplication, continue activity: NSUserActivity,
-                     restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
-        guard activity.activityType == NSUserActivityTypeBrowsingWeb, let url = activity.webpageURL else { return false }
-        return openLink(url)
-    }
-
-    func application(_ a: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
-        url.isFileURL ? openFile(url) : openLink(url)
-    }
-
-    /// A .krate sent in a chat (WhatsApp, Telegram, Mail, Messages) and
-    /// opened in Krate from its share sheet. Known by its bytes, never its
-    /// name -- WhatsApp hands it over as "nova", typed data -- and run from
-    /// the hub by its hash, so only an app the hub has checked runs here.
-    func openFile(_ url: URL) -> Bool {
-        let reading = url.startAccessingSecurityScopedResource()
-        defer { if reading { url.stopAccessingSecurityScopedResource() } }
-        guard let bytes = try? Data(contentsOf: url) else {
-            say("Could not open this file", "It could not be read. Ask for it again.")
-            return true
-        }
-        // iOS copied it into Documents/Inbox for us; it is ours to remove.
-        if url.path.contains("/Inbox/") { try? FileManager.default.removeItem(at: url) }
-        guard looksLikeKrate(bytes) else {
-            print("file: not a Krate app (\(bytes.count) bytes)")
-            say("This isn't a Krate app",
-                "It is a different kind of file. Krate opens apps that end in .krate; ask whoever sent it for the app itself.")
-            return true
-        }
-        let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-        print("file: a Krate app \(hash.prefix(12))")
-        URLSession.shared.dataTask(with: URL(string: "\(Settings.hub)/meta/\(hash)")!) { [weak self] data, response, _ in
-            let known = (response as? HTTPURLResponse)?.statusCode == 200
-            let meta = data.flatMap { try? JSONDecoder().decode(MetaAnswer.self, from: $0) }
-            DispatchQueue.main.async {
-                guard let self else { return }
-                guard known, let meta else {
-                    self.say("This app isn't on Krate yet",
-                             "On iPhone, Krate opens apps that are published on Krate, where every app is checked. Ask whoever sent it to publish it, then open its link.")
-                    return
-                }
-                self.nav.popToRootViewController(animated: false)
-                self.nav.pushViewController(
-                    AppVC(hash: hash, name: meta.meta.name ?? "App", author: meta.meta.author ?? "",
-                          age: meta.meta.phone?.age ?? "", uses: meta.meta.phone?.data ?? []),
-                    animated: true)
-            }
-        }.resume()
-        return true
-    }
-
-    func say(_ title: String, _ words: String) {
-        let alert = UIAlertController(title: title, message: words, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "OK", style: .default))
-        nav.present(alert, animated: true)
-    }
-
-    func openLink(_ url: URL) -> Bool {
-        guard let id = linkId(url) else { return false }
-        // Who made it and its rating, so the gate and Block work for a link too.
-        URLSession.shared.dataTask(with: URL(string: "\(Settings.hub)/meta/\(id)")!) { [weak self] data, _, _ in
-            let meta = data.flatMap { try? JSONDecoder().decode(MetaAnswer.self, from: $0) }
-            DispatchQueue.main.async {
-                guard let self, let meta else { return }
-                self.nav.popToRootViewController(animated: false)
-                self.nav.pushViewController(
-                    AppVC(hash: meta.id, name: meta.meta.name ?? "App", author: meta.meta.author ?? "",
-                          age: meta.meta.phone?.age ?? "", uses: meta.meta.phone?.data ?? []),
-                    animated: true)
-            }
-        }.resume()
-        print("link: \(id)")
-        return true
-    }
+    func application(_ a: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]?) -> Bool { true }
 }
 
 /// The window lives in a scene: apps built with the iOS 26 SDK must adopt
-/// the scene life cycle or UIKit refuses to launch them. Links and files
-/// arrive here, on a cold start and while running, and go to the app
-/// delegate's openLink / openFile as before. The Objective-C name is fixed
-/// so the Info.plist names it the same whatever the module is called.
+/// the scene life cycle or UIKit refuses to launch them. Links, files and
+/// the sign-in's return arrive here, on a cold start and while running.
+/// The Objective-C name is fixed so the Info.plist names it the same
+/// whatever the module is called.
 @objc(KrateSceneDelegate)
 final class SD: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
-    var app: AD { UIApplication.shared.delegate as! AD }
 
-    func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
-               options: UIScene.ConnectionOptions) {
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let ws = scene as? UIWindowScene else { return }
         let w = UIWindow(windowScene: ws)
-        w.rootViewController = app.nav
+        let tabs = makeTabs()
+        Router.tabs = tabs
+        w.rootViewController = tabs
+        w.tintColor = .kAccent
         w.makeKeyAndVisible()
         window = w
-        if let ctx = options.urlContexts.first { open(ctx.url) }
-        for activity in options.userActivities { take(activity) }
+        applyAppearance()
+        let urls = options.urlContexts.map(\.url)
+        let later = {
+            for u in urls { self.open(u) }
+            for activity in options.userActivities { self.take(activity) }
+            Shots.go()
+        }
+        // A first open shows what Krate is, unless it opened from a link or
+        // a file: then the app comes first.
+        if !Settings.onboarded && urls.isEmpty && options.userActivities.isEmpty && Shots.screen == nil {
+            let first = FirstRunVC()
+            first.modalPresentationStyle = .fullScreen
+            first.onDone = later
+            DispatchQueue.main.async { tabs.present(first, animated: false) }
+        } else {
+            DispatchQueue.main.async { later() }
+        }
     }
 
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
@@ -687,11 +3952,63 @@ final class SD: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, continue activity: NSUserActivity) { take(activity) }
 
-    func open(_ url: URL) { _ = url.isFileURL ? app.openFile(url) : app.openLink(url) }
+    func open(_ url: URL) {
+        if url.isFileURL { Router.openFile(url) } else { Router.openLink(url) }
+    }
 
     func take(_ activity: NSUserActivity) {
         guard activity.activityType == NSUserActivityTypeBrowsingWeb, let url = activity.webpageURL else { return }
-        _ = app.openLink(url)
+        Router.openLink(url)
+    }
+}
+
+/// For the proof pictures: `-screen <name>` opens one screen at launch, so
+/// each can be pictured at each size without driving taps. Nothing else
+/// reads it.
+@MainActor enum Shots {
+    static var screen: String? {
+        guard let i = CommandLine.arguments.firstIndex(of: "-screen"), i + 1 < CommandLine.arguments.count else { return nil }
+        return CommandLine.arguments[i + 1]
+    }
+    static func go() {
+        guard let s = screen, let tabs = Router.tabs else { return }
+        let nav = { (i: Int) -> UINavigationController? in
+            tabs.selectedIndex = i
+            return tabs.selectedViewController as? UINavigationController
+        }
+        let sample = Settings.library.first?.app
+        Task {
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            switch s {
+            case "first":
+                let f = FirstRunVC()
+                f.modalPresentationStyle = .fullScreen
+                tabs.present(f, animated: false)
+            case "search": _ = nav(1)
+            case "search-games": _ = nav(1); (tabs.selectedViewController as? UINavigationController)?.viewControllers.first.flatMap { $0 as? SearchVC }?.choose("games")
+            case "library": _ = nav(2)
+            case "account": _ = nav(3)
+            case "settings": nav(0)?.pushViewController(SettingsVC(), animated: false)
+            case "age": nav(0)?.pushViewController(AgeVC(), animated: false)
+            case "blocked": nav(0)?.pushViewController(BlockedVC(), animated: false)
+            case "reports": nav(0)?.pushViewController(ReportsVC(), animated: false)
+            case "appsdata": nav(0)?.pushViewController(AppsDataVC(), animated: false)
+            case "appdata": if let o = Settings.library.first { nav(2)?.pushViewController(AppDataVC(opened: o), animated: false) }
+            case "about": nav(3)?.pushViewController(AboutVC(), animated: false)
+            case "licences": nav(3)?.pushViewController(LicencesVC(), animated: false)
+            case "delete": nav(3)?.pushViewController(DeleteAccountVC(), animated: false)
+            case "page":
+                if let first = try? await Hub.list().first { nav(0)?.pushViewController(AppPageVC(app: first), animated: false) }
+            case "report":
+                if let first = try? await Hub.list().first { tabs.present(UINavigationController(rootViewController: ReportVC(app: first)), animated: false) }
+            case let s where s.hasPrefix("run:"):
+                let id = String(s.dropFirst(4))
+                if let app = try? await Hub.meta(id) { Router.run(app) }
+            case "run":
+                if let app = sample { Router.run(app) }
+            default: break
+            }
+        }
     }
 }
 

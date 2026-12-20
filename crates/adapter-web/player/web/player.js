@@ -1348,6 +1348,9 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     : null;
   // An app's own GPU device (krate:gpu, gpu.js), likewise only when imported.
   const wantsGpu = (meta.imports || []).some((n) => /^krate:gpu\/gpu(@|$)/.test(n));
+  // For the phone Player (IC-1015): an app that stops on a phone with no
+  // 3D device is told apart from one that broke, and said so in words.
+  report.needs3d = wantsGpu || wantsScene;
   const gpuFactsHere = wantsGpu ? await gpuPageFacts() : null;
   const gpuMem = wantsGpu ? makeGpuMemory() : null;
   const gpu = wantsGpu ? pageGpu({ facts: gpuFactsHere, memory: gpuMem, host: $('frame'), under: canvas, report }) : null;
