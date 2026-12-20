@@ -70,8 +70,11 @@ done
   "$OUT/stage/res.zip"
 
 mkdir -p "$OUT/stage/classes"
+# core-lambda-stubs: the LambdaMetafactory javac compiles a lambda
+# against, which android.jar lacks; d8 then turns each lambda into a class.
 javac -source 8 -target 8 -Xlint:-options \
   -bootclasspath "$SDK/platforms/android-34/android.jar" \
+  -classpath "$D8_BT/core-lambda-stubs.jar" \
   -d "$OUT/stage/classes" $(find "$JAVA_SRC" -name '*.java')
 "$D8_BT/d8" --min-api 26 --lib "$SDK/platforms/android-34/android.jar" \
   --output "$OUT/stage" $(find "$OUT/stage/classes" -name '*.class')

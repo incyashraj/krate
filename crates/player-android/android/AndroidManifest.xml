@@ -72,6 +72,7 @@
       android:label="Krate"
       android:icon="@mipmap/ic_launcher"
       android:hasCode="true"
+      android:networkSecurityConfig="@xml/network_security_config"
       android:extractNativeLibs="true">
     <activity
         android:name="tech.krate.player.KrateActivity"
@@ -137,6 +138,17 @@
         <category android:name="android.intent.category.DEFAULT" />
         <category android:name="android.intent.category.BROWSABLE" />
         <data android:scheme="krate" android:host="signed-in" />
+      </intent-filter>
+      <!-- The Player's own sign-in (IC-1015, K-1463): the hub hands a
+           sign-in started from Krate's home back as
+           krate-player://signed-in#token=...&nonce=..., or #error=<why>.
+           The browser returns here, singleTask closes the Custom Tab over
+           Krate, and Account.java keeps it only with a nonce it made. -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="krate-player" android:host="signed-in" />
       </intent-filter>
       <!-- A .krate file from Files, a share sheet, or a download. Content
            resolvers usually report octet-stream and often drop the

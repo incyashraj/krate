@@ -153,7 +153,7 @@ mod player {
             };
             let app = match app {
                 Some(app) => app,
-                None => match home(&library, data_root) {
+                None => match home(&library, data_root, handles) {
                     Some(app) => app,
                     // The home screen closed for a link or file tapped while
                     // it showed: go round and open that.
@@ -505,11 +505,226 @@ mod player {
         });
     }
 
-    fn home(library: &Path, data_root: &Path) -> Option<PathBuf> {
+    /// Krate's home on Android (IC-1014): Home, the Store, the Library and
+    /// the Account, drawn by the activity (Home.java) over the native
+    /// surface. The player says what the library holds and acts on the
+    /// person's choice: open an app, get one from the hub, pick a `.krate`
+    /// in the phone's files, share, clear, update or remove one. The hub's
+    /// store and signing in are the home's own. None when the person
+    /// leaves, or a link or file tapped meanwhile is waiting to open.
+    fn home(
+        library: &Path,
+        data_root: &Path,
+        handles: crate::intent::ActivityHandles,
+    ) -> Option<PathBuf> {
         let ui = data_root.join("home-ui");
         let art_dir = ui.join("art");
         let _ = std::fs::create_dir_all(&art_dir);
-        let mut start: Option<String> = None;
+        // The hub's catalogue, for an update's check, fetched in the
+        // background as the guest home always did.
+        static REFRESHED: std::sync::Once = std::sync::Once::new();
+        REFRESHED.call_once(|| refresh_hub(&ui, &art_dir));
+        let mut tab: Option<&str> = None;
+        loop {
+            let kept_apps = library_apps(library);
+            let mut apps: Vec<PathBuf> = kept_apps.iter().map(|(path, _)| path.clone()).collect();
+            let (manifests, publishers): (Vec<Option<krate_manifest::Manifest>>, Vec<_>) = apps
+                .iter()
+                .map(|path| match crate::run_config::kept_app(path) {
+                    Some((manifest, publisher)) => (Some(manifest), publisher),
+                    None => (None, None),
+                })
+                .unzip();
+            let catalogue = crate::hub::catalogue(&ui);
+            let state: Vec<crate::home::HomeApp> = kept_apps
+                .iter()
+                .zip(manifests.iter().zip(&publishers))
+                .enumerate()
+                .map(
+                    |(n, ((path, kept), (manifest, publisher)))| crate::home::HomeApp {
+                        n,
+                        name: kept.name.clone(),
+                        sha: kept.sha.clone(),
+                        id: manifest
+                            .as_ref()
+                            .map(|m| m.app.id.clone())
+                            .unwrap_or_else(|| kept.sha.clone()),
+                        size: kept.size,
+                        data: manifest
+                            .as_ref()
+                            .map(|m| app_data_size(data_root, &m.app.id, publisher.as_deref()))
+                            .unwrap_or(0),
+                        version: manifest
+                            .as_ref()
+                            .map(|m| m.app.version.clone())
+                            .unwrap_or_default(),
+                        line: String::new(),
+                        from_hub: catalogue.iter().any(|app| app.id == kept.sha),
+                        kept: std::fs::metadata(path)
+                            .and_then(|m| m.modified())
+                            .ok()
+                            .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map(|d| d.as_millis() as u64)
+                            .unwrap_or(0),
+                        uses: manifest
+                            .iter()
+                            .flat_map(|m| m.capabilities.iter())
+                            .filter_map(|request| {
+                                Some((use_in_words(&request.cap)?, request.required))
+                            })
+                            .collect(),
+                    },
+                )
+                .collect();
+            let shown = krate_adapter_android::home::show(&crate::home::home_state(
+                &state,
+                storage_used(data_root),
+                env!("CARGO_PKG_VERSION"),
+                tab.take(),
+            ));
+            if !shown {
+                // No activity to ask: Krate's own canvas home still works.
+                log::error!("the home could not be shown; the guest home instead");
+                return guest_home(library, data_root, None);
+            }
+            let answer = krate_adapter_android::home::answer()?;
+            match crate::home::home_answer(&answer) {
+                HomeAnswer::Open(n) => {
+                    return (n < apps.len()).then(|| apps.swap_remove(n));
+                }
+                HomeAnswer::Get(id) => {
+                    if let Some(app) = get_from_hub(&id, library, data_root) {
+                        return Some(app);
+                    }
+                }
+                HomeAnswer::Files => {
+                    if let Some(app) = pick_file(library, data_root) {
+                        return Some(app);
+                    }
+                }
+                HomeAnswer::Remove(n) => {
+                    remove_app(n, &apps, &manifests, &publishers, data_root);
+                }
+                HomeAnswer::Clear(n) => clear_app(n, &manifests, &publishers, data_root),
+                HomeAnswer::Share(n) => share_app(n, &apps, &manifests),
+                HomeAnswer::Update(n) => {
+                    let _ = update_app(n, &kept_apps, &manifests, library, data_root, &ui);
+                }
+                HomeAnswer::Report => report_problem(),
+                // Sync's own page, the canvas home's (IC-981 S2), over the
+                // native surface; back to this home when it closes.
+                HomeAnswer::SyncPage => {
+                    krate_adapter_android::home::hide();
+                    if let Some(app) = guest_home(library, data_root, Some("sync".to_string())) {
+                        return Some(app);
+                    }
+                    if crate::intent::open_waiting(handles) {
+                        return None;
+                    }
+                    tab = Some("account");
+                }
+                // The home signs in and out itself (Account.java), into the
+                // same account.json the player reads.
+                HomeAnswer::SignIn | HomeAnswer::SignOut | HomeAnswer::Refresh => {}
+                HomeAnswer::Sync(_) | HomeAnswer::Stay => {}
+                HomeAnswer::Closed => return None,
+            }
+        }
+    }
+
+    /// Get an app from the hub and keep it; None, after saying why, when
+    /// it does not come.
+    fn get_from_hub(id: &str, library: &Path, data_root: &Path) -> Option<PathBuf> {
+        log::info!("getting {id} from the hub");
+        match crate::hub::download_with_owner(id, MAX_BUNDLE_BYTES as u64, data_root, &phone_name())
+        {
+            Ok((bytes, owner)) => keep(&bytes, owner.as_deref(), library, data_root),
+            Err(why) => {
+                notice(
+                    data_root,
+                    "Could not download this app",
+                    &format!("{why}. Check the connection and try again."),
+                );
+                None
+            }
+        }
+    }
+
+    /// The phone's own document picker, the one an app's file dialog uses:
+    /// the pick is copied into Krate and kept.
+    fn pick_file(library: &Path, data_root: &Path) -> Option<PathBuf> {
+        let path = krate_adapter_android::documents::choose(false, "krate")?;
+        let read = std::fs::metadata(&path)
+            .map(|m| m.len() <= MAX_BUNDLE_BYTES as u64)
+            .unwrap_or(false)
+            .then(|| std::fs::read(&path).ok())
+            .flatten();
+        let _ = std::fs::remove_file(&path);
+        match read {
+            Some(bytes) => keep(&bytes, None, library, data_root),
+            None => {
+                notice(
+                    data_root,
+                    "Could not open this file",
+                    "It is larger than any Krate app, or it could not be read.",
+                );
+                None
+            }
+        }
+    }
+
+    fn remove_app(
+        n: usize,
+        apps: &[PathBuf],
+        manifests: &[Option<krate_manifest::Manifest>],
+        publishers: &[Option<String>],
+        data_root: &Path,
+    ) {
+        if let Some(path) = apps.get(n) {
+            if let Some(Some(manifest)) = manifests.get(n) {
+                let publisher = publishers.get(n).cloned().flatten();
+                clear_app_data(data_root, &manifest.app.id, publisher.as_deref());
+            }
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    fn clear_app(
+        n: usize,
+        manifests: &[Option<krate_manifest::Manifest>],
+        publishers: &[Option<String>],
+        data_root: &Path,
+    ) {
+        if let Some(Some(manifest)) = manifests.get(n) {
+            let publisher = publishers.get(n).cloned().flatten();
+            clear_app_data(data_root, &manifest.app.id, publisher.as_deref());
+        }
+    }
+
+    fn share_app(n: usize, apps: &[PathBuf], manifests: &[Option<krate_manifest::Manifest>]) {
+        if let (Some(path), Some(Some(manifest))) = (apps.get(n), manifests.get(n)) {
+            if let Ok(bytes) = std::fs::read(path) {
+                let name = format!("{}.krate", manifest.app.name.replace(['/', '\\'], " "));
+                let _ = krate_adapter_android::share::share(None, None, &[(name, bytes)]);
+            }
+        }
+    }
+
+    fn report_problem() {
+        let link = format!(
+            "mailto:yashraj@krate.tech?subject=A%20problem%20with%20Krate%20on%20Android&body=Krate%20{}%0A%0AWhat%20happened%3A%0A",
+            env!("CARGO_PKG_VERSION")
+        );
+        let _ = krate_adapter_android::phone::open_url(&link);
+    }
+
+    /// The canvas home (apps/krate-home), kept for sync's page and for a
+    /// phone whose activity cannot show the Android home.
+    fn guest_home(library: &Path, data_root: &Path, start: Option<String>) -> Option<PathBuf> {
+        let mut start = start;
+        let ui = data_root.join("home-ui");
+        let art_dir = ui.join("art");
+        let _ = std::fs::create_dir_all(&art_dir);
         // The hub's catalogue as last fetched, refreshed in the background.
         // Nothing waits on the network: with no catalogue yet, Discover shows
         // its loading rows (hub-state.txt) and fills in when it arrives -- the
@@ -622,48 +837,14 @@ mod player {
                     return (n < apps.len()).then(|| apps.swap_remove(n));
                 }
                 HomeAnswer::Get(id) => {
-                    log::info!("getting {id} from the hub");
-                    match crate::hub::download_with_owner(
-                        &id,
-                        MAX_BUNDLE_BYTES as u64,
-                        data_root,
-                        &phone_name(),
-                    ) {
-                        Ok((bytes, owner)) => {
-                            if let Some(app) = keep(&bytes, owner.as_deref(), library, data_root) {
-                                return Some(app);
-                            }
-                        }
-                        Err(why) => notice(
-                            data_root,
-                            "Could not download this app",
-                            &format!("{why}. Check the connection and try again."),
-                        ),
+                    if let Some(app) = get_from_hub(&id, library, data_root) {
+                        return Some(app);
                     }
                     start = Some("discover".to_string());
                 }
                 HomeAnswer::Files => {
-                    // The phone's own document picker, the one an app's
-                    // file dialog uses: the pick is copied into Krate.
-                    if let Some(path) = krate_adapter_android::documents::choose(false, "krate") {
-                        let read = std::fs::metadata(&path)
-                            .map(|m| m.len() <= MAX_BUNDLE_BYTES as u64)
-                            .unwrap_or(false)
-                            .then(|| std::fs::read(&path).ok())
-                            .flatten();
-                        let _ = std::fs::remove_file(&path);
-                        match read {
-                            Some(bytes) => {
-                                if let Some(app) = keep(&bytes, None, library, data_root) {
-                                    return Some(app);
-                                }
-                            }
-                            None => notice(
-                                data_root,
-                                "Could not open this file",
-                                "It is larger than any Krate app, or it could not be read.",
-                            ),
-                        }
+                    if let Some(app) = pick_file(library, data_root) {
+                        return Some(app);
                     }
                 }
                 HomeAnswer::SignIn => {
@@ -677,129 +858,26 @@ mod player {
                     start = Some("you".to_string());
                 }
                 HomeAnswer::Remove(n) => {
-                    if let Some(path) = apps.get(n) {
-                        if let Some(Some(manifest)) = manifests.get(n) {
-                            let publisher = publishers.get(n).cloned().flatten();
-                            clear_app_data(data_root, &manifest.app.id, publisher.as_deref());
-                        }
-                        let _ = std::fs::remove_file(path);
-                    }
+                    remove_app(n, &apps, &manifests, &publishers, data_root);
                 }
                 HomeAnswer::Clear(n) => {
-                    if let Some(Some(manifest)) = manifests.get(n) {
-                        let publisher = publishers.get(n).cloned().flatten();
-                        clear_app_data(data_root, &manifest.app.id, publisher.as_deref());
-                    }
+                    clear_app(n, &manifests, &publishers, data_root);
                     start = Some(format!("app:{n}"));
                 }
                 HomeAnswer::Share(n) => {
-                    if let (Some(path), Some(Some(manifest))) = (apps.get(n), manifests.get(n)) {
-                        if let Ok(bytes) = std::fs::read(path) {
-                            let name =
-                                format!("{}.krate", manifest.app.name.replace(['/', '\\'], " "));
-                            let _ =
-                                krate_adapter_android::share::share(None, None, &[(name, bytes)]);
-                        }
-                    }
+                    share_app(n, &apps, &manifests);
                     start = Some(format!("app:{n}"));
                 }
                 HomeAnswer::Update(n) => {
-                    let current = manifests.get(n).and_then(|m| m.clone());
-                    let sha = kept_apps
-                        .get(n)
-                        .map(|(_, kept)| kept.sha.clone())
-                        .unwrap_or_default();
-                    // The hub's list as it is now: the screen may have opened
-                    // while it was still loading, and "Up to date" from an
-                    // empty list was wrong.
-                    let catalogue = crate::hub::catalogue(&ui);
-                    match current {
-                        _ if catalogue.is_empty() => notice(
-                            data_root,
-                            "Could not check for updates",
-                            "The hub's list has not loaded. Check the connection and try again.",
-                        ),
-                        None => notice(
-                            data_root,
-                            "Could not check for updates",
-                            "This app's description could not be read.",
-                        ),
-                        Some(manifest) => {
-                            // A name is only a lead: the hub's copy replaces
-                            // this one only when it is the same app (its own
-                            // id), never a stranger's app that shares a name.
-                            let mut found = None;
-                            let mut failed = None;
-                            for app in catalogue
-                                .iter()
-                                .filter(|app| {
-                                    app.name.eq_ignore_ascii_case(&manifest.app.name)
-                                        && app.id != sha
-                                })
-                                .take(3)
-                            {
-                                match crate::hub::download_with_owner(
-                                    &app.id,
-                                    MAX_BUNDLE_BYTES as u64,
-                                    data_root,
-                                    &phone_name(),
-                                ) {
-                                    Ok((bytes, owner))
-                                        if bundle_app_id(&bytes).as_deref()
-                                            == Some(manifest.app.id.as_str()) =>
-                                    {
-                                        found = Some((bytes, owner));
-                                        break;
-                                    }
-                                    Ok(_) => {}
-                                    Err(why) => failed = Some(why),
-                                }
-                            }
-                            match (found, failed) {
-                                (Some((bytes, owner)), _) => {
-                                    let _ = keep(&bytes, owner.as_deref(), library, data_root);
-                                    notice(
-                                        data_root,
-                                        "Updated",
-                                        "This app is now the newest version on the hub.",
-                                    );
-                                }
-                                (None, Some(why)) => notice(
-                                    data_root,
-                                    "Could not check for updates",
-                                    &format!("{why}. Check the connection and try again."),
-                                ),
-                                (None, None) => notice(
-                                    data_root,
-                                    "Up to date",
-                                    "This is the newest version on the hub.",
-                                ),
-                            }
-                            // Back on its page: a kept copy moves to the top of
-                            // the Library, so find it there by its own id.
-                            let now = library_apps(library)
-                                .iter()
-                                .position(|(path, _)| {
-                                    manifest_of(path).is_some_and(|m| m.app.id == manifest.app.id)
-                                })
-                                .unwrap_or(n);
-                            start = Some(format!("app:{now}"));
-                        }
-                    }
-                    if start.is_none() {
-                        start = Some(format!("app:{n}"));
-                    }
+                    let now = update_app(n, &kept_apps, &manifests, library, data_root, &ui);
+                    start = Some(format!("app:{now}"));
                 }
                 HomeAnswer::Refresh => {
                     refresh_hub(&ui, &art_dir);
                     start = Some("discover".to_string());
                 }
                 HomeAnswer::Report => {
-                    let link = format!(
-                        "mailto:yashraj@krate.tech?subject=A%20problem%20with%20Krate%20on%20Android&body=Krate%20{}%0A%0AWhat%20happened%3A%0A",
-                        env!("CARGO_PKG_VERSION")
-                    );
-                    let _ = krate_adapter_android::phone::open_url(&link);
+                    report_problem();
                     start = Some("settings".to_string());
                 }
                 HomeAnswer::Sync(answer) => {
@@ -812,15 +890,108 @@ mod player {
                     }
                     start = Some(acted.start);
                 }
-                HomeAnswer::Stay => {}
+                HomeAnswer::SyncPage | HomeAnswer::Stay => {}
                 HomeAnswer::Closed => return None,
             }
         }
     }
 
+    /// Look for a newer version of the n-th Library app on the hub and keep
+    /// it, saying how that went; where the app is in the Library now.
+    fn update_app(
+        n: usize,
+        kept_apps: &[(PathBuf, Indexed)],
+        manifests: &[Option<krate_manifest::Manifest>],
+        library: &Path,
+        data_root: &Path,
+        ui: &Path,
+    ) -> usize {
+        let current = manifests.get(n).and_then(|m| m.clone());
+        let sha = kept_apps
+            .get(n)
+            .map(|(_, kept)| kept.sha.clone())
+            .unwrap_or_default();
+        // The hub's list as it is now: the screen may have opened while it
+        // was still loading, and "Up to date" from an empty list was wrong.
+        let catalogue = crate::hub::catalogue(ui);
+        let manifest = match current {
+            _ if catalogue.is_empty() => {
+                notice(
+                    data_root,
+                    "Could not check for updates",
+                    "The hub's list has not loaded. Check the connection and try again.",
+                );
+                return n;
+            }
+            None => {
+                notice(
+                    data_root,
+                    "Could not check for updates",
+                    "This app's description could not be read.",
+                );
+                return n;
+            }
+            Some(manifest) => manifest,
+        };
+        // A name is only a lead: the hub's copy replaces this one only when
+        // it is the same app (its own id), never a stranger's app that
+        // shares a name.
+        let mut found = None;
+        let mut failed = None;
+        for app in catalogue
+            .iter()
+            .filter(|app| app.name.eq_ignore_ascii_case(&manifest.app.name) && app.id != sha)
+            .take(3)
+        {
+            match crate::hub::download_with_owner(
+                &app.id,
+                MAX_BUNDLE_BYTES as u64,
+                data_root,
+                &phone_name(),
+            ) {
+                Ok((bytes, owner))
+                    if bundle_app_id(&bytes).as_deref() == Some(manifest.app.id.as_str()) =>
+                {
+                    found = Some((bytes, owner));
+                    break;
+                }
+                Ok(_) => {}
+                Err(why) => failed = Some(why),
+            }
+        }
+        match (found, failed) {
+            (Some((bytes, owner)), _) => {
+                let _ = keep(&bytes, owner.as_deref(), library, data_root);
+                notice(
+                    data_root,
+                    "Updated",
+                    "This app is now the newest version on the hub.",
+                );
+            }
+            (None, Some(why)) => notice(
+                data_root,
+                "Could not check for updates",
+                &format!("{why}. Check the connection and try again."),
+            ),
+            (None, None) => notice(
+                data_root,
+                "Up to date",
+                "This is the newest version on the hub.",
+            ),
+        }
+        // A kept copy moves to the top of the Library: find it by its own id.
+        library_apps(library)
+            .iter()
+            .position(|(path, _)| manifest_of(path).is_some_and(|m| m.app.id == manifest.app.id))
+            .unwrap_or(n)
+    }
+
     /// Ask on the wall, then run one app kept in the library. Every open
     /// asks: the answer is never remembered.
     fn launch(path: &Path, data_root: &Path) {
+        // The app, its permission sheet or Krate's own card draws on the
+        // native surface: the home over it goes once the opening has played.
+        krate_adapter_android::home::hide();
         // The extracted bundle dir is removed on drop, and the runtime
         // reads assets from it during the run -- it must live to the end.
         let opened = match krate_bundle::open(path) {
@@ -1149,6 +1320,10 @@ mod player {
     fn notice(data_root: &Path, title: &str, message: &str) {
         // The runtime refuses arguments with newlines; a reason never needs one.
         let message = message.replace(['\n', '\0'], " ");
+        // Over Krate's home while it shows, in its own words and look.
+        if krate_adapter_android::home::notice(title, &message) {
+            return;
+        }
         let Some(wall_manifest) = krate_manifest::Manifest::parse(WALL_MANIFEST).ok() else {
             return;
         };
