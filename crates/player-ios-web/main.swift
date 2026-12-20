@@ -4,8 +4,9 @@
 // does nothing WebKit cannot do itself.
 //
 // What 4.7 asks of a host, and where it is here:
-//   4.7.1  filter, report and block   -- the age setting, Report on every
-//          app's menu (the hub's /report/app/<hash>), Block its publisher.
+//   4.7.1  filter, report and block   -- the age setting, Report in
+//          Krate's menu (touch and hold the top) over every app, sent to
+//          the hub's /report/app/<hash>, and Block its publisher there.
 //   4.7.3  consent every time         -- the web Player's own permission
 //          sheet opens before every app; nothing is remembered.
 //   4.7.4  an index of the mini apps  -- the Apps tab: a plain list with
@@ -201,29 +202,44 @@ final class IndexVC: UITableViewController, UISearchResultsUpdating {
 
     func openApp(_ app: Listed) {
         navigationController?.pushViewController(
-            AppVC(hash: app.hash, name: app.name, author: app.author, age: app.age), animated: true)
+            AppVC(hash: app.hash, name: app.name, author: app.author, age: app.age, uses: app.data ?? []), animated: true)
     }
 }
 
 // MARK: - One app, in WebKit
 
-final class AppVC: UIViewController, WKUIDelegate {
+/// One app, full screen, the way the other Krate Players run one: no bar
+/// over it, and Krate's menu under the clock -- touch and hold the top --
+/// with Close, Restart, Share, Access and Report (Report carries Block).
+/// A grab bar and, the first three times, "Touch and hold the top for
+/// Krate's menu" show as an app opens, then fade (crates/adapter-ios
+/// uikit_native.rs show_grab, Menu.java showGrab).
+final class AppVC: UIViewController, WKUIDelegate, UIGestureRecognizerDelegate {
     let appHash: String
     let name: String
     let author: String
     let age: String
+    /// What it does with a person's data, from its declaration.
+    let uses: [String]
     var web: WKWebView!
+    /// The strip under the clock that holds Krate's menu.
+    let band = UIView()
+    static let bandBelowClock: CGFloat = 20
+    var menuShade: UIView?
 
-    init(hash: String, name: String, author: String, age: String) {
+    init(hash: String, name: String, author: String, age: String, uses: [String] = []) {
         self.appHash = hash
         self.name = name
         self.author = author
         self.age = age
+        self.uses = uses
         super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { nil }
 
     override func loadView() {
+        let root = UIView()
+        root.backgroundColor = .black
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
@@ -234,29 +250,59 @@ final class AppVC: UIViewController, WKUIDelegate {
         web = WKWebView(frame: .zero, configuration: config)
         web.uiDelegate = self
         web.isInspectable = true
-        view = web
+        web.translatesAutoresizingMaskIntoConstraints = false
+        band.translatesAutoresizingMaskIntoConstraints = false
+        band.isAccessibilityElement = true
+        band.accessibilityLabel = "Krate's menu"
+        band.accessibilityHint = "Touch and hold for Close, Restart, Share, Access and Report"
+        band.accessibilityTraits = .button
+        root.addSubview(web)
+        root.addSubview(band)
+        // The app keeps out of the band under the clock, as on the native
+        // Players: the hold there is Krate's, never the app's.
+        NSLayoutConstraint.activate([
+            band.topAnchor.constraint(equalTo: root.topAnchor),
+            band.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            band.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            band.bottomAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: AppVC.bandBelowClock),
+            web.topAnchor.constraint(equalTo: band.bottomAnchor),
+            web.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            web.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            web.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+        ])
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
+        hold.minimumPressDuration = 0.5
+        hold.allowableMovement = 14
+        band.addGestureRecognizer(hold)
+        view = root
+    }
+
+    override var prefersStatusBarHidden: Bool { false }
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(Settings.allows(age), animated: animated)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        navigationController?.setNavigationBarHidden(false, animated: animated)
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         title = name
         navigationItem.largeTitleDisplayMode = .never
-        // The app starts below the bar, never under it.
-        edgesForExtendedLayout = []
-        view.backgroundColor = .systemBackground
-        let bar = UINavigationBarAppearance()
-        bar.configureWithDefaultBackground()
-        navigationItem.standardAppearance = bar
-        navigationItem.scrollEdgeAppearance = bar
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
-            title: "More", image: UIImage(systemName: "ellipsis.circle"), primaryAction: nil, menu: menu())
-        // The age gate at the door, for an app reached by a link.
+        // The age gate at the door, for an app reached by a link. No app
+        // runs, so the bar and its back button stay.
         guard Settings.allows(age) else {
             let note = UILabel()
             note.text = "\(name) is rated \(age). Your setting shows apps up to \(Settings.age); change it under You."
             note.numberOfLines = 0
             note.textAlignment = .center
             note.textColor = .secondaryLabel
+            note.backgroundColor = .systemBackground
             view = note
             print("gate: \(name) \(age) over \(Settings.age)")
             return
@@ -265,24 +311,187 @@ final class AppVC: UIViewController, WKUIDelegate {
         print("open: \(name) \(appHash.prefix(12))")
     }
 
-    func menu() -> UIMenu {
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if Settings.allows(age) { showGrab() }
+    }
+
+    @objc func held(_ g: UILongPressGestureRecognizer) {
+        if g.state == .began { showMenu() }
+    }
+
+    // MARK: the grab bar and the hint
+
+    func showGrab() {
+        let box = UIStackView()
+        box.axis = .vertical
+        box.alignment = .center
+        box.spacing = 8
+        box.isUserInteractionEnabled = false
+        box.translatesAutoresizingMaskIntoConstraints = false
+        let pill = UIView()
+        pill.backgroundColor = UIColor(white: 0.55, alpha: 0.85)
+        pill.layer.cornerRadius = 2.5
+        pill.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([pill.widthAnchor.constraint(equalToConstant: 36),
+                                     pill.heightAnchor.constraint(equalToConstant: 5)])
+        box.addArrangedSubview(pill)
+        let shown = UserDefaults.standard.integer(forKey: "krate-menu-hints")
+        if shown < 3 {
+            UserDefaults.standard.set(shown + 1, forKey: "krate-menu-hints")
+            let hint = PaddedLabel()
+            hint.text = "Touch and hold the top for Krate's menu"
+            hint.font = .systemFont(ofSize: 13)
+            hint.textColor = .white
+            hint.backgroundColor = UIColor(white: 0, alpha: 0.72)
+            hint.layer.cornerRadius = 15
+            hint.clipsToBounds = true
+            box.addArrangedSubview(hint)
+            print("hint: shown \(shown + 1)")
+        }
+        view.addSubview(box)
+        NSLayoutConstraint.activate([
+            box.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            box.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+        ])
+        UIView.animate(withDuration: 0.4, delay: shown < 3 ? 3.5 : 2.0, options: []) {
+            box.alpha = 0
+        } completion: { _ in box.removeFromSuperview() }
+    }
+
+    // MARK: Krate's menu
+
+    /// One glass panel, one row: an icon over a short word for each, as the
+    /// native Players draw it. A tap anywhere else lifts it.
+    func showMenu() {
+        guard menuShade == nil else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let shade = UIView(frame: view.bounds)
+        shade.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        shade.backgroundColor = UIColor(white: 0, alpha: 0.12)
+        let lift = UITapGestureRecognizer(target: self, action: #selector(liftMenu))
+        lift.delegate = self
+        shade.addGestureRecognizer(lift)
+        let effect: UIVisualEffect
+        if #available(iOS 26.0, *) {
+            effect = UIGlassEffect()
+        } else {
+            effect = UIBlurEffect(style: .systemMaterial)
+        }
+        let glass = UIVisualEffectView(effect: effect)
+        glass.layer.cornerRadius = 26
+        glass.clipsToBounds = true
+        let row = UIStackView()
+        row.axis = .horizontal
+        row.distribution = .fillEqually
+        row.translatesAutoresizingMaskIntoConstraints = false
+        let items: [(String, String, String, Selector)] = [
+            ("xmark", "Close", "Close", #selector(menuClose)),
+            ("arrow.clockwise", "Restart", "Restart", #selector(menuRestart)),
+            ("square.and.arrow.up", "Share", "Share this app", #selector(menuShare)),
+            ("checkmark.shield", "Access", "What it can use", #selector(menuAccess)),
+            ("exclamationmark.bubble", "Report", "Report a problem", #selector(menuReport)),
+        ]
+        for (i, (icon, word, said, action)) in items.enumerated() {
+            var c = UIButton.Configuration.plain()
+            c.image = UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 20))
+            c.imagePlacement = .top
+            c.imagePadding = 6
+            var title = AttributedString(word)
+            title.font = .systemFont(ofSize: 12)
+            c.attributedTitle = title
+            c.baseForegroundColor = i == 0 ? .systemRed : .label
+            let b = UIButton(configuration: c)
+            b.accessibilityLabel = said
+            b.addTarget(self, action: action, for: .primaryActionTriggered)
+            row.addArrangedSubview(b)
+        }
+        glass.contentView.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor),
+            row.topAnchor.constraint(equalTo: glass.contentView.topAnchor),
+            row.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
+        ])
+        let width = min(view.bounds.width - 32, 380)
+        let top = view.safeAreaInsets.top + 6
+        glass.frame = CGRect(x: (view.bounds.width - width) / 2, y: top, width: width, height: 80)
+        shade.addSubview(glass)
+        view.addSubview(shade)
+        menuShade = shade
+        // It slides in rather than fading: glass that fades in from nothing
+        // is not drawn.
+        glass.transform = CGAffineTransform(translationX: 0, y: -(top + 90))
+        UIView.animate(withDuration: 0.32, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0) {
+            glass.transform = .identity
+        }
+        print("menu: shown")
+    }
+
+    // Only a tap on the shade itself lifts the menu; the buttons on the
+    // glass take their own.
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        touch.view === menuShade
+    }
+
+    @objc func liftMenu() {
+        menuShade?.removeFromSuperview()
+        menuShade = nil
+    }
+
+    @objc func menuClose() {
+        liftMenu()
+        navigationController?.popViewController(animated: true)
+    }
+
+    @objc func menuRestart() {
+        liftMenu()
+        web.reload()
+    }
+
+    @objc func menuShare() {
+        liftMenu()
+        let link = URL(string: "\(Settings.hub)/run/\(appHash)")!
+        let sheet = UIActivityViewController(activityItems: [link], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = view
+        present(sheet, animated: true)
+    }
+
+    @objc func menuAccess() {
+        liftMenu()
+        let said = uses.isEmpty
+            ? "It asks before it uses anything: the sheet before it opens names each thing, every time."
+            : uses.map { "\u{2022} \($0)" }.joined(separator: "\n")
+        let alert = UIAlertController(title: "What \(name) can use", message: said, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
+    }
+
+    /// Report, with Block in the same sheet: the two things a person does
+    /// about an app they do not want.
+    @objc func menuReport() {
+        liftMenu()
+        let sheet = UIAlertController(title: "Report \(name)", message: "Tell Krate what is wrong with it. No account needed.",
+                                      preferredStyle: .actionSheet)
         let reasons = [("scam", "It is a scam"), ("harmful", "It is harmful or offensive"),
                        ("copyright", "It copies someone else's work"), ("other", "Something else")]
-        let report = UIMenu(title: "Report \(name)", image: UIImage(systemName: "flag"),
-                            children: reasons.map { why, words in
-            UIAction(title: words) { [weak self] _ in self?.report(why) }
-        })
-        let block = UIAction(title: author.isEmpty ? "Block this publisher" : "Block \(author)",
-                             image: UIImage(systemName: "hand.raised"), attributes: .destructive) { [weak self] _ in
-            guard let self else { return }
-            if !self.author.isEmpty && !Settings.blocked.contains(self.author) {
-                Settings.blocked.append(self.author)
-            }
-            print("block: \(self.author)")
-            self.navigationController?.popToRootViewController(animated: true)
-            (self.navigationController?.viewControllers.first as? IndexVC)?.load()
+        for (why, words) in reasons {
+            sheet.addAction(UIAlertAction(title: words, style: .default) { [weak self] _ in self?.report(why) })
         }
-        return UIMenu(children: [report, block])
+        sheet.addAction(UIAlertAction(title: author.isEmpty ? "Block this publisher" : "Block \(author)",
+                                      style: .destructive) { [weak self] _ in self?.block() })
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        sheet.popoverPresentationController?.sourceView = view
+        present(sheet, animated: true)
+    }
+
+    func block() {
+        if !author.isEmpty && !Settings.blocked.contains(author) {
+            Settings.blocked.append(author)
+        }
+        print("block: \(author)")
+        navigationController?.popToRootViewController(animated: true)
+        (navigationController?.viewControllers.first as? IndexVC)?.load()
     }
 
     func report(_ why: String) {
@@ -310,6 +519,16 @@ final class AppVC: UIViewController, WKUIDelegate {
                  initiatedByFrame f: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping (WKPermissionDecision) -> Void) {
         decisionHandler(.prompt)
+    }
+}
+
+/// The hint's chip: a label with room around its words.
+final class PaddedLabel: UILabel {
+    let inset = UIEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
+    override func drawText(in rect: CGRect) { super.drawText(in: rect.inset(by: inset)) }
+    override var intrinsicContentSize: CGSize {
+        let s = super.intrinsicContentSize
+        return CGSize(width: s.width + inset.left + inset.right, height: s.height + inset.top + inset.bottom)
     }
 }
 

@@ -1080,7 +1080,9 @@ async function openChecked(buf, { told, validatorModule, playerModule, me }) {
   const yesBefore = (() => {
     try { return JSON.parse(localStorage.getItem(consentKey) || 'null'); } catch { return null; }
   })();
-  const alreadyAllowed = !blocked.length && yesBefore !== null && typeof yesBefore === 'object'
+  // Inside the App Store Player the sheet opens every time (guideline
+  // 4.7: consent for each mini app's use of data), so nothing is reused.
+  const alreadyAllowed = !IN_PLAYER && !blocked.length && yesBefore !== null && typeof yesBefore === 'object'
     && Array.isArray(yesBefore.granted) && Array.isArray(yesBefore.away)
     && granted.every((cap) => yesBefore.granted.includes(cap))
     && awayCaps.length === yesBefore.away.length && awayCaps.every((cap) => yesBefore.away.includes(cap));
