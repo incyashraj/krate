@@ -242,47 +242,27 @@ func paletteColor(_ name: String) -> UIColor {
     return UIColor(hex: palette[h % palette.count])
 }
 
-/// An app with no icon of its own: its first letter on its colour.
-@MainActor func monogram(_ name: String, side: CGFloat = 120) -> UIImage {
-    let base = paletteColor(name)
-    let letter = String(name.trimmingCharacters(in: .whitespaces).first ?? "K").uppercased()
-    return UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { ctx in
-        let top = base.withAlphaComponent(0.78)
-        let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [top.cgColor, base.cgColor] as CFArray,
-                           locations: [0, 1])!
-        ctx.cgContext.drawLinearGradient(g, start: .zero, end: CGPoint(x: 0, y: side), options: [])
-        let font = UIFont.systemFont(ofSize: side * 0.5, weight: .bold)
-        let a: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.white]
-        let size = (letter as NSString).size(withAttributes: a)
-        (letter as NSString).draw(at: CGPoint(x: (side - size.width) / 2, y: (side - size.height) / 2), withAttributes: a)
-    }
-}
-
 /// An app with no icon of its own shows the Krate document: the same
 /// icon a .krate file has on every computer. Never a letter or a blank.
 @MainActor let docIcon: UIImage = UIImage(named: "KrateDocument") ?? UIImage()
 
 @MainActor let covers = NSCache<NSString, UIImage>()
 
-/// An app's picture when it has no screenshot: a wash of its colour with
-/// the Krate document on it. Drawn once per app.
+/// An app's picture when it has no screenshot: the Krate document on a
+/// clear ground, so the view's own neutral surface shows behind it, the
+/// same for every app (never a colour picked from its name). Drawn once.
 @MainActor func cover(_ name: String) -> UIImage {
-    if let c = covers.object(forKey: name as NSString) { return c }
+    if let c = covers.object(forKey: "doc") { return c }
     let w: CGFloat = 640, h: CGFloat = 320
-    let base = paletteColor(name)
-    let img = UIGraphicsImageRenderer(size: CGSize(width: w, height: h)).image { ctx in
-        let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                           colors: [base.withAlphaComponent(0.16).cgColor, base.withAlphaComponent(0.34).cgColor] as CFArray,
-                           locations: [0, 1])!
-        ctx.cgContext.drawLinearGradient(g, start: .zero, end: CGPoint(x: w, y: h), options: [])
+    let img = UIGraphicsImageRenderer(size: CGSize(width: w, height: h)).image { _ in
         let side: CGFloat = 168
         docIcon.draw(in: CGRect(x: (w - side) / 2, y: (h - side) / 2, width: side, height: side))
     }
-    covers.setObject(img, forKey: name as NSString)
+    covers.setObject(img, forKey: "doc")
     return img
 }
 
-/// An app's icon: its own from the hub, else its monogram.
+/// An app's icon: its own from the hub, else the Krate document.
 final class IconView: UIImageView {
     var shown = ""
     init(side: CGFloat) {
@@ -431,6 +411,8 @@ extension Notification.Name {
     static let kList = Notification.Name("krate.list")
     static let kLibrary = Notification.Name("krate.library")
     static let kAccount = Notification.Name("krate.account")
+    /// A link or file is being opened (object: true), or that ended (false).
+    static let kOpening = Notification.Name("krate.opening")
 }
 
 enum Settings {
@@ -723,7 +705,9 @@ enum Keychain {
         if url.scheme == "krate-player" { return Account.shared.take(url) }
         guard let id = linkId(url) else { return false }
         print("link: \(id)")
+        NotificationCenter.default.post(name: .kOpening, object: true)
         Task {
+            defer { NotificationCenter.default.post(name: .kOpening, object: false) }
             do { run(try await Hub.meta(id)) }
             catch HubError.offline {
                 say("Krate can't reach the internet", "Check Wi-Fi or mobile data, then open the link again.")
@@ -754,7 +738,9 @@ enum Keychain {
         }
         let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
         print("file: a Krate app \(hash.prefix(12))")
+        NotificationCenter.default.post(name: .kOpening, object: true)
         Task {
+            defer { NotificationCenter.default.post(name: .kOpening, object: false) }
             do { run(try await Hub.meta(hash)) }
             catch HubError.offline {
                 say("Krate can't reach the internet", "Check Wi-Fi or mobile data, then open the file again.")
@@ -926,16 +912,18 @@ final class StatusCell: UICollectionViewCell {
     return c
 }
 
-/// The account, as the bar button at the top right of a tab: the person's
-/// picture or initial once signed in, the system's person glyph before.
-/// It takes you to Account.
-@MainActor func accountItem() -> UIBarButtonItem {
-    let b = UIButton(type: .system)
+/// The account, as Apple draws a profile picture beside a large title
+/// (Health's Summary, the App Store): a 44 point button whose circle is
+/// 34 points, the person's picture or initials once signed in, the
+/// system's person glyph before. It takes you to Account.
+@MainActor func accountButton() -> UIButton {
+    let b = HitButton(type: .custom)
     b.accessibilityIdentifier = "tap:avatar"
     b.accessibilityLabel = "Account"
     b.addAction(UIAction { _ in Router.tabs?.selectedIndex = 3 }, for: .touchUpInside)
-    b.translatesAutoresizingMaskIntoConstraints = false
-    NSLayoutConstraint.activate([b.widthAnchor.constraint(equalToConstant: 44), b.heightAnchor.constraint(equalToConstant: 44)])
+    b.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
+    b.adjustsImageWhenHighlighted = false
+    let side = BrandBar.avatarSide
     var was = Account.shared.signedIn
     let paint = { [weak b] in
         guard let b else { return }
@@ -945,140 +933,194 @@ final class StatusCell: UICollectionViewCell {
         let me = Account.shared.me ?? [:]
         if Account.shared.signedIn {
             let name = (me["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (me["login"] as? String) ?? "K"
-            b.setImage(roundAvatar(monogram(name, side: 96), side: 32).withRenderingMode(.alwaysOriginal), for: .normal)
+            b.setImage(roundAvatar(initialsAvatar(name, side: 102), side: side).withRenderingMode(.alwaysOriginal), for: .normal)
             b.accessibilityValue = name
             if let s = me["avatar_url"] as? String, let u = URL(string: s), !s.isEmpty {
                 Task { if let (d, _) = try? await URLSession.shared.data(from: u), let img = UIImage(data: d) {
-                    b.setImage(roundAvatar(img, side: 32).withRenderingMode(.alwaysOriginal), for: .normal) } }
+                    b.setImage(roundAvatar(img, side: side).withRenderingMode(.alwaysOriginal), for: .normal) } }
             }
         } else {
-            b.setImage(UIImage(systemName: "person.crop.circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 27, weight: .regular)), for: .normal)
-            b.tintColor = .kAccent
+            b.setImage(UIImage(systemName: "person.crop.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: side, weight: .regular))?
+                .withTintColor(.kInk3, renderingMode: .alwaysOriginal), for: .normal)
             b.accessibilityValue = "Not signed in"
         }
     }
     paint()
     NotificationCenter.default.addObserver(forName: .kAccount, object: nil, queue: .main) { _ in MainActor.assumeIsolated { paint() } }
-    let item = UIBarButtonItem(customView: b)
-    if #available(iOS 26.0, *) { item.hidesSharedBackground = true }
-    return item
+    Motion.press(b)
+    return b
 }
 
 @MainActor func roundAvatar(_ img: UIImage, side: CGFloat) -> UIImage {
     UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
         UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: side, height: side)).addClip()
-        img.draw(in: CGRect(x: 0, y: 0, width: side, height: side))
+        // Filled, never stretched: a wide picture is cut to the circle.
+        let s = max(side / max(img.size.width, 1), side / max(img.size.height, 1))
+        let w = img.size.width * s, h = img.size.height * s
+        img.draw(in: CGRect(x: (side - w) / 2, y: (side - h) / 2, width: w, height: h))
     }
 }
 
-/// A root tab's title, drawn big in the bar's own row (IC-1014): the
-/// system's large title sits under an empty 44-point row, so the title
-/// would start about 60 points below the clock. Here it starts right under
-/// it, as the App Store's Today and Music's Home do, with the search field
-/// and chips stacked beneath. As the page scrolls, the big title folds into
-/// a small centred one on the bar's blur.
+/// One header for every page, the system's own: a root tab and a list
+/// page wear the large title as Settings, Health and the App Store draw
+/// it (on the 17 Pro its baseline 91 points under the status bar, its
+/// leading edge on the page's 16 point margin, the first section about 15
+/// points under its baseline), and a page about one thing (an app, a
+/// setting) the small centred title Settings' own pages wear. The bar
+/// folds the large title as the page scrolls.
+///
+/// Two things ride on the large title, as Apple's own apps carry them:
+/// Home's stacking mark, its visible height the title's cap height and
+/// centred on it, and the account picture, centred on the title's row with
+/// its 44 point button on the right margin, as Health's profile button is.
+/// They sit on the bar's large-title label (UIKit has no public accessory
+/// there), so they move, fold and fade with it; if a later iOS draws the
+/// title another way they step aside: the mark is dropped and the picture
+/// goes to the bar's own trailing button.
 @MainActor final class BrandBar {
-    static let gap: CGFloat = 8
-    /// The mark's side beside a title in `font`.
-    static func side(_ font: UIFont) -> CGFloat { (font.capHeight * 1.4).rounded() }
+    /// Apple's profile picture beside a large title: its circle.
+    static let avatarSide: CGFloat = 34
+    /// The mark's visible part is 85% of its picture (KrateMark.png).
+    static let markInk: CGFloat = 0.85
+    static let markGap: CGFloat = 8
 
-    let big = UIStackView()
-    let small = UILabel()
-    /// The account button, whose 32-point circle ends on the margin.
-    weak var avatar: UIView?
+    weak var vc: UIViewController?
     let words: String
+    var mark: UIImageView?
+    var avatar: UIButton?
+    weak var onLabel: UILabel?
+    var fellBack = false
+
+    /// Every bar, so a push can take its picture out of the shared
+    /// navigation bar while another page is on top.
+    static let all = NSHashTable<BrandBar>.weakObjects()
 
     init(_ vc: UIViewController, title: String, mark: Bool, account: Bool) {
+        self.vc = vc
         words = title
-        // The item's title only: the view controller's would rename its tab.
+        BrandBar.all.add(self)
         vc.navigationItem.title = title
-        vc.navigationItem.largeTitleDisplayMode = .never
-        // At most 34 points: bigger text sizes grow the page, and the title
-        // must still fit the bar's row.
-        let size = min(UIFont.preferredFont(forTextStyle: .largeTitle).pointSize, 34)
-        let font = UIFont.systemFont(ofSize: size, weight: .bold)
-        let label = UILabel()
-        label.text = title
-        label.font = font
-        label.textColor = .kInk
-        label.accessibilityTraits = .header
-        label.accessibilityIdentifier = "title"
-        big.axis = .horizontal
-        big.alignment = .center
-        big.spacing = BrandBar.gap
+        vc.navigationItem.largeTitleDisplayMode = .always
         if mark {
             let m = UIImageView(image: UIImage(named: "KrateMark"))
             m.contentMode = .scaleAspectFit
             m.isAccessibilityElement = false
             m.accessibilityIdentifier = "title:mark"
-            let side = BrandBar.side(font)
-            m.widthAnchor.constraint(equalToConstant: side).isActive = true
-            m.heightAnchor.constraint(equalToConstant: side).isActive = true
-            big.addArrangedSubview(m)
+            self.mark = m
+            // The title's words start after the mark: an indent on this
+            // page's own large-title look, so no other page moves.
+            let font = UIFont.systemFont(ofSize: BrandBar.largeSize, weight: .bold)
+            let p = NSMutableParagraphStyle()
+            p.firstLineHeadIndent = (BrandBar.markSide(font) * BrandBar.markInk + BrandBar.markGap).rounded()
+            for (get, set) in [
+                ({ (i: UINavigationItem) in i.standardAppearance }, { (i: UINavigationItem, a: UINavigationBarAppearance) in i.standardAppearance = a }),
+                ({ (i: UINavigationItem) in i.scrollEdgeAppearance }, { (i: UINavigationItem, a: UINavigationBarAppearance) in i.scrollEdgeAppearance = a }),
+            ] {
+                let a = get(vc.navigationItem) ?? UINavigationBarAppearance(idiom: .phone)
+                var attrs = a.largeTitleTextAttributes
+                attrs[.paragraphStyle] = p
+                a.largeTitleTextAttributes = attrs
+                set(vc.navigationItem, a)
+            }
         }
-        big.addArrangedSubview(label)
-        let item = UIBarButtonItem(customView: big)
-        if #available(iOS 26.0, *) { item.hidesSharedBackground = true }
-        vc.navigationItem.leftBarButtonItem = item
-        vc.navigationItem.leftItemsSupplementBackButton = false
-        if account {
-            let item = accountItem()
-            avatar = item.customView
-            vc.navigationItem.rightBarButtonItem = item
-        }
-        small.text = title
-        small.font = .preferredFont(forTextStyle: .headline)
-        small.textColor = .kInk
-        small.alpha = 0
-        small.isAccessibilityElement = false
-        // The bar sets its title view's own alpha in transitions, so the
-        // fade lives on the label inside it.
-        let holder = UIView()
-        holder.addSubview(small)
-        small.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            small.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
-            small.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
-            holder.widthAnchor.constraint(equalTo: small.widthAnchor),
-            holder.heightAnchor.constraint(equalToConstant: 44),
-        ])
-        vc.navigationItem.titleView = holder
+        if account { avatar = accountButton() }
     }
 
-    /// Fold the big title into the small one over the first 24 points.
-    func scrolled(_ s: UIScrollView) {
-        let p = max(0, min(1, (s.contentOffset.y + s.adjustedContentInset.top) / 24))
-        if abs(big.alpha - (1 - p)) > 0.01 {
-            big.alpha = 1 - p
-            small.alpha = p
+    /// The large title's size: the text style's, as the system draws it.
+    static var largeSize: CGFloat { UIFont.preferredFont(forTextStyle: .largeTitle).pointSize }
+    static func markSide(_ font: UIFont) -> CGFloat { (font.capHeight / markInk).rounded() }
+
+    /// The large-title label for this page. iOS 26 draws it inside the
+    /// page's own scroll view (a _UINavigationBarLargeTitleView at the top
+    /// of the list), earlier systems inside the bar: both are looked in.
+    func largeLabel() -> UILabel? {
+        guard let vc, let nav = vc.navigationController, nav.topViewController === vc else { return nil }
+        func walk(_ v: UIView, _ depth: Int) -> UILabel? {
+            if let l = v as? UILabel, l.font.pointSize >= 28, l.text == words || l.attributedText?.string == words, !l.isHidden { return l }
+            guard depth > 0 else { return nil }
+            for s in v.subviews where !(s is UICollectionViewCell || s is UITableViewCell) {
+                if let f = walk(s, depth - 1) { return f }
+            }
+            return nil
         }
+        return walk(vc.view, 4) ?? walk(nav.navigationBar, 12)
     }
 
-    /// The bar puts its first item on its own margin; the page's search
-    /// field and chips sit on `sideMargin`. Line the title up with them.
+    /// Put the mark and the picture on the large title. Called after every
+    /// layout and scroll: cheap once the label is found, and idempotent.
     func align() {
-        guard let w = big.window else { return }
-        let want = sideMargin(w.bounds.width)
-        let now = big.convert(CGPoint.zero, to: w).x - big.transform.tx
-        let dx = (want - now).rounded()
-        if big.transform.tx != dx { big.transform = CGAffineTransform(translationX: dx, y: 0) }
-        if let a = avatar {
-            let drawn: CGFloat = 32
-            let end = a.convert(CGPoint(x: a.bounds.midX + drawn / 2, y: 0), to: w).x - a.transform.tx
-            let ax = (w.bounds.width - want - end).rounded()
-            if a.transform.tx != ax { a.transform = CGAffineTransform(translationX: ax, y: 0) }
+        guard let label = (onLabel?.window != nil ? onLabel : nil) ?? largeLabel(), let w = label.window else { return }
+        let f = label.font ?? .systemFont(ofSize: BrandBar.largeSize, weight: .bold)
+        let text = label.textRect(forBounds: label.bounds, limitedToNumberOfLines: 1)
+        let baseline = text.minY + (text.height - f.lineHeight) / 2 + f.ascender
+        let capMid = baseline - f.capHeight / 2
+        if onLabel !== label {
+            onLabel = label
+            if let mark { label.addSubview(mark) }
         }
+        if let mark {
+            let side = BrandBar.markSide(f)
+            // Its ink starts on the title's own leading edge.
+            let pad = side * (1 - BrandBar.markInk) / 2
+            let want = CGRect(x: text.minX - pad, y: capMid - side / 2, width: side, height: side).integral
+            if mark.frame != want { mark.frame = want }
+        }
+        guard let avatar, !fellBack else { return }
+        // The 44 point button ends on the right margin, centred on the
+        // title's capitals. Touches there go to the navigation bar (its
+        // frame runs down over the large title), so it sits in the bar
+        // while the bar holds it whole, else on the page's own view; never
+        // in the title's own views, which pass touches through. It follows
+        // the title as the list scrolls, fading as the title goes under.
+        let m = sideMargin(w.bounds.width)
+        let mid = label.convert(CGPoint(x: 0, y: capMid), to: w).y
+        let inWindow = CGRect(x: w.bounds.width - m - 44, y: mid - 22, width: 44, height: 44)
+        let bar = vc?.navigationController?.navigationBar
+        // Another page on top: the bar is theirs.
+        if let nav = vc?.navigationController, nav.topViewController !== vc { avatar.alpha = 0; avatar.isUserInteractionEnabled = false; return }
+        guard let host = bar.flatMap({ $0.convert($0.bounds, to: w).contains(inWindow) ? $0 : nil }) ?? vc?.view else { return }
+        if avatar.superview !== host { host.addSubview(avatar) }
+        let want = host.convert(inWindow, from: w).integral
+        if avatar.frame != want { avatar.frame = want }
+        let top = w.safeAreaInsets.top
+        let fade = max(0, min(1, (inWindow.minY - top) / 24))
+        if avatar.alpha != fade { avatar.alpha = fade }
+        avatar.isUserInteractionEnabled = fade > 0.5
+        avatar.accessibilityElementsHidden = fade < 0.5
+    }
+
+    /// The page is up: if the bar drew no large title to sit on, the
+    /// picture goes to the bar's trailing button instead.
+    func appeared() {
+        align()
+        guard let vc, let avatar, avatar.superview == nil, !fellBack else { return }
+        fellBack = true
+        let item = UIBarButtonItem(customView: avatar)
+        if #available(iOS 26.0, *) { item.hidesSharedBackground = true }
+        vc.navigationItem.rightBarButtonItem = item
+        print("header: no large title to carry the picture on \(words)")
     }
 }
 
-/// The root tabs draw their own title (BrandBar) and say `.never`; a page
-/// pushed on them that left its mode at `.automatic` would inherit that and
-/// lose its large title. It keeps the large title it had.
+/// Root tabs and list pages say `.always`; a page pushed on them that left
+/// its mode at `.automatic` would inherit it. A page about one thing wears
+/// the small title, as Settings' own pages do; a list keeps the large one.
 @MainActor final class LargeTitles: NSObject, UINavigationControllerDelegate {
     static let shared = LargeTitles()
     func navigationController(_ nav: UINavigationController, willShow vc: UIViewController, animated: Bool) {
         if vc !== nav.viewControllers.first && vc.navigationItem.largeTitleDisplayMode == .automatic {
-            vc.navigationItem.largeTitleDisplayMode = .always
+            vc.navigationItem.largeTitleDisplayMode = .never
+        }
+        // A page's picture lives in the shared bar: it fades out with its
+        // page on a push, and back in when its page returns.
+        for brand in BrandBar.all.allObjects where brand.vc?.navigationController === nav {
+            guard let avatar = brand.avatar, avatar.superview != nil else { continue }
+            let mine = brand.vc === vc
+            if !mine { avatar.isUserInteractionEnabled = false }
+            let change = { avatar.alpha = mine ? 1 : 0 }
+            if animated, let tc = nav.transitionCoordinator {
+                tc.animate(alongsideTransition: { _ in change() }, completion: { _ in MainActor.assumeIsolated { brand.align() } })
+            } else { change(); brand.align() }
         }
     }
 }
@@ -1110,6 +1152,14 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
     var pasteShown = false
     var brand: BrandBar!
     let arrival = Arrival()
+    /// Home is the page in front (the welcome card's plane flies only then).
+    static var showing = false { didSet { if showing != oldValue { NotificationCenter.default.post(name: shown, object: nil) } } }
+    static let shown = Notification.Name("krate.home-shown")
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        HomeVC.showing = false
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -1150,11 +1200,13 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
         super.viewIsAppearing(animated)
         arrival.land(cv, ds)
     }
+    func scrollViewDidScroll(_ s: UIScrollView) { if s === cv { brand.align() } }
 
     var warmed = false
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        brand.align()
+        brand.appeared()
+        HomeVC.showing = true
         guard !warmed else { return }
         warmed = true
         // Once Home is up: build the other tabs' screens and ready the next
@@ -1182,7 +1234,9 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
             case .paste, .welcome:
                 let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(120)))
                 let s = NSCollectionLayoutSection(group: .vertical(layoutSize: item.layoutSize, subitems: [item]))
-                s.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: m, bottom: 20, trailing: m)
+                // The first card sits right under the large title, as
+                // Settings' first card does (16 points under its baseline).
+                s.contentInsets = NSDirectionalEdgeInsets(top: index == 0 ? 0 : 8, leading: m, bottom: sec == .welcome ? 24 : 20, trailing: m)
                 return s
             case .recent:
                 let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .absolute(80), heightDimension: .estimated(112)))
@@ -1216,7 +1270,9 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
         let paste = UICollectionView.CellRegistration<PasteCell, Item> { [weak self] cell, _, _ in
             cell.show(target: self)
         }
-        let welcome = UICollectionView.CellRegistration<WelcomeCell, Item> { _, _, _ in }
+        let welcome = UICollectionView.CellRegistration<WelcomeCell, Item> { [weak self] cell, _, _ in
+            cell.show(compact: !(self?.recent.isEmpty ?? true))
+        }
         let pick = UICollectionView.CellRegistration<HeroCell, Item> { [weak self] cell, _, item in
             guard case .pick(let n) = item, let a = self?.picks[safe: n] else { return }
             cell.show(a, index: n)
@@ -1245,11 +1301,13 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
 
     func apply() {
         var snap = NSDiffableDataSourceSnapshot<Sec, Item>()
+        // "Open an app someone sent you" is always Home's first card: full
+        // before anything was opened, compact after.
+        snap.appendSections([.welcome])
+        snap.appendItems([.welcome])
+        snap.reconfigureItems([.welcome])
         if pasteShown { snap.appendSections([.paste]); snap.appendItems([.paste]) }
-        if recent.isEmpty {
-            snap.appendSections([.welcome])
-            snap.appendItems([.welcome])
-        } else {
+        if !recent.isEmpty {
             snap.appendSections([.recent])
             snap.appendItems(recent.prefix(12).map { .recent($0.app.hash) })
         }
@@ -1277,6 +1335,24 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
                 // The store's own picks; before there are any, what is new.
                 let first = sections.first { $0.kind == "hero" } ?? sections.first
                 picks = Array((first?.apps ?? []).prefix(5))
+                // The proof pictures (`-heroall`): every app in the Store on
+                // the hero card, to show the stage suits each of them.
+                if CommandLine.arguments.contains("-heroall") {
+                    var seen = Set<String>()
+                    picks = sections.flatMap(\.apps).filter { seen.insert($0.id).inserted }
+                    // `-heroextra <hash> <name>`: a gallery app with a computer's
+                    // picture, from the hub's /shot, joins them.
+                    if let i = CommandLine.arguments.firstIndex(of: "-heroextra"), i + 2 < CommandLine.arguments.count {
+                        let h = CommandLine.arguments[i + 1]
+                        var extra = StoreApp([String: Any]())
+                        extra.id = h
+                        extra.name = CommandLine.arguments[i + 2]
+                        extra.summary = "From the gallery"
+                        extra.shots = [StoreShot(url: "\(Settings.hub)/shot/\(h)", w: 1800, h: 1280, phone: false)]
+                        picks.append(extra)
+                    }
+                    print("heroall: \(picks.map(\.name).joined(separator: ", "))")
+                }
                 picksTitle = first?.kind == "hero" ? first?.title ?? "Start here" : "From the Store"
                 picksSub = first?.kind == "hero" ? first?.subtitle ?? "" : first?.title ?? ""
             }
@@ -1286,7 +1362,6 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
         }
     }
 
-    func scrollViewDidScroll(_ s: UIScrollView) { if s === cv { brand.scrolled(s) } }
 
     func collectionView(_ cv: UICollectionView, didSelectItemAt path: IndexPath) {
         guard let item = ds.itemIdentifier(for: path) else { return }
@@ -1333,41 +1408,148 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
     }
 }
 
-/// Home before anything was opened: how apps arrive, and the two ways in.
+/// Home's first card, always: how apps arrive, and the ways in. Before
+/// anything was opened it says it in full; after, it is compact (one line,
+/// the two buttons side by side), and never goes away.
+///
+/// Its paper plane glides now and then, the way Studio's preview scenes
+/// breathe: off to the top right, back in from the bottom left, every few
+/// seconds, only while the card is on screen and Home is in front, never
+/// with Reduce Motion. While a link is being opened (pasted, tapped, a
+/// file), the plane keeps flying and Studio's loading line runs under the
+/// words.
 final class WelcomeCell: UICollectionViewCell {
+    let panel = Panel(radius: Theme.card, color: .kSurface)
+    let glyph = UIImageView(image: UIImage(systemName: "paperplane", withConfiguration: UIImage.SymbolConfiguration(textStyle: .title2)))
+    let title = label("Open an app someone sent you", .title3, .semibold)
+    let words = label("", .subheadline, color: .kInk2)
+    let opening = label("Opening the link\u{2026}", .footnote, .medium, color: .kAccent, lines: 1)
+    let line = BootLine()
+    var buttons: UIStackView!
+    var store: UIButton!
+    var file: UIButton!
+    var compact = false
+    var timer: Timer?
+    var busy = false
+
     override init(frame: CGRect) {
         super.init(frame: frame)
-        let p = Panel(radius: Theme.card, color: .kSurface)
-        p.layer.borderWidth = 1
-        let glyph = UIImageView(image: UIImage(systemName: "paperplane", withConfiguration: UIImage.SymbolConfiguration(textStyle: .title2)))
+        panel.layer.borderWidth = 1
         glyph.tintColor = .kAccent
-        glyph.contentMode = .left
-        let title = label("Open an app someone sent you", .title3, .semibold)
+        glyph.contentMode = .center
+        glyph.accessibilityIdentifier = "welcome:plane"
+        glyph.setContentHuggingPriority(.required, for: .horizontal)
+        glyph.setContentCompressionResistancePriority(.required, for: .horizontal)
         title.accessibilityTraits = .header
-        let words = label("Tap a Krate link in Messages, WhatsApp or Mail, or open a .krate file from Files. It opens here in seconds.",
-                          .subheadline, color: .kInk2)
-        let file = studioButton("Open a file", primary: false, image: UIImage(systemName: "folder"), id: "tap:open-file") { Router.pickFile() }
-        let store = studioButton("Browse the Store", primary: true, id: "tap:to-store") { Router.tabs?.selectedIndex = 1 }
-        let buttons = stack([store, file], spacing: 10)
-        let s = stack([glyph, title, words, buttons], spacing: 6)
-        s.setCustomSpacing(10, after: glyph)
-        s.setCustomSpacing(16, after: words)
-        contentView.addSubview(p)
-        p.addSubview(s)
-        for v in [p, s] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false }
+        file = studioButton("Open a file", primary: false, image: UIImage(systemName: "folder"), id: "tap:open-file") { Router.pickFile() }
+        store = studioButton("Browse the Store", primary: true, id: "tap:to-store") { Router.tabs?.selectedIndex = 1 }
+        buttons = stack([store, file], spacing: 10)
+        buttons.distribution = .fillEqually
+        let head = stack([glyph, title], axis: .horizontal, spacing: 10, align: .center)
+        let state = stack([line, opening], spacing: 6)
+        line.heightAnchor.constraint(equalToConstant: 2).isActive = true
+        state.isHidden = true
+        let s = stack([head, words, state, buttons], spacing: 6)
+        s.setCustomSpacing(14, after: words)
+        s.setCustomSpacing(14, after: state)
+        contentView.addSubview(panel)
+        panel.addSubview(s)
+        for v in [panel, s] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false }
         NSLayoutConstraint.activate([
-            p.topAnchor.constraint(equalTo: contentView.topAnchor),
-            p.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            p.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            p.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            s.topAnchor.constraint(equalTo: p.topAnchor, constant: 18),
-            s.leadingAnchor.constraint(equalTo: p.leadingAnchor, constant: 16),
-            s.trailingAnchor.constraint(equalTo: p.trailingAnchor, constant: -16),
-            s.bottomAnchor.constraint(equalTo: p.bottomAnchor, constant: -16),
+            panel.topAnchor.constraint(equalTo: contentView.topAnchor),
+            panel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            panel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            panel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            s.topAnchor.constraint(equalTo: panel.topAnchor, constant: 16),
+            s.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 16),
+            s.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -16),
+            s.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -16),
         ])
-        p.accessibilityIdentifier = "welcome"
+        panel.accessibilityIdentifier = "welcome"
+        show(compact: false)
+        NotificationCenter.default.addObserver(forName: .kOpening, object: nil, queue: .main) { [weak self] n in
+            let on = (n.object as? Bool) ?? false
+            MainActor.assumeIsolated { self?.opening(on) }
+        }
+        for n in [HomeVC.shown, UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification] {
+            NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.keepTime() }
+            }
+        }
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (c: WelcomeCell, _: UITraitCollection) in c.show(compact: c.compact) }
     }
     required init?(coder: NSCoder) { nil }
+
+    /// Full: the whole sentence, the buttons stacked. Compact: one short
+    /// line, the buttons side by side (stacked again at the biggest text).
+    func show(compact c: Bool) {
+        compact = c
+        words.text = c ? "Tap a Krate link in any chat, or open a .krate file."
+            : "Tap a Krate link in Messages, WhatsApp or Mail, or open a .krate file from Files. It opens here in seconds."
+        let big = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        buttons.axis = c && !big ? .horizontal : .vertical
+        store.configuration?.title = c && !big ? "Store" : "Browse the Store"
+        store.accessibilityLabel = "Browse the Store"
+    }
+
+    // MARK: the plane
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        keepTime()
+    }
+
+    /// The glide runs only while someone can see it.
+    var seen: Bool {
+        guard let w = window, HomeVC.showing, UIApplication.shared.applicationState == .active else { return false }
+        return glyph.convert(glyph.bounds, to: w).intersects(w.bounds)
+    }
+
+    func keepTime() {
+        let want = window != nil && HomeVC.showing && !Motion.off
+        if want && timer == nil {
+            let t = Timer(timeInterval: 5.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.glide() } }
+            t.tolerance = 0.5
+            RunLoop.main.add(t, forMode: .default)
+            timer = t
+        } else if !want {
+            timer?.invalidate()
+            timer = nil
+        }
+    }
+
+    /// Off to the top right on --ease, back in from the bottom left on
+    /// --spring: a message sent, 1.1 s in all.
+    func glide() {
+        guard seen, !Motion.off, glyph.layer.animationKeys() == nil else { return }
+        Motion.run(0.45, Motion.curve(0.55, 0, 0.9, 0.4), {
+            self.glyph.transform = Motion.moved(16, -12, 0.85)
+            self.glyph.alpha = 0
+        }, done: {
+            UIView.performWithoutAnimation { self.glyph.transform = Motion.moved(-14, 10, 0.85) }
+            Motion.run(Motion.enter + 0.2, Motion.spring, delay: 0.1, {
+                self.glyph.transform = .identity
+                self.glyph.alpha = 1
+            }, done: { if self.busy { self.glide() } })
+        })
+    }
+
+    /// A link is being read: the loading line and its words, and the
+    /// plane flies until it opens.
+    func opening(_ on: Bool) {
+        busy = on
+        let state = line.superview as? UIStackView
+        guard state?.isHidden == on else { return }
+        if on {
+            state?.isHidden = false
+            Motion.lgIn(state ?? line)
+            glide()
+        } else {
+            Motion.run(Motion.fade, Motion.ease, { state?.alpha = 0 }, done: { state?.isHidden = true; state?.alpha = 1 })
+        }
+        // The list measures the card again for its new height.
+        (superview as? UICollectionView)?.collectionViewLayout.invalidateLayout()
+    }
 }
 
 
@@ -2582,11 +2764,15 @@ extension NSLayoutConstraint {
 
 final class LibraryVC: UITableViewController {
     var brand: BrandBar!
-    override func scrollViewDidScroll(_ s: UIScrollView) { brand.scrolled(s) }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         brand.align()
     }
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        brand.appeared()
+    }
+    override func scrollViewDidScroll(_ s: UIScrollView) { brand.align() }
     var items: [Opened] = []
     var arrived = false
 
@@ -2603,6 +2789,8 @@ final class LibraryVC: UITableViewController {
         super.viewDidLoad()
         brand = BrandBar(self, title: "Library", mark: false, account: false)
         tableView.backgroundColor = .kBg
+        // The cards start where the title starts (Settings' own margin).
+        viewRespectsSystemMinimumLayoutMargins = false
         tableView.register(LibraryCell.self, forCellReuseIdentifier: "lib")
         let gear = UIBarButtonItem(image: UIImage(systemName: "gearshape"), primaryAction: UIAction { [weak self] _ in
             self?.navigationController?.pushViewController(SettingsVC(), animated: true)
@@ -2615,6 +2803,14 @@ final class LibraryVC: UITableViewController {
             MainActor.assumeIsolated { self?.reload() }
         }
         reload()
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        let m = sideMargin(view.bounds.width)
+        if tableView.directionalLayoutMargins.leading != m {
+            tableView.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: m, bottom: 0, trailing: m)
+        }
     }
 
     func reload() {
@@ -2891,6 +3087,14 @@ struct Row {
     var action: (() -> Void)? = nil
     /// A cell of its own (a card, a field) instead of a list row.
     var cell: CellBox? = nil
+    /// Touch and hold: the system's menu, with a preview.
+    var menu: MenuBox? = nil
+}
+
+/// A row's touch-and-hold menu, boxed like its cell.
+struct MenuBox {
+    let make: () -> UIContextMenuConfiguration?
+    init(_ make: @escaping () -> UIContextMenuConfiguration?) { self.make = make }
 }
 
 /// A row's own cell, made when the list draws it. Boxed, so a row's
@@ -2920,7 +3124,17 @@ class FormVC: UITableViewController {
         super.viewDidLoad()
         tableView.backgroundColor = .kBg
         navigationItem.largeTitleDisplayMode = .never
+        // The cards start where the large title starts, as in Settings:
+        // the page's side margin, not the table's wider default.
+        viewRespectsSystemMinimumLayoutMargins = false
         reload()
+    }
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        let m = sideMargin(view.bounds.width)
+        if tableView.directionalLayoutMargins.leading != m {
+            tableView.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: m, bottom: 0, trailing: m)
+        }
     }
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
@@ -2991,6 +3205,10 @@ class FormVC: UITableViewController {
     override func tableView(_ t: UITableView, shouldHighlightRowAt i: IndexPath) -> Bool {
         let r = sections[i.section].rows[i.row]
         return r.action != nil && r.enabled
+    }
+    override func tableView(_ t: UITableView, contextMenuConfigurationForRowAt i: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
+        guard i.section < sections.count, i.row < sections[i.section].rows.count else { return nil }
+        return sections[i.section].rows[i.row].menu?.make()
     }
     /// Rebuild one section in place: a field in another keeps its keyboard.
     func reload(section: Int, animation: UITableView.RowAnimation = .none) {
@@ -3556,7 +3774,7 @@ final class Account: NSObject, ASWebAuthenticationPresentationContextProviding {
     }
 
     func refresh() async -> Bool? {
-        guard signedIn else { return nil }
+        guard signedIn, Mine.standIn == nil else { return nil }
         do {
             let (_, o) = try await Hub.json("/me", signed: true)
             if let u = o["user"] as? [String: Any] { me = u.compactMapValues { $0 is NSNull ? nil : $0 } }
@@ -4529,7 +4747,7 @@ final class AccountCard: UITableViewCell {
 
 final class AccountVC: FormVC {
     var brand: BrandBar!
-    var mine: [[String: Any]]?
+    var mine: [MyApp]?
     var appsProblem = false
     var shownSignedIn = Account.shared.signedIn
     /// Signed in while the sign-in sheet was up: the change plays once it
@@ -4539,11 +4757,6 @@ final class AccountVC: FormVC {
     override func viewDidLoad() {
         super.viewDidLoad()
         brand = BrandBar(self, title: "Account", mark: false, account: false)
-        // A grouped list leaves 35 points over its first card when it has no
-        // header; the card sits closer under the title, as Home's search does.
-        let top = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: 8))
-        top.heightAnchor.constraint(equalToConstant: 8).isActive = true
-        tableView.tableHeaderView = top
         NotificationCenter.default.addObserver(forName: .kAccount, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.changed() }
         }
@@ -4553,7 +4766,6 @@ final class AccountVC: FormVC {
         refresh()
     }
 
-    override func scrollViewDidScroll(_ s: UIScrollView) { brand.scrolled(s) }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         brand.align()
@@ -4595,14 +4807,8 @@ final class AccountVC: FormVC {
             if ok == false { toast("Your sign-in ended. Sign in again.") }
             if Account.shared.signedIn {
                 do {
-                    let (_, o) = try await Hub.json("/my/apps", signed: true)
-                    mine = o["apps"] as? [[String: Any]] ?? []
+                    mine = try await Mine.load()
                     appsProblem = false
-                    for a in mine ?? [] where (a["icon_own"] as? Bool) == true {
-                        if let h = a["hash"] as? String, Pics.cached("icon", h) == nil {
-                            Task { if await Pics.get("icon", h) != nil { self.reload() } }
-                        }
-                    }
                 } catch { appsProblem = true }
             }
             // "Loading your apps" crossfades into the apps.
@@ -4642,12 +4848,10 @@ final class AccountVC: FormVC {
         if appsProblem {
             apps = [Row(title: "Your apps didn't load", detail: "Tap to try again", kind: .button, id: "row:apps-retry") { [weak self] in self?.refresh() }]
         } else if let mine {
-            apps = mine.map { a in
-                let name = a["name"] as? String ?? "App"
-                let hash = a["hash"] as? String ?? ""
-                let unlisted = (a["unlisted"] as? Bool) == true
-                return Row(title: name, detail: (unlisted ? "Unlisted \u{00B7} " : "") + publishedWords(a["published"]),
-                           icon: appTile(hash, side: 40)) { [weak self] in self?.mineActions(a) }
+            // The three published most recently, then the way to the rest.
+            apps = mine.prefix(Mine.shown).enumerated().map { i, app in Mine.row(app, id: "mine:\(i)", from: self) }
+            if mine.count > Mine.shown {
+                apps.append(Row(title: "See all \(mine.count) apps", id: "row:mine-all") { [weak self] in self?.push(MyAppsVC()) })
             }
             if apps.isEmpty {
                 apps = [Row(title: "No apps yet", detail: "Make an app at krate.tech on a computer and publish it. It shows up here, with its link.",
@@ -4656,10 +4860,9 @@ final class AccountVC: FormVC {
         } else {
             apps = [Row(title: "Loading your apps\u{2026}", kind: .info, id: "row:apps-loading")]
         }
-        let count = mine.map { $0.isEmpty ? "" : " \u{00B7} \($0.count)" } ?? ""
         return [
             FormSection(rows: [profile]),
-            FormSection(header: "Your apps\(count)", rows: apps),
+            FormSection(header: "Your apps", rows: apps),
             settings,
             help,
             about,
@@ -4667,33 +4870,6 @@ final class AccountVC: FormVC {
             FormSection(footer: "Deletes your Krate account and what's in it. You'll see exactly what goes before anything is deleted.",
                         rows: [Row(title: "Delete account", kind: .danger, centered: true, id: "row:delete") { [weak self] in self?.push(DeleteAccountVC()) }]),
         ]
-    }
-
-    func publishedWords(_ v: Any?) -> String {
-        guard let n = (v as? NSNumber)?.doubleValue, n > 0 else { return "Published" }
-        let when = Date(timeIntervalSince1970: n > 1e11 ? n / 1000 : n)
-        return "Published \(when.formatted(date: .abbreviated, time: .omitted))"
-    }
-
-    func mineActions(_ a: [String: Any]) {
-        guard let hash = a["hash"] as? String else { return }
-        let name = a["name"] as? String ?? "App"
-        let me = Account.shared.me ?? [:]
-        let app = AppInfo(hash: hash, name: name, summary: a["description"] as? String ?? "", author: me["login"] as? String ?? "")
-        let sheet = UIAlertController(title: name, message: app.link, preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: "Open", style: .default) { _ in Router.run(app) })
-        sheet.addAction(UIAlertAction(title: "Share link", style: .default) { [weak self] _ in
-            guard let u = URL(string: app.link) else { return }
-            shareSheet(u, from: self)
-        })
-        sheet.addAction(UIAlertAction(title: "Copy link", style: .default) { _ in
-            UIPasteboard.general.string = app.link
-            Settings.d.set(UIPasteboard.general.changeCount, forKey: "pasteSeen")
-            toast("Link copied")
-        })
-        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        sheet.popoverPresentationController?.sourceView = view
-        present(sheet, animated: true)
     }
 
     func confirmSignOut() {
@@ -4709,6 +4885,559 @@ final class AccountVC: FormVC {
         a.popoverPresentationController?.sourceView = row ?? view
         if row == nil { a.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.maxY - 120, width: 0, height: 0) }
         present(a, animated: true)
+    }
+}
+
+// MARK: - Your apps
+
+/// One version of an app the person published: one publish on the hub.
+struct MyVersion: Hashable {
+    var hash: String
+    var n: Int
+    var published: Double
+    var size: Int
+    var version: String
+    var current: Bool
+}
+
+/// An app the person published, with every version of it, newest first.
+/// The hub's /my/apps lists publishes; a republish of the same app is its
+/// next version (IC-976: the same owner and manifest app id make one line,
+/// with one link, /a/v<11 hex>, that always opens the current version).
+struct MyApp: Hashable {
+    var key: String
+    var line: String
+    var name: String
+    var summary: String
+    var category: String
+    var versions: [MyVersion]
+    /// The newest version with an icon of its own, for every row and page.
+    var iconHash: String
+    var unlisted: Bool
+    /// What the hub said of the phones' list at the current version's
+    /// publish: listed, or why not. Nil from a hub that does not say.
+    var phoneListed: Bool?
+    var phoneWhy: String
+
+    var current: MyVersion { versions.first(where: \.current) ?? versions[0] }
+    var newest: MyVersion { versions[0] }
+    /// The app's own link: its line's, which follows every update, else the
+    /// current version's.
+    var link: String { "\(Settings.hub)/a/\(line.isEmpty ? current.hash : line)" }
+    /// The link for a person to read: the hub and the first of the id.
+    var shortLink: String { Mine.short(link) }
+    var info: AppInfo {
+        AppInfo(hash: current.hash, name: name, summary: summary, category: category,
+                author: (Account.shared.me?["login"] as? String) ?? "", url: link)
+    }
+    var icon: AppInfo { AppInfo(hash: iconHash, name: name) }
+    var versionWords: String { "Version \(current.n) \u{00B7} published \(Mine.day(current.published))" }
+}
+
+@MainActor enum Mine {
+    /// Account shows this many, then "See all".
+    static let shown = 3
+
+    /// The stand-in answer for the proof pictures (`-mine <file>`): the
+    /// hub's own shape, read from a file, with no account signed in.
+    static var standIn: String? {
+        guard let i = CommandLine.arguments.firstIndex(of: "-mine"), i + 1 < CommandLine.arguments.count else { return nil }
+        return CommandLine.arguments[i + 1]
+    }
+
+    static var last: [MyApp] = []
+
+    static func load() async throws -> [MyApp] {
+        let rows: [[String: Any]]
+        if let path = standIn {
+            let o = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path)))) as? [String: Any] ?? [:]
+            rows = o["apps"] as? [[String: Any]] ?? []
+        } else {
+            rows = try await Hub.json("/my/apps", signed: true).1["apps"] as? [[String: Any]] ?? []
+        }
+        let apps = group(rows)
+        last = apps
+        print("mine: \(rows.count) publishes, \(apps.count) apps")
+        return apps
+    }
+
+    static func str(_ o: [String: Any], _ k: String) -> String { (o[k] as? String) ?? (o[k] as? NSNumber)?.stringValue ?? "" }
+    static func num(_ o: [String: Any], _ k: String) -> Double { (o[k] as? NSNumber)?.doubleValue ?? 0 }
+
+    /// Publishes into apps. A publish names its app's line when the hub
+    /// knows it; one from before lines, or from a hub that does not say,
+    /// joins the app of the same name (or starts one). Versions count up
+    /// from the oldest when the hub gives no number.
+    nonisolated static func group(_ rows: [[String: Any]]) -> [MyApp] {
+        func s(_ o: [String: Any], _ k: String) -> String { (o[k] as? String) ?? (o[k] as? NSNumber)?.stringValue ?? "" }
+        func d(_ o: [String: Any], _ k: String) -> Double { (o[k] as? NSNumber)?.doubleValue ?? 0 }
+        func seconds(_ v: Double) -> Double { v > 1e11 ? v / 1000 : v }
+        let byName = { (o: [String: Any]) in s(o, "name").trimmingCharacters(in: .whitespaces).lowercased() }
+        // A name that has a line goes to that line.
+        var lineOfName: [String: String] = [:]
+        for o in rows where !s(o, "line").isEmpty { lineOfName[byName(o)] = lineOfName[byName(o)] ?? s(o, "line") }
+        var groups: [String: [[String: Any]]] = [:]
+        var order: [String] = []
+        for o in rows where !s(o, "hash").isEmpty {
+            let line = s(o, "line")
+            let key = line.isEmpty ? (lineOfName[byName(o)] ?? "name:" + byName(o)) : line
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(o)
+        }
+        var out: [MyApp] = []
+        for key in order {
+            let list = groups[key]!.sorted { d($0, "published") > d($1, "published") }
+            let numbered = list.allSatisfy { d($0, "version_n") > 0 }
+            // Current: the one the line opens (the hub marks the others
+            // superseded); without that word, the newest.
+            let marked = list.contains { $0["superseded"] != nil }
+            var versions = list.enumerated().map { i, o in
+                MyVersion(hash: s(o, "hash"), n: numbered ? Int(d(o, "version_n")) : list.count - i,
+                          published: seconds(d(o, "published")), size: Int(d(o, "size")), version: s(o, "version"),
+                          current: marked ? (o["superseded"] as? Bool) == false : i == 0)
+            }
+            if !versions.contains(where: \.current) { versions[0].current = true }
+            let cur = list[versions.firstIndex(where: \.current) ?? 0]
+            let phone = cur["phone"] as? [String: Any]
+            let own = list.first { ($0["icon_own"] as? Bool) == true }
+            out.append(MyApp(key: key, line: key.hasPrefix("name:") ? "" : key, name: s(list[0], "name").isEmpty ? "App" : s(list[0], "name"),
+                             summary: s(list[0], "description"), category: s(list[0], "category"), versions: versions,
+                             iconHash: own.map { s($0, "hash") } ?? versions[0].hash,
+                             unlisted: (cur["unlisted"] as? Bool) == true,
+                             phoneListed: phone.flatMap { $0["listed"] as? Bool }, phoneWhy: phone.map { s($0, "why") } ?? ""))
+        }
+        return out.sorted { $0.newest.published > $1.newest.published }
+    }
+
+    nonisolated static func day(_ t: Double) -> String {
+        t > 0 ? Date(timeIntervalSince1970: t).formatted(date: .abbreviated, time: .omitted) : "earlier"
+    }
+
+    /// hub.krate.tech/a/v3e49a… : the hub and the first of the id.
+    nonisolated static func short(_ link: String) -> String {
+        guard let u = URL(string: link) else { return link }
+        let id = u.lastPathComponent
+        let head = id.hasPrefix("v") ? String(id.prefix(6)) : String(id.prefix(8))
+        return "\(u.host ?? "")\(u.path.dropLast(id.count))\(head)\u{2026}"
+    }
+
+    static func copy(_ app: MyApp, link: String? = nil) {
+        UIPasteboard.general.string = link ?? app.link
+        // Not offered back on Home as "the link you copied".
+        Settings.d.set(UIPasteboard.general.changeCount, forKey: "pasteSeen")
+        Haptic.ok()
+        toast("Link copied")
+    }
+
+    static func share(_ app: MyApp, from vc: UIViewController?, source: UIView? = nil) {
+        guard let u = URL(string: app.link) else { return }
+        shareSheet(u, from: vc, source: source)
+    }
+
+    /// A row for an app in Account and in Your apps: tap for its page,
+    /// touch and hold for Open, Share and Copy link over a preview.
+    static func row(_ app: MyApp, id: String, from vc: UIViewController?) -> Row {
+        Row(title: app.name, id: id, action: { [weak vc] in
+            UISelectionFeedbackGenerator().selectionChanged()
+            vc?.navigationController?.pushViewController(MyAppVC(app), animated: true)
+        }, cell: CellBox { MyAppCell(app) }, menu: MenuBox { [weak vc] in menu(app, from: vc) })
+    }
+
+    static func menu(_ app: MyApp, from vc: UIViewController?) -> UIContextMenuConfiguration {
+        UIContextMenuConfiguration(identifier: app.key as NSString, previewProvider: { MyAppPreview(app) }) { [weak vc] _ in
+            UIMenu(children: [
+                UIAction(title: "Open", image: UIImage(systemName: "play.fill")) { _ in Router.run(app.info) },
+                UIAction(title: "Share link", image: UIImage(systemName: "square.and.arrow.up")) { _ in share(app, from: vc) },
+                UIAction(title: "Copy link", image: UIImage(systemName: "link")) { _ in copy(app) },
+            ])
+        }
+    }
+
+    /// Where the app stands in the Store, in words: listed on phones, link
+    /// only, or why it is not on the phones' list.
+    enum Standing: Equatable { case checking, listed, linkOnly, not(String) }
+
+    static func standing(_ app: MyApp) -> Standing {
+        if app.unlisted { return .linkOnly }
+        if let listed = app.phoneListed { return listed ? .listed : .not(app.phoneWhy) }
+        return .checking
+    }
+
+    /// A hub that does not say: ask the phones' own page for the version.
+    static func ask(_ app: MyApp) async -> Standing {
+        if standIn != nil { return standing(app) == .checking ? .not("") : standing(app) }
+        do {
+            let (_, o) = try await Hub.json("/phone/app/\(app.current.hash)?age=18")
+            return (o["listed"] as? Bool) == false ? .not("") : .listed
+        } catch HubError.status(404, _) {
+            return .not("")
+        } catch { return .checking }
+    }
+
+    static func words(_ s: Standing) -> (symbol: String, color: UIColor, title: String, detail: String) {
+        switch s {
+        case .checking: return ("ellipsis.circle", .kInk3, "Checking the Store", "")
+        case .listed: return ("checkmark.seal.fill", .kGreen, "Listed on phones", "People find it in the Store on their phones.")
+        case .linkOnly: return ("link.circle.fill", .kAccent, "Link only", "It opens from its link on any phone. It isn't in the Store.")
+        case .not(let why):
+            let w = why.trimmingCharacters(in: .whitespacesAndNewlines)
+            let detail = w.isEmpty ? "It opens from its link on any phone. Krate's publish screen says what it needs to be listed."
+                : w.prefix(1).uppercased() + w.dropFirst()
+            return ("exclamationmark.circle.fill", .kOrange, "Not on phones yet", detail)
+        }
+    }
+}
+
+/// An app in a list of your apps: its icon, its name, its version and
+/// when it was published, and how many versions there are.
+final class MyAppCell: UITableViewCell {
+    init(_ app: MyApp) {
+        super.init(style: .default, reuseIdentifier: nil)
+        backgroundColor = .kPanel
+        accessoryType = .disclosureIndicator
+        let icon = IconView(side: 44)
+        icon.show(app.icon)
+        let name = label(app.name, .body, .semibold, lines: 1)
+        let words = label(app.versionWords, .subheadline, color: .kInk2, lines: 2)
+        // How many versions rides on the name's line, so the version line
+        // keeps the row's whole width.
+        var top: [UIView] = [name]
+        if app.versions.count > 1 {
+            let count = PaddedLabel()
+            count.inset = UIEdgeInsets(top: 2, left: 7, bottom: 2, right: 7)
+            count.text = "\(app.versions.count) versions"
+            count.font = kFont(.caption1, .medium)
+            count.adjustsFontForContentSizeCategory = true
+            count.textColor = .kInk2
+            count.backgroundColor = .kRaised
+            count.layer.cornerRadius = 9
+            count.layer.cornerCurve = .continuous
+            count.clipsToBounds = true
+            count.setContentHuggingPriority(.required, for: .horizontal)
+            count.setContentCompressionResistancePriority(.required, for: .horizontal)
+            count.accessibilityIdentifier = "mine:count"
+            top.append(count)
+        }
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        top.append(UIView())
+        let text = stack([stack(top, axis: .horizontal, spacing: 8, align: .center), words], spacing: 2)
+        let parts: [UIView] = [icon, text]
+        let row = stack(parts, axis: .horizontal, spacing: 12, align: .center)
+        contentView.addSubview(row)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
+            row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
+            row.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
+        ])
+        separatorInset = UIEdgeInsets(top: 0, left: 76, bottom: 0, right: 0)
+        isAccessibilityElement = true
+        accessibilityLabel = app.name
+        accessibilityValue = app.versionWords + (app.versions.count > 1 ? ", \(app.versions.count) versions" : "")
+        accessibilityTraits = .button
+        accessibilityHint = "Shows its page. Touch and hold to open or share it."
+    }
+    required init?(coder: NSCoder) { nil }
+    override func setHighlighted(_ on: Bool, animated: Bool) {
+        super.setHighlighted(on, animated: animated)
+        Motion.held(contentView, on)
+    }
+}
+
+/// What a touch and hold lifts out of the list: the app, its version and
+/// its link, above the menu.
+final class MyAppPreview: UIViewController {
+    let app: MyApp
+    init(_ app: MyApp) {
+        self.app = app
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { nil }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .kSurface
+        let icon = IconView(side: 64)
+        icon.show(app.icon)
+        let name = label(app.name, .title3, .semibold, lines: 2)
+        let words = label(app.versionWords, .subheadline, color: .kInk2, lines: 2)
+        let link = label(app.shortLink, .footnote, color: .kInk3, lines: 1)
+        link.lineBreakMode = .byTruncatingMiddle
+        let text = stack([name, words, link], spacing: 2)
+        text.setCustomSpacing(6, after: words)
+        let row = stack([icon, text], axis: .horizontal, spacing: 14, align: .center)
+        view.addSubview(row)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
+            row.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -18),
+            row.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+        ])
+        let w = min(UIScreen.main.bounds.width - 40, 340)
+        preferredContentSize = CGSize(width: w, height: row.systemLayoutSizeFitting(CGSize(width: w - 36, height: 0),
+                                                                                       withHorizontalFittingPriority: .required,
+                                                                                       verticalFittingPriority: .fittingSizeLevel).height + 36)
+    }
+}
+
+/// Every app you published, with search and a sort.
+final class MyAppsVC: FormVC, UISearchResultsUpdating {
+    enum Sort { case recent, name }
+    var apps: [MyApp] = Mine.last
+    var sort = Sort.recent
+    var query = ""
+    let search = UISearchController(searchResultsController: nil)
+
+    override func viewDidLoad() {
+        title = "Your apps"
+        super.viewDidLoad()
+        navigationItem.largeTitleDisplayMode = .always
+        search.searchResultsUpdater = self
+        search.obscuresBackgroundDuringPresentation = false
+        search.searchBar.placeholder = "Search your apps"
+        navigationItem.searchController = search
+        navigationItem.hidesSearchBarWhenScrolling = false
+        navigationItem.preferredSearchBarPlacement = .stacked
+        definesPresentationContext = true
+        paintSort()
+        if apps.isEmpty { load() }
+    }
+
+    func load() {
+        Task {
+            apps = (try? await Mine.load()) ?? apps
+            Motion.crossfade(tableView) { self.reload() }
+        }
+    }
+
+    func paintSort() {
+        let menu = UIMenu(title: "Sort by", options: .singleSelection, children: [
+            UIAction(title: "Recent", image: UIImage(systemName: "clock"), state: sort == .recent ? .on : .off) { [weak self] _ in self?.sorted(.recent) },
+            UIAction(title: "Name", image: UIImage(systemName: "textformat"), state: sort == .name ? .on : .off) { [weak self] _ in self?.sorted(.name) },
+        ])
+        let item = UIBarButtonItem(title: "Sort", image: UIImage(systemName: "arrow.up.arrow.down"), menu: menu)
+        item.accessibilityLabel = "Sort, now by \(sort == .recent ? "recent" : "name")"
+        navigationItem.rightBarButtonItem = item
+    }
+
+    func sorted(_ s: Sort) {
+        guard s != sort else { return }
+        sort = s
+        paintSort()
+        Motion.crossfade(tableView) { self.reload() }
+    }
+
+    func updateSearchResults(for c: UISearchController) {
+        let q = (c.searchBar.text ?? "").trimmingCharacters(in: .whitespaces)
+        guard q != query else { return }
+        query = q
+        reload()
+    }
+
+    override func build() -> [FormSection] {
+        var list = query.isEmpty ? apps : apps.filter { $0.name.localizedCaseInsensitiveContains(query) }
+        if sort == .name { list.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
+        if apps.isEmpty { return [FormSection(rows: [Row(title: "Loading your apps\u{2026}", kind: .info)])] }
+        if list.isEmpty {
+            return [FormSection(rows: [Row(title: "No apps match \u{201C}\(query)\u{201D}", detail: "Check the spelling, or try another word.", kind: .info, id: "row:mine-none")])]
+        }
+        let versions = list.reduce(0) { $0 + $1.versions.count }
+        let footer = query.isEmpty ? "\(list.count) apps, \(versions) versions. Touch and hold an app to open or share it." : nil
+        return [FormSection(footer: footer, rows: list.enumerated().map { i, app in Mine.row(app, id: "mine:\(i)", from: self) })]
+    }
+}
+
+/// One app you published: open it, share its link, every version, and
+/// where it stands in the Store.
+final class MyAppVC: FormVC {
+    let app: MyApp
+    var standing: Mine.Standing
+    var allVersions = false
+    let status = UILabel()
+    let statusIcon = UIImageView()
+
+    init(_ app: MyApp) {
+        self.app = app
+        standing = Mine.standing(app)
+        super.init()
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        title = app.name
+        super.viewDidLoad()
+        navigationItem.largeTitleDisplayMode = .never
+        tableView.tableHeaderView = header()
+        paintStanding()
+        if standing == .checking {
+            Task {
+                let s = await Mine.ask(app)
+                standing = s
+                Motion.crossfade(tableView) { self.paintStanding(); self.reload() }
+            }
+        }
+    }
+
+    func header() -> UIView {
+        let icon = IconView(side: 88)
+        icon.show(app.icon)
+        icon.accessibilityIdentifier = "myapp:icon"
+        let name = label(app.name, .title2, .bold, lines: 2)
+        name.accessibilityTraits = .header
+        name.accessibilityIdentifier = "myapp:name"
+        statusIcon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .footnote, scale: .medium)
+        statusIcon.setContentHuggingPriority(.required, for: .horizontal)
+        status.font = kFont(.subheadline, .medium)
+        status.adjustsFontForContentSizeCategory = true
+        status.numberOfLines = 1
+        let state = stack([statusIcon, status], axis: .horizontal, spacing: 5, align: .center)
+        state.accessibilityIdentifier = "myapp:status"
+        let open = openPill(app.name, id: "tap:mine-open") { [weak self] in if let self { Router.run(self.app.info) } }
+        let words = stack([name, state, open], spacing: 4, align: .leading)
+        words.setCustomSpacing(12, after: state)
+        let top = stack([icon, words], axis: .horizontal, spacing: 16, align: .center)
+        let share = studioButton("Share", primary: false, image: UIImage(systemName: "square.and.arrow.up"), id: "tap:mine-share") { [weak self] in
+            guard let self else { return }
+            Mine.share(self.app, from: self, source: self.tableView.tableHeaderView)
+        }
+        let copy = studioButton("Copy link", primary: false, image: UIImage(systemName: "link"), id: "tap:mine-copy") { [weak self] in
+            if let self { Mine.copy(self.app) }
+        }
+        let buttons = stack([share, copy], axis: .horizontal, spacing: 10)
+        buttons.distribution = .fillEqually
+        let all = stack([top, buttons], spacing: 20)
+        let h = UIView()
+        h.addSubview(all)
+        all.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            all.topAnchor.constraint(equalTo: h.topAnchor, constant: 8),
+            all.bottomAnchor.constraint(equalTo: h.bottomAnchor, constant: -4),
+            all.leadingAnchor.constraint(equalTo: h.layoutMarginsGuide.leadingAnchor),
+            all.trailingAnchor.constraint(equalTo: h.layoutMarginsGuide.trailingAnchor),
+        ])
+        return h
+    }
+
+    func paintStanding() {
+        let w = Mine.words(standing)
+        statusIcon.image = UIImage(systemName: w.symbol)
+        statusIcon.tintColor = w.color
+        status.text = w.title
+        status.textColor = standing == .checking ? .kInk3 : .kInk2
+    }
+
+    override func build() -> [FormSection] {
+        let w = Mine.words(standing)
+        var store = [Row(title: w.title, detail: w.detail.isEmpty ? nil : w.detail, icon: tile(w.symbol, w.color), kind: .info, id: "row:mine-standing")]
+        if standing == .listed {
+            store.append(Row(title: "See it in the Store", icon: tile("square.grid.2x2.fill", .kAccent), id: "row:mine-store") { [weak self] in
+                guard let self else { return }
+                self.push(StorePageVC(info: self.app.info))
+            })
+        }
+        let many = app.versions.count > 6 && !allVersions
+        var versions = (many ? Array(app.versions.prefix(5)) : app.versions).map { v in
+            Row(title: "Version \(v.n)", id: "row:mine-v\(v.n)", action: { [weak self] in self?.open(v) },
+                cell: CellBox { [weak self] in VersionCell(v, open: { self?.open(v) }) },
+                menu: MenuBox { [weak self] in
+                    UIContextMenuConfiguration(actionProvider: { _ in
+                        UIMenu(children: [
+                            UIAction(title: "Open version \(v.n)", image: UIImage(systemName: "play.fill")) { _ in self?.open(v) },
+                            UIAction(title: "Copy this version's link", image: UIImage(systemName: "link")) { _ in
+                                if let self { Mine.copy(self.app, link: "\(Settings.hub)/a/\(v.hash)") }
+                            },
+                        ])
+                    })
+                })
+        }
+        if many {
+            versions.append(Row(title: "Show all \(app.versions.count) versions", kind: .button, id: "row:mine-allv") { [weak self] in
+                self?.allVersions = true
+                self?.reload(section: 1, animation: .fade)
+            })
+        }
+        let link = Row(title: app.shortLink, icon: tile("link", .systemGray), id: "row:mine-link", action: { [weak self] in
+            if let self { Mine.copy(self.app) }
+        }, cell: CellBox { [weak self] in
+            let c = UITableViewCell(style: .default, reuseIdentifier: nil)
+            var k = UIListContentConfiguration.cell()
+            k.text = self?.app.shortLink
+            k.textProperties.font = kFont(.subheadline)
+            k.textProperties.color = .kInk2
+            k.textProperties.numberOfLines = 1
+            k.textProperties.lineBreakMode = .byTruncatingMiddle
+            k.image = tile("link", .systemGray)
+            c.contentConfiguration = k
+            c.backgroundColor = .kPanel
+            let copy = UIImageView(image: UIImage(systemName: "doc.on.doc"))
+            copy.tintColor = .kAccent
+            c.accessoryView = copy
+            c.accessibilityLabel = "Copy link"
+            c.accessibilityValue = self?.app.shortLink
+            c.accessibilityTraits = .button
+            return c
+        })
+        let linkWords = app.line.isEmpty ? "Tap to copy. This link opens version \(app.current.n)."
+            : "Tap to copy. This link always opens the newest version, so people you sent it to get every update."
+        return [
+            FormSection(header: "Store", rows: store),
+            FormSection(header: "Versions", rows: versions),
+            FormSection(header: "Link", footer: linkWords, rows: [link]),
+        ]
+    }
+
+    func open(_ v: MyVersion) {
+        var info = app.info
+        info.hash = v.hash
+        info.url = "\(Settings.hub)/a/\(v.hash)"
+        Router.run(info)
+    }
+}
+
+/// A version in an app's list: its number, when, its size, Current on the
+/// one its link opens, and Open.
+final class VersionCell: UITableViewCell {
+    init(_ v: MyVersion, open: @escaping () -> Void) {
+        super.init(style: .default, reuseIdentifier: nil)
+        backgroundColor = .kPanel
+        let title = label("Version \(v.n)", .body, .medium, lines: 1)
+        var parts: [UIView] = [title]
+        if v.current {
+            let now = PaddedLabel()
+            now.inset = UIEdgeInsets(top: 2, left: 7, bottom: 2, right: 7)
+            now.text = "Current"
+            now.font = kFont(.caption1, .semibold)
+            now.adjustsFontForContentSizeCategory = true
+            now.textColor = .kAccent
+            now.backgroundColor = .kAccentSoft
+            now.layer.cornerRadius = 9
+            now.layer.cornerCurve = .continuous
+            now.clipsToBounds = true
+            parts.append(now)
+        }
+        let line = stack(parts, axis: .horizontal, spacing: 8, align: .center)
+        let size = v.size > 0 ? " \u{00B7} \(bytesWords(v.size))" : ""
+        let when = label("Published \(Mine.day(v.published))\(size)", .subheadline, color: .kInk2, lines: 2)
+        let text = stack([line, when], spacing: 2, align: .leading)
+        let pill = openPill("version \(v.n)", id: "tap:version-open") { open() }
+        let row = stack([text, pill], axis: .horizontal, spacing: 12, align: .center)
+        contentView.addSubview(row)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
+            row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
+            row.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
+        ])
+        accessibilityElements = [text, pill]
+        text.isAccessibilityElement = true
+        text.accessibilityLabel = "Version \(v.n)\(v.current ? ", current" : "")"
+        text.accessibilityValue = when.text
+    }
+    required init?(coder: NSCoder) { nil }
+    override func setHighlighted(_ on: Bool, animated: Bool) {
+        super.setHighlighted(on, animated: animated)
+        Motion.held(contentView, on)
     }
 }
 
@@ -5481,6 +6210,12 @@ final class AD: UIResponder, UIApplicationDelegate {
             Keychain.set(nil)
             d.set(true, forKey: "installed")
         }
+        // The proof's stand-in account (`-mine <file>`): signed in for this
+        // run only, its apps read from the file, nothing asked of the hub.
+        if Mine.standIn != nil {
+            Keychain.held = "stand-in"
+            Account.shared.me = ["name": "Sam Rivera", "login": "samrivera", "email": "sam@example.com"]
+        }
         return true
     }
 }
@@ -5575,6 +6310,33 @@ final class SD: UIResponder, UIWindowSceneDelegate {
             case "first":
                 break // the window's root already (the scene's first run)
             case "search", "store": _ = nav(1)
+            case let s where s.hasPrefix("home-hero:"):
+                // Home's Start here, scrolled to its card n.
+                _ = nav(0)
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                if let home = (tabs.selectedViewController as? UINavigationController)?.viewControllers.first as? HomeVC,
+                   let n = Int(s.dropFirst("home-hero:".count)),
+                   let sec = home.ds.snapshot().sectionIdentifiers.firstIndex(of: .picks), home.cv.numberOfItems(inSection: sec) > n {
+                    let path = IndexPath(item: n, section: sec)
+                    home.cv.scrollToItem(at: path, at: .centeredVertically, animated: false)
+                    home.cv.layoutIfNeeded()
+                    home.cv.scrollToItem(at: path, at: .centeredHorizontally, animated: false)
+                    print("hero: \(home.picks[safe: n]?.name ?? "?") of \(home.picks.count)")
+                }
+            case let s where s.hasPrefix("store-hero:"):
+                // The Store's first hero carousel, at card n.
+                _ = nav(1)
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                if let store = (tabs.selectedViewController as? UINavigationController)?.viewControllers.first as? StoreVC,
+                   let n = Int(s.dropFirst("store-hero:".count)),
+                   let sec = store.ds.snapshot().sectionIdentifiers.firstIndex(where: { if case .hero = $0 { return true }; return false }) {
+                    let path = IndexPath(item: n, section: sec)
+                    if store.cv.numberOfItems(inSection: sec) > n {
+                        store.cv.scrollToItem(at: path, at: .top, animated: false)
+                        store.cv.scrollToItem(at: path, at: .centeredHorizontally, animated: false)
+                        print("hero: \((store.cv.cellForItem(at: path) as? HeroCell)?.app?.name ?? "?")")
+                    }
+                }
             case "tour": await StoreTour.run(tabs)
             case let s where s.hasPrefix("motion:"): await MotionProof.run(String(s.dropFirst(7)), tabs)
             case "store-browse", "store-offline":
@@ -5635,6 +6397,26 @@ final class SD: UIResponder, UIWindowSceneDelegate {
                 }
             case "library": _ = nav(2)
             case "account": _ = nav(3)
+            case "myapps": nav(3)?.pushViewController(MyAppsVC(), animated: false)
+            case let s where s.hasPrefix("myapp:"):
+                let want = String(s.dropFirst(6)).lowercased()
+                let apps = (try? await Mine.load()) ?? []
+                if let app = apps.first(where: { $0.name.lowercased() == want }) { nav(3)?.pushViewController(MyAppVC(app), animated: false) }
+            case "myapps-name", "myapps-search":
+                let list = MyAppsVC()
+                nav(3)?.pushViewController(list, animated: false)
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                if s == "myapps-name" { list.sorted(.name) } else {
+                    list.search.isActive = true
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    list.search.searchBar.text = "ha"
+                    list.updateSearchResults(for: list.search)
+                    list.search.searchBar.resignFirstResponder()
+                }
+            case "opening":
+                // A pasted link being read: the welcome card's waiting state.
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                NotificationCenter.default.post(name: .kOpening, object: true)
             case "settings": nav(0)?.pushViewController(SettingsVC(), animated: false)
             case "age": nav(0)?.pushViewController(AgeVC(), animated: false)
             case "blocked": nav(0)?.pushViewController(BlockedVC(), animated: false)
@@ -5805,7 +6587,14 @@ final class SD: UIResponder, UIWindowSceneDelegate {
                 out.append(line)
             }
             if let l = v as? UILabel, let t = l.text, !t.isEmpty, onScreen {
-                if inBar(l) && l.font.pointSize >= 28 { out.append("title \(box(f)) text \(t.filter { $0 != "\u{FFFC}" })") }
+                // The large title: in the bar, or (iOS 26) at the top of the
+                // page's own list. With it, where its baseline falls.
+                if (inBar(l) || l.superview.map { "\(type(of: $0))".contains("LargeTitle") } == true) && l.font.pointSize >= 28 {
+                    out.append("title \(box(f)) text \(t.filter { $0 != "\u{FFFC}" })")
+                    let r = l.textRect(forBounds: l.bounds, limitedToNumberOfLines: 1)
+                    let base = l.convert(CGPoint(x: 0, y: r.minY + (r.height - l.font.lineHeight) / 2 + l.font.ascender), to: w).y
+                    out.append("baseline \(n(base)) cap \(n(l.font.capHeight)) safe \(n(w.safeAreaInsets.top)) size \(n(l.font.pointSize))")
+                }
                 if l.numberOfLines == 1 && l.intrinsicContentSize.width > l.bounds.width + 1 && l.bounds.width > 0 {
                     out.append("clipped \(box(f)) need \(n(l.intrinsicContentSize.width)) text \(t)")
                 }

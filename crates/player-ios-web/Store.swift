@@ -10,6 +10,7 @@
 // bought; nothing has a price, a chart or a rank; every app says its age
 // rating; every page can report the app and block its maker.
 
+import CoreImage
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
@@ -438,11 +439,12 @@ final class ResultCell: UICollectionViewCell {
 }
 
 /// "Start here": a large card, the app's best phone picture standing on a
-/// wash of the app's colour, then its icon, name, line and Open.
+/// stage made from the app itself, then its icon, name, line and Open.
 final class HeroCell: UICollectionViewCell {
     let card = UIView()
-    let art = Wash()
-    var wash: CAGradientLayer { art.layer as! CAGradientLayer }
+    let art = UIView()
+    let stage = StageView()
+    let lift = UIView()
     let picture = ShotView(radius: 22)
     let icon = IconView(side: 48)
     let name = label("", .headline, .semibold, lines: 1)
@@ -450,7 +452,10 @@ final class HeroCell: UICollectionViewCell {
     var open: UIButton!
     var app: StoreApp?
     var pictureWidth: NSLayoutConstraint!
-    var wide: NSLayoutConstraint!
+    /// A phone's picture stands tall and runs past the stage's foot; a
+    /// computer's sits whole in the middle of it, the stage around it.
+    var standing: [NSLayoutConstraint] = []
+    var sitting: [NSLayoutConstraint] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -460,17 +465,22 @@ final class HeroCell: UICollectionViewCell {
         card.clipsToBounds = true
         card.layer.borderWidth = 1 / UIScreen.main.scale
         art.clipsToBounds = true
-        picture.layer.shadowOpacity = 0
+        // The picture's frame lifts off the stage on a soft shadow.
+        lift.layer.shadowColor = UIColor.black.cgColor
+        lift.layer.shadowOpacity = 0.22
+        lift.layer.shadowRadius = 18
+        lift.layer.shadowOffset = CGSize(width: 0, height: 10)
         open = openPill("") { [weak self] in if let a = self?.app { Router.run(a.info) } }
         let words = stack([name, line], spacing: 1)
         let row = stack([icon, words, open], axis: .horizontal, spacing: 12, align: .center)
         contentView.addSubview(card)
         card.addSubview(art)
+        art.addSubview(stage)
+        art.addSubview(lift)
         art.addSubview(picture)
         card.addSubview(row)
-        for v in [card, art, picture, row] { v.translatesAutoresizingMaskIntoConstraints = false }
+        for v in [card, art, stage, lift, picture, row] { v.translatesAutoresizingMaskIntoConstraints = false }
         pictureWidth = picture.widthAnchor.constraint(equalTo: picture.heightAnchor, multiplier: 0.46)
-        wide = picture.widthAnchor.constraint(equalTo: art.widthAnchor, constant: -48)
         NSLayoutConstraint.activate([
             card.topAnchor.constraint(equalTo: contentView.topAnchor),
             card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
@@ -480,16 +490,30 @@ final class HeroCell: UICollectionViewCell {
             art.leadingAnchor.constraint(equalTo: card.leadingAnchor),
             art.trailingAnchor.constraint(equalTo: card.trailingAnchor),
             art.heightAnchor.constraint(equalToConstant: 300),
-            // The phone picture stands in the wash and runs past its foot.
-            picture.topAnchor.constraint(equalTo: art.topAnchor, constant: 24),
+            stage.topAnchor.constraint(equalTo: art.topAnchor),
+            stage.leadingAnchor.constraint(equalTo: art.leadingAnchor),
+            stage.trailingAnchor.constraint(equalTo: art.trailingAnchor),
+            stage.bottomAnchor.constraint(equalTo: art.bottomAnchor),
             picture.centerXAnchor.constraint(equalTo: art.centerXAnchor),
-            picture.heightAnchor.constraint(equalToConstant: 380),
             pictureWidth,
+            lift.topAnchor.constraint(equalTo: picture.topAnchor),
+            lift.leadingAnchor.constraint(equalTo: picture.leadingAnchor),
+            lift.trailingAnchor.constraint(equalTo: picture.trailingAnchor),
+            lift.bottomAnchor.constraint(equalTo: picture.bottomAnchor),
             row.topAnchor.constraint(equalTo: art.bottomAnchor, constant: 14),
             row.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
             row.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
             row.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -16),
         ])
+        standing = [
+            picture.topAnchor.constraint(equalTo: art.topAnchor, constant: 24),
+            picture.heightAnchor.constraint(equalToConstant: 380),
+        ]
+        sitting = [
+            picture.centerYAnchor.constraint(equalTo: art.centerYAnchor),
+            picture.widthAnchor.constraint(equalTo: art.widthAnchor, constant: -40),
+        ]
+        NSLayoutConstraint.activate(standing)
         paint()
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (c: HeroCell, _: UITraitCollection) in c.paint() }
         isAccessibilityElement = false
@@ -497,14 +521,13 @@ final class HeroCell: UICollectionViewCell {
     }
     required init?(coder: NSCoder) { nil }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        lift.layer.shadowPath = UIBezierPath(roundedRect: lift.bounds, cornerRadius: picture.layer.cornerRadius).cgPath
+    }
+
     func paint() {
         card.layer.borderColor = UIColor.kLineStrong.resolvedColor(with: traitCollection).cgColor
-        guard let a = app else { return }
-        let base = paletteColor(a.name)
-        let dark = traitCollection.userInterfaceStyle == .dark
-        wash.colors = [base.withAlphaComponent(dark ? 0.34 : 0.16).cgColor, base.withAlphaComponent(dark ? 0.16 : 0.32).cgColor]
-        wash.startPoint = CGPoint(x: 0, y: 0)
-        wash.endPoint = CGPoint(x: 1, y: 1)
     }
 
     func show(_ a: StoreApp, index: Int) {
@@ -515,12 +538,14 @@ final class HeroCell: UICollectionViewCell {
         open.accessibilityLabel = "Open \(a.name)"
         let phone = a.phoneShots.first
         let shot = phone ?? a.desktopShots.first
-        // A computer's picture fills the wash's width instead.
+        // A computer's picture stands at its own shape instead.
         pictureWidth.isActive = false
-        wide.isActive = false
-        if let shot, !shot.phone {
+        let wide = shot.map { !$0.phone } ?? false
+        NSLayoutConstraint.deactivate(wide ? standing : sitting)
+        NSLayoutConstraint.activate(wide ? sitting : standing)
+        if let shot, wide {
             pictureWidth = picture.widthAnchor.constraint(equalTo: picture.heightAnchor, multiplier: shot.ratio)
-            picture.layer.cornerRadius = 14
+            picture.layer.cornerRadius = 12
         } else {
             pictureWidth = picture.widthAnchor.constraint(equalTo: picture.heightAnchor, multiplier: phone?.ratio ?? 0.46)
             picture.layer.cornerRadius = 22
@@ -528,6 +553,7 @@ final class HeroCell: UICollectionViewCell {
         pictureWidth.isActive = true
         picture.show(shot, fallback: cover(a.name), side: 900)
         picture.accessibilityIdentifier = "hero:\(index):shot"
+        stage.show(shot: shot, app: a)
         paint()
         card.isAccessibilityElement = true
         card.accessibilityLabel = "\(a.name). \(a.summary)"
@@ -541,9 +567,120 @@ final class HeroCell: UICollectionViewCell {
     }
 }
 
-/// A view whose own layer is the gradient, so it is always its full size.
-final class Wash: UIView {
-    override class var layerClass: AnyClass { CAGradientLayer.self }
+/// The stage a featured app stands on, made from the app itself so it
+/// suits any app (the founder, 2026-12-20: never a fixed colour): its own
+/// picture filling the card, blurred about 60 points and a little more
+/// saturated, under a wash of the picture's average colour, lightened in
+/// light mode and darkened in dark so the card always reads against the
+/// page and the strip under it. No picture: its icon, the same way. Neither:
+/// the Theme's neutral surface.
+final class StageView: UIView {
+    let backdrop = UIImageView()
+    let wash = UIView()
+    var key = ""
+    var tint: UIColor?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .kSurface2
+        clipsToBounds = true
+        backdrop.contentMode = .scaleAspectFill
+        backdrop.clipsToBounds = true
+        for v in [backdrop, wash] {
+            addSubview(v)
+            v.frame = bounds
+            v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        }
+        isAccessibilityElement = false
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (v: StageView, _: UITraitCollection) in v.paint() }
+    }
+    required init?(coder: NSCoder) { nil }
+
+    func show(shot: StoreShot?, app: StoreApp) {
+        let k = shot?.url ?? (app.iconOwn ? "icon:\(app.id)" : "")
+        guard k != key else { return }
+        key = k
+        if let ready = Stage.cache.object(forKey: k as NSString) { return put(ready, animated: false) }
+        backdrop.image = nil
+        tint = nil
+        paint()
+        guard !k.isEmpty else { return }
+        Task { [weak self] in
+            let img: UIImage?
+            if let shot { img = await Pics.load(shot.url, side: 900) } else { img = await Pics.get("icon", app.id) }
+            guard let img, let look = await Stage.look(k, img), self?.key == k else { return }
+            self?.put(look, animated: true)
+        }
+    }
+
+    func put(_ look: Stage.Look, animated: Bool) {
+        let change = {
+            self.backdrop.image = look.backdrop
+            self.tint = look.average
+            self.paint()
+        }
+        if animated && window != nil { Motion.crossfade(self, change) } else { change() }
+    }
+
+    /// The wash: the picture's own colour, toward white in light mode and
+    /// toward black in dark.
+    func paint() {
+        guard let tint else { wash.backgroundColor = .clear; return }
+        let dark = traitCollection.userInterfaceStyle == .dark
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        tint.getRed(&r, green: &g, blue: &b, alpha: &a)
+        // A bright picture in dark mode, or a dark one in light, is pulled
+        // further toward the page, so the stage never glares or muddies.
+        let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        let away = dark ? lum : 1 - lum
+        let k: CGFloat = 0.4 + 0.4 * away
+        let to: CGFloat = dark ? 0 : 1
+        wash.backgroundColor = UIColor(red: r + (to - r) * k, green: g + (to - g) * k, blue: b + (to - b) * k, alpha: 0.45 + 0.35 * away)
+    }
+}
+
+/// The blurred stages, made once per picture off the main thread and kept
+/// by its address, so a card that scrolls back in draws at once.
+@MainActor enum Stage {
+    final class Look {
+        let backdrop: UIImage
+        let average: UIColor
+        init(backdrop: UIImage, average: UIColor) { self.backdrop = backdrop; self.average = average }
+    }
+    static let cache = NSCache<NSString, Look>()
+    static var asked: [String: Task<Look?, Never>] = [:]
+    nonisolated static let context = CIContext(options: [.cacheIntermediates: false])
+
+    static func look(_ key: String, _ img: UIImage) async -> Look? {
+        if let l = cache.object(forKey: key as NSString) { return l }
+        if let t = asked[key] { return await t.value }
+        let t = Task.detached(priority: .utility) { Stage.make(img) }
+        asked[key] = t
+        let l = await t.value
+        asked[key] = nil
+        if let l { cache.setObject(l, forKey: key as NSString) }
+        return l
+    }
+
+    /// The card's stage is about 346 x 300 points; the picture fills it.
+    nonisolated static func make(_ img: UIImage) -> Look? {
+        guard let cg = img.cgImage ?? UIGraphicsImageRenderer(size: img.size).image(actions: { _ in img.draw(at: .zero) }).cgImage else { return nil }
+        let full = CIImage(cgImage: cg)
+        // Small first: a blur of 60 points costs nothing at 200 pixels.
+        let s = 200 / max(full.extent.width, full.extent.height, 1)
+        let small = full.transformed(by: CGAffineTransform(scaleX: s, y: s))
+        let e = small.extent
+        let fill = max(346 / max(e.width, 1), 300 / max(e.height, 1))
+        let radius = 60 / fill
+        guard let blur = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputImageKey: small.clampedToExtent(), kCIInputRadiusKey: radius])?.outputImage,
+              let lifted = CIFilter(name: "CIColorControls", parameters: [kCIInputImageKey: blur, kCIInputSaturationKey: 1.25])?.outputImage,
+              let out = context.createCGImage(lifted.cropped(to: e), from: e) else { return nil }
+        var px = [UInt8](repeating: 0, count: 4)
+        guard let avg = CIFilter(name: "CIAreaAverage", parameters: [kCIInputImageKey: small, kCIInputExtentKey: CIVector(cgRect: e)])?.outputImage else { return nil }
+        context.render(avg, toBitmap: &px, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+        let average = UIColor(red: CGFloat(px[0]) / 255, green: CGFloat(px[1]) / 255, blue: CGFloat(px[2]) / 255, alpha: 1)
+        return Look(backdrop: UIImage(cgImage: out), average: average)
+    }
 }
 
 /// A category to browse: Studio's outline pill with the category's symbol.
@@ -733,13 +870,13 @@ final class StoreVC: UIViewController, UICollectionViewDelegate, UISearchResults
     }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        brand.align()
+        brand.appeared()
     }
+    func scrollViewDidScroll(_ s: UIScrollView) { if s === cv { brand.align() } }
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
         arrival.land(cv, ds)
     }
-    func scrollViewDidScroll(_ s: UIScrollView) { if s === cv { brand.scrolled(s) } }
 
     func section(_ i: Int) -> StoreSection? {
         guard let sec = ds?.sectionIdentifier(for: i) else { return nil }

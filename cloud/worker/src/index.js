@@ -8583,13 +8583,22 @@ async function myApps(request, env) {
         hash: k.name.slice("app:".length),
         name: a.name, description: a.description,
         published: a.published, size: a.size, unlisted: a.unlisted,
+        // Which app and version this publish is (IC-976), so a list of
+        // publishes reads as apps with their versions: the line, its
+        // number, the manifest's version, and whether the line opens
+        // another version now. With where it stands on the phones' list.
+        line: a.line || "", version_n: a.version_n || 0, version: a.version || "",
+        superseded: Boolean(a.superseded), category: a.category || "",
+        phone: a.phone ? { listed: Boolean(a.phone.listed), age: a.phone.age || null, why: a.phone.why || "" } : null,
       });
     }
   }
   out.sort((a, b) => b.published - a.published);
   const base = (env.PUBLIC_BASE || "").replace(/\/$/, "");
+  // Every version, so an app's history is whole (a person with many
+  // updates passed the old 50 within a few apps).
   const apps = await Promise.all(
-    out.slice(0, 50).map(async (app) => ({ ...app, ...(await iconOf(env, base, app.hash)) })),
+    out.slice(0, 200).map(async (app) => ({ ...app, ...(await iconOf(env, base, app.hash)) })),
   );
   return json({ apps });
 }
