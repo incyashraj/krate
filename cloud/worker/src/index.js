@@ -4322,6 +4322,17 @@ async function stats(env) {
 
 const GITHUB_CLIENT_ID = "Ov23liV2n8Dxi0okyv0F";
 
+/// Where GitHub is: github.com and api.github.com, always, except on a hub
+/// running on this machine (wrangler dev, PUBLIC_BASE on localhost) that
+/// names a stand-in in DEV_GITHUB_BASE. A sign-in can then be walked end to
+/// end -- the phone's sheet included -- with no real GitHub account. A
+/// deployed hub's PUBLIC_BASE is https://hub.krate.tech, so it never asks.
+function githubAt(env) {
+  const local = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(String((env && env.PUBLIC_BASE) || ""));
+  const fake = local && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(String(env.DEV_GITHUB_BASE || "")) ? env.DEV_GITHUB_BASE : "";
+  return fake ? { web: fake, api: fake } : { web: "https://github.com", api: "https://api.github.com" };
+}
+
 // ------------------------------------------------------------------ accounts
 //
 // A user is one KV record; each way of proving who you are (GitHub, Google,
@@ -4974,6 +4985,40 @@ async function parkLink(env, start, provider, stableId, profile) {
 /// Where a sign-in started on a phone Player lands.
 const PHONE_SIGNED_IN = "krate-player://signed-in";
 
+/// A phone's sign-in says so in its own state, not only in the record the
+/// state keys: `phone-<uuid>`. The record is still what is trusted (the
+/// key is the whole state, so the word cannot be added to someone else's
+/// start), but a phone start whose record lost its `from` -- a hub that did
+/// not know "phone" yet, which handed the Player's sign-ins to
+/// krate.tech/login/done on 2026-12-20 -- or whose record is gone still
+/// goes back to the Player and never ends on a web page in its sheet.
+/// Read from the request's own `from`, not from what signInStart made of
+/// it, so the word survives a signInStart that has forgotten "phone".
+function newSignInState(url) {
+  return (url.searchParams.get("from") === "phone" ? "phone-" : "") + crypto.randomUUID();
+}
+function isPhoneState(state) {
+  return /^phone-[0-9a-f-]{36}$/.test(String(state || ""));
+}
+/// The start a callback reads, with the phone's own word kept.
+function startOfState(state, stored) {
+  const start = readSignInStart(stored);
+  return isPhoneState(state) && start.from !== "link" ? { ...start, from: "phone" } : start;
+}
+
+/// A sign-in that did not finish, said where it started: the phone's sheet
+/// closes on its own address with the reason, so the Player says it in its
+/// own words; everyone else gets krate.tech/login with it, as before.
+function signInFailedFor(url, why, phone) {
+  if (!phone) return signInFailed(url, why);
+  const err = url && url.searchParams && url.searchParams.get("error");
+  const code = err === "access_denied" ? "cancelled" : why;
+  return new Response(null, {
+    status: 302,
+    headers: { location: `${PHONE_SIGNED_IN}#error=${encodeURIComponent(code)}`, "x-krate-signin": code, "cache-control": "no-store" },
+  });
+}
+
 /// Deliver a finished sign-in to wherever it started. Everything rides in
 /// the fragment, which never leaves the browser.
 function deliver(start, user, token) {
@@ -5025,7 +5070,7 @@ async function googleStart(url, env) {
     url.searchParams.get("nonce"),
     url.searchParams.get("app_nonce"),
   );
-  const state = crypto.randomUUID();
+  const state = newSignInState(url);
   await env.APPS.put(`login:${state}`, JSON.stringify(start), { expirationTtl: 600 });
   const auth = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   auth.searchParams.set("client_id", env.GOOGLE_CLIENT_ID);
@@ -5039,9 +5084,11 @@ async function googleStart(url, env) {
 async function googleCallback(url, env, request) {
   const state = url.searchParams.get("state") || "";
   const stored = await env.APPS.get(`login:${state}`);
-  if (!stored) return signInFailed(url, "expired");
+  if (!stored) return signInFailedFor(url, "expired", isPhoneState(state));
   await env.APPS.delete(`login:${state}`);
-  const start = readSignInStart(stored);
+  const start = startOfState(state, stored);
+  const phone = start.from === "phone";
+  if (url.searchParams.get("error")) return signInFailedFor(url, "failed", phone);
   const exchange = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -5054,14 +5101,14 @@ async function googleCallback(url, env, request) {
     }),
   });
   const result = await exchange.json();
-  if (!result.id_token) return signInFailed(url, "failed");
+  if (!result.id_token) return signInFailedFor(url, "failed", phone);
   // tokeninfo validates the signature and audience for us.
   const info = await fetch(
     `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(result.id_token)}`,
   );
-  if (!info.ok) return text("Google's answer could not be verified.", 502);
+  if (!info.ok) return phone ? signInFailedFor(url, "failed", true) : text("Google's answer could not be verified.", 502);
   const claims = await info.json();
-  if (claims.aud !== env.GOOGLE_CLIENT_ID) return text("Wrong audience.", 400);
+  if (claims.aud !== env.GOOGLE_CLIENT_ID) return phone ? signInFailedFor(url, "failed", true) : text("Wrong audience.", 400);
   // Only an address Google says it verified may find or merge an account
   // (K-1085, IC-947). Before this, any Google account claiming an address
   // signed in as whoever already held it. tokeninfo answers the claim as
@@ -5087,7 +5134,7 @@ async function googleCallback(url, env, request) {
 async function appleStart(url, env) {
   if (!env.APPLE_CLIENT_ID) return text("Sign in with Apple is not switched on here yet.", 503);
   const start = signInStart(url.searchParams.get("from"), url.searchParams.get("nonce"), url.searchParams.get("app_nonce"));
-  const state = crypto.randomUUID();
+  const state = newSignInState(url);
   await env.APPS.put(`login:${state}`, JSON.stringify(start), { expirationTtl: 600 });
   // The state doubles as the token's nonce: one random value, checked twice.
   return Response.redirect(appleAuthorizeUrl(env, state, state), 302);
@@ -5099,11 +5146,11 @@ async function appleCallback(request, url, env) {
   if (!form) return signInFailed(url, "failed");
   const state = String(form.get("state") || "");
   const stored = state ? await env.APPS.get(`login:${state}`) : null;
-  if (!stored) return signInFailed(url, "expired");
+  if (!stored) return signInFailedFor(url, "expired", isPhoneState(state));
   await env.APPS.delete(`login:${state}`);
-  const start = readSignInStart(stored);
+  const start = startOfState(state, stored);
   const claims = await verifyAppleIdToken(env, String(form.get("id_token") || ""), state, env.__appleKeys);
-  if (!claims) return signInFailed(url, "failed");
+  if (!claims) return signInFailedFor(url, "failed", start.from === "phone");
   // Apple gives the name once, on the first sign-in, beside the token.
   let name = "";
   try {
@@ -5462,10 +5509,10 @@ async function loginStart(url, env) {
   );
   // The state ties the callback to this start. Ten minutes is enough to type
   // a password and approve; an unused state simply expires.
-  const state = crypto.randomUUID();
+  const state = newSignInState(url);
   await env.APPS.put(`login:${state}`, JSON.stringify(start), { expirationTtl: 600 });
 
-  const auth = new URL("https://github.com/login/oauth/authorize");
+  const auth = new URL(`${githubAt(env).web}/login/oauth/authorize`);
   auth.searchParams.set("client_id", GITHUB_CLIENT_ID);
   auth.searchParams.set("redirect_uri", `${env.PUBLIC_BASE}/login/callback`);
   auth.searchParams.set("scope", "read:user");
@@ -5477,12 +5524,16 @@ async function loginCallback(url, env, request) {
   const state = url.searchParams.get("state") || "";
   const code = url.searchParams.get("code") || "";
   const stored = await env.APPS.get(`login:${state}`);
-  if (!stored) return signInFailed(url, "expired");
+  if (!stored) return signInFailedFor(url, "expired", isPhoneState(state));
   // One shot: a replayed callback with the same state gets the line above.
   await env.APPS.delete(`login:${state}`);
-  const start = readSignInStart(stored);
+  const start = startOfState(state, stored);
+  const phone = start.from === "phone";
+  // GitHub sends `error` (access_denied: the person said no) and no code.
+  if (url.searchParams.get("error")) return signInFailedFor(url, "failed", phone);
+  const github = githubAt(env);
 
-  const exchange = await fetch("https://github.com/login/oauth/access_token", {
+  const exchange = await fetch(`${github.web}/login/oauth/access_token`, {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -5493,16 +5544,16 @@ async function loginCallback(url, env, request) {
     }),
   });
   const result = await exchange.json();
-  if (!result.access_token) return signInFailed(url, "failed");
+  if (!result.access_token) return signInFailedFor(url, "failed", phone);
 
-  const user = await fetch("https://api.github.com/user", {
+  const user = await fetch(`${github.api}/user`, {
     headers: {
       authorization: `Bearer ${result.access_token}`,
       accept: "application/vnd.github+json",
       "user-agent": "krate-hub",
     },
   });
-  if (!user.ok) return text("Signed in, but the profile could not be read.", 502);
+  if (!user.ok) return phone ? signInFailedFor(url, "failed", true) : text("Signed in, but the profile could not be read.", 502);
   const profile = await user.json();
   const githubProfile = {
     login: profile.login,
@@ -5718,7 +5769,7 @@ async function verifyGitHub(request, env) {
   // Only this function writes the cache, and only after GitHub vouched.
   if (cached) return withAccount(env, { ...JSON.parse(cached), github: true });
 
-  const response = await fetch("https://api.github.com/user", {
+  const response = await fetch(`${githubAt(env).api}/user`, {
     headers: {
       authorization: `Bearer ${token}`,
       accept: "application/vnd.github+json",
@@ -7269,7 +7320,7 @@ async function authedUser(request, env) {
     if (!userId) return null;
     return JSON.parse((await env.APPS.get(`user:${userId}`)) || "null");
   }
-  const gh = await fetch("https://api.github.com/user", {
+  const gh = await fetch(`${githubAt(env).api}/user`, {
     headers: {
       authorization: `Bearer ${token}`,
       accept: "application/vnd.github+json",

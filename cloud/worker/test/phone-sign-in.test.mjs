@@ -109,6 +109,86 @@ test("an emailed link signs up, signs in, and the account can be deleted from th
   assert.strictEqual((await go("GET", "/me", { token })).status, 401, "the session is gone with the account");
 });
 
+// The phone's sheet must never end on a web page (2026-12-20). The hub live
+// from 11:21 to 15:04 that day did not know "phone" yet: it stored the
+// Player's start as "web", and the founder's iPhone ended its GitHub
+// sign-in on krate.tech/login/done ("You're signed in") instead of back in
+// the Player. The start now says "phone" in its own state too.
+const stateOf = (res) => new URL(res.headers.get("location")).searchParams.get("state");
+const failedAtPlayer = (res) => {
+  assert.strictEqual(res.status, 302);
+  const where = res.headers.get("location");
+  assert.ok(where.startsWith("krate-player://signed-in#error="), `a failed phone sign-in closes the sheet, not ${where}`);
+  assert.ok(!where.includes("token="));
+  return new URLSearchParams(where.slice(where.indexOf("#") + 1)).get("error");
+};
+
+test("a phone start says phone in its state; a web start does not", async () => {
+  assert.match(stateOf(await go("GET", `/login/start?from=phone&nonce=${NONCE}`)), /^phone-[0-9a-f-]{36}$/);
+  assert.match(stateOf(await go("GET", `/login/start?from=web&nonce=${NONCE}`)), /^[0-9a-f-]{36}$/);
+  assert.match(stateOf(await go("GET", `/login/start?nonce=${NONCE}`)), /^[0-9a-f-]{36}$/);
+});
+
+test("a phone start whose record lost its from still lands in the Player", async () => {
+  // What the 11:21 hub wrote for the Player's start.
+  const state = `phone-${crypto.randomUUID()}`;
+  env._kv.set(`login:${state}`, JSON.stringify({ from: "web", nonce: NONCE, app_nonce: "" }));
+  const fields = atPlayer(await go("GET", `/login/callback?state=${state}&code=abc`));
+  assert.strictEqual(fields.get("nonce"), NONCE, "and still with the Player's nonce");
+  assert.strictEqual(fields.get("token"), "gho_phoneperson");
+});
+
+test("a phone sign-in that fails closes the sheet with the reason", async () => {
+  assert.strictEqual(failedAtPlayer(await go("GET", `/login/callback?state=phone-${crypto.randomUUID()}&code=abc`)), "expired");
+  const cancelled = stateOf(await go("GET", `/login/start?from=phone&nonce=${NONCE}`));
+  assert.strictEqual(failedAtPlayer(await go("GET", `/login/callback?state=${cancelled}&error=access_denied`)), "cancelled");
+  // The web keeps krate.tech/login for the same failures.
+  const web = await go("GET", `/login/callback?state=${crypto.randomUUID()}&code=abc`);
+  assert.ok(web.headers.get("location").startsWith("https://krate.tech/login/?error=expired"));
+});
+
+test("Google, started from the phone, comes back to the Player", async () => {
+  const gEnv = orgEnv({ PUBLIC_BASE: "https://hub.test", GOOGLE_CLIENT_ID: "g-id", GOOGLE_CLIENT_SECRET: "g-secret" });
+  const was = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input.url || input);
+    const reply = (v) => new Response(JSON.stringify(v), { headers: { "content-type": "application/json" } });
+    if (url === "https://oauth2.googleapis.com/token") return reply({ id_token: "g.id.token" });
+    if (url.startsWith("https://oauth2.googleapis.com/tokeninfo")) return reply({ aud: "g-id", sub: "g-phone-1", email: "g@example.com", email_verified: "true", name: "G Person" });
+    return was(input, init);
+  };
+  try {
+    const at = (path) => worker.fetch(new Request(`https://hub.test${path}`, { headers: { "user-agent": PLAYER_UA } }), gEnv, { waitUntil() {} });
+    const state = stateOf(await at(`/login/google/start?from=phone&nonce=${NONCE}`));
+    assert.match(state, /^phone-/);
+    const fields = atPlayer(await at(`/login/google/callback?state=${state}&code=abc`));
+    assert.match(fields.get("token"), /^krs_/);
+    assert.strictEqual(fields.get("nonce"), NONCE);
+    assert.strictEqual(failedAtPlayer(await at(`/login/google/callback?state=phone-${crypto.randomUUID()}&code=abc`)), "expired");
+  } finally {
+    globalThis.fetch = was;
+  }
+});
+
+test("Apple's web page, started from the phone, comes back to the Player", async () => {
+  const { generateKeyPairSync, createSign } = await import("node:crypto");
+  const aEnv = orgEnv({ PUBLIC_BASE: "https://hub.test", APPLE_CLIENT_ID: "tech.krate.signin" });
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  aEnv.__appleKeys = async () => [{ ...publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256", use: "sig" }];
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const head = b64({ alg: "RS256", kid: "k1" });
+  const at = (path, init = {}) => worker.fetch(new Request(`https://hub.test${path}`, { ...init, headers: { "user-agent": PLAYER_UA } }), aEnv, { waitUntil() {} });
+  const state = stateOf(await at(`/login/apple/start?from=phone&nonce=${NONCE}`));
+  assert.match(state, /^phone-/);
+  const body = b64({ iss: "https://appleid.apple.com", aud: "tech.krate.signin", exp: Math.floor(Date.now() / 1000) + 600, sub: "apple-web-phone", nonce: state, email: "a@example.com", email_verified: true });
+  const form = new FormData();
+  form.set("state", state);
+  form.set("id_token", `${head}.${body}.${createSign("RSA-SHA256").update(`${head}.${body}`).sign(privateKey).toString("base64url")}`);
+  const fields = atPlayer(await at("/login/apple/callback", { method: "POST", body: form }));
+  assert.match(fields.get("token"), /^krs_/);
+  assert.strictEqual(fields.get("nonce"), NONCE);
+});
+
 test("only the phone start lands in the Player; anything else keeps its old home", async () => {
   const start = await go("GET", `/login/start?from=krate-player%3A%2F%2Fevil&nonce=${NONCE}`);
   const state = new URL(start.headers.get("location")).searchParams.get("state");
