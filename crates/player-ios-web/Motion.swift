@@ -432,8 +432,9 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
         await wait(max(0, s - 0.3))
         scale(c, what)
         if fire {
+            // One event, as a finger's lift is: a button turns touch-up
+            // into its primary action itself, so sending both runs it twice.
             c.sendActions(for: .touchUpInside)
-            c.sendActions(for: .primaryActionTriggered)
         } else {
             c.sendActions(for: .touchCancel)
         }
@@ -534,7 +535,7 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
                 viewer.release(CGPoint(x: 14, y: 216), velocity: CGPoint(x: 0, y: 300))
                 await wait(1.2)
                 // Again, this time let back: it springs back into place.
-                g.onTap?(1)
+                g.onTap?(min(1, g.shots.count - 1))
                 await wait(1.4)
                 if let v2 = page.presentedViewController as? GalleryViewer {
                     for i in 1...10 { v2.drag(CGPoint(x: 0, y: CGFloat(i) * 7)); await wait(1.0 / 30) }
@@ -561,7 +562,7 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
             guard let sc = nav(tabs)?.viewControllers.first?.navigationItem.searchController else { break }
             sc.isActive = true
             await wait(0.8)
-            for word in ["note", "zzqxv"] {
+            for word in ["aurora", "zzqxv"] {
                 sc.searchBar.text = ""
                 sc.searchResultsUpdater?.updateSearchResults(for: sc)
                 await wait(0.6)
