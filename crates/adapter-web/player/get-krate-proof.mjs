@@ -157,8 +157,13 @@ const UA = {
 };
 
 const chrome = await chromium.launch({ headless: true });
-async function openApp(b, h, { viewport, ua, mobile, query = '' } = {}) {
+async function openApp(b, h, { viewport, ua, mobile, query = '', gpu = '' } = {}) {
   const context = await b.newContext({ viewport, userAgent: ua, isMobile: Boolean(mobile) && b === chrome, hasTouch: Boolean(mobile), acceptDownloads: true });
+  // A graphics name as an Intel Mac's Chrome reports it (WEBGL_debug_renderer_info).
+  if (gpu) await context.addInitScript((name) => {
+    const real = WebGLRenderingContext.prototype.getParameter;
+    WebGLRenderingContext.prototype.getParameter = function (p) { return p === 0x9246 ? name : real.call(this, p); };
+  }, gpu);
   await context.route('https://krate.tech/**', (route) => route.fulfill({ status: 204, body: '' }));
   const page = await context.newPage();
   await page.goto(`${base}/run/${h}${query}`);
@@ -204,7 +209,7 @@ if (!ONLY || ONLY === 'bar') {
         words: g.textContent, href: g.getAttribute('href'),
       };
     });
-    check(m.words === 'Get Krate' && /\/get\/[0-9a-f]{64}\/mac(-intel)?$/.test(m.href), `[bar ${w}] the right button is Get Krate, for this Mac with this app`, m);
+    check(m.words === 'Get Krate' && /\/get\/[0-9a-f]{64}\/mac$/.test(m.href), `[bar ${w}] the right button is Get Krate, for this Mac with this app`, m);
     check(!m.overlap && m.inside && m.buttonWhole && m.nameFits && m.scroll <= m.vw, `[bar ${w}] nothing in the bar overlaps, clips or scrolls sideways`, m);
   }
   await page.waitForTimeout(500);
@@ -216,8 +221,9 @@ if (!ONLY || ONLY === 'bar') {
   await dp.evaluate(() => { const g = document.getElementById('getKrate'); g.onclick && g.onclick(new Event('click')); });
   await dp.waitForTimeout(600);
   await dp.screenshot({ path: join(shots, 'got-mac-desktop.png') });
-  const got = await dp.evaluate(() => window.__krate.got);
+  const got = await dp.evaluate(() => ({ ...window.__krate.got, alt: document.getElementById('gotAlt').textContent, altHref: document.getElementById('gotAlt').getAttribute('href') }));
   check(got && /double-click/.test(got.how) && /click Open/.test(got.how), '[desktop] after the press, the card says what to do with the download', got);
+  check(got.target === 'mac' && got.alt === 'Intel Mac? Get this one' && /\/mac-intel$/.test(got.altHref), '[desktop] a Mac gets the Apple Silicon file, and the card offers the Intel one', got);
   await dc.close();
   for (const [w, h] of [[320, 568], [390, 844]]) {
     const { context: pc, page: pp } = await openApp(chrome, hash, { viewport: { width: w, height: h }, ua: UA['Mac Chrome'] });
@@ -233,14 +239,20 @@ if (!ONLY || ONLY === 'bar') {
 // ---- 2. where the button goes, per device
 if (!ONLY || ONLY === 'devices') {
   const want = {
-    'Mac Safari': /\/get\/[0-9a-f]{64}\/(mac|mac-intel)$/,
-    'Mac Chrome': /\/get\/[0-9a-f]{64}\/(mac|mac-intel)$/,
+    // A Mac is Apple Silicon unless WebGL names an Intel Mac's graphics.
+    'Mac Safari': /\/get\/[0-9a-f]{64}\/mac$/,
+    'Mac Safari in WebKit': /\/get\/[0-9a-f]{64}\/mac$/,
+    'Mac Chrome': /\/get\/[0-9a-f]{64}\/mac$/,
+    'Intel Mac Chrome': /\/get\/[0-9a-f]{64}\/mac-intel$/,
     'Windows Edge': /\/get\/[0-9a-f]{64}\/(windows|windows-arm)$/,
     'Linux Firefox': /\/get\/[0-9a-f]{64}\/(linux|linux-arm)$/,
   };
-  for (const [label, ua] of Object.entries(UA)) {
+  const wkSafari = await webkit.launch({ headless: true });
+  const INTEL_GPU = 'ANGLE (Intel, Intel(R) Iris(TM) Plus Graphics OpenGL Engine, OpenGL 4.1)';
+  for (const [label, ua] of [...Object.entries(UA), ['Mac Safari in WebKit', UA['Mac Safari']], ['Intel Mac Chrome', UA['Mac Chrome']]]) {
     const phone = /Android|iPhone/.test(label);
-    const { context, page } = await openApp(chrome, hash, { viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 }, ua, mobile: phone });
+    const engine = label.endsWith('in WebKit') ? wkSafari : chrome;
+    const { context, page } = await openApp(engine, hash, { viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 }, ua, mobile: phone, gpu: label.startsWith('Intel Mac') ? INTEL_GPU : '' });
     // A phone runs the app full screen: its bar is behind the Krate button.
     if (phone) { await page.click('#immersiveMenu').catch(() => {}); await page.waitForTimeout(400); }
     const b = await bar(page);
@@ -285,6 +297,7 @@ if (!ONLY || ONLY === 'devices') {
     }
     await context.close();
   }
+  await wkSafari.close();
 }
 
 // ---- 3. this Mac: the download, opened, lands in the app

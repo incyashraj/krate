@@ -198,6 +198,18 @@ function systemOf() {
 /// 'arm' or 'x86' where the browser says, else null (most Macs since 2020
 /// and nearly every PC are the first guess; the card offers the other).
 async function chipOf(system) {
+  // A Mac is Apple Silicon unless its graphics clearly name an Intel Mac's
+  // (Intel, AMD or NVIDIA): Safari has no userAgentData, and Chrome's can
+  // follow the user agent, which still says "Intel Mac OS X" on every Mac.
+  if (system === 'mac') {
+    try {
+      const gl = document.createElement('canvas').getContext('webgl');
+      const info = gl && gl.getExtension('WEBGL_debug_renderer_info');
+      const gpu = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+      if (/\b(Intel|AMD|Radeon|NVIDIA|GeForce)\b/i.test(gpu) && !/Apple/.test(gpu)) return 'x86';
+    } catch { /* not told */ }
+    return 'arm';
+  }
   try {
     const d = navigator.userAgentData;
     if (d && d.getHighEntropyValues) {
@@ -205,15 +217,6 @@ async function chipOf(system) {
       if (v && v.architecture) return v.architecture === 'arm' ? 'arm' : 'x86';
     }
   } catch { /* not told */ }
-  if (system === 'mac') {
-    try {
-      const gl = document.createElement('canvas').getContext('webgl');
-      const info = gl && gl.getExtension('WEBGL_debug_renderer_info');
-      const gpu = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
-      if (/Intel|AMD|Radeon|NVIDIA|GeForce/i.test(gpu)) return 'x86';
-      if (/Apple M\d/.test(gpu)) return 'arm';
-    } catch { /* not told */ }
-  }
   if (system === 'linux' && /aarch64|arm64|armv8/i.test(`${navigator.userAgent} ${navigator.platform || ''}`)) return 'arm';
   return null;
 }
