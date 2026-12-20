@@ -2326,6 +2326,13 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   $('immersiveMenu').onclick = () => {
     const open = document.body.classList.toggle('peek');
     $('immersiveMenu').setAttribute('aria-expanded', String(open));
+    // With the bar out, the button takes the place of the bar's own Krate
+    // mark, so it sits in the bar and covers nothing of the app.
+    if (open) {
+      const mark = document.querySelector('.bar .brand img').getBoundingClientRect();
+      document.body.style.setProperty('--peek-x', `${mark.left + mark.width / 2}px`);
+      document.body.style.setProperty('--peek-y', `${mark.top + mark.height / 2}px`);
+    }
     // iPad and Android can go truly full screen; an iPhone cannot (no
     // Element.requestFullscreen there), so its Add to Home Screen steps
     // are offered: from the home screen it opens with no Safari bars.

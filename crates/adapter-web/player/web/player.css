@@ -269,7 +269,9 @@ body.immersive.peek .keep { top: calc(104px + env(safe-area-inset-top, 0px)); }
 .imenu { position: fixed; z-index: 21; left: var(--cube-x, 50%); top: var(--cube-y, 20px); transform: translate(-50%, -50%); width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.35); box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); opacity: .8; }
 .imenu[hidden] { display: none; }
 .imenu img { width: 16px; height: 16px; }
-body.peek .imenu { left: 50%; top: calc(75px + env(safe-area-inset-top, 0px)); opacity: 1; }
+body.peek .imenu { left: var(--peek-x, 24px); top: var(--peek-y, 28px); opacity: 1; background: transparent; box-shadow: none; }
+body.peek .imenu img { width: 24px; height: 24px; }
+body.immersive.peek .bar .brand img { visibility: hidden; }
 /* Safari's one tap before a copy: over the app, high, small. */
 .copyask { position: fixed; z-index: 22; left: 50%; top: calc(44px + env(safe-area-inset-top, 0px)); transform: translateX(-50%); max-width: calc(100% - 24px); display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: 14px; background: var(--s1); color: var(--ink); box-shadow: var(--sh-2); font-size: 14px; }
 .copyask[hidden] { display: none; }

@@ -350,6 +350,17 @@ if (!ONLY || ONLY === 'cube') {
     check(m.immersive && !m.meets, `[phone ${label}] the Krate button is clear of the app (its window, inside its insets)`, m);
     check(m.cover >= 0.95, `[phone ${label}] the app still has ${(m.cover * 100).toFixed(1)}% of the screen`, m);
     await page.screenshot({ path: join(shots, `cube-${label.replace(/[^a-z0-9]+/gi, '-')}.png`) });
+    // Pressed, the bar comes over the app and the button moves into it.
+    await page.click('#immersiveMenu');
+    await page.waitForTimeout(400);
+    const p = await page.evaluate(() => {
+      const r = (el) => { const x = el.getBoundingClientRect(); return [x.left, x.top, x.right, x.bottom]; };
+      const bar = r(document.querySelector('.bar')), b = r(document.getElementById('immersiveMenu'));
+      const k = r(document.getElementById('getKrate'));
+      return { bar, button: b, getKrate: k, inBar: b[0] >= bar[0] && b[2] <= bar[2] && b[1] >= bar[1] && b[3] <= bar[3], clearOfGet: b[2] <= k[0] || b[0] >= k[2] };
+    });
+    check(p.inBar && p.clearOfGet, `[phone ${label}] with the bar out, the Krate button sits in the bar, clear of Get Krate`, p);
+    await page.screenshot({ path: join(shots, `cube-${label.replace(/[^a-z0-9]+/gi, '-')}-bar-out.png`) });
     await context.close();
   }
   await wk.close();
