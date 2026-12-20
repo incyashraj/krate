@@ -729,9 +729,10 @@ impl Home {
 
     // -- Pieces --------------------------------------------------------------
 
-    /// An app's tile: its picture, or Krate's app icon on a quiet square,
-    /// with a hairline edge. People and organisations may wear a colour and
-    /// an initial.
+    /// An app's tile: its picture, or Krate's document when it has none
+    /// (the picture a .krate file wears), as on the iPhone. People and
+    /// organisations get Krate's mark on a quiet square, or a colour and an
+    /// initial, with a hairline edge.
     fn draw_tile(
         &mut self,
         area: gfx::Rect,
@@ -748,6 +749,13 @@ impl Home {
         };
         match face.tile {
             Some(handle) => canvas_images::draw_round(canvas, handle, area, radii(r))?,
+            // An app with no icon: the document is its own shape, so it
+            // has no square behind it and no edge round it.
+            // (An empty name is Krate's own badge, which keeps the mark.)
+            None if !round && !face.initial && !name.is_empty() && self.document.is_some() => {
+                let document = self.document.unwrap_or_default();
+                return canvas_images::draw(canvas, document, area);
+            }
             None => {
                 let quiet = if t.dark { hex(0x1f1f23) } else { hex(0xf5f5f7) };
                 canvas2d::fill_round_rect(canvas, area, radii(r), quiet)?;
