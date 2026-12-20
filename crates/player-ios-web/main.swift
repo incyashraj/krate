@@ -4065,7 +4065,11 @@ final class Account: NSObject, ASWebAuthenticationPresentationContextProviding {
             DispatchQueue.main.async {
                 if let back, self?.take(back) == true { return done(nil) }
                 if let e = error as? ASWebAuthenticationSessionError, e.code == .canceledLogin { return done("") }
-                done("Signing in didn't finish. Try again.")
+                // The hub closes the sheet on a sign-in that did not finish
+                // too: krate-player://signed-in#error=<why>.
+                let why = back?.fragment.flatMap { f in f.hasPrefix("error=") ? String(f.dropFirst(6)) : nil }
+                if why == "cancelled" { return done("") }
+                done(why == "expired" ? "That took a while, so the sign-in expired. Try again." : "Signing in didn't finish. Try again.")
             }
         }
         s.presentationContextProvider = self
@@ -4225,22 +4229,48 @@ final class Account: NSObject, ASWebAuthenticationPresentationContextProviding {
     return f
 }
 
-/// The ways in: Sign in with Apple, then email, then GitHub, each full
-/// width, 12 points apart. Guideline 4.8: GitHub is offered only beside
-/// Apple.
-final class SignInButtons: UIStackView {
+/// The ways in, laid out as krate.tech's sign-in card: GitHub and Google
+/// side by side, each its mark and its bare name; Sign in with Apple full
+/// width under them (Apple's own button: its words are the only ones its
+/// guidelines allow); "or"; the email field with Continue beside it, which
+/// goes straight to the code step. Pills 50 points tall, 12 apart.
+/// Guideline 4.8: GitHub and Google are offered only beside Apple.
+///
+/// One component for every place that signs in: the sign-in sheet and the
+/// first run's last step both use `SignInButtons.make(onPick:)`.
+final class SignInButtons: UIStackView, UITextFieldDelegate {
     let said = label("", .footnote, color: .kDanger, align: .center)
+    let field = entryField("you@example.com", id: "email:field")
     var ways: [String: Bool]?
-    /// Continue with email. In the sign-in sheet it pushes the email step;
-    /// anywhere else (the first run) the sheet opens on that step.
-    var onEmail: (() -> Void)?
+    /// Told which way the person picked ("github", "google", "apple",
+    /// "email") as it starts. A finished sign-in is told as ever, by
+    /// `.kAccount`.
+    var onPick: ((String) -> Void)?
     /// The buttons changed height (the ways arrived): the sheet refits.
     var onChange: (() -> Void)?
+    private var emailGo: UIButton?
+
+    /// The ways in, for any screen that signs in.
+    static func make(onPick: ((String) -> Void)? = nil) -> SignInButtons {
+        let b = SignInButtons()
+        b.onPick = onPick
+        return b
+    }
 
     init() {
         super.init(frame: .zero)
         axis = .vertical
         spacing = 12
+        field.keyboardType = .emailAddress
+        field.textContentType = .username
+        field.autocapitalizationType = .none
+        field.autocorrectionType = .no
+        field.spellCheckingType = .no
+        field.returnKeyType = .continue
+        field.delegate = self
+        field.accessibilityLabel = "Email address"
+        field.text = Settings.d.string(forKey: "lastEmail")
+        field.addAction(UIAction { [weak self] _ in self?.said.isHidden = true }, for: .editingChanged)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: SignInButtons, _: UITraitCollection) in self.build() }
         ways = Account.shared.ways
         build()
@@ -4253,14 +4283,34 @@ final class SignInButtons: UIStackView {
     }
     required init(coder: NSCoder) { fatalError() }
 
+    /// A provider's pill: its mark at 17 points, its name, 17 point semibold.
+    private func pill(_ name: String, mark: UIImage?, primary: Bool, id: String, way: String) -> UIButton {
+        let b = studioButton(name, primary: primary, image: mark, id: id) { [weak self] in self?.go(way) }
+        b.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
+            var a = a
+            a.font = kFont(.headline, .semibold)
+            return a
+        }
+        b.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 12, bottom: 14, trailing: 12)
+        b.accessibilityLabel = "Continue with \(name)"
+        return b
+    }
+
+    private func markImage(_ name: String, template: Bool) -> UIImage? {
+        guard let r = UIImage(named: name) else { return nil }
+        let side: CGFloat = 17
+        let m = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in r.draw(in: CGRect(x: 0, y: 0, width: side, height: side)) }
+        return m.withRenderingMode(template ? .alwaysTemplate : .alwaysOriginal)
+    }
+
     func build() {
         arrangedSubviews.forEach { $0.removeFromSuperview() }
         defer { onChange?() }
         guard let w = ways else {
-            // Three rows' worth, so nothing jumps when the buttons land.
+            // Four rows' worth, so nothing jumps when the buttons land.
             let spin = UIActivityIndicatorView(style: .medium)
             spin.startAnimating()
-            spin.heightAnchor.constraint(equalToConstant: 174).isActive = true
+            spin.heightAnchor.constraint(equalToConstant: 210).isActive = true
             spin.accessibilityLabel = "Loading the ways to sign in"
             addArrangedSubview(spin)
             return
@@ -4278,44 +4328,71 @@ final class SignInButtons: UIStackView {
             })
             return
         }
-        if w["apple"] == true {
-            // Apple's button drawn to its guidelines (the logo, "Sign in
-            // with Apple", black, or white in dark mode; a pill is one of
-            // its allowed shapes) in Studio's pill and type, as the buttons
-            // under it: ASAuthorizationAppleIDButton sizes its title with
-            // its height, about 22 points at 50.
-            var c = UIButton.Configuration.filled()
-            c.title = "Sign in with Apple"
-            c.image = UIImage(systemName: "apple.logo", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium))
-            c.imagePadding = 8
-            c.baseBackgroundColor = .pair(.black, .white)
-            c.baseForegroundColor = .pair(.white, .black)
-            c.cornerStyle = .capsule
-            c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
-                var a = a
-                a.font = kFont(.headline, .medium)
-                return a
-            }
-            c.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 18, bottom: 14, trailing: 18)
-            let apple = UIButton(configuration: c, primaryAction: UIAction { [weak self] _ in self?.go("apple") })
-            apple.titleLabel?.adjustsFontForContentSizeCategory = true
-            apple.accessibilityIdentifier = "tap:sheet-apple"
-            apple.heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
-            addArrangedSubview(apple)
+        let apple = w["apple"] == true
+        var row: [UIView] = []
+        if apple && w["github"] == true {
+            row.append(pill("GitHub", mark: markImage("GitHubMark", template: true), primary: true, id: "tap:sheet-github", way: "github"))
+        }
+        if apple && w["google"] == true {
+            row.append(pill("Google", mark: markImage("GoogleMark", template: false), primary: false, id: "tap:sheet-google", way: "google"))
+        }
+        if !row.isEmpty {
+            let r = UIStackView(arrangedSubviews: row)
+            r.axis = .horizontal
+            r.spacing = 12
+            r.distribution = .fillEqually
+            addArrangedSubview(r)
+        }
+        if apple {
+            // Apple's own button, drawn by the system to its guidelines:
+            // black in light mode, white in dark, in Studio's pill.
+            let dark = traitCollection.userInterfaceStyle == .dark
+            let a = ASAuthorizationAppleIDButton(authorizationButtonType: .signIn, authorizationButtonStyle: dark ? .white : .black)
+            a.cornerRadius = Theme.button / 2
+            a.addAction(UIAction { [weak self] _ in self?.go("apple") }, for: .touchUpInside)
+            a.accessibilityIdentifier = "tap:sheet-apple"
+            a.heightAnchor.constraint(equalToConstant: Theme.button).isActive = true
+            addArrangedSubview(a)
         }
         if w["email"] == true {
-            addArrangedSubview(signInButton("Continue with email", image: "envelope.fill", id: "tap:sheet-email") { [weak self] in
-                guard let self else { return }
-                if let onEmail = self.onEmail { return onEmail() }
-                presentSignIn(from: self.owner(), email: true)
-            })
-        }
-        if w["apple"] == true && w["github"] == true {
-            addArrangedSubview(signInButton("Continue with GitHub", image: "GitHubMark", id: "tap:sheet-github") { [weak self] in self?.go("github") })
+            if !arrangedSubviews.isEmpty { addArrangedSubview(orLine()) }
+            let goB = studioButton("Continue", primary: false, id: "tap:sheet-email") { [weak self] in self?.sendEmail() }
+            goB.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
+                var a = a
+                a.font = kFont(.headline, .semibold)
+                return a
+            }
+            goB.setContentHuggingPriority(.required, for: .horizontal)
+            goB.setContentCompressionResistancePriority(.required, for: .horizontal)
+            emailGo = goB
+            let r = UIStackView(arrangedSubviews: [field, goB])
+            r.axis = .horizontal
+            r.spacing = 8
+            r.alignment = .fill
+            addArrangedSubview(r)
         }
         said.textColor = .kDanger
         said.isHidden = true
         addArrangedSubview(said)
+    }
+
+    /// A hairline, "or", a hairline.
+    private func orLine() -> UIView {
+        let l = UIView(), r = UIView()
+        for v in [l, r] {
+            v.backgroundColor = .kLineStrong
+            v.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        }
+        let o = label("or", .footnote, color: .secondaryLabel, align: .center)
+        o.setContentHuggingPriority(.required, for: .horizontal)
+        let s = UIStackView(arrangedSubviews: [l, o, r])
+        s.axis = .horizontal
+        s.spacing = 12
+        s.alignment = .center
+        l.widthAnchor.constraint(equalTo: r.widthAnchor).isActive = true
+        s.isAccessibilityElement = false
+        o.isAccessibilityElement = false
+        return s
     }
 
     func owner() -> UIViewController? {
@@ -4336,10 +4413,48 @@ final class SignInButtons: UIStackView {
 
     func go(_ way: String) {
         said.isHidden = true
+        endEditing(true)
+        onPick?(way)
         if way == "apple" {
             AppleSignIn.shared.start { [weak self] problem in self?.show(problem) }
         } else {
             Account.shared.start(way) { [weak self] problem in self?.show(problem) }
+        }
+    }
+
+    func textFieldShouldReturn(_ f: UITextField) -> Bool {
+        sendEmail()
+        return true
+    }
+
+    /// Continue with email: the code goes out, and the code step opens --
+    /// in this sheet when it is one, else in a sheet of its own.
+    func sendEmail() {
+        let address = (field.text ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+        guard address.range(of: #"^[^@\s]+@[^@\s]+\.[^@\s]+$"#, options: .regularExpression) != nil else {
+            Motion.shake(field)
+            return show("Type your email address, like name@example.com.")
+        }
+        said.isHidden = true
+        onPick?("email")
+        emailGo?.configuration?.showsActivityIndicator = true
+        emailGo?.isEnabled = false
+        field.isEnabled = false
+        Task {
+            let problem = await Account.shared.email(address)
+            emailGo?.configuration?.showsActivityIndicator = false
+            emailGo?.isEnabled = true
+            field.isEnabled = true
+            if let problem { return show(problem) }
+            Settings.d.set(address, forKey: "lastEmail")
+            endEditing(true)
+            if let nav = owner()?.navigationController as? SignInNav {
+                nav.pushViewController(CodeStepVC(email: address), animated: true)
+            } else {
+                let nav = SignInNav(again: false)
+                nav.pushViewController(CodeStepVC(email: address), animated: false)
+                (owner() ?? Router.top)?.present(nav, animated: true)
+            }
         }
     }
 }
@@ -4543,7 +4658,7 @@ final class SignInVC: UIViewController {
     let scroll = UIScrollView()
     let column = UIStackView()
     let mark = StackMark(side: 56)
-    let buttons = SignInButtons()
+    let buttons = SignInButtons.make()
     var stacked = false
 
     init(again: Bool) {
@@ -4577,7 +4692,6 @@ final class SignInVC: UIViewController {
                       .subheadline, color: .secondaryLabel, align: .center)
         w.accessibilityIdentifier = "sheet:words"
         buttons.accessibilityIdentifier = "sheet:buttons"
-        buttons.onEmail = { [weak self] in self?.navigationController?.pushViewController(EmailStepVC(), animated: true) }
         let fine = finePrint()
         for v in [mark, t, w, buttons, fine] as [UIView] { column.addArrangedSubview(v) }
         column.axis = .vertical
@@ -6037,7 +6151,7 @@ final class FirstRunVC: UIViewController {
             parts.append(cta)
             Motion.obUp(cta, delay: 0.55)
         } else {
-            let buttons = SignInButtons()
+            let buttons = SignInButtons.make()
             var qc = UIButton.Configuration.plain()
             qc.title = "Not now"
             qc.baseForegroundColor = .kInk2
