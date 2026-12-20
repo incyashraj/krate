@@ -1634,6 +1634,47 @@ async function iconRun(lease, file, args, key = null) {
   });
 }
 
+/* `krate shots` for one published app (IC-1015): its bytes from the hub,
+ * held to their hash, and the store pictures it renders. */
+async function storeShots(lease, hash) {
+  const got = await fetch(`${HUB}/a/${hash}?dl=1`, { signal: AbortSignal.timeout(60000) });
+  if (!got.ok) throw new Error(`the hub answered ${got.status} for the app`);
+  const bytes = Buffer.from(await got.arrayBuffer());
+  if (createHash("sha256").update(bytes).digest("hex") !== hash) throw new Error("the bytes are not the app asked for");
+  const holding = await lease.scratch("krate-shots-");
+  const file = join(holding, "app.krate");
+  const out = join(holding, "shots");
+  await writeFile(file, bytes);
+  await lease.handOver(holding);
+  const said = await new Promise((resolve) => {
+    let text = "";
+    let proc;
+    try {
+      proc = lease.spawn(KRATE, ["shots", file, "--out", out, "--json"], { detached: GROUP });
+    } catch (e) {
+      return resolve({ error: `could not run the engine: ${e.message}` });
+    }
+    const killer = setTimeout(() => killTree(proc, "SIGKILL"), 120000);
+    proc.stdout.on("data", (b) => { text += b.toString(); });
+    proc.on("error", (e) => { clearTimeout(killer); resolve({ error: e.message }); });
+    proc.on("close", () => {
+      clearTimeout(killer);
+      try {
+        resolve(JSON.parse(text.trim().split("\n").pop()));
+      } catch (_) {
+        resolve({ error: "the engine drew no pictures" });
+      }
+    });
+  });
+  const shots = [];
+  for (const s of (said && said.shots) || []) {
+    const png = await readFile(s.path).catch(() => null);
+    if (png) shots.push({ kind: s.kind, w: s.w, h: s.h, png: png.toString("base64") });
+  }
+  await rm(holding, { recursive: true, force: true }).catch(() => {});
+  return shots.length ? { shots } : { error: (said && said.error) || "the app drew nothing headless", shots: [] };
+}
+
 /* Run the finished app once, headless, and keep the frame. A build with no
  * picture is still a build -- the app is the product -- so a failure here
  * is swallowed rather than allowed to fail the job. */
@@ -1987,6 +2028,26 @@ const server = createServer(async (req, res) => {
       const body = await readBody(req);
       if (!judge.accept(body)) return send(res, 400, "not a judging job");
       return json(res, 202, { accepted: true });
+    }
+
+    // The hub's desk fills in phone pictures for apps published before
+    // there were any (IC-1015): `krate shots` on the app's own bytes,
+    // fetched from the hub by hash and checked against it, run as a build
+    // user like any app this machine runs. Answers the PNGs as base64.
+    if (req.method === "POST" && url.pathname === "/shots") {
+      if (!fromHub(req)) return send(res, 404, "not found");
+      const body = await readBody(req);
+      const hash = String(body.hash || "");
+      if (!/^[0-9a-f]{64}$/.test(hash)) return send(res, 400, "say which app, by its hash");
+      const lease = await sandbox.lease();
+      if (!lease) return send(res, 503, BUSY);
+      try {
+        return json(res, 200, await storeShots(lease, hash));
+      } catch (e) {
+        return json(res, 502, { error: String((e && e.message) || e).slice(0, 300) });
+      } finally {
+        await lease.release();
+      }
     }
 
     if (req.method === "POST" && url.pathname === "/build") {

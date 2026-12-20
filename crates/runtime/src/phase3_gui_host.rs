@@ -103,6 +103,33 @@ fn headless_run_budget() -> std::time::Duration {
     headless_secs_asked().unwrap_or(HEADLESS_RUN_BUDGET)
 }
 
+/// `KRATE_SHOOT_SERIES`: delays in milliseconds, comma-separated, in the
+/// order taken. At most eight; nonsense entries are left out.
+fn shoot_series_asked() -> Option<Vec<std::time::Duration>> {
+    let raw = std::env::var("KRATE_SHOOT_SERIES").ok()?;
+    let mut delays: Vec<std::time::Duration> = raw
+        .split(',')
+        .filter_map(|v| v.trim().parse::<u64>().ok())
+        .map(std::time::Duration::from_millis)
+        .take(8)
+        .collect();
+    delays.sort();
+    (!delays.is_empty()).then_some(delays)
+}
+
+/// Frame `n` of a series beside `path`: `shot.png` gives `shot-0.png`.
+pub fn series_frame_path(path: &std::path::Path, n: usize) -> std::path::PathBuf {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "shot".to_string());
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "png".to_string());
+    path.with_file_name(format!("{stem}-{n}.{ext}"))
+}
+
 fn headless_secs_asked() -> Option<std::time::Duration> {
     std::env::var("KRATE_HEADLESS_SECS")
         .ok()
@@ -401,6 +428,16 @@ pub struct Phase3GuiHost {
     /// a run shorter than the delay yields its final frame instead of nothing.
     shoot_after: Option<std::time::Duration>,
     shoot_started: std::cell::Cell<Option<std::time::Instant>>,
+    /// `KRATE_SHOOT_SERIES=600,1500,3000` (IC-1015): several frames from one
+    /// run, each that long after the first chance to shoot, written as
+    /// `<stem>-0.png`, `<stem>-1.png` ... beside `--shoot`'s path. A store
+    /// page shows an app at several moments, and one run is several times
+    /// cheaper than one per frame. `shoot_due` is the delay now waited for,
+    /// `shoot_later` the ones after it, `shoot_index` the frame being taken.
+    shoot_series: bool,
+    shoot_due: std::cell::Cell<Option<std::time::Duration>>,
+    shoot_later: std::cell::RefCell<std::collections::VecDeque<std::time::Duration>>,
+    shoot_index: std::cell::Cell<usize>,
     /// The stepped monotonic clock, when this run is a screenshot run. The
     /// host ends a frame on it at every present, and the shoot delay counts
     /// its frames instead of real milliseconds. Both halves matter: a stepped
@@ -808,6 +845,14 @@ impl Phase3GuiHost {
                 .and_then(|value| value.trim().parse::<u64>().ok())
                 .map(std::time::Duration::from_millis),
             shoot_started: std::cell::Cell::new(None),
+            shoot_series: shoot_series_asked().is_some(),
+            shoot_due: std::cell::Cell::new(shoot_series_asked().and_then(|s| s.first().copied())),
+            shoot_later: std::cell::RefCell::new(
+                shoot_series_asked()
+                    .map(|s| s.into_iter().skip(1).collect())
+                    .unwrap_or_default(),
+            ),
+            shoot_index: std::cell::Cell::new(0),
             stepped_clock: None,
             inspect_layout: std::cell::Cell::new(false),
             inspected_ops: std::cell::RefCell::new(Vec::new()),
@@ -1060,7 +1105,7 @@ impl Phase3GuiHost {
     /// clock starts at the first capture opportunity, not host construction,
     /// so instantiation time does not eat into the delay.
     fn shoot_delay_elapsed(&self) -> bool {
-        let Some(delay) = self.shoot_after else {
+        let Some(delay) = self.shoot_due.get().or(self.shoot_after) else {
             return true;
         };
         // On a stepped clock the delay is counted in the app's own frames, not
@@ -1095,8 +1140,20 @@ impl Phase3GuiHost {
         let Some((path, scale)) = self.screenshot.as_ref() else {
             return;
         };
-        match self.render_window_png(window, *scale, path) {
+        let path = if self.shoot_series {
+            series_frame_path(path, self.shoot_index.get())
+        } else {
+            path.clone()
+        };
+        match self.render_window_png(window, *scale, &path) {
             Ok(()) => {
+                // The next frame of a series, if there is one: the same
+                // start, a later delay.
+                if let Some(next) = self.shoot_later.borrow_mut().pop_front() {
+                    self.shoot_due.set(Some(next));
+                    self.shoot_index.set(self.shoot_index.get() + 1);
+                    return;
+                }
                 self.screenshot_taken.set(true);
                 self.report_text_overlaps();
             }
@@ -11187,6 +11244,52 @@ mod tests {
                 "each presented frame must advance the stepped clock exactly once"
             );
         }
+    }
+
+    #[test]
+    fn a_shoot_series_writes_one_numbered_frame_per_delay() {
+        // IC-1015: a store page shows an app at several moments, taken in
+        // one run. Each delay is counted from the first chance to shoot, and
+        // each frame lands at <stem>-<n>.png; the series ends with the last.
+        let dir = std::env::temp_dir().join(format!("krate-series-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("frame.png");
+        let (mut host, window, widget) = host_with_canvas_widget();
+        host.screenshot = Some((path.clone(), 1.0));
+        host.shoot_series = true;
+        host.shoot_due.set(Some(std::time::Duration::ZERO));
+        host.shoot_later.borrow_mut().extend([
+            std::time::Duration::from_millis(30),
+            std::time::Duration::from_millis(60),
+        ]);
+        let canvas = gfx::canvas2d::Host::bind(&mut host, window, widget)
+            .expect("bind call")
+            .expect("a canvas widget binds");
+        let present = |host: &mut Phase3GuiHost| {
+            gfx::canvas2d::Host::present(host, canvas)
+                .expect("present call")
+                .expect("present succeeds");
+        };
+        present(&mut host);
+        assert!(series_frame_path(&path, 0).exists(), "frame 0 at once");
+        assert!(
+            !series_frame_path(&path, 1).exists(),
+            "frame 1 waits for its delay"
+        );
+        assert!(!host.screenshot_taken.get());
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            present(&mut host);
+        }
+        assert!(series_frame_path(&path, 1).exists());
+        assert!(series_frame_path(&path, 2).exists());
+        assert!(!series_frame_path(&path, 3).exists());
+        assert!(!path.exists(), "a series writes numbered frames only");
+        assert!(
+            host.screenshot_taken.get(),
+            "the series is done after its last frame"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

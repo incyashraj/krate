@@ -150,6 +150,46 @@ pub struct Listing {
     /// microphone for voice chat".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub data: Vec<String>,
+    /// The pictures its store page shows (IC-1015), when the app knows
+    /// better than its first seconds: each a moment to take, on a phone or
+    /// a computer. Without any, Krate picks frames from the app's first
+    /// seconds that differ from each other.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shots: Vec<ShotPlan>,
+}
+
+/// Most pictures a listing asks for.
+pub const SHOTS_MAX: usize = 8;
+
+/// One picture for the store page, from `[[shots]]` in listing.toml:
+///
+/// ```toml
+/// [[shots]]
+/// after_ms = 2500          # how long after the app first shows
+/// [[shots]]
+/// screen = "desktop"
+/// step = [{ click = "Add" }, { type = "Milk" }]   # krate-check.toml's steps
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShotPlan {
+    /// `phone` (the default) or `desktop`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
+    /// Milliseconds after the app first shows, before the picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_ms: Option<u64>,
+    /// Steps that put the app where the picture is, done first: the same
+    /// steps krate-check.toml takes (`click`, `type`, `key` ...).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub step: Vec<serde_json::Value>,
+}
+
+impl ShotPlan {
+    /// Whether this picture is a phone's.
+    pub fn phone(&self) -> bool {
+        self.screen.as_deref() != Some("desktop")
+    }
 }
 
 fn one() -> u32 {
@@ -166,6 +206,7 @@ impl Default for Listing {
             category: None,
             summary: None,
             data: Vec::new(),
+            shots: Vec::new(),
         }
     }
 }
@@ -295,6 +336,19 @@ impl Listing {
         if self.data.iter().any(|l| l.chars().count() > DATA_LINE_MAX) {
             return Err(format!(
                 "has a data-use line over {DATA_LINE_MAX} characters"
+            ));
+        }
+        if self.shots.len() > SHOTS_MAX {
+            return Err(format!("asks for more than {SHOTS_MAX} pictures"));
+        }
+        if let Some(bad) = self
+            .shots
+            .iter()
+            .filter_map(|s| s.screen.as_deref())
+            .find(|s| *s != "phone" && *s != "desktop")
+        {
+            return Err(format!(
+                "names the picture screen {bad:?}; it is phone or desktop"
             ));
         }
         Ok(())
@@ -432,6 +486,32 @@ mod tests {
             Some(true),
             "an answer is kept"
         );
+    }
+
+    #[test]
+    fn a_listing_can_name_its_store_pictures() {
+        // As the bundle carries listing.toml: JSON.
+        let text = r#"{"category":"tools","shots":[{"after_ms":2500},
+            {"screen":"desktop","step":[{"click":"Add"}]}]}"#;
+        let l: Listing = serde_json::from_str(text).expect("a listing with shots");
+        assert_eq!(l.shots.len(), 2);
+        assert!(l.shots[0].phone());
+        assert_eq!(l.shots[0].after_ms, Some(2500));
+        assert!(!l.shots[1].phone());
+        assert_eq!(l.shots[1].step.len(), 1);
+        assert!(l.check().is_ok());
+        let wrong = Listing {
+            shots: vec![ShotPlan {
+                screen: Some("watch".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(wrong.check().unwrap_err().contains("phone or desktop"));
+        // A listing with none says nothing about pictures.
+        assert!(!serde_json::to_string(&Listing::default())
+            .unwrap()
+            .contains("shots"));
     }
 
     #[test]
