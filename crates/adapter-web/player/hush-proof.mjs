@@ -632,6 +632,279 @@ if (want('feel')) {
   check(after.keeper.max < Math.max(6, after.keeperOnHost.max * 1.6) && after.hostWalker.max < 6, 'behind a slow, uneven network nothing snaps: the Keeper and the others never jump faster than they move', results.feel);
 }
 
+if (only.includes('world')) {
+  // Four players in four cities, on one Mac: London, Singapore, India
+  // (Mumbai) and the east of the US (New York). Each tab reaches the hub
+  // through its own proxy, which holds every word for that city's one-way
+  // time to wherever the room runs, plus jitter, and tells the hub where the
+  // city is (`near=`, which only a hub on this machine listens to). A room
+  // runs where one opened from its opener's city lands (India: Singapore;
+  // New York: Virginia), or where the hub moved the house.
+  //
+  // Measured on every machine: its round trip to the host, how long a door
+  // it opens takes to move on its own screen, how far its Keeper sits from
+  // the host's at the same moment, how smoothly it draws the walking
+  // Londoner, and how long the others' voices take to reach it. Once the
+  // old way (`nobest`: the opener hosts, the room stays) and once the new,
+  // each opened from New York and from India.
+  const { createRequire } = await import('node:module');
+  const { createHash } = await import('node:crypto');
+  const WS_ = createRequire(join(dirname(new URL(import.meta.url).pathname), '../../../cloud/worker/package.json'))('ws');
+  const hubWs = WS.replace(/\/$/, '');
+  const CITY = {
+    L: { name: 'LONDON', near: [51.5, -0.13], port: 8791 },
+    S: { name: 'SINGAPORE', near: [1.35, 103.8], port: 8792 },
+    I: { name: 'INDIA', near: [19.08, 72.88], port: 8793 },
+    U: { name: 'NEWYORK', near: [40.7, -74.0], port: 8794 },
+  };
+  // One-way ms from each city to each region's rooms: half the round trips
+  // in public ping tables, and the Singapore figures as the founder gave
+  // them. The hub decides with its own rough model; this is the world it is
+  // judged in.
+  const ONE_WAY = {
+    apac: { L: 85, S: 3, I: 25, U: 115 },
+    enam: { L: 38, S: 115, I: 100, U: 4 },
+    weur: { L: 6, S: 80, I: 55, U: 40 },
+    eeur: { L: 20, S: 85, I: 62, U: 55 },
+    wnam: { L: 70, S: 85, I: 115, U: 33 },
+    oc: { L: 130, S: 45, I: 75, U: 105 },
+  };
+  const md5 = (m) => createHash('md5').update(m).digest('hex');
+  const jitter = () => -Math.log(1 - Math.random()) * 6;
+  const world = { lobby: 'apac', roomAt: new Map(), voiceSent: new Map(), voice: {}, links: [] };
+  const servers = Object.entries(CITY).map(([c, city]) => {
+    const srv = new WS_.WebSocketServer({ port: city.port });
+    srv.on('connection', (down, req) => {
+      const room = (req.url.match(/\/play\/([a-z0-9]+)/) || [])[1] || '';
+      const region = world.roomAt.get(room) || world.lobby;
+      const oneWay = ONE_WAY[region][c];
+      world.links.push({ c, room, region, oneWay });
+      const up = new WS_.WebSocket(`${hubWs}${req.url}${req.url.includes('?') ? '&' : '?'}near=${city.near.join(',')}`);
+      const lane = (to, delivered) => {
+        let last = 0;
+        return (m, bin) => {
+          const at = Math.max(last, Date.now() + oneWay + jitter());
+          last = at;
+          setTimeout(() => {
+            if (to.readyState !== 1) return;
+            to.send(m, { binary: bin });
+            if (delivered) delivered(m, bin);
+          }, at - Date.now());
+        };
+      };
+      const toUp = lane(up);
+      const toDown = lane(down, (m, bin) => {
+        if (!bin) return;
+        const s = world.voiceSent.get(md5(m));
+        if (s) (world.voice[c] ||= []).push(Date.now() - s);
+      });
+      const early = [];
+      up.on('open', () => { for (const [m, b] of early.splice(0)) toUp(m, b); });
+      down.on('message', (m, b) => {
+        if (b) world.voiceSent.set(md5(m), Date.now());
+        if (up.readyState === 1) toUp(m, b); else early.push([m, b]);
+      });
+      up.on('message', (m, b) => {
+        if (!b) {
+          const t = m.toString();
+          if (t.startsWith('{"t":"move"')) { try { const j = JSON.parse(t); world.roomAt.set(j.to, j.hint); } catch {} }
+        }
+        toDown(m, b);
+      });
+      up.on('close', (code) => { try { down.close(code >= 4000 ? code : 1000); } catch {} });
+      down.on('close', () => { try { up.close(); } catch {} });
+      up.on('error', () => {});
+      down.on('error', () => {});
+    });
+    return srv;
+  });
+  // The proxies' own clock: a stall here (this Mac busy) delays every word.
+  const lag = { last: Date.now(), worst: 0, over200: 0 };
+  const lagTick = setInterval(() => {
+    const t = Date.now();
+    const d = t - lag.last - 50;
+    lag.last = t;
+    if (d > lag.worst) lag.worst = d;
+    if (d > 200) lag.over200 += 1;
+  }, 50);
+  const sweep = setInterval(() => { const t = Date.now(); for (const [k, v] of world.voiceSent) if (t - v > 5000) world.voiceSent.delete(k); }, 2000);
+
+  // The talking needs a microphone: Chromium's fake one, playing a voice-like buzz.
+  const rate = 48000, secs = 6;
+  const wav = Buffer.alloc(44 + rate * secs * 2);
+  wav.write('RIFF', 0); wav.writeUInt32LE(36 + rate * secs * 2, 4); wav.write('WAVE', 8); wav.write('fmt ', 12);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(rate, 24);
+  wav.writeUInt32LE(rate * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(rate * secs * 2, 40);
+  for (let i = 0; i < rate * secs; i++) {
+    const t = i / rate;
+    let v = 0;
+    for (let k = 1; k <= 6; k++) v += Math.sin(2 * Math.PI * 150 * k * t) / k;
+    wav.writeInt16LE(Math.round(Math.max(-1, Math.min(1, v * 0.2 * Math.sin(2 * Math.PI * 3 * t) ** 2)) * 32767), 44 + i * 2);
+  }
+  const wavPath = join(out || '.', 'world-voice.wav');
+  writeFileSync(wavPath, wav);
+  const talkB = await engines.chromium.launch({ headless: true, channel: 'chromium', args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--enable-gpu', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${wavPath}`] });
+  const openTalk = async (args) => {
+    const context = await talkB.newContext({ viewport: { width: 640, height: 360 }, deviceScaleFactor: 1 });
+    await context.grantPermissions(['microphone'], { origin: HUB });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('console', (m) => { if (consoleError(m) && !/Refused to apply a stylesheet/.test(m.text())) errors.push(m.text()); });
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.goto(`${HUB}/run/${hash}?probe=1&${args.map((x) => `arg=${encodeURIComponent(x)}`).join('&')}`);
+    await page.waitForFunction(() => window.__krate && ['consent', 'app', 'refused'].includes(window.__krate.state), null, { timeout: 60000 }).catch(() => {});
+    if (await page.evaluate(() => window.__krate.state) === 'consent') await page.click('#consentAllow');
+    return { context, page, errors };
+  };
+
+  const q = (a, p) => (a.length ? a[Math.min(a.length - 1, Math.floor(a.length * p))] : NaN);
+  const sorted = (a) => [...a].filter(Number.isFinite).sort((x, y) => x - y);
+  const SPOT = {
+    L: ['at=4.6,0,9.0,90', 'pace=4.6,9.0,7.0,9.0', 'poke=7'],
+    S: ['at=8.0,0,10.8,180', 'poke=2'],
+    I: ['at=11.0,0,10.8,-90', 'poke=3'],
+    U: ['at=8.0,0,9.0,0', 'poke=6'],
+  };
+  const runWorld = async (label, opener, oldWay) => {
+    world.lobby = opener === 'I' ? 'apac' : 'enam';
+    world.voice = {};
+    world.links = [];
+    lag.worst = 0;
+    lag.over200 = 0;
+    const code = `w${label[0]}${Date.now().toString(36).slice(-5)}`;
+    // start=4: through the lobby (the opener starts once all four are in).
+    const base = ['start=4', 'light', 'seed=777', 'seconds=150', 'synclog', 'tame', 'stay', 'openmic', 'keeper=17.4,0,5.0', ...(oldWay ? ['nobest'] : [])];
+    const argsOf = (c) => [`hub=ws://127.0.0.1:${CITY[c].port}`, ...base, `name=${CITY[c].name}`, ...SPOT[c]];
+    const tabs = {};
+    tabs[opener] = await openTalk([`host=${code}`, ...argsOf(opener)]);
+    await tabs[opener].page.waitForFunction(() => /room:/.test(window.__krate.out), null, { timeout: 40000 }).catch(() => {});
+    const rest = Object.keys(CITY).filter((c) => c !== opener);
+    await Promise.all(rest.map(async (c) => { tabs[c] = await openTalk([`join=${code}`, ...argsOf(c)]); }));
+    // The opener starts once all four are in: how long until each is playing.
+    const t0 = Date.now();
+    await tabs[opener].page.waitForFunction(() => /play:asked|started:house/.test(window.__krate.out), null, { timeout: 60000 }).catch(() => {});
+    const asked = Date.now();
+    const startedIn = {};
+    await Promise.all(Object.entries(tabs).map(async ([c, t]) => {
+      await t.page.waitForFunction(() => /started:house|joined:house/.test(window.__krate.out), null, { timeout: 30000, polling: 50 }).catch(() => {});
+      startedIn[c] = Date.now() - asked;
+    }));
+    await new Promise((r) => setTimeout(r, 45000));
+    const text = {};
+    for (const [c, t] of Object.entries(tabs)) text[c] = (await outText(t.page)).split('\n');
+    for (const c of Object.keys(text)) writeFileSync(join(out || '.', `world-${label}-${c}.log`), text[c].filter((l) => !/^(sync:|fps=)/.test(l)).join('\n'));
+    const num = (c) => Number(((text[c].find((l) => l.startsWith('room:')) || '').match(/player (\d)/) || [])[1]);
+    const nums = Object.fromEntries(Object.keys(CITY).map((c) => [c, num(c)]));
+    const hostOf = (c) => { const l = text[c].filter((x) => x.startsWith('net:rtt ')).at(-1) || ''; return Number((l.match(/ host (\d)/) || [])[1]); };
+    const hosts = Object.fromEntries(Object.keys(CITY).map((c) => [c, hostOf(c)]));
+    const hostCity = Object.keys(CITY).find((c) => nums[c] === hosts[opener]);
+    const syncOf = (c) => text[c].filter((l) => l.startsWith('sync:keeper ')).map((l) => {
+      const w = l.split(' ');
+      const [x, y, z] = w[1].split(',').map(Number);
+      const people = {};
+      for (let i = 0; i < w.length; i++) if (/^p\d$/.test(w[i])) people[w[i]] = { jump: Number(w[i + 8]) };
+      return { x, y, z, at: Number(w[3]), host: w[7] === '1', kjump: Number(w[w.indexOf('kjump') + 1]), people };
+    });
+    const H = hostCity ? syncOf(hostCity) : [];
+    const hostAt = (t) => {
+      for (let i = 1; i < H.length; i++) if (H[i].at >= t && H[i - 1].at <= t) {
+        const k = (t - H[i - 1].at) / Math.max(1e-6, H[i].at - H[i - 1].at);
+        return { x: H[i - 1].x + (H[i].x - H[i - 1].x) * k, y: H[i - 1].y + (H[i].y - H[i - 1].y) * k, z: H[i - 1].z + (H[i].z - H[i - 1].z) * k };
+      }
+      return null;
+    };
+    const per = {};
+    for (const c of Object.keys(CITY)) {
+      const pings = sorted(text[c].filter((l) => l.startsWith('ping:host ')).map((l) => Number(l.split(' ')[1])).slice(3));
+      const room = sorted(text[c].filter((l) => l.startsWith('net:rtt room ')).map((l) => Number(l.split(' ')[2])).filter((v) => v > 0));
+      const doors = sorted(text[c].filter((l) => l.startsWith('door:seen ')).map((l) => Number(l.split(' ')[2])));
+      const lost = text[c].filter((l) => l.startsWith('door:lost')).length;
+      const S = syncOf(c);
+      const kerr = c === hostCity ? [] : sorted(S.filter((s) => s.at > 3).map((s) => { const h = hostAt(s.at); return h ? Math.hypot(s.x - h.x, s.y - h.y, s.z - h.z) : NaN; }));
+      const walker = c === 'L' ? [] : sorted(S.map((s) => (s.people[`p${nums.L}`] || {}).jump).slice(20));
+      const kj = sorted(S.map((s) => s.kjump).slice(20));
+      const v = sorted(world.voice[c] || []);
+      per[c] = {
+        player: nums[c], host: hosts[c],
+        toHost: c === hostCity ? { median: 0, p95: 0 } : { median: q(pings, 0.5), p95: q(pings, 0.95), n: pings.length },
+        toRoom: { median: q(room, 0.5), n: room.length },
+        door: { median: q(doors, 0.5), max: q(doors, 1), n: doors.length, lost },
+        keeper: { median: q(kerr, 0.5), p95: q(kerr, 0.95), n: kerr.length },
+        walker: { p95: q(walker, 0.95), max: q(walker, 1) },
+        keeperJump: { max: q(kj, 1) },
+        voice: { median: q(v, 0.5), p95: q(v, 0.95), n: v.length },
+        startedMs: startedIn[c],
+        fps: q(sorted(text[c].filter((l) => l.startsWith('fps=')).map((l) => Number(parse(l).fps)).slice(2)), 0.5),
+        errors: tabs[c].errors.slice(0, 3),
+      };
+    }
+    const regions = [...new Set(world.links.map((l) => l.region))];
+    const stalls = { worst: lag.worst, over200: lag.over200 };
+    const r = { label, opener, oldWay, hostCity, regions, per, stalls, hostLines: Object.fromEntries(Object.keys(CITY).map((c) => [c, text[c].filter((l) => /^host:|^play:/.test(l)).slice(0, 4)])) };
+    // The host leaves: who runs the house next, on every machine left.
+    if (!oldWay && hostCity) {
+      await tabs[hostCity].context.close();
+      delete tabs[hostCity];
+      const next = {};
+      for (const [c, t] of Object.entries(tabs)) {
+        await t.page.waitForFunction(() => /\nhost:\d/.test(window.__krate.out), null, { timeout: 15000 }).catch(() => {});
+        const ls = (await outText(t.page)).split('\n').filter((l) => /^host:\d/.test(l));
+        next[c] = Number((ls.at(-1) || '').match(/^host:(\d)/)?.[1]);
+      }
+      // The nearest of those left, by their round trip to the room.
+      const left = Object.keys(tabs);
+      const nearest = left.reduce((a, b) => (per[a].toRoom.median <= per[b].toRoom.median ? a : b));
+      r.handover = { next, expected: nums[nearest], nearest };
+    }
+    for (const t of Object.values(tabs)) await t.context.close();
+    return r;
+  };
+
+  const runs = [];
+  for (const [label, opener, oldWay] of [['before-us-host', 'U', true], ['before-india-host', 'I', true], ['after-us-opens', 'U', false], ['after-india-opens', 'I', false]]) {
+    if (process.env.WORLD && !process.env.WORLD.split(',').includes(label)) continue;
+    const { loadavg } = await import('node:os');
+    const load = loadavg()[0].toFixed(1);
+    const r = await runWorld(label, opener, oldWay);
+    r.load = load;
+    runs.push(r);
+    const cell = (c) => { const p = r.per[c]; return `${CITY[c].name.padEnd(9)} p${p.player}${p.player === p.host ? '*' : ' '} host ${String(p.toHost.median).padStart(4)} ms (p95 ${p.toHost.p95})  room ${String(p.toRoom.median).padStart(4)}  door ${String(p.door.median).padStart(4)}/${p.door.max} ms${p.door.lost ? ` lost ${p.door.lost}` : ''}  keeper p95 ${(p.keeper.p95 * 100).toFixed(1)} cm  walker p95 ${p.walker.p95}/${p.walker.max} m/s  voice ${p.voice.median}/${p.voice.p95} ms  playing in ${p.startedMs} ms  ${p.fps} fps`; };
+    console.log(`world ${label}: room in ${r.regions.join(' -> ')}, host ${r.hostCity && CITY[r.hostCity].name} (load ${load} at the start; the proxies stalled ${r.stalls.over200} times, worst ${r.stalls.worst} ms)`);
+    for (const c of Object.keys(CITY)) console.log(`  ${cell(c)}`);
+    if (r.handover) console.log(`  host left: next host ${JSON.stringify(r.handover.next)}, nearest left is p${r.handover.expected} (${CITY[r.handover.nearest].name})`);
+  }
+  results.world = runs;
+  writeFileSync(join(out || '.', 'world.json'), JSON.stringify(runs, null, 1));
+  clearInterval(sweep);
+  clearInterval(lagTick);
+  for (const s of servers) s.close();
+  await talkB.close();
+  const worst = (r) => Math.max(...Object.values(r.per).map((p) => p.toHost.median));
+  const worst95 = (r) => Math.max(...Object.values(r.per).map((p) => p.toHost.p95));
+  const worstDoor = (r) => Math.max(...Object.values(r.per).map((p) => p.door.median));
+  const before = runs.filter((r) => r.oldWay), after = runs.filter((r) => !r.oldWay);
+  for (const r of after) {
+    const ps = Object.values(r.per);
+    check(ps.every((p) => p.host === ps[0].host) && r.hostCity, `${r.label}: every machine agrees who hosts (${Object.values(r.per).map((p) => p.host).join(',')})`, r.hostLines);
+    const nearest = Object.keys(r.per).reduce((a, b) => (r.per[a].toRoom.median <= r.per[b].toRoom.median ? a : b));
+    check(r.hostCity === nearest, `${r.label}: the host is the player nearest the room (${r.hostCity && CITY[r.hostCity].name}, nearest ${CITY[nearest].name})`, Object.fromEntries(Object.entries(r.per).map(([c, p]) => [c, p.toRoom])));
+    check(r.regions.length === 2, `${r.label}: the house moved from ${r.regions[0]} to ${r.regions.at(-1)}`, r.regions);
+    check(ps.every((p) => p.startedMs < 4000), `${r.label}: everyone is playing within 4 s of START (${ps.map((p) => p.startedMs).join(', ')} ms)`, ps.map((p) => p.startedMs));
+    // A door can also be moved by the Keeper on his way through, or by the
+    // house: a poke that never comes back as asked is counted, not hidden.
+    check(ps.every((p) => p.door.n >= 8 && p.door.lost <= 2 && p.door.median < 400), `${r.label}: the doors each player opens move on their own screen in ${ps.map((p) => p.door.median).join(', ')} ms (median; ${ps.map((p) => p.door.lost).join(',')} crossed by the house)`, ps.map((p) => p.door));
+    check(ps.every((p) => !(p.keeper.n > 0) || p.keeper.p95 < 0.15), `${r.label}: every machine shows the Keeper where the host has him (p95 ${ps.map((p) => (p.keeper.p95 * 100).toFixed(1)).join(', ')} cm)`, ps.map((p) => p.keeper));
+    // The feel measure: the fastest the Londoner is drawn moving in each
+    // 0.1 s, 95th percentile; a walk is about 2.5 m/s.
+    check(ps.every((p) => !(p.walker.p95 >= 3.5)), `${r.label}: the walking Londoner is drawn at walking pace on every screen (p95 ${ps.map((p) => p.walker.p95).join(', ')} m/s, max ${ps.map((p) => p.walker.max).join(', ')})`, ps.map((p) => p.walker));
+    if (r.handover) check(Object.values(r.handover.next).every((n) => n === r.handover.expected), `${r.label}: the host leaves and the nearest of those left takes the house on every machine (${JSON.stringify(r.handover.next)}, expected p${r.handover.expected})`, r.handover);
+    for (const b of before) {
+      check(worst(r) < worst(b), `${r.label} vs ${b.label}: the farthest player's round trip to the host ${worst(b)} -> ${worst(r)} ms (p95 ${worst95(b)} -> ${worst95(r)})`, null);
+      check(worstDoor(r) < worstDoor(b), `${r.label} vs ${b.label}: the slowest door ${worstDoor(b)} -> ${worstDoor(r)} ms`, null);
+    }
+  }
+}
+
 if (want('name')) {
   // The first time Hush opens it asks for a name (never GUEST), keeps it,
   // and does not ask again; a link straight into a house asks first, then
@@ -1134,12 +1407,13 @@ if (want('coop')) {
   const spread = Math.max(...kx.map((k) => Math.hypot(k[0] - kx[0][0], k[2] - kx[0][2])));
   check(spread < 2.5, `every tab sees the same Keeper (within ${spread.toFixed(2)} m)`, kx);
   for (const [i, t] of tabs.entries()) await shot(t.page, `coop-tab${i + 1}`);
-  // The host leaves: the next lowest carries on.
+  // The host leaves: the hub names the nearest of the others (on one Mac,
+  // whichever answers its pings quickest), the same one on every machine.
   await tabs[0].context.close();
   await new Promise((r) => setTimeout(r, 6000));
   const after = await Promise.all(tabs.slice(1).map((t) => last(t.page)));
   results.handover = after.map((s) => ({ me: s.me, host: s.host, players: s.players, kstate: s.kstate, keeper: s.keeper }));
-  check(after.every((s) => s.host === '2' && s.players === '3'), `the host left: player 2 runs the house for the 3 left (${after.map((s) => `${s.me}:${s.host}/${s.players}`).join(' ')})`, results.handover);
+  check(after.every((s) => s.host === after[0].host && s.host !== '1' && s.players === '3'), `the host left: player ${after[0].host} runs the house for the 3 left, on every machine (${after.map((s) => `${s.me}:${s.host}/${s.players}`).join(' ')})`, results.handover);
   const k1 = after.map((s) => s.keeper);
   await new Promise((r) => setTimeout(r, 4000));
   const k2 = (await Promise.all(tabs.slice(1).map((t) => last(t.page)))).map((s) => s.keeper);

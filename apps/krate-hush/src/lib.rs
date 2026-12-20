@@ -252,6 +252,17 @@ struct Options {
     /// The network as it was before 2026-12-19 (10 Hz, no smoothing), to
     /// measure the difference.
     oldnet: bool,
+    /// The house runs where it was opened and its opener hosts, as before
+    /// 2026-12-20: to measure the difference.
+    nobest: bool,
+    /// Start on its own once this many are in the house (`start=4`).
+    start_at: usize,
+    /// For the proof: open and close this door every few seconds, and say
+    /// how long until this machine sees it move (`poke=6`).
+    poke: Option<u8>,
+    /// For the proof: walk back and forth between two spots
+    /// (`pace=x1,z1,x2,z2`).
+    pace: Option<[f32; 4]>,
     /// Open on the story: from the start, or held still at one shot and
     /// so many seconds into it (`film=3@4.5`), for pictures.
     film: Option<(f32, bool)>,
@@ -310,6 +321,10 @@ fn options() -> Options {
         wait: false,
         synclog: false,
         oldnet: false,
+        nobest: false,
+        start_at: 0,
+        poke: None,
+        pace: None,
         film: None,
         film_cam: None,
         seen_film: false,
@@ -326,6 +341,7 @@ fn options() -> Options {
             "wait" => o.wait = true,
             "synclog" => o.synclog = true,
             "oldnet" => o.oldnet = true,
+            "nobest" => o.nobest = true,
             "film" => o.film = Some((0.0, false)),
             "seenfilm" => o.seen_film = true,
             "tour" => o.tour = Some(String::from("door")),
@@ -345,6 +361,18 @@ fn options() -> Options {
             "quality=medium" => o.quality = Some(2),
             "quality=high" => o.quality = Some(3),
             _ => {}
+        }
+        if let Some(v) = w.strip_prefix("start=").and_then(|s| s.parse().ok()) {
+            o.start_at = v;
+        }
+        if let Some(v) = w.strip_prefix("poke=").and_then(|s| s.parse().ok()) {
+            o.poke = Some(v);
+        }
+        if let Some(v) = w.strip_prefix("pace=") {
+            let n = nums(v);
+            if n.len() == 4 {
+                o.pace = Some([n[0], n[1], n[2], n[3]]);
+            }
         }
         if let Some(v) = w.strip_prefix("seconds=").and_then(|s| s.parse().ok()) {
             o.seconds = Some(v);
@@ -1285,6 +1313,14 @@ struct App {
     /// Where to go once the first-run name is given: host or join a code.
     after_name: Option<(bool, String)>,
     host_was: u8,
+    /// Play asked for and the hub choosing the host: the house to build
+    /// once it does (seed, difficulty, play the story, when asked).
+    go: Option<(u32, u8, bool, f32)>,
+    /// For the proof: the round trip to the host, the door pokes, the pace.
+    q_t: f32,
+    poke_t: f32,
+    poke_wait: Option<(usize, bool, f64)>,
+    pace_leg: bool,
     out_saw_power: bool,
     started_at: f32,
     caught_count: u32,
@@ -1392,6 +1428,11 @@ impl App {
             name_typing: String::new(),
             after_name: None,
             host_was: 1,
+            go: None,
+            q_t: 0.0,
+            poke_t: 0.0,
+            poke_wait: None,
+            pace_leg: false,
             out_saw_power: false,
             started_at: 0.0,
             caught_count: 0,
@@ -1638,6 +1679,8 @@ impl App {
                     .unwrap_or(0);
                 let fresh_house = !self.started || seed != self.game.seed;
                 if fresh_house {
+                    self.go = None;
+                    self.host_was = self.net.host();
                     self.film_done = false;
                     self.game = Game::new(&self.house, seed);
                     self.me = Me::new(self.me_n());
@@ -1792,7 +1835,55 @@ impl App {
                     self.game.act(&self.house, p, a);
                 }
             }
+            // Play asked for: the house to build if the hub names us host.
+            Some("G") => {
+                let mut r = Rd(parts);
+                if let (Some(seed), Some(level), Some(film)) = (r.u(), r.u(), r.u()) {
+                    if !self.started {
+                        self.go = Some((seed, (level as u8).min(2), film == 1, self.time));
+                    }
+                }
+            }
+            // The round trip to the host, for the proof: asked, and answered.
+            Some("Q") => {
+                if self.is_host() {
+                    let p = parts.next().unwrap_or("0");
+                    let t = parts.next().unwrap_or("0");
+                    self.net.send(&format!("R {} {}", p, t));
+                }
+            }
+            Some("R") => {
+                let p = parts.next().and_then(|w| w.parse::<u8>().ok()).unwrap_or(0);
+                let t = parts.next().and_then(|w| w.parse::<f64>().ok());
+                if let (true, Some(t)) = (p == self.me_n(), t) {
+                    line(
+                        out,
+                        &format!(
+                            "ping:host {:.0} host {}",
+                            (self.wall - t) * 1000.0,
+                            self.net.host()
+                        ),
+                    );
+                }
+            }
             _ => {}
+        }
+    }
+
+    /// Host the house: build it and play (on START, or once the hub names
+    /// this machine host).
+    fn start_hosting(&mut self, seed: u32, level: u8, film: bool, out: &OutputStream) {
+        self.go = None;
+        self.level = level;
+        self.new_house(seed);
+        self.screen = Screen::Play;
+        self.host_was = self.me_n();
+        line(out, &format!("started:house {} as host", self.net.code));
+        if film {
+            self.maybe_film();
+            if self.screen == Screen::Film {
+                line(out, "film:start");
+            }
         }
     }
 
@@ -3958,6 +4049,7 @@ impl Guest for Component {
         let seed = opt.seed.unwrap_or((t0 as u32) ^ 0x5eed_0001);
         let mut app = App::new(seed, settings, &opt.hub);
         app.level = opt.level;
+        app.net.want_best = !opt.nobest;
         let gen_ms = (clock::monotonic_nanos() - t0) / 1_000_000;
         let mut r = match Renderer::new(
             device,
@@ -4162,7 +4254,11 @@ impl Guest for Component {
             }
             "play" => set_scene(&mut app, &opt),
             _ => {
-                if opt.at.is_some() || opt.keeper.is_some() || opt.tour.is_some() {
+                // `start=N` goes through the lobby; the spots are taken once
+                // the house starts.
+                if (opt.at.is_some() || opt.keeper.is_some() || opt.tour.is_some())
+                    && opt.start_at == 0
+                {
                     set_scene(&mut app, &opt);
                 }
             }
@@ -4215,6 +4311,7 @@ impl Guest for Component {
         let mut hover: Option<(f32, f32)> = None;
         let mut want_capture = false;
         let mut saved_ok = true;
+        let mut placed = opt.start_at == 0;
         let mut tour: Option<Tour> = opt.tour.clone().map(|k| Tour {
             jobs: tour_jobs(&k, &app.house),
             at: 0,
@@ -4397,6 +4494,29 @@ impl Guest for Component {
                             }
                         ));
                     }
+                    Incoming::Host(p) => {
+                        let rtt: Vec<String> = (1..=4usize)
+                            .filter(|q| app.net.rtt[*q] > 0)
+                            .map(|q| format!("{}:{}", q, app.net.rtt[q]))
+                            .collect();
+                        line(
+                            &out,
+                            &format!("host:chosen {} me {} rtt {}", p, app.net.me, rtt.join(",")),
+                        );
+                        if !app.started && matches!(app.screen, Screen::Lobby) {
+                            app.host_was = p;
+                            if p == app.me_n() {
+                                let (seed, lvl, film, _) = app.go.take().unwrap_or((
+                                    (clock::monotonic_nanos() as u32) ^ 0xbeef,
+                                    app.level,
+                                    false,
+                                    0.0,
+                                ));
+                                app.start_hosting(seed, lvl, film, &out);
+                                want_capture = true;
+                            }
+                        }
+                    }
                     Incoming::Peer(t) => app.on_peer(&t, &out),
                     Incoming::Bytes(b) => {
                         if let Some(pk) = talk::unpack(&b) {
@@ -4419,6 +4539,18 @@ impl Guest for Component {
                 let here = q == app.me_n() || (app.net.online() && app.net.present[q as usize]);
                 if !here {
                     app.game.players[(q - 1) as usize].present = false;
+                }
+            }
+            if !placed && app.started {
+                placed = true;
+                if let Some((p, yaw)) = opt.at {
+                    app.me.pos = p;
+                    app.me.yaw = yaw;
+                    app.me.wake = 0.0;
+                }
+                if let (Some((p, _)), true) = (opt.keeper, app.is_host()) {
+                    app.game.keeper.pos = p;
+                    app.game.keeper.state = KState::Patrol;
                 }
             }
             let host_now = app.net.host();
@@ -4834,19 +4966,36 @@ impl Guest for Component {
                     if clicked(B_LEVEL) && host {
                         app.level = (app.level + 1) % 3;
                     }
-                    if (clicked(B_START) || auto_start) && host && app.net.link == Link::Live {
-                        let by_hand = !auto_start;
+                    let auto_now = auto_start && app.net.count() >= opt.start_at;
+                    let going = app.go.is_some() || app.net.moving > 0.0;
+                    if (clicked(B_START) || auto_now)
+                        && host
+                        && app.net.link == Link::Live
+                        && !going
+                    {
+                        let by_hand = !auto_now;
                         auto_start = false;
-                        app.new_house((clock::monotonic_nanos() as u32) ^ 0xbeef);
-                        app.screen = Screen::Play;
-                        want_capture = true;
-                        line(&out, &format!("started:house {} as host", app.net.code));
+                        let seed = (clock::monotonic_nanos() as u32) ^ 0xbeef;
                         // Opened straight into play by a test: no story.
-                        if by_hand || opt.film.is_some() {
-                            app.maybe_film();
-                            if app.screen == Screen::Film {
-                                line(&out, "film:start");
-                            }
+                        let film = by_hand || opt.film.is_some();
+                        if app.net.best && app.net.count() > 1 {
+                            // The hub places the house for everyone and names
+                            // the host; whoever it names builds this house.
+                            app.go = Some((seed, app.level, film, app.time));
+                            app.net
+                                .send(&format!("G {} {} {}", seed, app.level, film as u8));
+                            app.net.ask_play();
+                            line(&out, &format!("play:asked {}", app.net.code));
+                        } else {
+                            app.start_hosting(seed, app.level, film, &out);
+                            want_capture = true;
+                        }
+                    } else if let Some((seed, lvl, film, at)) = app.go {
+                        // No word from the hub: start here, as before.
+                        if app.time - at > 10.0 && app.net.lead.is_none() && host {
+                            line(&out, "play:no answer from the hub, starting here");
+                            app.start_hosting(seed, lvl, film, &out);
+                            want_capture = true;
                         }
                     } else if clicked(B_BACK) || pressed("escape") {
                         app.net.close();
@@ -4861,7 +5010,11 @@ impl Guest for Component {
                             }
                         })
                         .count() as f32;
-                    let buttons = if host { 3.0 } else { 1.0 };
+                    let buttons = if host && app.go.is_none() && app.net.moving <= 0.0 {
+                        3.0
+                    } else {
+                        1.0
+                    };
                     let c = ui.columns(
                         84.0,
                         0.8 * (14.0 + 13.0 * here) + 2.0 + 16.0 + buttons * 16.0 - 3.0,
@@ -4871,7 +5024,9 @@ impl Guest for Component {
                     ui.left(&c);
                     let pcx = if c.two { c.lx } else { menu_screen.0 * 0.5 };
                     ui.centre("THE HOUSE", c.ly, px * 2.0, INK);
+                    let starting = app.go.is_some() || app.net.moving > 0.0;
                     let status = match &app.net.link {
+                        _ if starting => String::from("STARTING..."),
                         Link::Connecting => String::from("KNOCKING..."),
                         Link::Live => String::from("THE DOOR IS OPEN"),
                         Link::Full => String::from("THAT HOUSE IS FULL"),
@@ -4885,7 +5040,11 @@ impl Guest for Component {
                         &status,
                         c.ly + px * 20.0,
                         px,
-                        if app.net.link == Link::Live { DIM } else { RED },
+                        if app.net.link == Link::Live || starting {
+                            DIM
+                        } else {
+                            RED
+                        },
                     );
                     // Copy the code, or a link that opens straight into
                     // this house (the tab says where Hush was opened from).
@@ -4959,7 +5118,7 @@ impl Guest for Component {
                     y = draw_roster(&mut ui, &app, rcx, y, px, false);
                     y += px * 4.0;
                     let level_label = format!("DIFFICULTY: {}", rules(app.level).name);
-                    let items: Vec<(u32, &str)> = if host {
+                    let items: Vec<(u32, &str)> = if host && !starting {
                         vec![
                             (B_LEVEL, level_label.as_str()),
                             (B_START, "START"),
@@ -5634,6 +5793,54 @@ impl Guest for Component {
                     app.send_me();
                     app.send_p = if opt.oldnet { 1.0 / 15.0 } else { 1.0 / 20.0 };
                 }
+                // For the proof: the round trip to the host, once a second.
+                if opt.synclog && app.net.online() {
+                    app.q_t -= dt;
+                    if app.q_t <= 0.0 {
+                        app.q_t = 1.0;
+                        if !app.is_host() {
+                            app.net.send(&format!("Q {} {:.4}", app.me_n(), app.wall));
+                        }
+                        line(
+                            &out,
+                            &format!(
+                                "net:rtt room {} host {} to-host {}",
+                                app.net.rtt[app.me_n() as usize],
+                                app.net.host(),
+                                app.net.rtt_to_host()
+                            ),
+                        );
+                    }
+                }
+                // For the proof: a door opened and shut every few seconds,
+                // and how long until this machine sees it move.
+                if let Some(d) = opt.poke.map(|d| d as usize) {
+                    if d < app.game.door_want.len() && app.time - app.started_at > 6.0 {
+                        if let Some((pd, want, t0)) = app.poke_wait {
+                            if app.game.door_want[pd] == want {
+                                line(
+                                    &out,
+                                    &format!("door:seen {} {:.0}", pd, (app.wall - t0) * 1000.0),
+                                );
+                                app.poke_wait = None;
+                            } else if app.wall - t0 > 3.0 {
+                                line(&out, &format!("door:lost {}", pd));
+                                app.poke_wait = None;
+                            }
+                        }
+                        app.poke_t -= dt;
+                        if app.poke_t <= 0.0 && app.poke_wait.is_none() {
+                            app.poke_t = 3.0;
+                            let want = !app.game.door_want[d];
+                            app.poke_wait = Some((d, want, app.wall));
+                            app.act(Act::Use(Target::Door(d as u8)));
+                            if app.game.door_want[d] == want {
+                                line(&out, &format!("door:seen {} 0", d));
+                                app.poke_wait = None;
+                            }
+                        }
+                    }
+                }
 
                 // Caught: his face, the dark, and waking again.
                 if let Some(t) = app.me.caught.as_mut() {
@@ -5899,6 +6106,17 @@ impl Guest for Component {
                 if let Some(t) = tour.as_mut() {
                     if let Some((fwd, yaw)) = tour_step(&mut app, t, dt, &out) {
                         mv = (0.0, fwd);
+                        app.me.yaw += wrap_angle(yaw - app.me.yaw) * (dt * 8.0).min(1.0);
+                    }
+                }
+                if let Some([ax, az, bx, bz]) = opt.pace {
+                    let (gx, gz) = if app.pace_leg { (bx, bz) } else { (ax, az) };
+                    let (dx, dz) = (gx - app.me.pos.x, gz - app.me.pos.z);
+                    if dx * dx + dz * dz < 0.09 {
+                        app.pace_leg = !app.pace_leg;
+                    } else {
+                        mv = (0.0, 1.0);
+                        let yaw = (-dx).atan2(-dz);
                         app.me.yaw += wrap_angle(yaw - app.me.yaw) * (dt * 8.0).min(1.0);
                     }
                 }
