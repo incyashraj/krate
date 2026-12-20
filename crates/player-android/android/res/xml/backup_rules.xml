@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Android's backup keeps of Krate, up to Android 11
+     (fullBackupContent): the apps in the Library and the home's settings.
+     Never the sign-in (account.json), this phone's key (machine.key), its
+     sync identity (account-sync/) or an organisation's keys: a phone
+     restored from a backup signs in again and is a new device, and apps'
+     data comes back through Krate's own sync. -->
+<full-backup-content>
+  <include domain="file" path="kept/" />
+  <include domain="file" path="age-limit" />
+  <include domain="sharedpref" path="krate-home.xml" />
+</full-backup-content>

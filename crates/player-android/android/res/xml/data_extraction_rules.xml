@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same rule for Android 12 and up (dataExtractionRules), for the
+     cloud backup and for moving to a new phone: the Library's apps and the
+     home's settings; never the sign-in, this phone's key, its sync
+     identity or an organisation's keys (backup_rules.xml says why). -->
+<data-extraction-rules>
+  <cloud-backup>
+    <include domain="file" path="kept/" />
+    <include domain="file" path="age-limit" />
+    <include domain="sharedpref" path="krate-home.xml" />
+  </cloud-backup>
+  <device-transfer>
+    <include domain="file" path="kept/" />
+    <include domain="file" path="age-limit" />
+    <include domain="sharedpref" path="krate-home.xml" />
+  </device-transfer>
+</data-extraction-rules>

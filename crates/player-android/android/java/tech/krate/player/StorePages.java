@@ -948,11 +948,17 @@ final class StorePages {
             LinearLayout col = Ui.column(c);
             col.setGravity(Gravity.CENTER_HORIZONTAL);
             col.setPadding(Ui.dp(6), Ui.dp(12), Ui.dp(6), Ui.dp(12));
-            col.addView(Ui.oneLine(Ui.text(c, top.toUpperCase(), 11, 600, Ui.ink3())));
+            // Every line of a column is centred in it, as the iPhone's
+            // strip() does: a vertical LinearLayout stretches a child to its
+            // width, so each text centres itself (the foot read left-aligned).
+            TextView head = Ui.oneLine(Ui.text(c, top.toUpperCase(), 11, 600, Ui.ink3()));
+            head.setGravity(Gravity.CENTER_HORIZONTAL);
+            col.addView(head, Ui.fill());
             if (big != null) {
                 TextView b = Ui.oneLine(Ui.text(c, big, 19, 700, Ui.ink2()));
+                b.setGravity(Gravity.CENTER_HORIZONTAL);
                 b.setPadding(0, Ui.dp(6), 0, Ui.dp(4));
-                col.addView(b);
+                col.addView(b, Ui.fill());
             } else if (glyph != null) {
                 ImageView g = new ImageView(c);
                 g.setImageDrawable(new Ui.Glyph(glyph, 22, Ui.ink2()).stroke(2f));
@@ -969,8 +975,8 @@ final class StorePages {
                 col.addView(av);
             }
             TextView f = Ui.oneLine(Ui.text(c, foot, 12.5f, 400, Ui.ink2()));
-            f.setMaxWidth(Ui.dp(110));
-            col.addView(f);
+            f.setGravity(Gravity.CENTER_HORIZONTAL);
+            col.addView(f, Ui.fill());
             col.setContentDescription(top + ": " + (big == null ? "" : big + " ") + foot);
             if (s.row.getChildCount() > 0) {
                 View rule = new View(c);
