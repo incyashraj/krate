@@ -609,6 +609,12 @@ enum Keychain {
         Timing.tap("open")
         let vc = AppVC(app: app)
         vc.modalPresentationStyle = .fullScreen
+        // Studio's krViewIn: the app's screen fades in over Home, laid out
+        // in its final place first, in one motion.
+        vc.modalTransitionStyle = .crossDissolve
+        vc.loadViewIfNeeded()
+        vc.view.frame = top?.view.window?.bounds ?? UIScreen.main.bounds
+        vc.view.layoutIfNeeded()
         if let running = top as? AppVC {
             running.stop()
             running.dismiss(animated: false) { top?.present(vc, animated: true) }
@@ -2027,13 +2033,22 @@ final class ReportVC: UIViewController {
 
     func doneView() {
         content.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let glyph = UIImageView(image: UIImage(systemName: "checkmark.circle.fill"))
-        glyph.tintColor = .kGreen
-        glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 56)
-        glyph.contentMode = .center
+        // Studio's done moment: the disc pops on its spring, the tick draws,
+        // then the words rise after it.
+        let glyph = UIView()
+        let mark = doneMark(side: 64, delay: 0.05)
+        glyph.addSubview(mark)
+        mark.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([mark.centerXAnchor.constraint(equalTo: glyph.centerXAnchor), mark.topAnchor.constraint(equalTo: glyph.topAnchor),
+                                     mark.bottomAnchor.constraint(equalTo: glyph.bottomAnchor)])
         content.addArrangedSubview(glyph)
-        content.addArrangedSubview(label("Thanks. Krate will look at it.", .title2, .bold, align: .center))
-        content.addArrangedSubview(label("\(app.name) is off the list while Krate reviews your report. You'll find it under Reports you've sent in Settings.", .body, color: .kInk2, align: .center))
+        let title = label("Thanks. Krate will look at it.", .title2, .bold, align: .center)
+        let words = label("\(app.name) is off the list while Krate reviews your report. You'll find it under Reports you've sent in Settings.", .body, color: .kInk2, align: .center)
+        content.addArrangedSubview(title)
+        content.addArrangedSubview(words)
+        Motion.obUp(title, delay: 0.35)
+        Motion.obUp(words, delay: 0.44)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
         content.setCustomSpacing(24, after: content.arrangedSubviews.last!)
         content.addArrangedSubview(button("Done", .filled) { [weak self] in self?.dismiss(animated: true) })
         if !app.author.isEmpty && !Settings.blocked.contains(app.author) {
@@ -2082,6 +2097,7 @@ return JSON.stringify({
   exit: r.exit === undefined ? null : r.exit, trap: r.trap || null, refused: r.refused || null,
   scene: r.sceneRefused || null, error: r.error ? String(r.error).slice(0, 300) : null,
   store: r.storeKey || null, needs3d: !!r.needs3d, gpu, rows,
+  drawn: !!(r.marks && r.marks.firstFrame !== undefined) && !!(document.getElementById('veil') || {}).hidden,
 });
 """
 
@@ -2333,8 +2349,14 @@ final class AppVC: UIViewController, WKUIDelegate, WKNavigationDelegate, UIGestu
             if lastState != "consent" { launch.hide(); remember(allowed: nil) }
         case "app", "signin", "file":
             if lastState == "consent" { remember(allowed: rows) }
-            else if !settled { remember(allowed: rows.isEmpty ? [] : rows) }
-            if !settled { settle() }
+            else if !settled && lastState != state { remember(allowed: rows.isEmpty ? [] : rows) }
+            // The cover lifts on the app's first picture, once the page's
+            // own loading veil is gone: never onto a half-made page.
+            if !settled {
+                let since = launch.appSince ?? Date()
+                launch.appSince = since
+                if (o["drawn"] as? Bool) == true || state != "app" || Date().timeIntervalSince(since) > 2 { settle() }
+            }
         default:
             launch.progress(o["words"] as? String ?? "", since: started)
         }
@@ -2693,6 +2715,11 @@ final class LaunchView: UIView {
     var onClose: (() -> Void)?
     var groupY: NSLayoutConstraint!
     var passThrough = false
+    var appSince: Date?
+    static var closeTop: CGFloat {
+        let w = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first }.first
+        return (w?.safeAreaInsets.top ?? 47) + AppVC.bandBelowSafe + 8
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -2722,7 +2749,10 @@ final class LaunchView: UIView {
             group.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -64),
             line.widthAnchor.constraint(equalToConstant: 120),
             line.heightAnchor.constraint(equalToConstant: 2),
-            shut.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 8),
+            // A fixed place from the top, not the safe area: that changes
+            // while the screen arrives (the clock hides, the hold strip
+            // adds 20 points), and the X would travel with it.
+            shut.topAnchor.constraint(equalTo: topAnchor, constant: LaunchView.closeTop),
             shut.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -16),
             shut.widthAnchor.constraint(equalToConstant: 36),
             shut.heightAnchor.constraint(equalToConstant: 36),
@@ -2737,6 +2767,7 @@ final class LaunchView: UIView {
         maker.text = app.author.isEmpty ? "" : "by \(app.author)"
         maker.isHidden = app.author.isEmpty
         bar.setProgress(0.08, animated: false)
+        appSince = nil
         line.isHidden = false
         words.isHidden = false
         words.text = "Opening\u{2026}"
