@@ -148,6 +148,10 @@ const CANVAS_ID: u64 = 2;
 /// The Krate mark, 120 px square, straight RGBA.
 const MARK: &[u8] = include_bytes!("../assets/mark-120.rgba");
 const MARK_SIZE: u32 = 120;
+/// Krate's document, 180 px square, straight RGBA: the picture of an app
+/// that has no icon of its own, as on the iPhone (IC-1014).
+const DOCUMENT: &[u8] = include_bytes!("../assets/krate-document-180.rgba");
+const DOCUMENT_SIZE: u32 = 180;
 
 const MS: u64 = 1_000_000;
 /// How long a tapped row shows as pressed before the player takes over.
@@ -645,6 +649,7 @@ struct Home {
     code_short: bool,
     next_poll: u64,
     mark: Option<u64>,
+    document: Option<u64>,
     fades: Vec<((u32, u32), u64)>,
     /// Kept icons, by shape, colour and size.
     icons: Vec<(u64, u64)>,
@@ -1225,6 +1230,7 @@ impl krate::Guest for Component {
             code_short: false,
             next_poll: 0,
             mark: canvas_images::keep(canvas, MARK_SIZE, MARK_SIZE, MARK).ok(),
+            document: canvas_images::keep(canvas, DOCUMENT_SIZE, DOCUMENT_SIZE, DOCUMENT).ok(),
             fades: Vec::new(),
             icons: Vec::new(),
             nav_shadow: None,

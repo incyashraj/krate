@@ -483,34 +483,65 @@ impl CanvasSurface {
         if x1 <= x0 || y1 <= y0 || (x0 == 0 && y0 == 0 && x1 == w && y1 == h) {
             return;
         }
-        let avg = |rgba: &[u8], points: &mut dyn Iterator<Item = (usize, usize)>| {
-            let (mut r, mut g, mut b, mut n) = (0u64, 0u64, 0u64, 0u64);
-            for (x, y) in points {
-                let i = (y * w + x) * 4;
-                r += rgba[i] as u64;
-                g += rgba[i + 1] as u64;
-                b += rgba[i + 2] as u64;
-                n += 1;
+        // Each band continues the design's edge pixel by pixel, softened
+        // along the edge: a glow or a ramp across the top of a design runs
+        // on into the band instead of meeting one averaged colour in a hard
+        // line (Clock on a phone, K-1455), and a thin line of content in
+        // the edge row smears into its surroundings rather than streaking.
+        let soft = |line: Vec<[u8; 3]>| -> Vec<[u8; 4]> {
+            let n = line.len();
+            let r = (n / 32).max(1);
+            let mut sums = vec![[0u64; 3]; n + 1];
+            for (i, p) in line.iter().enumerate() {
+                for c in 0..3 {
+                    sums[i + 1][c] = sums[i][c] + p[c] as u64;
+                }
             }
-            let n = n.max(1);
-            [(r / n) as u8, (g / n) as u8, (b / n) as u8, 255u8]
+            (0..n)
+                .map(|i| {
+                    let (a, b) = (i.saturating_sub(r), (i + r + 1).min(n));
+                    let k = (b - a) as u64;
+                    [
+                        ((sums[b][0] - sums[a][0]) / k) as u8,
+                        ((sums[b][1] - sums[a][1]) / k) as u8,
+                        ((sums[b][2] - sums[a][2]) / k) as u8,
+                        255,
+                    ]
+                })
+                .collect()
         };
-        let top = avg(rgba, &mut (x0..x1).map(|x| (x, y0)));
-        let bottom = avg(rgba, &mut (x0..x1).map(|x| (x, y1 - 1)));
-        let left = avg(rgba, &mut (y0..y1).map(|y| (x0, y)));
-        let right = avg(rgba, &mut (y0..y1).map(|y| (x1 - 1, y)));
-        let mut fill = |xs: std::ops::Range<usize>, ys: std::ops::Range<usize>, c: [u8; 4]| {
+        let at = |rgba: &[u8], x: usize, y: usize| {
+            let i = (y * w + x) * 4;
+            [rgba[i], rgba[i + 1], rgba[i + 2]]
+        };
+        let top = soft((x0..x1).map(|x| at(rgba, x, y0)).collect());
+        let bottom = soft((x0..x1).map(|x| at(rgba, x, y1 - 1)).collect());
+        let left = soft((y0..y1).map(|y| at(rgba, x0, y)).collect());
+        let right = soft((y0..y1).map(|y| at(rgba, x1 - 1, y)).collect());
+        // Above and below, across the full width: a column past the design's
+        // side takes the nearest end of its edge.
+        let mut rows = |ys: std::ops::Range<usize>, line: &[[u8; 4]]| {
             for y in ys {
+                for x in 0..w {
+                    let c = line[x.clamp(x0, x1 - 1) - x0];
+                    let i = (y * w + x) * 4;
+                    rgba[i..i + 4].copy_from_slice(&c);
+                }
+            }
+        };
+        rows(0..y0, &top);
+        rows(y1..h, &bottom);
+        let mut cols = |xs: std::ops::Range<usize>, line: &[[u8; 4]]| {
+            for y in y0..y1 {
+                let c = line[y - y0];
                 for x in xs.clone() {
                     let i = (y * w + x) * 4;
                     rgba[i..i + 4].copy_from_slice(&c);
                 }
             }
         };
-        fill(0..w, 0..y0, top);
-        fill(0..w, y1..h, bottom);
-        fill(0..x0, y0..y1, left);
-        fill(x1..w, y0..y1, right);
+        cols(0..x0, &left);
+        cols(x1..w, &right);
     }
 
     /// Paint the spare space around the design into the surface itself, as
@@ -2192,6 +2223,31 @@ mod tests {
                 px(image.width - 5, y),
                 [0x10, 0x20, 0x40],
                 "right of the design, row {y}"
+            );
+        }
+    }
+
+    /// K-1455: the band above and below a design on a tall phone continues
+    /// each column of its edge -- a design whose top is dark on the left and
+    /// lit on the right keeps both, instead of one averaged colour meeting
+    /// it in a hard line.
+    #[test]
+    fn a_band_continues_each_column_of_the_design_edge() {
+        let mut surface = CanvasSurface::new_scaled(402, 874, 3.0).expect("surface");
+        surface.set_design_size(640.0, 420.0);
+        surface.fill_rect(0.0, 0.0, 320.0, 420.0, 0xFF10_1420);
+        surface.fill_rect(320.0, 0.0, 320.0, 420.0, 0xFF30_4060);
+        let image = surface.to_image().expect("image");
+        let px = |x: u32, y: u32| {
+            let i = ((y * image.width + x) * 4) as usize;
+            [image.rgba[i], image.rgba[i + 1], image.rgba[i + 2]]
+        };
+        for y in [3, image.height - 3] {
+            assert_eq!(px(20, y), [0x10, 0x14, 0x20], "left of the band, row {y}");
+            assert_eq!(
+                px(image.width - 20, y),
+                [0x30, 0x40, 0x60],
+                "right of the band, row {y}"
             );
         }
     }

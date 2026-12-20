@@ -1356,6 +1356,11 @@ impl WebUi {
             if let UiEvent::FocusChanged { window, .. } = &event {
                 self.mark(*window);
             }
+            // The window has its new size now: a canvas drawn at a design
+            // the app pinned takes it before the app redraws (K-1455).
+            if let UiEvent::Resized { id, .. } = &event {
+                self.refit_pinned(*id);
+            }
             // An app that fixed its canvas's coordinate system hears the
             // pointer in that system, as on desktop.
             let event = match event {

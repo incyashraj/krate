@@ -466,6 +466,29 @@ impl WebUi {
         Ok(())
     }
 
+    /// Re-fit every canvas of `window` that its app drew at a pinned design
+    /// size, when the window has changed size. Such an app never asks its
+    /// canvas's size, so nothing else re-fits it: kept at the size it was
+    /// bound at, its picture was drawn shrunk inside a window that grew --
+    /// on a phone, every window grows once, when the page goes edge to edge
+    /// after the app opens (white bands above and below, K-1455). Called as
+    /// the app is handed `Resized`, before it redraws, so no drawn frame is
+    /// thrown away.
+    pub(crate) fn refit_pinned(&mut self, window: WindowId) {
+        let pinned: Vec<u64> = self
+            .canvas
+            .surfaces
+            .iter()
+            .filter(|(c, (w, _, s))| {
+                *w == window && s.design_size().is_some() && !self.canvas.implicit.contains(c)
+            })
+            .map(|(c, _)| *c)
+            .collect();
+        for canvas in pinned {
+            let _ = self.refit(canvas);
+        }
+    }
+
     fn fit_unasked(&mut self, canvas: u64) {
         if self.canvas.asked.contains(&canvas) {
             return;
@@ -552,6 +575,43 @@ mod tests {
         while ui.next_event().is_some() {}
         let canvas = ui.canvas_bind(win, 2).unwrap();
         (win, canvas)
+    }
+
+    /// K-1455: a phone's window goes edge to edge after the app opens, so
+    /// it grows once the canvas is bound. A canvas whose app pinned a design
+    /// takes the new size when the app hears Resized, and its design is
+    /// letterboxed across all of it (bands in its own edge colours), not
+    /// drawn shrunk inside the taller window with white above and below.
+    #[test]
+    fn a_pinned_design_takes_the_window_it_grows_into() {
+        let mut ui = WebUi::new(3.0, false);
+        let (win, canvas) = canvas_app(&mut ui, (560, 700), (402, 754));
+        ui.canvas_set_design(canvas, 560.0, 700.0).unwrap();
+        ui.set_size(win, 402, 874, true).unwrap();
+        let resized: Vec<String> = std::iter::from_fn(|| ui.next_event()).collect();
+        assert!(resized.iter().any(|e| e.contains("resized")), "{resized:?}");
+        let ink = Rgba(0.05, 0.07, 0.09, 1.0);
+        ui.canvas_fill_rect(canvas, (0.0, 0.0, 560.0, 700.0), ink)
+            .unwrap();
+        ui.canvas_present(canvas).unwrap();
+        let surface = ui.surface(canvas).unwrap();
+        assert_eq!(
+            surface.dimensions(),
+            (402, 874),
+            "the canvas is the whole grown window"
+        );
+        assert!(ui.render(win));
+        let frame = ui.frame(win).unwrap();
+        let (fw, fh) = ui.frame_size(win).unwrap();
+        assert_eq!((fw, fh), (1206, 2622));
+        for y in [2usize, 1300, 2619] {
+            let i = (y * fw as usize + 30) * 4;
+            let px = &frame[i..i + 3];
+            assert!(
+                px.iter().all(|&c| c < 40),
+                "row {y} is {px:?}, not the app's ground"
+            );
+        }
     }
 
     /// What an app draws reaches the window's frame on present.

@@ -64,7 +64,7 @@ export function sessionLabel(userAgent, from) {
               : /Linux/i.test(ua)
                 ? "Linux"
                 : "";
-  const krate = from === "app" || /^krate/i.test(ua) || /\bkrate\//i.test(ua);
+  const krate = from === "app" || from === "phone" || /^krate/i.test(ua) || /\bkrate\//i.test(ua) || /\bKratePlayer\//.test(ua);
   const browser = krate
     ? "Krate"
     : /Edg\//.test(ua)

@@ -1551,6 +1551,9 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     : null;
   // An app's own GPU device (krate:gpu, gpu.js), likewise only when imported.
   const wantsGpu = (meta.imports || []).some((n) => /^krate:gpu\/gpu(@|$)/.test(n));
+  // For the phone Player (IC-1015): an app that stops on a phone with no
+  // 3D device is told apart from one that broke, and said so in words.
+  report.needs3d = wantsGpu || wantsScene;
   const gpuFactsHere = wantsGpu ? await gpuPageFacts() : null;
   const gpuMem = wantsGpu ? makeGpuMemory() : null;
   const gpu = wantsGpu ? pageGpu({ facts: gpuFactsHere, memory: gpuMem, host: $('frame'), under: canvas, report }) : null;
@@ -2023,6 +2026,55 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   // buffer after a resize, is copied whole, because the canvas and the
   // scratch hold what that one painted.
   let onCanvas = null;
+  // A last safety for K-1455 (the root fix is the runtime's: a canvas
+  // takes the window it grows into, and a design's bands continue its
+  // edges). On a phone the window reaches under the clock and the home
+  // bar; an app that paints only inside its safe area leaves those few
+  // rows as a canvas's blank white. Those rows, and no others, take the
+  // colour of the app's first drawn row when it is one flat colour.
+  const blank = (w, y) => {
+    const row = y * w.pw * 4;
+    for (let i = 0; i < 8; i++) {
+      const o = row + Math.floor((i + 0.5) * w.pw / 8) * 4;
+      if (scratch[o] !== 255 || scratch[o + 1] !== 255 || scratch[o + 2] !== 255) return false;
+    }
+    return true;
+  };
+  // The app's ground at row y: one flat colour across the row, or null
+  // when the row has content in it (text, a picture), never stretched.
+  const ground = (w, y) => {
+    const row = y * w.pw * 4;
+    let first = null;
+    for (let i = 0; i < 8; i++) {
+      const o = row + Math.floor((i + 0.5) * w.pw / 8) * 4;
+      const c = [scratch[o], scratch[o + 1], scratch[o + 2]];
+      if (!first) first = c;
+      else if (Math.abs(c[0] - first[0]) > 6 || Math.abs(c[1] - first[1]) > 6 || Math.abs(c[2] - first[2]) > 6) return null;
+    }
+    return `rgb(${first[0]},${first[1]},${first[2]})`;
+  };
+  const bleed = (w, top, bottom) => {
+    if (!phoneScreen()) return;
+    const s = safeInsets();
+    const r = canvas.getBoundingClientRect();
+    if (!r.width) return;
+    const k = w.pw / r.width;
+    // The safe area's rows, and a few more for rounding.
+    const reachTop = Math.min(w.ph >> 1, Math.round((Math.max(0, s.top - r.top) + 8) * k));
+    const reachBottom = Math.min(w.ph >> 1, Math.round((Math.max(0, r.bottom - (innerHeight - s.bottom)) + 8) * k));
+    if (top <= reachTop && blank(w, 0)) {
+      let y = 0;
+      while (y < reachTop && blank(w, y)) y++;
+      const c = y < reachTop && ground(w, y);
+      if (c) { ctx2d.fillStyle = c; ctx2d.fillRect(0, 0, w.pw, y); }
+    }
+    if (bottom >= w.ph - reachBottom && blank(w, w.ph - 1)) {
+      let y = w.ph - 1;
+      while (y >= w.ph - reachBottom && blank(w, y)) y--;
+      const c = y >= w.ph - reachBottom && ground(w, y);
+      if (c) { ctx2d.fillStyle = c; ctx2d.fillRect(0, y + 1, w.pw, w.ph - 1 - y); }
+    }
+  };
   const blit = (id) => {
     const w = windows.get(id);
     if (!w || !scratch) return now();
@@ -2037,6 +2089,7 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     const start = top * w.pw * 4, len = (bottom - top) * w.pw * 4;
     scratch.set(new Uint8Array(w.frame, start, len), start);
     ctx2d.putImageData(new ImageData(scratch, w.pw, w.ph), 0, 0, 0, top, w.pw, bottom - top);
+    bleed(w, top, bottom);
     report.frames += 1;
     if (report.marks.firstFrame === undefined) { report.marks.firstFrame = performance.now(); opened(); }
     return now();

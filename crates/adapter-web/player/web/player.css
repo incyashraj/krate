@@ -288,3 +288,27 @@ body.immersive.peek .bar .brand img { visibility: hidden; }
 .in-player .made, .in-player #immersiveMenu, .in-player .keep, .in-player .notice,
 .in-player .bar .brand, .in-player #inKrate, .in-player #backStudio, .in-player #closeApp { display: none !important; }
 .in-player .bar:not(:has(#sync:not([hidden]), #space:not([hidden]), #who:not([hidden]))) { display: none; }
+
+/* Inside the phone Player (IC-1015): the permission sheet is the phone's
+   own kind of sheet, risen from the bottom over the app's colour, in the
+   phone's type, with one big way on and one way back. The Player draws the
+   launch screen before it and its own words for any failure after. */
+.in-player body, .in-player #stage { font-family: -apple-system, system-ui, sans-serif; }
+.in-player #stage:has(#consent:not([hidden])) { justify-content: flex-end; align-items: stretch; padding: 0 !important; }
+.in-player body:has(#consent:not([hidden])) .bar { display: none; }
+.in-player #consent { width: 100%; max-width: 560px; margin: auto auto 0; padding: 0 10px calc(env(safe-area-inset-bottom, 0px) + 10px); animation: kp-rise .38s var(--ease) both; }
+.in-player .perm { border-radius: 28px; padding: 22px 20px 16px; }
+.in-player .perm .ph2 { gap: 12px; margin-bottom: 6px; }
+.in-player .perm .ph2 img { width: 40px; height: 40px; border-radius: 10px; }
+.in-player .perm h1 { font-size: 19px; font-weight: 600; letter-spacing: -.02em; line-height: 1.25; }
+.in-player .rows li { padding: 12px 0; font-size: 16px; }
+.in-player .rows li i { width: 22px; height: 22px; margin-top: 1px; }
+.in-player .rows li span em { font-size: 14px; }
+.in-player .perm .note { font-size: 14px; }
+.in-player .row-acts { flex-direction: column-reverse; gap: 6px; margin-top: 14px; }
+.in-player .row-acts .btn { width: 100%; height: 50px; font-size: 17px; font-weight: 600; border-radius: 14px; }
+.in-player .row-acts .btn.dark { color: #fff; background: var(--accent); }
+.in-player .row-acts .btn.ghost { box-shadow: none; color: var(--accent); }
+.in-player #consent .fine { margin-top: 8px; font-size: 13px; }
+@keyframes kp-rise { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .in-player #consent { animation: none; } }

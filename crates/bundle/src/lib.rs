@@ -40,6 +40,8 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+/// The design size an app pins, read from its code (IC-1015).
+pub mod design;
 pub mod imports;
 /// What an app says about itself for a store listing (IC-1015).
 pub mod listing;

@@ -147,6 +147,38 @@ export function judgeDeclaration(raw, { caps, name, unlisted }) {
   return { listed: true, age: ratingOf(age), why: "", listing: { ...listing, summary, data } };
 }
 
+/// Made for bigger screens: the words a Player shows on the app's page.
+export const BIGGER_SCREENS = "Made for bigger screens. Opens best on a computer";
+
+/// The screen check (IC-1015, K-1455): check-app's own rule, read at the
+/// publish door from the app's code by the validator (`krate_design`). An
+/// app that pins a design is drawn at that size scaled to the phone; below
+/// 75% on a 390-point-wide phone its text and controls are too small, so it
+/// stays off the phones' list. It still opens from its link, as any app
+/// does, and its page in the Player says it is made for bigger screens. An
+/// app that pins no design lays itself out for the screen and passes; a
+/// size the code works out while running is given the benefit of the doubt.
+export function screenOf(design) {
+  if (!design || !design.ok) return { fits: true, scale: null, size: null };
+  const scale = typeof design.phone_scale === "number" ? design.phone_scale : null;
+  const fit = (d) => Math.min(390 / d[0], 844 / d[1]);
+  const pinned = (design.pinned || []).filter((d) => d[0] > 0 && d[1] > 0);
+  const size = pinned.length ? pinned.reduce((worst, d) => (fit(d) < fit(worst) ? d : worst)) : null;
+  return { fits: design.fits_phone !== false, scale, size: size ? [Math.round(size[0]), Math.round(size[1])] : null };
+}
+
+/// Why an app that does not read on a phone is off the phones' list.
+export function biggerWhy(screen) {
+  const [w, h] = screen.size || [0, 0];
+  return `it is made for bigger screens: it draws at ${w}x${h}, which a phone shows at ${Math.round((screen.scale || 0) * 100)}%. Lay it out from the window (canvas_size) to list it on phones. It still opens from its link.`;
+}
+
+export function withScreen(phone, design) {
+  const screen = screenOf(design);
+  if (screen.fits || !phone.listed) return { ...phone, screen };
+  return { ...phone, listed: false, screen, why: biggerWhy(screen) };
+}
+
 // ---- the index itself: one Durable Object --------------------------------
 //
 // One SQLite-backed object ("phones") holds the rows, one per app link.
