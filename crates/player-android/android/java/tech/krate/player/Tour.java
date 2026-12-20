@@ -345,6 +345,8 @@ final class Tour {
         // band is where a finger really opens Krate's menu (menu.rs).
         float y = home.insetTop + Ui.dp(10);
         spot.dot(home.cameraMiddle(), y, !practised);
+        // Where the dot is, in screen pixels: what a test holds, as a finger would.
+        android.util.Log.i(KrateActivity.TAG, "tour: practice dot " + Math.round(home.cameraMiddle()) + "," + Math.round(y));
     }
 
     private void held() {
