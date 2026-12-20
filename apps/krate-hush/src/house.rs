@@ -3374,6 +3374,146 @@ pub fn build() -> House {
             mtl(tex::METAL, [0.7, 0.7, 0.68]).density(2.0),
         )
     });
+    // A line across the room with her sheets still pegged on it, grey
+    // and stiff; a wicker basket; a mangle; something rinsed out and left.
+    crate::manor::here(&mut b, |m| {
+        let cord = mtl(tex::FABRIC, [0.55, 0.5, 0.42]).density(4.0);
+        let sheet = mtl(tex::CLOTH, [0.62, 0.6, 0.55]).density(1.5);
+        let line_y = 2.3;
+        m.tube(
+            v3(13.05, line_y, 1.6),
+            v3(15.85, line_y, 1.6),
+            0.006,
+            0.006,
+            3,
+            v3(0.0, 1.0, 0.0),
+            cord,
+        );
+        m.tube(
+            v3(13.05, line_y, 3.6),
+            v3(15.85, line_y, 3.6),
+            0.006,
+            0.006,
+            3,
+            v3(0.0, 1.0, 0.0),
+            cord,
+        );
+        let mut rng = Rng::new(717);
+        for (z, x0, x1) in [
+            (1.6f32, 13.3f32, 14.4f32),
+            (1.6, 14.7, 15.6),
+            (3.6, 13.4, 15.1),
+        ] {
+            // A sheet in folds: narrow strips, each a little in or out.
+            let n = 9;
+            for k in 0..n {
+                let a = x0 + (x1 - x0) * k as f32 / n as f32;
+                let b2 = x0 + (x1 - x0) * (k + 1) as f32 / n as f32;
+                let dz = if k % 2 == 0 { 0.03 } else { -0.03 };
+                let drop = 0.55 + rng.f() * 0.15 + if k == n / 2 { 0.1 } else { 0.0 };
+                m.quad(
+                    [
+                        v3(a, line_y, z),
+                        v3(b2, line_y, z),
+                        v3(b2, line_y - drop, z + dz),
+                        v3(a, line_y - drop, z + dz),
+                    ],
+                    [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)],
+                    &sheet,
+                );
+            }
+            for x in [x0 + 0.05, (x0 + x1) * 0.5, x1 - 0.05] {
+                m.cuboid(
+                    v3(x - 0.012, line_y - 0.05, z - 0.012),
+                    v3(x + 0.012, line_y + 0.02, z + 0.012),
+                    WOOD_M,
+                );
+            }
+        }
+        // The basket, and a sheet spilled from it with a rust-brown stain.
+        m.lathe(
+            v3(13.5, 0.0, 2.6),
+            v3(1.0, 0.0, 0.0),
+            v3(0.0, 1.0, 0.0),
+            v3(0.0, 0.0, 1.0),
+            &[
+                (0.0, 0.0, 0.0, 0.0),
+                (0.0, 0.22, 0.16, 0.0),
+                (0.4, 0.27, 0.2, 0.0),
+                (0.42, 0.25, 0.18, 0.0),
+            ],
+            12,
+            &|_, _| 0.0,
+            mtl(tex::FABRIC, [0.6, 0.48, 0.3]).density(5.0),
+        );
+        m.cuboid(v3(13.6, 0.0, 2.75), v3(14.4, 0.02, 3.3), sheet);
+        m.cuboid(
+            v3(13.9, 0.02, 2.95),
+            v3(14.2, 0.025, 3.15),
+            mtl(tex::FLAT, [0.25, 0.08, 0.04]),
+        );
+        // A mangle: iron frame, two wooden rollers, the wheel.
+        let iron = mtl(tex::METAL, [0.2, 0.2, 0.19]).density(2.0);
+        let (mx, mz) = (15.4f32, 0.6f32);
+        for dz in [-0.22f32, 0.22] {
+            m.tube(
+                v3(mx - 0.2, 0.0, mz + dz),
+                v3(mx, 0.95, mz + dz),
+                0.025,
+                0.02,
+                5,
+                v3(1.0, 0.0, 0.0),
+                iron,
+            );
+            m.tube(
+                v3(mx + 0.2, 0.0, mz + dz),
+                v3(mx, 0.95, mz + dz),
+                0.025,
+                0.02,
+                5,
+                v3(1.0, 0.0, 0.0),
+                iron,
+            );
+        }
+        for y in [0.82f32, 0.96] {
+            m.prism(
+                v3(mx, y, mz - 0.22),
+                v3(mx, y, mz + 0.22),
+                0.065,
+                0.065,
+                10,
+                WOOD_M,
+            );
+        }
+        let wc = v3(mx, 0.9, mz + 0.3);
+        for k in 0..10 {
+            let a0 = k as f32 / 10.0 * core::f32::consts::TAU;
+            let a1 = (k + 1) as f32 / 10.0 * core::f32::consts::TAU;
+            m.tube(
+                wc.add(v3(a0.cos() * 0.28, a0.sin() * 0.28, 0.0)),
+                wc.add(v3(a1.cos() * 0.28, a1.sin() * 0.28, 0.0)),
+                0.015,
+                0.015,
+                4,
+                v3(0.0, 0.0, 1.0),
+                iron,
+            );
+        }
+        for k in 0..4 {
+            let a = k as f32 / 4.0 * core::f32::consts::TAU + 0.3;
+            m.tube(
+                wc,
+                wc.add(v3(a.cos() * 0.28, a.sin() * 0.28, 0.0)),
+                0.01,
+                0.01,
+                3,
+                v3(0.0, 0.0, 1.0),
+                iron,
+            );
+        }
+    });
+    b.solid(v3(15.15, 0.0, 0.3), v3(15.65, 1.05, 0.9));
+    b.solid(v3(13.22, 0.0, 2.32), v3(13.78, 0.42, 2.88));
     spot(&mut spots, 13.5, 0.86, 0.4, LAUNDRY);
     spot(&mut spots, 15.7, 1.21, 5.0, LAUNDRY);
     spot(&mut spots, 15.6, 0.0, 0.5, LAUNDRY);
@@ -3680,6 +3820,111 @@ pub fn build() -> House {
         m.place(&p, v3(0.0, 1.3, 0.0), 0.0);
     });
     b.put(11.5, 0.4, 2, Some((0.22, 0.3, 0.85)), toilet);
+    // A rail over the bath and what is left of its curtain; towels on
+    // the floor, gone hard; the cabinet over the sink hanging open.
+    crate::manor::here(&mut b, |m| {
+        let y = 3.0;
+        let rail = mtl(tex::METAL, [0.55, 0.55, 0.52]).density(3.0);
+        let curtain = mtl(tex::CLOTH, [0.55, 0.62, 0.6]).density(1.5);
+        m.tube(
+            v3(10.15, y + 2.0, 4.75),
+            v3(12.25, y + 2.0, 4.75),
+            0.012,
+            0.012,
+            5,
+            v3(0.0, 1.0, 0.0),
+            rail,
+        );
+        m.tube(
+            v3(12.25, y + 2.0, 4.75),
+            v3(12.25, y + 2.0, 6.0),
+            0.012,
+            0.012,
+            5,
+            v3(1.0, 0.0, 0.0),
+            rail,
+        );
+        let mut rng = Rng::new(1313);
+        // Bunched at one end, torn off its rings in the middle.
+        for k in 0..12 {
+            let x = 10.2 + k as f32 * 0.09;
+            if (5..8).contains(&k) {
+                continue;
+            }
+            let drop = if k > 8 {
+                0.4 + rng.f() * 0.4
+            } else {
+                1.35 + rng.f() * 0.2
+            };
+            let dz = if k % 2 == 0 { 0.035 } else { -0.035 };
+            let (s1, s2) = (rng.s() * 0.03, rng.s() * 0.03);
+            m.quad(
+                [
+                    v3(x, y + 1.98, 4.75),
+                    v3(x + 0.09, y + 1.98, 4.75),
+                    v3(x + 0.09 + s1, y + 1.98 - drop, 4.75 + dz),
+                    v3(x + s2, y + 1.98 - drop, 4.75 + dz),
+                ],
+                [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)],
+                &curtain,
+            );
+        }
+        for k in 0..16 {
+            let x = 10.25 + k as f32 * 0.12;
+            m.prism(
+                v3(x, y + 1.95, 4.75),
+                v3(x, y + 2.02, 4.75),
+                0.018,
+                0.018,
+                6,
+                rail,
+            );
+        }
+        let towel = mtl(tex::FABRIC, [0.5, 0.45, 0.42]).density(3.0);
+        m.cuboid(v3(11.6, y, 3.2), v3(12.2, y + 0.04, 3.7), towel);
+        m.cuboid(v3(11.75, y + 0.04, 3.3), v3(12.05, y + 0.07, 3.55), towel);
+        m.cuboid(
+            v3(11.85, y + 0.04, 3.6),
+            v3(12.0, y + 0.045, 3.7),
+            mtl(tex::FLAT, [0.22, 0.05, 0.03]),
+        );
+        // The cabinet: a box on the wall, its door swung out, bottles.
+        let wood = mtl(tex::WOOD, [0.75, 0.72, 0.65]).density(2.0);
+        let cx = 12.9;
+        m.cuboid(v3(cx - 0.12, y + 1.75, 2.15), v3(cx, y + 2.15, 2.85), wood);
+        m.obox(
+            v3(cx - 0.35, y + 1.95, 2.15),
+            v3(0.25, 0.0, 0.0),
+            v3(0.0, 0.2, 0.0),
+            v3(0.0, 0.0, 0.01),
+            wood,
+        );
+        for (k, z) in [2.3f32, 2.45, 2.6, 2.72].iter().enumerate() {
+            let c = [
+                [0.35, 0.2, 0.08],
+                [0.2, 0.3, 0.35],
+                [0.6, 0.58, 0.5],
+                [0.3, 0.12, 0.1],
+            ][k];
+            m.prism(
+                v3(cx - 0.06, y + 1.8, *z),
+                v3(cx - 0.06, y + 1.9 + k as f32 * 0.015, *z),
+                0.025,
+                0.022,
+                8,
+                mtl(tex::GLASS, c),
+            );
+        }
+        // One rolled off and broke in the sink.
+        m.prism(
+            v3(12.6, y + 0.86, 2.45),
+            v3(12.6, y + 0.87, 2.45),
+            0.04,
+            0.04,
+            8,
+            mtl(tex::GLASS, [0.35, 0.2, 0.08]),
+        );
+    });
     spot(&mut spots, 12.65, 3.89, 2.5, BATH_U);
     spot(&mut spots, 10.4, 3.0, 4.2, BATH_U);
 
@@ -3838,6 +4083,99 @@ pub fn build() -> House {
             )
         });
     }
+    // A wine rack along the west wall, half its bottles gone, the rest
+    // furred with dust; sacks gone to rot; a bulb on its flex.
+    b.put(10.25, 8.4, 3, Some((0.25, 1.1, 1.9)), |m| {
+        let wood = mtl(tex::WOOD, [0.45, 0.33, 0.24]).density(2.0);
+        for x in [-1.1f32, -0.37, 0.37, 1.1] {
+            m.cuboid(v3(x - 0.03, 0.0, -0.22), v3(x + 0.03, 1.9, 0.22), wood);
+        }
+        for k in 0..7 {
+            let y = 0.1 + k as f32 * 0.27;
+            m.cuboid(v3(-1.13, y, -0.22), v3(1.13, y + 0.025, 0.22), wood);
+            let mut rng = Rng::new(900 + k);
+            for j in 0..11 {
+                if rng.f() < 0.45 {
+                    continue;
+                }
+                let x = -1.0 + j as f32 * 0.2;
+                let glass = mtl(
+                    tex::GLASS,
+                    if rng.f() < 0.6 {
+                        [0.12, 0.2, 0.1]
+                    } else {
+                        [0.25, 0.08, 0.08]
+                    },
+                );
+                m.prism(
+                    v3(x, y + 0.1, 0.2),
+                    v3(x, y + 0.1, -0.12),
+                    0.04,
+                    0.04,
+                    8,
+                    glass,
+                );
+                m.prism(
+                    v3(x, y + 0.1, -0.12),
+                    v3(x, y + 0.1, -0.2),
+                    0.04,
+                    0.014,
+                    8,
+                    glass,
+                );
+            }
+        }
+    });
+    crate::manor::here(&mut b, |m| {
+        let y = -3.0;
+        let sack = mtl(tex::FABRIC, [0.5, 0.42, 0.3]).density(3.0);
+        for (x, z, r) in [
+            (14.4f32, 11.4f32, 0.0f32),
+            (14.95, 11.35, 0.4),
+            (14.6, 10.85, 1.2),
+        ] {
+            let (c, sn) = (r.cos(), r.sin());
+            m.obox(
+                v3(x, y + 0.22, z),
+                v3(0.25 * c, 0.0, 0.25 * sn),
+                v3(0.0, 0.22, 0.0),
+                v3(-0.18 * sn, 0.0, 0.18 * c),
+                sack,
+            );
+            m.obox(
+                v3(x, y + 0.48, z),
+                v3(0.15 * c, 0.0, 0.15 * sn),
+                v3(0.0, 0.06, 0.0),
+                v3(-0.1 * sn, 0.0, 0.1 * c),
+                sack,
+            );
+        }
+        // What leaked out of them, black on the floor.
+        m.cuboid(
+            v3(14.1, y + 0.003, 10.4),
+            v3(15.3, y + 0.008, 11.0),
+            mtl(tex::DIRT, [0.08, 0.07, 0.05]),
+        );
+        // The bulb on its flex.
+        m.tube(
+            v3(12.8, y + 2.6, 9.0),
+            v3(12.8, y + 1.9, 9.0),
+            0.005,
+            0.005,
+            3,
+            v3(1.0, 0.0, 0.0),
+            mtl(tex::FLAT, [0.05, 0.05, 0.05]),
+        );
+        m.prism(
+            v3(12.8, y + 1.9, 9.0),
+            v3(12.8, y + 1.78, 9.0),
+            0.035,
+            0.02,
+            8,
+            mtl(tex::FLAT, [1.0, 0.8, 0.5]).glow(0.8),
+        );
+    });
+    b.solid(v3(14.1, -3.0, 10.6), v3(15.25, -2.5, 11.7));
     spot(&mut spots, 13.0, -3.0, 11.4, CELLAR);
     spot(&mut spots, 15.5, -2.39, 8.6, CELLAR);
     spot(&mut spots, 12.5, -3.0, 6.6, CELLAR);
@@ -3931,6 +4269,14 @@ pub fn build() -> House {
         3.0,
         BOILER,
         LampKind::Fire,
+    );
+    // The cellar's one bulb, low and yellow, ticking on its flex.
+    lamp(
+        v3(12.8, -1.25, 9.0),
+        [0.75, 0.58, 0.36],
+        5.0,
+        CELLAR,
+        LampKind::Flicker,
     );
     lamp(
         v3(8.0, 2.4, 13.2),

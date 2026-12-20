@@ -830,21 +830,75 @@ fn touch_layout(
     let hp = h / density;
     let s = clamp(hp.min(w / density) * 0.085, 24.0, 36.0) * density;
     let rx = w - right - s * 0.4;
-    let cy = clamp(h * 0.58, top + s * 5.5, h - bottom - s * 3.2);
     let row = top + s * 3.6;
-    vec![
-        (T_USE, rx - s * 1.7, cy, s * 1.35, "USE"),
-        (T_RUN, rx - s * 4.5, cy + s * 1.15, s, "RUN"),
-        (T_TORCH, rx - s * 4.4, cy - s * 1.35, s, "TORCH"),
-        (T_CROUCH, rx - s * 1.3, cy - s * 2.75, s, "DUCK"),
-        (T_DROP, rx - s * 3.9, cy - s * 3.85, s * 0.85, "DROP"),
-        (T_THROW, rx - s * 6.6, cy - s * 2.3, s * 0.85, "THROW"),
-        (T_TALK, rx - s * 6.9, cy + s * 1.0, s, "TALK"),
+    // The right thumb's buttons as (across from the edge, up or down from
+    // the middle, size), in button sizes. Held upright the screen is
+    // narrow and tall, so they stand in two columns; on its side they fan
+    // round USE.
+    let g = 2.7;
+    let upright = h > w * 1.15;
+    let cluster: [(u32, f32, f32, f32, &'static str); 7] = if upright {
+        [
+            (T_CROUCH, 1.45, -1.5 * g, 1.0, "DUCK"),
+            (T_DROP, 1.45 + g, -1.5 * g, 0.85, "DROP"),
+            (T_USE, 1.45, -0.5 * g, 1.35, "USE"),
+            (T_TORCH, 1.45 + g, -0.5 * g, 1.0, "TORCH"),
+            (T_RUN, 1.45, 0.5 * g, 1.0, "RUN"),
+            (T_THROW, 1.45 + g, 0.5 * g, 0.85, "THROW"),
+            (T_TALK, 1.45 + g, 1.5 * g, 1.0, "TALK"),
+        ]
+    } else {
+        [
+            (T_USE, 1.7, 0.0, 1.35, "USE"),
+            (T_RUN, 4.5, 1.15, 1.0, "RUN"),
+            (T_TORCH, 4.4, -1.35, 1.0, "TORCH"),
+            (T_CROUCH, 1.3, -2.75, 1.0, "DUCK"),
+            (T_DROP, 3.9, -3.85, 0.85, "DROP"),
+            (T_THROW, 6.6, -2.3, 0.85, "THROW"),
+            (T_TALK, 6.9, 1.0, 1.0, "TALK"),
+        ]
+    };
+    // No two closer than a thumb, about 12 mm centre to centre (72 points):
+    // on a small screen the fan opens out rather than the buttons touching.
+    let mut near = f32::MAX;
+    for (i, a) in cluster.iter().enumerate() {
+        for b2 in &cluster[i + 1..] {
+            near = near.min(((a.1 - b2.1).powi(2) + (a.2 - b2.2).powi(2)).sqrt());
+        }
+    }
+    let k = (72.0 * density / (near * s)).max(1.0);
+    let up = cluster
+        .iter()
+        .map(|c| c.2 * k - c.3)
+        .fold(f32::MAX, f32::min);
+    let down = cluster
+        .iter()
+        .map(|c| c.2 * k + c.3)
+        .fold(f32::MIN, f32::max);
+    // Upright, the row along the top reaches across over them, so they
+    // stand below it; on its side they keep below the words at the top.
+    let lowest = if upright {
+        row + s * 1.6
+    } else {
+        top + s * 1.5
+    } - up * s;
+    let cy = clamp(
+        h * 0.58,
+        lowest,
+        (h - bottom - s * 2.2 - down * s).max(lowest),
+    );
+    let mut out: Vec<(u32, f32, f32, f32, &'static str)> = cluster
+        .iter()
+        .map(|&(id, x, y, r, name)| (id, rx - x * k * s, cy + y * k * s, s * r, name))
+        .collect();
+    let step = (s * 2.0).max(72.0 * density);
+    out.extend([
         (T_PAUSE, left + s * 1.2, row, s * 0.8, "II"),
-        (T_CHAT, left + s * 3.2, row, s * 0.8, "CHAT"),
-        (T_WHO, left + s * 5.2, row, s * 0.8, "WHO"),
-        (T_MAP, left + s * 7.2, row, s * 0.8, "MAP"),
-    ]
+        (T_CHAT, left + s * 1.2 + step, row, s * 0.8, "CHAT"),
+        (T_WHO, left + s * 1.2 + step * 2.0, row, s * 0.8, "WHO"),
+        (T_MAP, left + s * 1.2 + step * 3.0, row, s * 0.8, "MAP"),
+    ]);
+    out
 }
 
 /// The touch buttons that mean something now (talk and chat only online).

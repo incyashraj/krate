@@ -1085,6 +1085,33 @@ if (want('phone')) {
   await context.close();
 }
 
+if (want('thumbs')) {
+  // Every touch button a thumb apart (12 mm, about 72 points, centre to
+  // centre) and on the screen, held upright and on its side, online so
+  // TALK, CHAT and WHO show too.
+  for (const [label, vp] of [['360x800', { width: 360, height: 800 }], ['390x844', { width: 390, height: 844 }], ['1080x2400 phone', { width: 393, height: 873 }], ['844x390', { width: 844, height: 390 }], ['852x320', { width: 852, height: 320 }]]) {
+    const code = `t${Date.now().toString(36).slice(-4)}`;
+    const { context, page, errors } = await open([`hub=${WS}`, `host=${code}`, 'screen=play', 'at=2.6,3,8.4,-90', 'stay', 'seconds=40', 'seed=4242', 'name=TINA'], vp, { isMobile: true, hasTouch: true, deviceScaleFactor: 3 });
+    await waitFps(page);
+    const box = await page.locator('canvas').first().boundingBox();
+    await page.touchscreen.tap(box.x + box.width * 0.6, box.y + box.height * 0.3);
+    await page.waitForFunction(() => /touch:spots [^\n]*TALK/.test(window.__krate.out), null, { timeout: 15000 }).catch(() => {});
+    await page.waitForTimeout(800);
+    const o = await outText(page);
+    const spots = (o.split('\n').filter((l) => l.startsWith('touch:spots ')).at(-1) || '').slice(12).split(';').filter(Boolean).map((t) => { const [n, x, y, r] = t.split(','); return { n, x: +x, y: +y, r: +r }; });
+    let near = { d: 1e9 };
+    for (let i = 0; i < spots.length; i++) for (let j = i + 1; j < spots.length; j++) {
+      const d = Math.hypot(spots[i].x - spots[j].x, spots[i].y - spots[j].y);
+      if (d < near.d) near = { d, a: spots[i].n, b: spots[j].n };
+    }
+    const off = spots.filter((p) => p.x - p.r < 0 || p.y - p.r < 0 || p.x + p.r > vp.width || p.y + p.r > vp.height).map((p) => p.n);
+    await shot(page, `thumbs-${label.replace(/[^0-9a-z]+/g, '-')}`);
+    check(spots.length >= 11 && near.d >= 72 && off.length === 0, `${label}: ${spots.length} touch buttons, the nearest two (${near.a}, ${near.b}) ${near.d.toFixed(0)} points apart, none off the screen`, { spots, off });
+    check(errors.length === 0, `no console errors at ${label}`, errors.slice(0, 3));
+    await context.close();
+  }
+}
+
 if (want('coop')) {
   // Four tabs in one house: the first opens it, three join by its code.
   const code = `t${Date.now().toString(36).slice(-6)}`;
