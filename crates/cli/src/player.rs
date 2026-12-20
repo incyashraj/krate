@@ -315,6 +315,7 @@ fn register_linux(data: &Path, engine: &Path, real_home: bool) -> Result<()> {
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="{mime}">
     <comment>Krate app bundle</comment>
+    <alias type="application/vnd.krate"/>
     <glob pattern="*.krate"/>
     <icon name="{icon_name}"/>
   </mime-type>

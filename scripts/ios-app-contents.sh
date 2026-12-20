@@ -14,6 +14,22 @@
 #
 # Reads BUNDLE_ID, NAME, LANDSCAPE and FILES as the device script documents.
 
+# The .krate file type, for both iPhone Players. The type carries the
+# extension AND the media type the hub serves (application/vnd.krate, with
+# the older x-krate), so an app that sends files by type -- WhatsApp,
+# Telegram, Mail -- keeps it a Krate app instead of "data". A chat often
+# drops the name too ("nova", 16 KB, data), so Krate also takes any file
+# (public.data) as an Alternate handler, the way a file viewer does, and
+# knows a .krate by its bytes once it is open (krate_bundle::looks_like_krate;
+# anything else is told "This isn't a Krate app").
+ios_krate_file_types() {
+  printf '%s' "<key>CFBundleDocumentTypes</key><array>\
+<dict><key>CFBundleTypeName</key><string>Krate app</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Owner</string><key>LSItemContentTypes</key><array><string>dev.krate.bundle</string></array></dict>\
+<dict><key>CFBundleTypeName</key><string>A file that may be a Krate app</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>public.data</string></array></dict>\
+</array>\
+<key>UTExportedTypeDeclarations</key><array><dict><key>UTTypeIdentifier</key><string>dev.krate.bundle</string><key>UTTypeDescription</key><string>Krate app</string><key>UTTypeConformsTo</key><array><string>public.data</string></array><key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>krate</string></array><key>public.mime-type</key><array><string>application/vnd.krate</string><string>application/x-krate</string></array></dict></dict></array>"
+}
+
 ios_app_contents() {
   local out=$1 platform=$2
   local bundle_id="${BUNDLE_ID:-tech.krate.player}" name="${NAME:-Krate}"
@@ -47,8 +63,7 @@ ios_app_contents() {
   # And the krate: scheme, so a hub link opens in Krate rather than Safari
   # (krate://hub.krate.tech/a/<id>, see crates/player-ios/src/main.rs).
   if [ "$bundle_id" = tech.krate.player ]; then
-    extra="$extra<key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeName</key><string>Krate app</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Owner</string><key>LSItemContentTypes</key><array><string>dev.krate.bundle</string></array></dict></array>"
-    extra="$extra<key>UTExportedTypeDeclarations</key><array><dict><key>UTTypeIdentifier</key><string>dev.krate.bundle</string><key>UTTypeDescription</key><string>Krate app</string><key>UTTypeConformsTo</key><array><string>public.data</string></array><key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>krate</string></array></dict></dict></array>"
+    extra="$extra$(ios_krate_file_types)"
     extra="$extra<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>tech.krate.player.link</string><key>CFBundleURLSchemes</key><array><string>krate</string></array></dict></array>"
   fi
   extra="$extra<key>LSSupportsOpeningDocumentsInPlace</key><false/>"

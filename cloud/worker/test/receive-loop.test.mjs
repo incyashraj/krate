@@ -236,7 +236,7 @@ for (const [who, [ua, accept]] of Object.entries(PREVIEWER_UAS)) {
     assert.equal((await ask(env, "HEAD", `/a/${hash}`, { ua, accept })).status, 200);
     // `?dl=1` is still the bytes for anyone.
     const dl = await ask(env, "GET", `/a/${hash}?dl=1`, { ua, accept });
-    assert.equal(dl.headers.get("content-type"), "application/octet-stream");
+    assert.equal(dl.headers.get("content-type"), "application/vnd.krate");
   });
 }
 
@@ -254,7 +254,7 @@ test("a person's browser, a phone, an in-app browser and the runtime get what th
   const inApp = await ask(env, "GET", `/a/${hash}`, { ua: IN_APP.linkedin, accept: "text/html" });
   assert.ok(inApp.text.includes("Open it"), "LinkedIn's in-app browser is a phone, not a previewer");
   const runtime = await ask(env, "GET", `/a/${hash}`, { ua: "krate/0.5.5", accept: "*/*" });
-  assert.equal(runtime.headers.get("content-type"), "application/octet-stream");
+  assert.equal(runtime.headers.get("content-type"), "application/vnd.krate");
   assert.deepEqual([...runtime.bytes], [...BOUNCE]);
 });
 

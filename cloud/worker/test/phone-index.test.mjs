@@ -154,3 +154,12 @@ test("two publishes in the same moment both land on the index, and a new version
   assert.equal(env._kv.has("phone-index"), false);
   assert.ok(env.PHONE_INDEX.requests > 0);
 });
+
+test("/meta carries the phones' answer, so a link or a received file is gated on the app's own age", async () => {
+  const env = hubEnv();
+  const out = await publish(env, { ...answered, age: { ...answered.age, scary: true } });
+  assert.equal(out.status, 200);
+  const meta = await call(env, null, "GET", `/meta/${out.body.id}`);
+  assert.equal(meta.status, 200);
+  assert.deepEqual(meta.body.meta.phone, { listed: true, age: "9+", data: answered.data });
+});

@@ -4835,6 +4835,8 @@ fn first_run_setup() {
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="application/vnd.krate.bundle">
     <comment>Krate app</comment>
+    <alias type="application/vnd.krate"/>
+    <alias type="application/x-krate"/>
     <glob pattern="*.krate"/>
   </mime-type>
 </mime-info>

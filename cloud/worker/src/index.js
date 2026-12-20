@@ -3015,7 +3015,10 @@ async function fetchBundle(request, url, hash, env) {
   }
 
   const headers = {
-    "content-type": "application/octet-stream",
+    // Krate's one media type (krate_bundle::MEDIA_TYPE): the same the
+    // phones' file filters and the iPhone document type name, so a .krate
+    // forwarded from a download keeps being a Krate app, not "data".
+    "content-type": "application/vnd.krate",
     // A content address can never change, so its bytes may be cached
     // forever. The app's own link moves with each publish: it was sent the
     // same year-long immutable header and a browser or proxy that fetched
@@ -3242,6 +3245,12 @@ async function meta(ref, env) {
       // Only what a person is asked for: what every app may do without
       // asking (print output, open its window) is not a permission to them.
       capabilities: Array.isArray(m.capabilities) ? m.capabilities.filter((c) => c && c.asks !== false) : null,
+      // What the phones' check said (IC-1015): the age a Player gates a
+      // link or a received file on, and the data lines its menu shows.
+      // Null for an app with no declaration, which a Player gates as 18+.
+      phone: m.phone
+        ? { listed: !!m.phone.listed, age: m.phone.age || null, data: (m.phone.listing && m.phone.listing.data) || [] }
+        : null,
     },
     // Which version of its app this build is, and the app's own link
     // (IC-976): a page holding an older build can say a newer one exists.
@@ -9269,7 +9278,7 @@ async function fetchPrivate(request, url, hash, object, slug, big, env) {
   const name = slugOf(answer.body.name || "") || hash.slice(0, 12);
   return new Response(request.method === "HEAD" ? null : object.body, {
     headers: {
-      "content-type": "application/octet-stream",
+      "content-type": "application/vnd.krate",
       "content-disposition": `attachment; filename="${name}.krate"`,
       "content-length": String(object.size),
       ...(big ? { "x-krate-tier": "big" } : {}),

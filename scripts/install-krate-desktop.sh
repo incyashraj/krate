@@ -58,6 +58,7 @@ cat > "$mime_dir/packages/krate.xml" <<XML
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="$MIME">
     <comment>Krate app bundle</comment>
+    <alias type="application/vnd.krate"/>
     <glob pattern="*.krate"/>
     <icon name="$ICON_NAME"/>
   </mime-type>

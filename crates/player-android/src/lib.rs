@@ -234,6 +234,18 @@ mod player {
         library: &Path,
         data_root: &Path,
     ) -> Option<PathBuf> {
+        // Known by its bytes, not its name: a chat hands a .krate over as
+        // "nova", typed octet-stream. Some other kind of file is said so
+        // plainly, never as a damaged app.
+        if !krate_bundle::looks_like_krate(bytes) {
+            log::error!("not a Krate file ({} bytes)", bytes.len());
+            notice(
+                data_root,
+                "This isn't a Krate app",
+                "It is a different kind of file. Krate opens apps that end in .krate; ask whoever sent it for the app itself.",
+            );
+            return None;
+        }
         let open = match krate_bundle::open_reader(Cursor::new(bytes)) {
             Ok(open) => open,
             Err(err) => {

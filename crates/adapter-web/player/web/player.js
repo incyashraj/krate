@@ -41,6 +41,11 @@ const params = new URLSearchParams(location.search);
 // and Block, so this page draws only the app and its permission sheet.
 const IN_PLAYER = /\bKratePlayer\//.test(navigator.userAgent) || params.get('host') === 'player';
 if (IN_PLAYER) document.documentElement.classList.add('in-player');
+// Inside the Player there is no tab: say what is true there.
+if (IN_PLAYER) {
+  const fine = document.getElementById('consentFine');
+  if (fine) fine.textContent = 'It gets nothing else, and it stops when you close it.';
+}
 // /run/<hash> opens one release; /run/org/<slug>/<app-id> opens an
 // organisation's app as it is now, and /run/v<line> a public app as it is
 // now (IC-976): the addresses a home screen keeps, so an update reaches it.

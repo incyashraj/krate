@@ -147,6 +147,20 @@
         <data android:scheme="content" android:mimeType="application/octet-stream" />
         <data android:scheme="file" android:mimeType="application/octet-stream" />
       </intent-filter>
+      <!-- Krate's own type, whatever the name: what the hub serves a
+           .krate as (application/vnd.krate), and the older x-krate. A chat
+           (WhatsApp, Telegram, Gmail) hands over content:// with no
+           extension, so the file is known by its bytes once opened
+           (krate_bundle::looks_like_krate), never by its name. -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="content" />
+        <data android:scheme="file" />
+        <data android:mimeType="application/vnd.krate" />
+        <data android:mimeType="application/x-krate" />
+      </intent-filter>
       <intent-filter>
         <action android:name="android.intent.action.VIEW" />
         <category android:name="android.intent.category.DEFAULT" />

@@ -3761,6 +3761,32 @@ fn judge_all(
     Ok((judgement, raw, project_entries))
 }
 
+/// The one media type a .krate travels as: what the hub serves it with,
+/// what the phones' file filters and the iOS document type name, and what
+/// desktop file associations register. `application/x-krate` is read as
+/// the same type where an older install registered it.
+pub const MEDIA_TYPE: &str = "application/vnd.krate";
+
+/// Whether these bytes are a .krate at all, by what is inside and never by
+/// the name: a chat app hands a file over as "nova", typed "data" or
+/// octet-stream, with no extension left (WhatsApp does). A .krate is a ZIP
+/// whose first entry is `krate-profile` (every bundle since profile 2) or,
+/// for an older one, whose central directory names `manifest.toml`.
+/// Cheap: it reads the first and last 64 KB. `open_reader` is still the
+/// judge; this only tells "some other kind of file" from "a damaged app".
+pub fn looks_like_krate(bytes: &[u8]) -> bool {
+    if !bytes.starts_with(b"PK\x03\x04") || bytes.len() < 30 {
+        return false;
+    }
+    let name_len = u16::from_le_bytes([bytes[26], bytes[27]]) as usize;
+    if bytes.get(30..30 + name_len) == Some(PROFILE_ENTRY.as_bytes()) {
+        return true;
+    }
+    let tail = &bytes[bytes.len().saturating_sub(64 * 1024)..];
+    tail.windows(b"manifest.toml".len())
+        .any(|w| w == b"manifest.toml")
+}
+
 pub fn open_reader<R: Read + io::Seek>(reader: R) -> Result<OpenBundle> {
     with_limits(HUB_LIMITS, || open_archive(reader))
 }
@@ -5569,6 +5595,38 @@ mod tests {
     // The same shape with different code, for "the component changed" cases:
     // a change that open must still accept, not garbage it must refuse.
     const OTHER_COMPONENT: &[u8] = include_bytes!("../tests/fixtures/minimal-run-other.wasm");
+
+    /// A .krate is known by what is inside, whatever it is called: a chat
+    /// app hands it over as "nova" with no extension (WhatsApp).
+    #[test]
+    fn a_krate_is_known_by_its_bytes_not_its_name() {
+        let dir = TempDir::new().expect("tempdir");
+        let manifest = write_temp(dir.path(), "manifest.toml", MANIFEST.as_bytes());
+        let component = write_temp(dir.path(), "code.wasm", MINIMAL_COMPONENT);
+        let nova = dir.path().join("nova");
+        pack(&manifest, &component, &nova).expect("pack");
+        let bytes = fs::read(&nova).unwrap();
+        assert!(looks_like_krate(&bytes));
+        // Another ZIP, a picture, a PDF and an empty file are not.
+        let zip = {
+            let out = dir.path().join("photos.zip");
+            let mut w = ZipWriter::new(File::create(&out).unwrap());
+            w.start_file("holiday.jpg", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            w.write_all(b"\xff\xd8\xff").unwrap();
+            w.finish().unwrap();
+            fs::read(&out).unwrap()
+        };
+        assert!(!looks_like_krate(&zip));
+        assert!(!looks_like_krate(b"\xff\xd8\xff\xe0 JFIF"));
+        assert!(!looks_like_krate(b"%PDF-1.7"));
+        assert!(!looks_like_krate(b""));
+        // The hand-written duplicate fixture still reads as a Krate file,
+        // so open is the one that says it is damaged.
+        assert!(looks_like_krate(include_bytes!(
+            "../tests/fixtures/duplicate-from-another-writer.krate"
+        )));
+    }
 
     /// An app made with a newer Krate says so: update Krate, not "fix the
     /// app". The old wording made a person who was simply one version behind

@@ -17,6 +17,7 @@
 //
 // Built without Xcode: scripts/package-ios-web-player.sh.
 
+import CryptoKit
 import UIKit
 import WebKit
 
@@ -534,6 +535,19 @@ final class PaddedLabel: UILabel {
 
 // MARK: - Links
 
+/// The same test as krate_bundle::looks_like_krate: a ZIP whose first entry
+/// is `krate-profile`, or, for an older app, whose last 64 KB name
+/// `manifest.toml`.
+func looksLikeKrate(_ d: Data) -> Bool {
+    let b = [UInt8](d.prefix(64))
+    guard b.count >= 30, b[0] == 0x50, b[1] == 0x4b, b[2] == 0x03, b[3] == 0x04 else { return false }
+    let n = Int(b[26]) | Int(b[27]) << 8
+    if d.count >= 30 + n, String(decoding: d.subdata(in: 30..<(30 + n)), as: UTF8.self) == "krate-profile" {
+        return true
+    }
+    return d.suffix(64 * 1024).range(of: Data("manifest.toml".utf8)) != nil
+}
+
 /// The app a link names: krate.tech/a/<id>, hub.krate.tech/a/<id> or
 /// /run/<64hex>, or the same as krate://hub.krate.tech/a/<id>.
 func linkId(_ url: URL) -> String? {
@@ -552,7 +566,7 @@ struct MetaAnswer: Decodable {
         let author: String?
         let phone: Phone?
     }
-    struct Phone: Decodable { let age: String? }
+    struct Phone: Decodable { let age: String?; let data: [String]? }
     let id: String
     let meta: Meta
 }
@@ -578,7 +592,54 @@ final class AD: UIResponder, UIApplicationDelegate {
     }
 
     func application(_ a: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
-        openLink(url)
+        url.isFileURL ? openFile(url) : openLink(url)
+    }
+
+    /// A .krate sent in a chat (WhatsApp, Telegram, Mail, Messages) and
+    /// opened in Krate from its share sheet. Known by its bytes, never its
+    /// name -- WhatsApp hands it over as "nova", typed data -- and run from
+    /// the hub by its hash, so only an app the hub has checked runs here.
+    func openFile(_ url: URL) -> Bool {
+        let reading = url.startAccessingSecurityScopedResource()
+        defer { if reading { url.stopAccessingSecurityScopedResource() } }
+        guard let bytes = try? Data(contentsOf: url) else {
+            say("Could not open this file", "It could not be read. Ask for it again.")
+            return true
+        }
+        // iOS copied it into Documents/Inbox for us; it is ours to remove.
+        if url.path.contains("/Inbox/") { try? FileManager.default.removeItem(at: url) }
+        guard looksLikeKrate(bytes) else {
+            print("file: not a Krate app (\(bytes.count) bytes)")
+            say("This isn't a Krate app",
+                "It is a different kind of file. Krate opens apps that end in .krate; ask whoever sent it for the app itself.")
+            return true
+        }
+        let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        print("file: a Krate app \(hash.prefix(12))")
+        URLSession.shared.dataTask(with: URL(string: "\(Settings.hub)/meta/\(hash)")!) { [weak self] data, response, _ in
+            let known = (response as? HTTPURLResponse)?.statusCode == 200
+            let meta = data.flatMap { try? JSONDecoder().decode(MetaAnswer.self, from: $0) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard known, let meta else {
+                    self.say("This app isn't on Krate yet",
+                             "On iPhone, Krate opens apps that are published on Krate, where every app is checked. Ask whoever sent it to publish it, then open its link.")
+                    return
+                }
+                self.nav.popToRootViewController(animated: false)
+                self.nav.pushViewController(
+                    AppVC(hash: hash, name: meta.meta.name ?? "App", author: meta.meta.author ?? "",
+                          age: meta.meta.phone?.age ?? "18+", uses: meta.meta.phone?.data ?? []),
+                    animated: true)
+            }
+        }.resume()
+        return true
+    }
+
+    func say(_ title: String, _ words: String) {
+        let alert = UIAlertController(title: title, message: words, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        nav.present(alert, animated: true)
     }
 
     func openLink(_ url: URL) -> Bool {
@@ -591,7 +652,7 @@ final class AD: UIResponder, UIApplicationDelegate {
                 self.nav.popToRootViewController(animated: false)
                 self.nav.pushViewController(
                     AppVC(hash: meta.id, name: meta.meta.name ?? "App", author: meta.meta.author ?? "",
-                          age: meta.meta.phone?.age ?? "18+"),
+                          age: meta.meta.phone?.age ?? "18+", uses: meta.meta.phone?.data ?? []),
                     animated: true)
             }
         }.resume()

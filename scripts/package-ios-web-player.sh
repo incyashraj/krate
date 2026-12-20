@@ -30,8 +30,10 @@ xcrun -sdk "$SDK" swiftc -O -target "$TARGET" -o "$OUT/KratePlayer" \
 [ -x "$OUT/KratePlayer" ] || { echo "error: the Swift build failed" >&2; exit 1; }
 
 # The same plist, icon and document types as the native Player, then what
-# this form adds: its own bundle id, local networking for a hub on this
-# computer, and no file types (it opens apps by link, not by file).
+# this form adds: its own bundle id and local networking for a hub on this
+# computer. A .krate received in a chat opens here too: the Player knows it
+# by its bytes and runs it from the hub by its hash, so only an app the
+# hub has checked runs (crates/player-ios-web/main.swift, openFile).
 ios_app_contents "$OUT" "$PLATFORM"
 P=/usr/libexec/PlistBuddy
 $P -c "Set :CFBundleIdentifier $BUNDLE_ID" "$OUT/Info.plist"
@@ -39,9 +41,6 @@ $P -c "Set :CFBundleExecutable KratePlayer" "$OUT/Info.plist"
 $P -c "Delete :NSAppTransportSecurity" "$OUT/Info.plist" 2>/dev/null || true
 $P -c "Add :NSAppTransportSecurity dict" "$OUT/Info.plist"
 $P -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$OUT/Info.plist"
-$P -c "Delete :CFBundleDocumentTypes" "$OUT/Info.plist" 2>/dev/null || true
-$P -c "Delete :UTExportedTypeDeclarations" "$OUT/Info.plist" 2>/dev/null || true
-$P -c "Delete :LSSupportsOpeningDocumentsInPlace" "$OUT/Info.plist" 2>/dev/null || true
 $P -c "Delete :UIFileSharingEnabled" "$OUT/Info.plist" 2>/dev/null || true
 
 cat > "$OUT/../KratePlayer.entitlements" <<'EOF'

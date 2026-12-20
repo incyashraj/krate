@@ -341,6 +341,10 @@ mod player {
     /// A tapped reminder seen by `reminder_waiting`, for the loop to open.
     static REMINDED: Mutex<Option<String>> = Mutex::new(None);
 
+    /// What a person is told when a file that is no Krate app at all is
+    /// opened in Krate (a photo, a PDF, another ZIP).
+    const NOT_KRATE: &str = "It is a different kind of file. Krate opens apps that end in .krate; ask whoever sent it for the app itself.";
+
     /// Keep a received `.krate` in the library, named for its app, so the
     /// home screen lists it and a newer copy replaces an older one.
     fn receive(path: &Path, library: &Path, data_root: &Path) -> Option<App> {
@@ -350,6 +354,13 @@ mod player {
                 .len();
             if size > MAX_BUNDLE_BYTES {
                 return Err("This file is larger than any Krate app.".to_string());
+            }
+            // Known by its bytes, not its name: WhatsApp hands a .krate
+            // over as "nova", typed data, with no extension left.
+            let bytes =
+                std::fs::read(path).map_err(|_| "The file could not be read.".to_string())?;
+            if !krate_bundle::looks_like_krate(&bytes) {
+                return Err(NOT_KRATE.to_string());
             }
             let open = krate_bundle::open(path).map_err(|err| match err {
                 krate_bundle::BundleError::NeedsNewerKrate { .. } => format!("{err}"),
@@ -374,7 +385,12 @@ mod player {
         match kept {
             Ok(into) => Some(App::Received(into)),
             Err(why) => {
-                notice(data_root, "Could not open this file", &why);
+                let title = if why == NOT_KRATE {
+                    "This isn't a Krate app"
+                } else {
+                    "Could not open this file"
+                };
+                notice(data_root, title, &why);
                 None
             }
         }
