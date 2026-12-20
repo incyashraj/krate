@@ -1775,11 +1775,21 @@ final class StorePageVC: UIViewController {
             t.font = kFont(.subheadline, .medium)
             return t
         }
-        let maker = HitButton(configuration: mc, primaryAction: UIAction { [weak self] _ in showMaker(a.maker, from: self) })
-        maker.contentHorizontalAlignment = .leading
-        maker.isEnabled = !a.maker.id.isEmpty
-        maker.accessibilityIdentifier = "tap:page-maker"
-        maker.accessibilityHint = "Shows the maker's apps"
+        // A maker with no page on the hub (K-1464: an id of null or "") is
+        // their name in words, never a dimmed button that opens nothing.
+        let maker: UIView
+        if a.maker.id.isEmpty {
+            let words = label(mc.title ?? "", .subheadline, .medium, color: .kInk2, lines: 1)
+            words.lineBreakMode = .byTruncatingTail
+            words.accessibilityIdentifier = "tap:page-maker"
+            maker = words
+        } else {
+            let b = HitButton(configuration: mc, primaryAction: UIAction { [weak self] _ in showMaker(a.maker, from: self) })
+            b.contentHorizontalAlignment = .leading
+            b.accessibilityIdentifier = "tap:page-maker"
+            b.accessibilityHint = "Shows the maker's apps"
+            maker = b
+        }
         let cat = label(a.categoryWords.isEmpty ? "App" : a.categoryWords, .subheadline, color: .kInk2, lines: 1)
         let allowed = Settings.allows(a.age)
         let open = studioButton(allowed ? "Open" : "Rated \(a.age)", primary: true, id: "tap:page-open") { [weak self] in
