@@ -9276,7 +9276,8 @@ fn publishing_an_app_again_says_it_updated_and_to_which_version() {
             .arg("publish")
             .arg(&bundle)
             .args(["--hub", &format!("http://{addr}")])
-            .args(["--shot", "/nonexistent.png"])
+            .arg("--shot")
+            .arg(a_store_picture(home.path()))
             .env("HOME", home.path())
             .output()
             .expect("publish");
@@ -9429,7 +9430,8 @@ fn a_big_app_is_published_in_parts_and_a_cut_off_publish_resumes() {
             .arg("publish")
             .arg(&bundle)
             .args(["--hub", &format!("http://{addr}")])
-            .args(["--shot", "/nonexistent.png"])
+            .arg("--shot")
+            .arg(a_store_picture(home.path()))
             .env("HOME", home.path())
             .output()
             .expect("publish")
@@ -29146,7 +29148,8 @@ fn publishing_an_unsigned_older_app_signs_it_first() {
             .arg("publish")
             .arg(&older)
             .args(["--hub", &format!("http://{addr}")])
-            .args(["--shot", "/nonexistent.png"])
+            .arg("--shot")
+            .arg(a_store_picture(home.path()))
             .env("HOME", home.path())
             .output()
             .expect("publish")
@@ -29543,4 +29546,21 @@ fn the_newest_engine_brings_older_installed_apps_along() {
     // The sweep is recorded, so the next command does not run it again.
     let record = std::fs::read_to_string(home.path().join(".krate/engine-sweep.json")).unwrap();
     assert!(record.contains("\"fingerprint\""), "{record}");
+}
+
+/// A small computer-shaped PNG for `publish --shot`, so a publish test does
+/// not render the app headless for its store pictures (IC-1015). A missing
+/// file is refused before anything is sent now, so it can no longer stand
+/// in for "no picture".
+fn a_store_picture(dir: &std::path::Path) -> std::path::PathBuf {
+    let path = dir.join("store-picture.png");
+    let file = std::fs::File::create(&path).expect("picture file");
+    let mut encoder = png::Encoder::new(file, 160, 100);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().expect("png header");
+    writer
+        .write_image_data(&vec![0x40u8; 160 * 100 * 3])
+        .expect("png body");
+    path
 }

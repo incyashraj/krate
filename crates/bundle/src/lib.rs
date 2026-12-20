@@ -45,7 +45,7 @@ pub mod design;
 pub mod imports;
 /// What an app says about itself for a store listing (IC-1015).
 pub mod listing;
-pub use listing::{Age, Listing, LISTING_ENTRY, LISTING_FILE, LISTING_NAME};
+pub use listing::{Age, Listing, ShotPlan, LISTING_ENTRY, LISTING_FILE, LISTING_NAME};
 
 use krate_manifest::Manifest;
 use tempfile::TempDir;

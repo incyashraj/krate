@@ -37,6 +37,8 @@ import { endForDeletion } from "./account-sessions.js";
 import { endConnectorGrants } from "./mcp-oauth.js";
 import { eraseSync, syncSummary } from "./account-sync.js";
 import { webPackKey } from "./web-player.js";
+import { deleteShots } from "./phone-store.js";
+import { indexHold } from "./phone-index.js";
 
 export const CONFIRM_PHRASE = "delete my account";
 /// The sign-in a deletion needs: made within the last half hour.
@@ -368,6 +370,8 @@ async function removeBuild(env, deps, who, hash) {
   const org = head && head.customMetadata && head.customMetadata.org;
   if (!org) await env.BUNDLES.delete(hash);
   await env.BUNDLES.delete(`shot:${hash}`);
+  await deleteShots(env, hash);
+  await indexHold(env, hash).catch(() => 0);
   await env.BUNDLES.delete(`icon:${hash}`);
   await env.BUNDLES.delete(webPackKey(hash));
   for (const length of [12, 16]) {

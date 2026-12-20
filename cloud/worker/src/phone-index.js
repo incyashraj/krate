@@ -19,6 +19,7 @@ const SUMMARY_MAX = 140;
 const DATA_LINES_MAX = 12;
 const DATA_LINE_MAX = 160;
 const INDEX_MAX = 5000;
+const BUILDS_KEPT = 20;
 
 /// The rating four answers give, or null while one is unanswered. The same
 /// rule as crates/bundle/src/listing.rs Listing::rating.
@@ -222,6 +223,17 @@ export class PhoneIndex {
       const url = String(body.url || "");
       if (!url) return Response.json({ error: "no url" }, { status: 400 });
       if (body.row) {
+        // The builds this row has stood for (IC-1015): a curated pick names
+        // a build, and after an update the store front still finds its app.
+        const was = this.sql.exec("SELECT row FROM apps WHERE url = ?", url).toArray()[0];
+        const before = was ? JSON.parse(was.row) : null;
+        const builds = [...new Set([...((before && before.builds) || (before ? [before.hash] : [])), String(body.hash || "")])]
+          .filter(Boolean)
+          .slice(-BUILDS_KEPT);
+        // And when the app first came out: its first row's day, kept
+        // through every update, beside the day of this one.
+        const since = (before && (before.since || before.published)) || body.row.published;
+        body.row = { ...body.row, builds, since };
         this.sql.exec(
           "INSERT INTO apps (url, hash, row, at) VALUES (?, ?, ?, ?) " +
             "ON CONFLICT(url) DO UPDATE SET hash = excluded.hash, row = excluded.row, at = excluded.at",
@@ -241,6 +253,17 @@ export class PhoneIndex {
         this.sql.exec("DELETE FROM apps WHERE url = ?", url);
       }
       out = { ok: true };
+    } else if (pathname === "/shots") {
+      // An app's pictures arrived after its publish (IC-1015): every row
+      // standing for that build wears them.
+      const hash = String(body.hash || "");
+      let changed = 0;
+      for (const r of this.sql.exec("SELECT url, row FROM apps WHERE hash = ?", hash).toArray()) {
+        const row = { ...JSON.parse(r.row), shots: body.shots || [], shot: body.shot || null };
+        this.sql.exec("UPDATE apps SET row = ? WHERE url = ?", JSON.stringify(row), r.url);
+        changed += 1;
+      }
+      out = { changed };
     } else if (pathname === "/hold") {
       const before = this.sql.exec("SELECT COUNT(*) AS n FROM apps WHERE hash = ?", String(body.hash || "")).toArray()[0].n;
       this.sql.exec("DELETE FROM apps WHERE hash = ?", String(body.hash || ""));
@@ -271,9 +294,50 @@ async function index(env, path, body) {
   return answer.json();
 }
 
+/// The words a person reads for a shelf id: the publish screen's own
+/// (crates/bundle/src/publish-screen.json, held equal by a test).
+export const CATEGORY_WORDS = {
+  games: "Games",
+  productivity: "Productivity",
+  tools: "Tools",
+  media: "Media",
+  learning: "Learning",
+  apps: "Other",
+};
+
+/// Who made an app, as the store shows them (IC-1015). `id` is what the
+/// maker page is asked by: a GitHub-vouched maker's own login, which is
+/// theirs alone, else a fixed id worked out from the account, which says
+/// nothing about it. An email sign-in's login is only the part before the
+/// @, which two people can share, so it never names a maker page.
+export async function makerOf(meta) {
+  const verified = Boolean(meta.author_url);
+  const login = String(meta.author_login || "");
+  let id = verified && login ? login.toLowerCase() : "";
+  if (!id) {
+    const owner = String(meta.owner || meta.author_login || meta.author || "");
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`maker:${owner}`)));
+    id = `k${[...digest.slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+  }
+  return { id, name: String(meta.author || login || "").slice(0, 80), avatar_url: String(meta.avatar_url || ""), verified };
+}
+
+/// What an app may do, in the validator's plain words: only what a person
+/// is asked for, as /meta lists it.
+export function canDo(capabilities) {
+  return (Array.isArray(capabilities) ? capabilities : [])
+    .filter((c) => c && c.asks !== false)
+    .map((c) => String(c.words || c.cap || "").trim())
+    .filter(Boolean)
+    .filter((w, i, all) => all.indexOf(w) === i)
+    .slice(0, 16);
+}
+
 /// Put an app on the index, or take it off when it no longer passes. Keyed
-/// by the app's own link, so a new version replaces its row.
-export async function indexPut(env, { url, hash, meta, phone, icon }) {
+/// by the app's own link, so a new version replaces its row. The row holds
+/// everything the store shows for the app (IC-1015), so a shelf, a search
+/// and an app page read one list and nothing else.
+export async function indexPut(env, { url, hash, meta, phone, icon, shots }) {
   const row = phone.listed
     ? {
         url,
@@ -283,14 +347,71 @@ export async function indexPut(env, { url, hash, meta, phone, icon }) {
         ...(icon || {}),
         name: String(meta.name || "Untitled app").slice(0, 80),
         summary: phone.listing.summary,
+        description: String(meta.description || "").slice(0, 400),
         category: phone.listing.category,
         age: phone.age,
         data: phone.listing.data,
         author: meta.author || "",
+        maker: await makerOf(meta),
+        can_do: canDo(meta.capabilities),
+        size: Number(meta.size) || 0,
+        version: String(meta.version || "").slice(0, 32),
+        version_n: Number(meta.version_n) || 1,
+        notes: String(meta.notes || "").slice(0, 500),
         published: meta.published || Math.floor(Date.now() / 1000),
+        shots: (shots && shots.shots) || [],
+        shot: (shots && shots.shot) || null,
       }
     : null;
   await index(env, "/put", { url, hash, row });
+}
+
+/// An app's pictures, on every row that stands for its build.
+export async function indexShots(env, hash, { shots, shot }) {
+  return (await index(env, "/shots", { hash, shots, shot })).changed;
+}
+
+/// Every row on the index, newest first.
+export async function indexRows(env) {
+  return (await index(env, "/list")).rows;
+}
+
+/// How big an app is, in the words a store page shows.
+export function sizeWords(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} bytes`;
+  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1).replace(/\.0$/, "")} MB`;
+}
+
+/// One app as every store list shows it: a row on a shelf, a search
+/// result, a maker's app. The same shape everywhere, so a Player draws one
+/// kind of tile.
+export function card(row) {
+  const id = row.hash;
+  const shots = Array.isArray(row.shots) ? row.shots : [];
+  return {
+    id,
+    hash: id,
+    url: row.url,
+    name: row.name,
+    summary: row.summary,
+    category: row.category,
+    category_words: CATEGORY_WORDS[row.category] || CATEGORY_WORDS.apps,
+    age: row.age,
+    icon: row.icon,
+    icon_own: Boolean(row.icon_own),
+    author: row.author || (row.maker && row.maker.name) || "",
+    maker: row.maker || { id: "", name: row.author || "", avatar_url: "", verified: false },
+    shot: row.shot || (shots[0] && shots[0].url) || null,
+    shots,
+    size: row.size || 0,
+    size_words: sizeWords(row.size),
+    version: row.version || "",
+    published: row.since || row.published,
+    updated: row.published,
+    data: row.data || [],
+  };
 }
 
 /// A report takes an app off the index at once. Its link keeps working.
@@ -305,11 +426,11 @@ export async function phoneIndex(env, url) {
   const category = String(url.searchParams.get("category") || "");
   const limit = parseInt(String(url.searchParams.get("age") || "18").replace("+", ""), 10);
   const over = (age) => parseInt(String(age), 10) > (Number.isFinite(limit) ? limit : 18);
-  const apps = (await index(env, "/list")).rows.filter(
+  const apps = (await indexRows(env)).filter(
     (r) =>
       (!category || r.category === category) &&
       !over(r.age) &&
       (!q || `${r.name} ${r.summary} ${r.author}`.toLowerCase().includes(q)),
   );
-  return { apps: apps.slice(0, 500), categories: CATEGORIES };
+  return { apps: apps.slice(0, 500).map(card), categories: CATEGORIES };
 }

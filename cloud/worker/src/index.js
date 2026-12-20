@@ -137,7 +137,8 @@ import { getKrateRoute, getOptions } from "./get-krate.js";
 // ... and its sign-in and builds (IC-989 phase 2).
 import { oauthRoute, bearerOf, connectorsRoute } from "./mcp-oauth.js";
 import { appLinksRoute, playerLink } from "./app-links.js";
-import { declarationOf, judgeDeclaration, withScreen, screenOf, biggerWhy, indexPut, indexHold, phoneIndex, BIGGER_SCREENS } from "./phone-index.js";
+import { declarationOf, judgeDeclaration, withScreen, screenOf, biggerWhy, indexPut, indexHold, indexRows, phoneIndex, BIGGER_SCREENS } from "./phone-index.js";
+import { NOTES_MAX, pngSize, shotsFor, readShots, shotsAnswer, putNumberedShot, notedLegacyShot, getNumberedShot, deleteShots, phoneStore, phoneSearch, phoneMaker, phoneApp } from "./phone-store.js";
 import { fetchGuide, buildAllowance, noteBuild, compile as compileOnBuilder, jobStatus, jobFile, readRecord, writeRecord } from "./mcp-build.js";
 export { SyncAccount };
 // The organisation store (IC-946), one SQLite-backed Durable Object per
@@ -740,6 +741,21 @@ export default {
       if (request.method === "GET" && pathname === "/phone/apps") {
         return cors(json(await phoneIndex(env, url)));
       }
+      // The Krate store on a phone (IC-1015): its front, its search, a
+      // maker's page and an app's page, all from the phones' index.
+      if (request.method === "GET" && pathname === "/phone/store") {
+        return cors(json(await phoneStore(env, url)));
+      }
+      if (request.method === "GET" && pathname === "/phone/search") {
+        return cors(json(await phoneSearch(env, url)));
+      }
+      if (request.method === "GET" && pathname.startsWith("/phone/maker/")) {
+        const page = await phoneMaker(env, url, decodeURIComponent(pathname.slice("/phone/maker/".length)));
+        return cors(page ? json(page) : text("no apps from this maker on phones", 404));
+      }
+      if (request.method === "GET" && pathname.startsWith("/phone/app/")) {
+        return cors(await phoneAppPage(env, url, pathname.slice("/phone/app/".length)));
+      }
       if (request.method === "GET" && pathname === "/apps") {
         // The gallery lists KV twice per answer and every visit asks, so the
         // answer is kept two minutes per query (listBudget).
@@ -776,6 +792,16 @@ export default {
         // must work for UNLISTED apps too: possession of the link is the
         // access, exactly like the bytes themselves.
         return cors(await meta(pathname.slice(6), env));
+      }
+      // Several pictures per app, phone and computer (IC-1015).
+      {
+        const numbered = /^\/shot\/([0-9a-f]{64})\/(\d{1,2})$/.exec(pathname);
+        if (numbered && request.method === "POST") {
+          return cors(await putShotN(request, url, numbered[1], Number(numbered[2]), env));
+        }
+        if (numbered && request.method === "GET") {
+          return cors((await getNumberedShot(env, numbered[1], Number(numbered[2]))) || text("not found", 404));
+        }
       }
       if (request.method === "POST" && pathname.startsWith("/shot/")) {
         return cors(await putShot(request, pathname.slice(6), env));
@@ -1432,6 +1458,8 @@ function listingFields(request) {
     succession: (header(request, "x-krate-succession") || "").slice(0, 16_384),
     // The declaration the maker confirmed on a publish screen (IC-1015).
     listing: (textHeader(request, "x-krate-listing") || "").slice(0, 16_384),
+    // What is new in this version, for the store page (IC-1015).
+    notes: (textHeader(request, "x-krate-notes") || "").slice(0, NOTES_MAX),
   };
 }
 
@@ -1613,6 +1641,11 @@ async function admitJudged(env, { identity, judgement, hash, size, fields, store
     avatar_url: identity.avatar_url || "",
     published: Math.floor(Date.now() / 1000),
     size,
+    // The store page's version and "What's new" (IC-1015): the version the
+    // manifest names, and what the maker said changed (`krate publish
+    // --notes`).
+    version: String((judgement.manifest && judgement.manifest.app && judgement.manifest.app.version) || "").slice(0, 32),
+    notes: String(fields.notes || "").trim().slice(0, NOTES_MAX),
     // What the app declares it needs, so its page can show the permissions
     // BEFORE anyone downloads it. This is the one thing a Krate listing has
     // that an app store listing does not, and it was not being stored at
@@ -1831,7 +1864,15 @@ async function admitJudged(env, { identity, judgement, hash, size, fields, store
   // under the app's own link so a new version replaces its row.
   if (meta.phone) {
     try {
-      await indexPut(env, { url: result.url, hash, meta, phone: meta.phone, icon: await iconOf(env, base, hash) });
+      await indexPut(env, {
+        url: result.url,
+        hash,
+        meta,
+        phone: meta.phone,
+        icon: await iconOf(env, base, hash),
+        // Pictures these bytes already have: a republish of the same file.
+        shots: shotsAnswer(base, hash, await readShots(env, hash)),
+      });
     } catch (_) {
       // A quota day: the app is live at its link; the next publish lists it.
     }
@@ -1892,7 +1933,65 @@ async function putShot(request, hash, env) {
   await env.BUNDLES.put(`shot:${hash}`, body, {
     httpMetadata: { contentType: "image/png" },
   });
+  // The store's list of pictures knows it as one of its own (IC-1015).
+  await notedLegacyShot(env, (env.PUBLIC_BASE || "").replace(/\/$/, ""), hash, body).catch(() => null);
   return json({ ok: true });
+}
+
+/// One of an app's pictures (IC-1015): POST /shot/<hash>/<n>, n from 0 to
+/// 7, `?kind=phone|desktop` (else its shape says), `?fresh=1` on the first
+/// of a new set. The app's maker, or the desk filling pictures in for apps
+/// published before there were several.
+async function putShotN(request, url, hash, n, env) {
+  const identity = await verifyGitHub(request, env);
+  if (!identity) return text("sign in first", 401);
+  const desk = await isAdmin(request, env);
+  if (!desk) {
+    const owned = await ownedApp(hash, identity, env);
+    if (owned.error) return owned.error;
+  } else if (!(await env.APPS.get(`app:${hash}`))) {
+    return text("publish the app first -- images belong to a listing", 404);
+  }
+  const read = await readBounded(request, 4 * 1024 * 1024 + 1);
+  if (read.tooLarge) return text("a picture must be a PNG under 4 MiB", 413);
+  const base = (env.PUBLIC_BASE || "").replace(/\/$/, "");
+  const out = await putNumberedShot(env, base, hash, n, read.body, {
+    kind: url.searchParams.get("kind") || "",
+    fresh: url.searchParams.get("fresh") === "1",
+  });
+  if (out.status !== 200) return text(out.error, out.status);
+  return json(out);
+}
+
+/// An app's page in the store (IC-1015), for any app a link reaches: listed
+/// on phones or not, the page says which.
+async function phoneAppPage(env, url, ref) {
+  const found = await findListing(decodeURIComponent(ref), env);
+  if (!found) return text("not found", 404);
+  if (found.takedown) return takedownResponse(found.takedown, env);
+  if (found.row.unlisted) {
+    // A link-only app has no store page: its link is its page.
+    return text("this app is shared by link only", 404);
+  }
+  const base = (env.PUBLIC_BASE || "").replace(/\/$/, "");
+  const [shots, icon, version, opens] = await Promise.all([
+    shotsFor(env, base, found.hash),
+    iconOf(env, base, found.hash),
+    versionInfo(env, found.hash, base),
+    cachedOpens(env),
+  ]);
+  return json(await phoneApp(env, url, found, { base, shots, icon, version, opens }));
+}
+
+/// Opens per app over 30 days, kept ten minutes: an app page asks for its
+/// "You might also like" shelf, and the analytics query is not per visit.
+async function cachedOpens(env) {
+  const res = await cachedPublic(env, "/__opens-30d", 600, async () => json(Object.fromEntries(await openCounts(env))));
+  try {
+    return new Map(Object.entries(await res.json()));
+  } catch (_) {
+    return new Map();
+  }
 }
 
 /// Receive one support report: a zip the studio built after the person
@@ -2282,6 +2381,9 @@ async function unpublish(request, hash, env) {
   await env.APPS.delete(`owner:${hash}`);
   await env.BUNDLES.delete(hash);
   await env.BUNDLES.delete(`shot:${hash}`);
+  await deleteShots(env, hash);
+  // A removed app is off the phones' store too (IC-1015).
+  await indexHold(env, hash).catch(() => 0);
   await env.BUNDLES.delete(`icon:${hash}`);
   // The tab Player's copy, made the first time someone opened it in a tab.
   await env.BUNDLES.delete(webPackKey(hash));
@@ -2561,9 +2663,12 @@ async function takedownPut(request, hash, env) {
     appeal: { state: "none" },
   };
   await env.APPS.put(`takedown:${hash}`, JSON.stringify(record));
+  // Off the phones' store at once, whatever the scope (IC-1015).
+  await indexHold(env, hash).catch(() => 0);
   if (scope === "listing-and-bytes") {
     await env.BUNDLES.delete(hash);
     await env.BUNDLES.delete(`shot:${hash}`);
+    await deleteShots(env, hash);
     await env.BUNDLES.delete(`icon:${hash}`);
   }
   // A blocked update is recoverable (IC-669, 1311): when it is the version
@@ -2803,6 +2908,9 @@ async function purgeBundle(request, hash, env) {
   await env.APPS.delete(`owner:${hash}`);
   await env.BUNDLES.delete(hash);
   await env.BUNDLES.delete(`shot:${hash}`);
+  await deleteShots(env, hash);
+  // A removed app is off the phones' store too (IC-1015).
+  await indexHold(env, hash).catch(() => 0);
   await env.BUNDLES.delete(`icon:${hash}`);
   for (let length = 8; length <= 32; length += 1) {
     await env.APPS.delete(`alias:${hash.slice(0, length)}`);
@@ -3271,11 +3379,13 @@ async function meta(ref, env) {
   if (found.takedown) return takedownResponse(found.takedown, env);
   const { hash, row: m } = found;
   const base = (env.PUBLIC_BASE || "").replace(/\/$/, "");
-  const shot = await env.BUNDLES.head(`shot:${hash}`);
+  // Every picture, phone ones first, and the one older pages show (IC-1015).
+  const { shots, shot } = await shotsFor(env, base, hash);
   return json({
     id: hash,
     url: `${base}/a/${hash}`,
-    shot: shot ? `${base}/shot/${hash}` : null,
+    shot,
+    shots,
     // Its own icon, else the Krate document icon: always an address.
     ...(await iconOf(env, base, hash)),
     meta: {
@@ -3286,6 +3396,10 @@ async function meta(ref, env) {
       avatar_url: m.avatar_url || "",
       size: m.size,
       published: m.published,
+      // The store page's facts (IC-1015): the app's own version, what is
+      // new in it, in the maker's words.
+      version: m.version || "",
+      notes: m.notes || "",
       // The permissions, so /app/?a=<hash> can list them before anyone
       // downloads anything. Empty for apps published before this shipped,
       // and the page says "not recorded" rather than "asks for nothing" --
@@ -3349,6 +3463,76 @@ async function phoneBackfill(env, body) {
     }
   }
   return { checked, changed, failing, cursor: page.list_complete ? null : page.cursor, done: page.list_complete };
+}
+
+/// Phone pictures for apps on the phones' list that have none (IC-1015),
+/// a page of the index at a time: POST { cursor, limit } until done. Each
+/// app's old single picture joins its list first; then the build service
+/// renders the phone frames (`krate shots`, the same as a publish makes)
+/// and they are kept like a maker's own. Pictures are R2 and the index is
+/// its Durable Object, so a whole run writes nothing to KV.
+async function phoneShotsBackfill(env, body) {
+  const base = (env.PUBLIC_BASE || "").replace(/\/$/, "");
+  const rows = await indexRows(env);
+  const start = Math.max(0, Math.floor(Number(body.cursor) || 0));
+  const limit = Math.min(Math.max(Math.floor(Number(body.limit) || 3), 1), 10);
+  const page = rows.slice(start, start + limit);
+  const builder = String(env.KRATE_BUILDER_URL || "").replace(/\/$/, "");
+  const renders = Boolean(builder && env.KRATE_BUILDER_SECRET);
+  const out = { checked: 0, had: 0, legacy: 0, rendered: 0, waiting: [], failed: [], kv_writes: 0 };
+  for (const row of page) {
+    out.checked += 1;
+    const hash = row.hash;
+    const m = await readShots(env, hash);
+    if (!m.legacy && !m.copied) {
+      const head = await env.BUNDLES.get(`shot:${hash}`, { range: { offset: 0, length: 24 } }).catch(() => null);
+      const size = head ? pngSize(new Uint8Array(await head.arrayBuffer())) : null;
+      if (size) {
+        await notedLegacyShot(env, base, hash, new Uint8Array(await (await env.BUNDLES.get(`shot:${hash}`)).arrayBuffer()));
+        m.legacy = size;
+        out.legacy += 1;
+      }
+    }
+    if (shotsAnswer(base, hash, m).shots.some((s) => s.kind === "phone")) {
+      out.had += 1;
+      continue;
+    }
+    if (!renders) {
+      out.waiting.push({ hash, name: row.name, url: row.url });
+      continue;
+    }
+    let made = null;
+    try {
+      const res = await fetch(`${builder}/shots`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-krate-builder": env.KRATE_BUILDER_SECRET },
+        body: JSON.stringify({ hash }),
+        signal: AbortSignal.timeout(150_000),
+      });
+      made = res.ok ? await res.json() : { error: (await res.text()).slice(0, 200) };
+    } catch (e) {
+      made = { error: String((e && e.message) || e).slice(0, 200) };
+    }
+    const phones = ((made && made.shots) || []).filter((s) => s && s.kind === "phone" && typeof s.png === "string");
+    if (!phones.length) {
+      out.failed.push({ hash, name: row.name, why: (made && made.error) || "no phone frames came back" });
+      continue;
+    }
+    // After whatever the app already has, so nothing of the maker's goes.
+    const taken = new Set(m.list.map((s) => s.n));
+    let n = 0;
+    for (const shot of phones) {
+      while (taken.has(n)) n += 1;
+      if (n >= 8) break;
+      const bytes = Uint8Array.from(atob(shot.png), (c) => c.charCodeAt(0));
+      const put = await putNumberedShot(env, base, hash, n, bytes, { kind: "phone", fresh: false });
+      if (put.status === 200) taken.add(n);
+    }
+    out.rendered += 1;
+  }
+  const next = start + page.length;
+  const done = next >= rows.length;
+  return { ...out, cursor: done ? null : next, done, total: rows.length };
 }
 
 /// { n, current, newer, app_url } for a build on a line, else null.
@@ -5747,6 +5931,7 @@ async function bigStart(request, env) {
       category: shelfOf(ask.category),
       // The maker key's handover, as the one-request door takes it (K-1290).
       succession: String(ask.succession || "").slice(0, 16_384),
+      notes: String(ask.notes || "").slice(0, NOTES_MAX),
     },
     status: "uploading",
     created: Math.floor(Date.now() / 1000),
@@ -6912,7 +7097,7 @@ function cors(response) {
   headers.set("access-control-allow-methods", "GET, POST, PUT, DELETE, OPTIONS");
   headers.set(
     "access-control-allow-headers",
-    "authorization, content-type, x-krate-name, x-krate-description, x-krate-category, x-krate-session, x-krate-version, x-krate-os, x-krate-note, x-krate-unlisted, x-krate-quiet, x-krate-encoding, idempotency-key",
+    "authorization, content-type, x-krate-name, x-krate-description, x-krate-category, x-krate-notes, x-krate-session, x-krate-version, x-krate-os, x-krate-note, x-krate-unlisted, x-krate-quiet, x-krate-encoding, idempotency-key",
   );
   // A page script cannot read a response header it was not shown. The 429
   // from the anonymous wall (K-767) carries `retry-after`, and without this
@@ -8328,6 +8513,11 @@ async function adminApi(request, pathname, env) {
   // POST { cursor } until it answers done.
   if (route === "phone/backfill" && request.method === "POST") {
     return json(await phoneBackfill(env, body));
+  }
+  // Phone pictures for apps published before there were any (IC-1015):
+  // POST { cursor, limit } until it answers done.
+  if (route === "phone/shots" && request.method === "POST") {
+    return json(await phoneShotsBackfill(env, body));
   }
   if (route === "overview") {
     const users = await env.APPS.list({ prefix: "user:", limit: 1000 });

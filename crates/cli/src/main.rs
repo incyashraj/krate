@@ -43,6 +43,7 @@ mod rust_toolchain;
 mod sdk;
 mod sdk_reference;
 mod speech_model;
+mod store_shots;
 mod style;
 mod trace;
 mod tui;
@@ -1097,6 +1098,23 @@ enum Command {
         command: org::OrgCommand,
     },
 
+    /// Render the pictures an app's store page shows: three on a phone
+    /// (402x874 points at 3x) and one on a computer (1280x800 at 2x), the
+    /// moments of its first seconds that differ most. `[[shots]]` in its
+    /// listing.toml picks other moments, or steps to take first. `krate
+    /// publish` makes and sends the same pictures.
+    Shots {
+        /// The .krate to photograph.
+        bundle: PathBuf,
+
+        /// Folder for phone-1.png ... and desktop-1.png.
+        #[arg(long, short, default_value = "store-shots")]
+        out: PathBuf,
+
+        /// Print what was made as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Upload a .krate to a hub and print a URL anyone can `krate run`.
     ///
     /// The bundle is stored by the hash of its bytes, so republishing the
@@ -1125,10 +1143,21 @@ enum Command {
         #[arg(long)]
         name: Option<String>,
 
-        /// PNG to use as the listing screenshot. Without it the app's first
-        /// frame is rendered headless and used automatically.
-        #[arg(long)]
-        shot: Option<PathBuf>,
+        /// A picture for the app's store page, up to 8: repeat it. A tall
+        /// PNG is a phone's picture and a wide one a computer's. Without
+        /// any, Krate takes three phone pictures and one computer picture
+        /// of the app itself, headless (`krate shots` shows them first).
+        #[arg(long, value_name = "PNG")]
+        shot: Vec<PathBuf>,
+
+        /// A phone picture whatever its shape (up to 8 with --shot).
+        #[arg(long, value_name = "PNG")]
+        phone_shot: Vec<PathBuf>,
+
+        /// What is new in this version, for the app's store page: a line or
+        /// a few ("Search your notes. Dark mode.").
+        #[arg(long, value_name = "TEXT")]
+        notes: Option<String>,
 
         /// Small square PNG logo for the listing (under 512 KiB).
         #[arg(long)]
@@ -1147,7 +1176,7 @@ enum Command {
         /// bundle must be signed by the organisation's root key or a release
         /// key it delegated; it is released only when someone else with
         /// approve authority approves its digest, and never listed publicly.
-        #[arg(long, value_name = "SLUG", conflicts_with_all = ["unlisted", "shot", "icon", "source", "notices"])]
+        #[arg(long, value_name = "SLUG", conflicts_with_all = ["unlisted", "shot", "phone_shot", "icon", "source", "notices"])]
         org: Option<String>,
 
         /// The app's declaration as the maker confirmed it on a publish
@@ -2520,6 +2549,8 @@ fn run() -> Result<u8> {
             description,
             name,
             shot,
+            phone_shot,
+            notes,
             icon,
             source,
             notices,
@@ -2540,16 +2571,21 @@ fn run() -> Result<u8> {
                 hub.as_deref(),
                 description.as_deref(),
                 name.as_deref(),
-                shot.as_deref(),
+                &Pictures {
+                    any: shot,
+                    phone: phone_shot,
+                },
                 icon.as_deref(),
                 unlisted,
                 Attachments {
                     source: source.as_deref(),
                     notices: notices.as_deref(),
                     listing: listing.as_deref(),
+                    notes: notes.as_deref(),
                 },
             ),
         },
+        Command::Shots { bundle, out, json } => shots_command(&bundle, &out, json),
         Command::Org { hub, command } => org::run(command, hub.as_deref()),
         Command::Create {
             request,
@@ -9868,7 +9904,10 @@ pub(crate) fn publish_bundle_for_tui(bundle: &Path, description: Option<&str>) -
         None,
         description,
         None,
-        None,
+        &Pictures {
+            any: Vec::new(),
+            phone: Vec::new(),
+        },
         None,
         false,
         Attachments::default(),
@@ -10020,6 +10059,85 @@ struct Attachments<'a> {
     notices: Option<&'a Path>,
     /// The declaration a publish screen confirmed (IC-1015), JSON.
     listing: Option<&'a str>,
+    /// What is new in this version, for the store page (IC-1015).
+    notes: Option<&'a str>,
+}
+
+/// The pictures a publish was given (IC-1015): `--shot`, phone or computer
+/// by shape, and `--phone-shot`, a phone's whatever its shape.
+struct Pictures {
+    any: Vec<PathBuf>,
+    phone: Vec<PathBuf>,
+}
+
+/// `krate shots`: render an app's store pictures into a folder.
+fn shots_command(bundle: &Path, out: &Path, json: bool) -> Result<u8> {
+    if !krate_bundle::is_bundle_path(bundle) {
+        anyhow::bail!("not a .krate bundle: {}", bundle.display());
+    }
+    if !json {
+        println!("Taking the store pictures of {} ...", bundle.display());
+    }
+    let shots = store_shots::render(bundle, out, store_shots::quick_check_beside(bundle))?;
+    if json {
+        let list: Vec<serde_json::Value> = shots
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "path": s.path,
+                    "kind": if s.phone { "phone" } else { "desktop" },
+                    "w": s.w,
+                    "h": s.h,
+                    "moment": s.moment,
+                })
+            })
+            .collect();
+        println!("{}", serde_json::json!({ "shots": list }));
+    } else if shots.is_empty() {
+        println!(
+            "No pictures: the app drew nothing headless. Give your own with              `krate publish --shot picture.png`."
+        );
+    } else {
+        for s in &shots {
+            println!(
+                "  {}  {}x{}  {}, {}",
+                s.path.display(),
+                s.w,
+                s.h,
+                if s.phone { "phone" } else { "computer" },
+                s.moment
+            );
+        }
+    }
+    Ok(if shots.is_empty() { 1 } else { 0 })
+}
+
+/// The pictures to send for a publish, in the order given: phone ones as
+/// they were marked or shaped. Too many or not a PNG is said before
+/// anything leaves.
+fn given_pictures(pictures: &Pictures) -> Result<Vec<(Vec<u8>, bool)>> {
+    let total = pictures.any.len() + pictures.phone.len();
+    if total > store_shots::SHOTS_MAX {
+        anyhow::bail!(
+            "a store page holds {} pictures; {total} were given",
+            store_shots::SHOTS_MAX
+        );
+    }
+    let mut out = Vec::new();
+    for (path, marked) in pictures
+        .phone
+        .iter()
+        .map(|p| (p, true))
+        .chain(pictures.any.iter().map(|p| (p, false)))
+    {
+        let bytes = fs::read(path).with_context(|| format!("could not read {}", path.display()))?;
+        let Some((w, h)) = store_shots::png_size(&bytes) else {
+            anyhow::bail!("{} is not a PNG", path.display());
+        };
+        let bytes = store_shots::fit_for_upload(&bytes)?;
+        out.push((bytes, marked || store_shots::is_phone_shape(w, h)));
+    }
+    Ok(out)
 }
 
 /// The declaration an app is published with: what it says about itself
@@ -10218,11 +10336,13 @@ fn publish_bundle(
     hub_override: Option<&str>,
     description: Option<&str>,
     name_override: Option<&str>,
-    shot_override: Option<&Path>,
+    pictures: &Pictures,
     icon: Option<&Path>,
     unlisted: bool,
     attachments: Attachments,
 ) -> Result<u8> {
+    // The pictures given, checked before anything leaves the machine.
+    let given = given_pictures(pictures)?;
     // Only upload something that is actually a bundle. Catching it here means a
     // wrong path fails locally with a clear message instead of round-tripping
     // to the hub to be rejected.
@@ -10234,6 +10354,9 @@ fn publish_bundle(
     }
     // Out for use, so signed as its maker first when it is not signed yet
     // (IC-983): the same bytes then go out every time it is published.
+    // A quick check beside the file the person named puts one store
+    // picture in the state its task ends in (IC-1015).
+    let quick_check = store_shots::quick_check_beside(bundle);
     let going_out = maker_key::sign_for_going_out(bundle)?;
     let bundle = going_out.path.as_path();
     let bytes =
@@ -10328,6 +10451,11 @@ fn publish_bundle(
     if let Some(description) = description {
         request = request.set("X-Krate-Description", &percent_encode_text(description));
     }
+    // What is new in this version, for the store page (IC-1015).
+    if let Some(notes) = attachments.notes.map(str::trim).filter(|n| !n.is_empty()) {
+        let notes: String = notes.chars().take(500).collect();
+        request = request.set("X-Krate-Notes", &percent_encode_text(&notes));
+    }
     request = request.set(
         "X-Krate-Category",
         classify_app(&app_name, description.unwrap_or("")),
@@ -10403,9 +10531,12 @@ fn publish_bundle(
             }
         }
     }
+    // The store pictures it names are made here, not judged there.
+    let mut declared = listing.clone();
+    declared.shots.clear();
     request = request.set(
         "X-Krate-Listing",
-        &percent_encode_text(&serde_json::to_string(&listing)?),
+        &percent_encode_text(&serde_json::to_string(&declared)?),
     );
     if let Some(identity) = &identity {
         // The hub verifies this against GitHub rather than trusting a name in
@@ -10441,6 +10572,7 @@ fn publish_bundle(
             "description": description.unwrap_or(""),
             "category": classify_app(&app_name, description.unwrap_or("")),
             "unlisted": unlisted,
+            "notes": attachments.notes.unwrap_or(""),
         });
         Some(publish_big(
             &hub,
@@ -10517,37 +10649,61 @@ fn publish_bundle(
                 .set("Content-Type", "image/png")
                 .send_bytes(png);
         };
-        // A hand-picked screenshot wins; otherwise render the app's own
-        // first frame headless.
-        if let Some(path) = shot_override {
-            if let Ok(png) = fs::read(path) {
-                upload_png("shot", &png, 2 * 1024 * 1024);
-            }
+        // The store page's pictures (IC-1015): the ones given, else three
+        // phone pictures and one computer picture of the app itself,
+        // rendered headless. Each goes to /shot/<id>/<n>; the first says
+        // it starts a new set, so a republish leaves no old picture behind.
+        let pictures: Vec<(Vec<u8>, bool)> = if !given.is_empty() {
+            given
         } else {
-            let shot =
-                std::env::temp_dir().join(format!("krate-publish-shot-{}.png", std::process::id()));
-            let ok = std::process::Command::new(
-                std::env::current_exe().unwrap_or_else(|_| "krate".into()),
-            )
-            .arg("run")
-            .arg(bundle)
-            .args(["--shoot"])
-            .arg(&shot)
-            // Publishing takes a preview picture. That is Krate looking at
-            // the app, not a person running it, so the app gets only what it
-            // needs to paint (IC-221).
-            .args(["--for-screenshot", "--", "quick"])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-            if ok {
-                if let Ok(png) = fs::read(&shot) {
-                    upload_png("shot", &png, 2 * 1024 * 1024);
-                }
-                let _ = fs::remove_file(&shot);
+            println!("Taking the store pictures (three on a phone, one on a computer) ...");
+            let folder =
+                std::env::temp_dir().join(format!("krate-publish-shots-{}", std::process::id()));
+            let made = store_shots::render(bundle, &folder, quick_check).unwrap_or_default();
+            let read: Vec<(Vec<u8>, bool)> = made
+                .iter()
+                .filter_map(|s| fs::read(&s.path).ok().map(|png| (png, s.phone)))
+                .collect();
+            let _ = fs::remove_dir_all(&folder);
+            read
+        };
+        let mut sent = (0usize, 0usize);
+        let mut old_hub = false;
+        for (n, (png, phone)) in pictures.iter().enumerate() {
+            if old_hub {
+                break;
             }
+            let route = format!(
+                "{}/shot/{id}/{n}?kind={}{}",
+                hub.trim_end_matches('/'),
+                if *phone { "phone" } else { "desktop" },
+                if n == 0 { "&fresh=1" } else { "" }
+            );
+            let answer = krate_http::post(&route)
+                .set("Authorization", &format!("Bearer {}", identity.token))
+                .set("Content-Type", "image/png")
+                .send_bytes(png);
+            // A hub from before several pictures takes one, as it did.
+            if matches!(answer, Err(ureq::Error::Status(404, _))) && n == 0 {
+                old_hub = true;
+                let first = pictures
+                    .iter()
+                    .find(|(_, phone)| !phone)
+                    .or(pictures.first());
+                if let Some((png, _)) = first {
+                    upload_png("shot", png, 2 * 1024 * 1024);
+                }
+                continue;
+            }
+            let ok = answer.is_ok();
+            if ok && *phone {
+                sent.0 += 1;
+            } else if ok {
+                sent.1 += 1;
+            }
+        }
+        if sent != (0, 0) {
+            println!("Store pictures: {} phone, {} computer.", sent.0, sent.1);
         }
         if let Some(path) = icon {
             if let Ok(png) = fs::read(path) {
@@ -19122,6 +19278,12 @@ fn check_window_libraries() -> Result<()> {
 #[cfg(any(not(unix), target_os = "macos"))]
 fn check_window_libraries() -> Result<()> {
     Ok(())
+}
+
+/// Where a named profile's stores live under Krate's own home: a store
+/// picture's run keeps nothing it saved (IC-1015).
+pub(crate) fn profile_dir(profile: &str) -> PathBuf {
+    profile_home(&krate_home(), profile)
 }
 
 /// Where a profile's stores live. `default` is the home itself, so the paths
