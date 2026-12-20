@@ -1420,11 +1420,14 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
 /// words.
 final class WelcomeCell: UICollectionViewCell {
     let panel = Panel(radius: Theme.card, color: .kSurface)
-    let glyph = UIImageView(image: UIImage(systemName: "paperplane", withConfiguration: UIImage.SymbolConfiguration(textStyle: .title2)))
-    let title = label("Open an app someone sent you", .title3, .semibold)
+    /// The plane sits in its own soft tile, which clips it: the glide reads
+    /// as a message leaving and a new one arriving, and the tile never
+    /// stands empty beside the title.
+    let tile = UIView()
+    let glyph = UIImageView(image: UIImage(systemName: "paperplane.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 19, weight: .semibold)))
+    let spinner = UIActivityIndicatorView(style: .medium)
+    let title = label("Open an app someone sent you", .headline, .semibold)
     let words = label("", .subheadline, color: .kInk2)
-    let opening = label("Opening the link\u{2026}", .footnote, .medium, color: .kAccent, lines: 1)
-    let line = BootLine()
     var buttons: UIStackView!
     var store: UIButton!
     var file: UIButton!
@@ -1435,27 +1438,35 @@ final class WelcomeCell: UICollectionViewCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         panel.layer.borderWidth = 1
+        tile.backgroundColor = .kAccentSoft
+        tile.layer.cornerRadius = 12
+        tile.layer.cornerCurve = .continuous
+        tile.clipsToBounds = true
         glyph.tintColor = .kAccent
         glyph.contentMode = .center
         glyph.accessibilityIdentifier = "welcome:plane"
-        glyph.setContentHuggingPriority(.required, for: .horizontal)
-        glyph.setContentCompressionResistancePriority(.required, for: .horizontal)
+        spinner.color = .kAccent
+        spinner.hidesWhenStopped = true
+        for v in [glyph, spinner] as [UIView] {
+            tile.addSubview(v)
+            v.translatesAutoresizingMaskIntoConstraints = false
+            v.centerXAnchor.constraint(equalTo: tile.centerXAnchor).isActive = true
+            v.centerYAnchor.constraint(equalTo: tile.centerYAnchor).isActive = true
+        }
         title.accessibilityTraits = .header
         file = studioButton("Open a file", primary: false, image: UIImage(systemName: "folder"), id: "tap:open-file") { Router.pickFile() }
         store = studioButton("Browse the Store", primary: true, id: "tap:to-store") { Router.tabs?.selectedIndex = 1 }
         buttons = stack([store, file], spacing: 10)
         buttons.distribution = .fillEqually
-        let head = stack([glyph, title], axis: .horizontal, spacing: 10, align: .center)
-        let state = stack([line, opening], spacing: 6)
-        line.heightAnchor.constraint(equalToConstant: 2).isActive = true
-        state.isHidden = true
-        let s = stack([head, words, state, buttons], spacing: 6)
-        s.setCustomSpacing(14, after: words)
-        s.setCustomSpacing(14, after: state)
+        let text = stack([title, words], spacing: 3)
+        let head = stack([tile, text], axis: .horizontal, spacing: 12, align: .top)
+        let s = stack([head, buttons], spacing: 16)
         contentView.addSubview(panel)
         panel.addSubview(s)
-        for v in [panel, s] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false }
+        for v in [panel, s, tile] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false }
         NSLayoutConstraint.activate([
+            tile.widthAnchor.constraint(equalToConstant: 44),
+            tile.heightAnchor.constraint(equalToConstant: 44),
             panel.topAnchor.constraint(equalTo: contentView.topAnchor),
             panel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             panel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
@@ -1480,12 +1491,22 @@ final class WelcomeCell: UICollectionViewCell {
     }
     required init?(coder: NSCoder) { nil }
 
+    /// A reused card never keeps a plane caught mid-glide.
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        glyph.layer.removeAllAnimations()
+        glyph.transform = .identity
+        glyph.alpha = 1
+    }
+
     /// Full: the whole sentence, the buttons stacked. Compact: one short
     /// line, the buttons side by side (stacked again at the biggest text).
     func show(compact c: Bool) {
         compact = c
-        words.text = c ? "Tap a Krate link in any chat, or open a .krate file."
-            : "Tap a Krate link in Messages, WhatsApp or Mail, or open a .krate file from Files. It opens here in seconds."
+        if !busy {
+            words.text = c ? "Tap a Krate link in any chat, or open a .krate file."
+                : "Tap a Krate link in Messages, WhatsApp or Mail, or open a .krate file from Files. It opens here in seconds."
+        }
         let big = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         buttons.axis = c && !big ? .horizontal : .vertical
         store.configuration?.title = c && !big ? "Store" : "Browse the Store"
@@ -1519,36 +1540,42 @@ final class WelcomeCell: UICollectionViewCell {
     }
 
     /// Off to the top right on --ease, back in from the bottom left on
-    /// --spring: a message sent, 1.1 s in all.
+    /// --spring: a message sent, 1.1 s in all. The tile clips it, and the
+    /// plane always ends whole and in place.
     func glide() {
-        guard seen, !Motion.off, glyph.layer.animationKeys() == nil else { return }
+        guard seen, !Motion.off, !busy, glyph.layer.animationKeys() == nil else { return }
         Motion.run(0.45, Motion.curve(0.55, 0, 0.9, 0.4), {
-            self.glyph.transform = Motion.moved(16, -12, 0.85)
-            self.glyph.alpha = 0
+            self.glyph.transform = Motion.moved(30, -30, 0.9)
         }, done: {
-            UIView.performWithoutAnimation { self.glyph.transform = Motion.moved(-14, 10, 0.85) }
+            UIView.performWithoutAnimation { self.glyph.transform = Motion.moved(-30, 30, 0.9) }
             Motion.run(Motion.enter + 0.2, Motion.spring, delay: 0.1, {
                 self.glyph.transform = .identity
-                self.glyph.alpha = 1
-            }, done: { if self.busy { self.glide() } })
+            }, done: { self.glyph.transform = .identity; self.glyph.alpha = 1 })
         })
     }
 
-    /// A link is being read: the loading line and its words, and the
-    /// plane flies until it opens.
+    /// A link is being read: the plane gives way to a spinner in its tile
+    /// and the line under the title says so, in place. Nothing else moves.
     func opening(_ on: Bool) {
+        guard busy != on else { return }
         busy = on
-        let state = line.superview as? UIStackView
-        guard state?.isHidden == on else { return }
         if on {
-            state?.isHidden = false
-            Motion.lgIn(state ?? line)
-            glide()
+            glyph.layer.removeAllAnimations()
+            glyph.transform = .identity
+            Motion.run(Motion.fade, Motion.ease, { self.glyph.alpha = 0 })
+            spinner.startAnimating()
+            UIView.transition(with: words, duration: Motion.fade, options: .transitionCrossDissolve) {
+                self.words.text = "Opening the link\u{2026}"
+                self.words.textColor = .kAccent
+            }
         } else {
-            Motion.run(Motion.fade, Motion.ease, { state?.alpha = 0 }, done: { state?.isHidden = true; state?.alpha = 1 })
+            spinner.stopAnimating()
+            Motion.run(Motion.fade, Motion.ease, { self.glyph.alpha = 1 })
+            UIView.transition(with: words, duration: Motion.fade, options: .transitionCrossDissolve) {
+                self.words.textColor = .kInk2
+                self.show(compact: self.compact)
+            }
         }
-        // The list measures the card again for its new height.
-        (superview as? UICollectionView)?.collectionViewLayout.invalidateLayout()
     }
 }
 
