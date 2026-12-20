@@ -15,7 +15,7 @@
 /// of KV's 1,000 writes a day. The old single `shot:<hash>` stays what it
 /// was, for every page that already shows it.
 
-import { CATEGORIES, CATEGORY_WORDS, card, indexRows, indexShots, sizeWords } from "./phone-index.js";
+import { CATEGORIES, CATEGORY_WORDS, card, indexRows, indexShots, makerOrName, sizeWords } from "./phone-index.js";
 import { REPORT_REASONS } from "./receive.js";
 
 export const SHOTS_MAX = 8;
@@ -325,6 +325,7 @@ export async function phoneStore(env, url) {
 /// newest first. Null when they have none listed.
 export async function phoneMaker(env, url, id) {
   const want = String(id || "").toLowerCase();
+  if (!want) return null;
   const apps = (await rowsFor(env, url)).filter((r) => r.maker && r.maker.id === want);
   if (!apps.length) return null;
   return { maker: apps[0].maker, apps: apps.map(card), total: apps.length };
@@ -345,7 +346,9 @@ export async function phoneApp(env, url, found, { base, shots, icon, version, op
   const phone = m.phone || null;
   const category = (listed && listed.category) || (phone && phone.listing && phone.listing.category) || m.category || "apps";
   const caps = Array.isArray(m.capabilities) ? m.capabilities.filter((c) => c && c.asks !== false) : [];
-  const maker = listed ? listed.maker : null;
+  // A maker the index can find, or none: a row from before makerOf
+  // (K-1464) names its maker but has no page to link to.
+  const maker = listed && listed.maker && listed.maker.id ? listed.maker : null;
   const app = {
     id: hash,
     url: listed ? listed.url : m.line ? `${base}/a/${m.line}` : `${base}/a/${hash}`,
@@ -364,7 +367,7 @@ export async function phoneApp(env, url, found, { base, shots, icon, version, op
     published: (listed && (listed.since || listed.published)) || m.published,
     updated: m.published,
     notes: String(m.notes || ""),
-    maker: maker || { id: "", name: m.author || "", avatar_url: m.avatar_url || "", verified: Boolean(m.author_url) },
+    maker: maker || makerOrName(null, { name: m.author, avatar_url: m.avatar_url, verified: Boolean(m.author_url) }),
     can_do: caps.map((c) => String(c.words || c.cap)).filter((w, i, all) => w && all.indexOf(w) === i),
     data: (phone && phone.listing && phone.listing.data) || [],
     screen: m.screen ? { fits: m.screen.fits !== false } : null,

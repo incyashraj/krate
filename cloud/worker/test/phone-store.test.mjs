@@ -362,6 +362,135 @@ test("the backfill gives listed apps phone pictures a page at a time, writing no
   assert.equal(again.body.had, 2);
 });
 
+/* K-1464: rows written before makerOf (5ea01e335) had no maker, so every
+ * answer named one with an empty id and the Player's maker tap opened
+ * nothing. The old row is made the way the old code made it: the same row
+ * with no maker, put on the index directly. */
+const indexDo = (env) => env.PHONE_INDEX.get(env.PHONE_INDEX.idFromName("phones"));
+async function makeOld(env, hash) {
+  const rows = (await (await indexDo(env).fetch("https://phone-index/list")).json()).rows;
+  const row = rows.find((r) => r.hash === hash);
+  const { maker, builds, since, ...old } = row;
+  const put = await indexDo(env).fetch("https://phone-index/put", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ url: row.url, hash, row: old }),
+  });
+  assert.equal(put.status, 200);
+  return row;
+}
+const indexed = async (env) => (await (await indexDo(env).fetch("https://phone-index/list")).json()).rows;
+
+/* Every maker an answer carries: a real id with its page, or none at all. */
+function makersIn(body) {
+  const out = [];
+  const walk = (v) => {
+    if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === "object") {
+      if (v.maker && typeof v.maker === "object") out.push(v.maker);
+      Object.values(v).forEach(walk);
+    }
+  };
+  walk(body);
+  return out;
+}
+
+test("an answer never carries an empty maker id, and links a maker only when it has a page (K-1464)", async () => {
+  const env = hubEnv();
+  const one = await publish(env, "alice", fixture("notes-0.1.0.krate"), { name: "Tide Notes" });
+  const two = await publish(env, "alice", fixture("bounce-signed.krate"), { name: "Bounce", listing: declared({ category: "games", summary: "A ball" }) });
+  await makeOld(env, one.body.id);
+  await makeOld(env, two.body.id);
+  const answers = [
+    (await call(env, null, "GET", "/phone/store")).body,
+    (await call(env, null, "GET", "/phone/apps")).body,
+    (await call(env, null, "GET", "/phone/search?q=alice")).body,
+    (await call(env, null, "GET", `/phone/app/${one.body.id}`)).body,
+  ];
+  const makers = answers.flatMap(makersIn);
+  assert.ok(makers.length >= 5, `makers seen: ${makers.length}`);
+  for (const m of makers) {
+    assert.notEqual(m.id, "", `an empty maker id: ${JSON.stringify(m)}`);
+    assert.equal(m.id, null, "an old row has no maker page to name");
+    assert.equal(m.name, "alice", "its maker is still named");
+  }
+  const page = answers[3];
+  assert.equal(page.links.maker, null, "no link to a maker page the index cannot find");
+  assert.deepEqual(page.more_from_maker, []);
+  assert.equal(answers[2].total, 2, "search still finds the maker's apps by name");
+});
+
+test("reindex gives an old row its maker from the stored record, keeps its place, and a rerun writes nothing (K-1464)", async () => {
+  const env = hubEnv({ KRATE_ADMINS: "boss" });
+  const one = await publish(env, "alice", fixture("notes-0.1.0.krate"), { name: "Tide Notes" });
+  const two = await publish(env, "bob", fixture("notes-0.3.0.krate"), { name: "Bob List" });
+  const three = await publish(env, "sam@example.com", fixture("notes-0.2.0.krate"), { name: "Sam List" });
+  const fresh = await indexed(env);
+  const old = await makeOld(env, one.body.id);
+  await makeOld(env, three.body.id);
+  const before = await indexed(env);
+  assert.equal(before.filter((r) => !r.maker).length, 2, "two rows as the old code wrote them");
+  assert.equal((await call(env, null, "GET", "/phone/maker/alice")).status, 404, "before: alice's page finds nothing");
+
+  let writes = 0;
+  const put = env.APPS.put;
+  env.APPS.put = async (k, v, o) => {
+    if (!/^(session|user|token):/.test(k)) writes += 1;
+    return put(k, v, o);
+  };
+  assert.equal((await call(env, "alice", "POST", "/admin/api/phone/reindex", { json: {} })).status, 404, "the desk only");
+  const first = await call(env, "boss", "POST", "/admin/api/phone/reindex", { json: { limit: 2 } });
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(first.body.done, false);
+  assert.equal(first.body.cursor, 2);
+  const rest = await call(env, "boss", "POST", "/admin/api/phone/reindex", { json: { cursor: first.body.cursor, limit: 2 } });
+  assert.equal(rest.body.done, true);
+  assert.equal(rest.body.cursor, null);
+  assert.equal(first.body.checked + rest.body.checked, 3);
+  assert.equal(first.body.changed + rest.body.changed, 2, "the two old rows, and not the one already right");
+  assert.deepEqual([...first.body.skipped, ...rest.body.skipped], []);
+  assert.equal(writes, 0, "no KV writes");
+
+  // Each row is what a publish today writes, in the same place on the list.
+  const after = await indexed(env);
+  assert.deepEqual(after.map((r) => r.hash), before.map((r) => r.hash), "every row keeps its place");
+  const byHash = (rows) => Object.fromEntries(rows.map((r) => [r.hash, r]));
+  assert.deepEqual(byHash(after), byHash(fresh), "every row equals the one its publish wrote");
+  const repaired = after.find((r) => r.hash === one.body.id);
+  assert.deepEqual(repaired.maker, { id: "alice", name: "alice", avatar_url: "", verified: true });
+  assert.equal(repaired.since, old.since, "its first day stays");
+  assert.deepEqual(repaired.builds, old.builds);
+
+  // The maker's page finds the repaired maker, and the app page links it.
+  const page = await call(env, null, "GET", "/phone/maker/alice");
+  assert.equal(page.status, 200);
+  assert.deepEqual(page.body.apps.map((a) => a.name), ["Tide Notes"]);
+  const app = (await call(env, null, "GET", `/phone/app/${one.body.id}`)).body;
+  assert.equal(app.app.maker.id, "alice");
+  assert.equal(app.links.maker, "https://hub.example/phone/maker/alice");
+  const sam = (await call(env, null, "GET", "/phone/apps")).body.apps.find((a) => a.name === "Sam List");
+  assert.match(sam.maker.id, /^k[0-9a-f]{16}$/);
+  assert.equal((await call(env, null, "GET", `/phone/maker/${sam.maker.id}`)).body.apps[0].name, "Sam List");
+
+  // A rerun reads and changes nothing.
+  const again = await call(env, "boss", "POST", "/admin/api/phone/reindex", { json: { limit: 100 } });
+  assert.deepEqual([again.body.checked, again.body.changed, again.body.unchanged, again.body.done], [3, 0, 3, true]);
+  assert.deepEqual(await indexed(env), after);
+  assert.ok(two.body.id);
+});
+
+test("reindex never takes a row off: a row whose record is gone is reported and left (K-1464)", async () => {
+  const env = hubEnv({ KRATE_ADMINS: "boss" });
+  const one = await publish(env, "alice", fixture("notes-0.1.0.krate"), { name: "Tide Notes" });
+  await makeOld(env, one.body.id);
+  await env.APPS.delete(`app:${one.body.id}`);
+  const out = await call(env, "boss", "POST", "/admin/api/phone/reindex", { json: {} });
+  assert.equal(out.status, 200, JSON.stringify(out.body));
+  assert.equal(out.body.changed, 0);
+  assert.deepEqual(out.body.skipped.map((s) => [s.hash, s.why]), [[one.body.id, "no stored record"]]);
+  assert.equal((await indexed(env)).length, 1);
+});
+
 test("the store's category words are the publish screen's", () => {
   const screen = JSON.parse(readFileSync(join(here, "..", "..", "..", "crates", "bundle", "src", "publish-screen.json"), "utf8"));
   assert.deepEqual(Object.entries(CATEGORY_WORDS), screen.categories);

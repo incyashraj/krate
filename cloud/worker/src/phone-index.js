@@ -264,6 +264,27 @@ export class PhoneIndex {
         changed += 1;
       }
       out = { changed };
+    } else if (pathname === "/repair") {
+      // A row rewritten from its app's stored record (phone/reindex, K-1464).
+      // Only the row for the same build is touched, it keeps its place on
+      // the list, its first day and the builds it stood for, and it is
+      // written only when it changed, so a rerun costs reads.
+      const url = String(body.url || "");
+      const hash = String(body.hash || "");
+      const was = this.sql.exec("SELECT hash, row FROM apps WHERE url = ?", url).toArray()[0];
+      if (!was || !body.row || was.hash !== hash) {
+        out = { changed: false, gone: !was, moved: Boolean(was) && was.hash !== hash };
+      } else {
+        const before = JSON.parse(was.row);
+        const row = {
+          ...body.row,
+          builds: before.builds || [before.hash || hash].filter(Boolean),
+          since: before.since || before.published || body.row.published,
+        };
+        const changed = canonical(row) !== canonical(before);
+        if (changed) this.sql.exec("UPDATE apps SET row = ? WHERE url = ?", JSON.stringify(row), url);
+        out = { changed };
+      }
     } else if (pathname === "/hold") {
       const before = this.sql.exec("SELECT COUNT(*) AS n FROM apps WHERE hash = ?", String(body.hash || "")).toArray()[0].n;
       this.sql.exec("DELETE FROM apps WHERE hash = ?", String(body.hash || ""));
@@ -280,6 +301,20 @@ export class PhoneIndex {
     }
     return Response.json(out);
   }
+}
+
+/// A value as JSON with every object's keys in order, so two rows that say
+/// the same thing compare equal however they were built.
+function canonical(v) {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (v && typeof v === "object") {
+    return `{${Object.keys(v)
+      .filter((k) => v[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(v);
 }
 
 async function index(env, path, body) {
@@ -338,7 +373,23 @@ export function canDo(capabilities) {
 /// everything the store shows for the app (IC-1015), so a shelf, a search
 /// and an app page read one list and nothing else.
 export async function indexPut(env, { url, hash, meta, phone, icon, shots }) {
-  const row = phone.listed
+  await index(env, "/put", { url, hash, row: await phoneRow({ url, hash, meta, phone, icon, shots }) });
+}
+
+/// Rewrite an app's row from its stored record, with the same inputs the
+/// publish door gives indexPut (K-1464: rows written before makerOf had no
+/// maker, so the store could not link one). The row keeps its place, its
+/// first day and its builds; nothing is written when nothing changed, and
+/// a row a newer build has replaced is left alone. Never takes a row off.
+export async function indexRepair(env, { url, hash, meta, phone, icon, shots }) {
+  const row = await phoneRow({ url, hash, meta, phone, icon, shots });
+  if (!row) return { changed: false, unlisted: true };
+  return index(env, "/repair", { url, hash, row });
+}
+
+/// The row the index holds for an app, or null when it is not on the list.
+async function phoneRow({ url, hash, meta, phone, icon, shots }) {
+  return phone && phone.listed
     ? {
         url,
         hash,
@@ -363,7 +414,20 @@ export async function indexPut(env, { url, hash, meta, phone, icon, shots }) {
         shot: (shots && shots.shot) || null,
       }
     : null;
-  await index(env, "/put", { url, hash, row });
+}
+
+/// Who made an app, as an answer carries it. A row from before makerOf
+/// (K-1464) has only a name: its id is null, never "", so no maker page
+/// is offered for a maker the index cannot find, and a Player shows the
+/// name as words rather than a link that opens nothing.
+export function makerOrName(maker, { name = "", avatar_url = "", verified = false } = {}) {
+  if (maker && typeof maker === "object" && maker.id) return maker;
+  return {
+    id: null,
+    name: String((maker && maker.name) || name || ""),
+    avatar_url: String((maker && maker.avatar_url) || avatar_url || ""),
+    verified: Boolean((maker && maker.verified) || verified),
+  };
 }
 
 /// An app's pictures, on every row that stands for its build.
@@ -402,7 +466,7 @@ export function card(row) {
     icon: row.icon,
     icon_own: Boolean(row.icon_own),
     author: row.author || (row.maker && row.maker.name) || "",
-    maker: row.maker || { id: "", name: row.author || "", avatar_url: "", verified: false },
+    maker: makerOrName(row.maker, { name: row.author }),
     shot: row.shot || (shots[0] && shots[0].url) || null,
     shots,
     size: row.size || 0,

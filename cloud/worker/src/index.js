@@ -137,7 +137,7 @@ import { getKrateRoute, getOptions } from "./get-krate.js";
 // ... and its sign-in and builds (IC-989 phase 2).
 import { oauthRoute, bearerOf, connectorsRoute } from "./mcp-oauth.js";
 import { appLinksRoute, playerLink } from "./app-links.js";
-import { declarationOf, judgeDeclaration, withScreen, screenOf, biggerWhy, indexPut, indexHold, indexRows, phoneIndex, BIGGER_SCREENS } from "./phone-index.js";
+import { declarationOf, judgeDeclaration, withScreen, screenOf, biggerWhy, indexPut, indexRepair, indexHold, indexRows, phoneIndex, BIGGER_SCREENS } from "./phone-index.js";
 import { NOTES_MAX, pngSize, shotsFor, readShots, shotsAnswer, putNumberedShot, notedLegacyShot, getNumberedShot, deleteShots, phoneStore, phoneSearch, phoneMaker, phoneApp } from "./phone-store.js";
 import { fetchGuide, buildAllowance, noteBuild, compile as compileOnBuilder, jobStatus, jobFile, readRecord, writeRecord } from "./mcp-build.js";
 export { SyncAccount };
@@ -3471,6 +3471,56 @@ async function phoneBackfill(env, body) {
     }
   }
   return { checked, changed, failing, cursor: page.list_complete ? null : page.cursor, done: page.list_complete };
+}
+
+/// Every row on the phones' index rewritten from its app's stored record
+/// (K-1464), a page of the index at a time: POST { cursor, limit } until
+/// done. A row written before makerOf had no maker, so the store named one
+/// it could not link; this gives each row what a publish today would, from
+/// the same inputs the publish door hands indexPut. A row keeps its place
+/// and first day, only a changed row is written (so a rerun costs reads),
+/// and nothing is taken off: a row whose record is gone or says it is off
+/// the list is reported, for the desk to decide. Reads KV, writes none.
+async function phoneReindex(env, body) {
+  const base = (env.PUBLIC_BASE || "").replace(/\/$/, "");
+  const rows = await indexRows(env);
+  const start = Math.max(0, Math.floor(Number(body.cursor) || 0));
+  const limit = Math.min(Math.max(Math.floor(Number(body.limit) || 25), 1), 100);
+  const page = rows.slice(start, start + limit);
+  const out = { checked: 0, changed: 0, unchanged: 0, skipped: [] };
+  for (const row of page) {
+    out.checked += 1;
+    const hash = String(row.hash || "");
+    let meta = null;
+    try {
+      meta = JSON.parse((await env.APPS.get(`app:${hash}`)) || "null");
+    } catch (_) {
+      meta = null;
+    }
+    const why = !meta || typeof meta !== "object"
+      ? "no stored record"
+      : !meta.phone || !meta.phone.listed
+        ? "its record says it is off the phones' list"
+        : null;
+    if (why) {
+      out.skipped.push({ hash, name: row.name || "", url: row.url, why });
+      continue;
+    }
+    const answer = await indexRepair(env, {
+      url: row.url,
+      hash,
+      // A record with no day of its own keeps the row's, so a rerun matches.
+      meta: meta.published ? meta : { ...meta, published: row.published },
+      phone: meta.phone,
+      icon: await iconOf(env, base, hash),
+      shots: shotsAnswer(base, hash, await readShots(env, hash)),
+    });
+    if (answer.changed) out.changed += 1;
+    else if (answer.gone || answer.moved) out.skipped.push({ hash, name: row.name || "", url: row.url, why: answer.gone ? "left the list during the run" : "a newer build replaced it during the run" });
+    else out.unchanged += 1;
+  }
+  const next = start + page.length;
+  return { ...out, cursor: next < rows.length ? next : null, done: next >= rows.length, total: rows.length };
 }
 
 /// Phone pictures for apps on the phones' list that have none (IC-1015),
@@ -8625,6 +8675,11 @@ async function adminApi(request, pathname, env) {
   // POST { cursor } until it answers done.
   if (route === "phone/backfill" && request.method === "POST") {
     return json(await phoneBackfill(env, body));
+  }
+  // Every phones' index row rewritten from its app's record (K-1464):
+  // POST { cursor, limit } until it answers done.
+  if (route === "phone/reindex" && request.method === "POST") {
+    return json(await phoneReindex(env, body));
   }
   // Phone pictures for apps published before there were any (IC-1015):
   // POST { cursor, limit } until it answers done.
