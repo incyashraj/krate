@@ -212,6 +212,38 @@ pub unsafe extern "C" fn krate_judged_component(ptr: *const u8, len: u32) -> *mu
     out
 }
 
+/// The design a bundle's app pins, for the phones' index (IC-1015):
+/// `{"ok":true,"pinned":[[w,h],...],"unread":false,"phone_scale":0.42|null,
+/// "fits_phone":false}` read from the judged component's code, or
+/// `{"ok":false,"problem":"..."}` when the bundle does not pass judgement.
+pub fn design_to_json(bytes: &[u8]) -> String {
+    match judged_component(bytes) {
+        Ok(component) => {
+            let design = krate_bundle::design::read(&component);
+            serde_json::json!({
+                "ok": true,
+                "pinned": design.pinned,
+                "unread": design.unread,
+                "phone_scale": design.phone_scale(),
+                "fits_phone": design.fits_phone(),
+            })
+            .to_string()
+        }
+        Err(problem) => serde_json::json!({ "ok": false, "problem": problem }).to_string(),
+    }
+}
+
+/// [`design_to_json`] over the `len` bytes at `ptr`, answered the way
+/// [`krate_judge`] answers.
+///
+/// # Safety
+/// As [`krate_judge`].
+#[no_mangle]
+pub unsafe extern "C" fn krate_design(ptr: *const u8, len: u32) -> *mut u8 {
+    let bytes = std::slice::from_raw_parts(ptr, len as usize);
+    answer(design_to_json(bytes))
+}
+
 /// [`revocations_to_json`] over the `len` bytes at `ptr`, answered the way
 /// [`krate_judge`] answers.
 ///

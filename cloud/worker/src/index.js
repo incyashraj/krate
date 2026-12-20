@@ -136,7 +136,7 @@ import { getKrateRoute, getOptions } from "./get-krate.js";
 // ... and its sign-in and builds (IC-989 phase 2).
 import { oauthRoute, bearerOf, connectorsRoute } from "./mcp-oauth.js";
 import { appLinksRoute, playerLink } from "./app-links.js";
-import { declarationOf, judgeDeclaration, indexPut, indexHold, phoneIndex } from "./phone-index.js";
+import { declarationOf, judgeDeclaration, withScreen, screenOf, biggerWhy, indexPut, indexHold, phoneIndex, BIGGER_SCREENS } from "./phone-index.js";
 import { fetchGuide, buildAllowance, noteBuild, compile as compileOnBuilder, jobStatus, jobFile, readRecord, writeRecord } from "./mcp-build.js";
 export { SyncAccount };
 // The organisation store (IC-946), one SQLite-backed Durable Object per
@@ -185,6 +185,16 @@ function judgedComponent(bytes) {
   } catch (err) {
     return validatorCrashed("krate_judged_component", err);
   }
+}
+
+/// The design the bundle's app pins, read from its code by the validator
+/// (IC-1015): `{ ok, pinned, unread, phone_scale, fits_phone }`. A
+/// validator from before this reading answers nothing, and the app is
+/// judged as one that pins none.
+function designOf(bytes) {
+  const v = validator();
+  if (typeof v.krate_design !== "function") return null;
+  return callValidator("krate_design", bytes);
 }
 
 function callValidator(name, bytes) {
@@ -1381,7 +1391,12 @@ async function publish(request, env) {
   // the maker published, against the content rules and what the app does.
   const caps = (judged.judgement.manifest && judged.judgement.manifest.capabilities) || [];
   const declaration = await declarationOf(fields.listing, body, caps);
-  const phone = judgeDeclaration(declaration, { caps, name: fields.name || (judged.judgement.manifest.app || {}).name, unlisted: fields.unlisted });
+  // And whether it reads on a phone at all: a layout pinned at a desktop
+  // size is kept off the phones' list, and still opens from its link.
+  const phone = withScreen(
+    judgeDeclaration(declaration, { caps, name: fields.name || (judged.judgement.manifest.app || {}).name, unlisted: fields.unlisted }),
+    designOf(body),
+  );
   if (phone.listed && phone.listing.category && fields.category === "apps") fields.category = phone.listing.category;
   if (phone.listed && !fields.description) fields.description = phone.listing.summary;
   const admitted = await admitJudged(env, {
@@ -1391,7 +1406,7 @@ async function publish(request, env) {
     size: body.length,
     fields,
     store: () => storeBundle(env, hash, body),
-    extra: { phone },
+    extra: { phone, screen: phone.screen },
   });
   // What a browser tab runs for this release, made once, now (IC-956).
   // Best effort: a component the transpiler refuses still publishes, and
@@ -3253,6 +3268,7 @@ async function meta(ref, env) {
     meta: {
       name: m.name,
       description: m.description,
+      category: m.category || "",
       author: m.author,
       avatar_url: m.avatar_url || "",
       size: m.size,
@@ -3270,11 +3286,56 @@ async function meta(ref, env) {
       phone: m.phone
         ? { listed: !!m.phone.listed, age: m.phone.age || null, data: (m.phone.listing && m.phone.listing.data) || [] }
         : null,
+      // Whether it reads on a phone (the screen check): a Player's app page
+      // says these words for one that does not. Null when not yet checked.
+      screen: screenAnswer(m.screen || (m.phone && m.phone.screen)),
     },
     // Which version of its app this build is, and the app's own link
     // (IC-976): a page holding an older build can say a newer one exists.
     version: await versionInfo(env, hash, base),
   });
+}
+
+/// A listing's screen check as a page reads it, or null when not checked.
+function screenAnswer(screen) {
+  if (!screen) return null;
+  const fits = screen.fits !== false;
+  return { fits, scale: screen.scale ?? null, words: fits ? null : BIGGER_SCREENS };
+}
+
+/// The screen check for apps published before it (IC-1015): one page of
+/// listings at a time, each judged from its own bundle exactly as the
+/// publish door judges a new one. An app that does not read on a phone
+/// leaves the phones' list, and its listing records why; its link is
+/// untouched. Writes only a listing that changed, so a rerun costs reads.
+async function phoneBackfill(env, body) {
+  const page = await env.APPS.list({ prefix: "app:", cursor: body.cursor || undefined, limit: Math.min(Number(body.limit) || 25, 100) });
+  const failing = [];
+  let checked = 0;
+  let changed = 0;
+  for (const key of page.keys) {
+    const hash = key.name.slice(4);
+    if (!/^[0-9a-f]{64}$/.test(hash)) continue;
+    const row = JSON.parse((await env.APPS.get(key.name)) || "null");
+    if (!row || typeof row !== "object" || row.big) continue;
+    const object = await env.BUNDLES.get(hash);
+    if (!object) continue;
+    const screen = screenOf(designOf(new Uint8Array(await object.arrayBuffer())));
+    checked += 1;
+    if (!screen.fits) failing.push({ hash, name: row.name || "", size: screen.size, scale: screen.scale });
+    const before = JSON.stringify([row.screen, row.phone]);
+    row.screen = screen;
+    if (row.phone) {
+      row.phone = { ...row.phone, screen };
+      if (!screen.fits && row.phone.listed) row.phone = { ...row.phone, listed: false, why: biggerWhy(screen) };
+    }
+    if (!screen.fits) await indexHold(env, hash);
+    if (JSON.stringify([row.screen, row.phone]) !== before) {
+      await env.APPS.put(key.name, JSON.stringify(row));
+      changed += 1;
+    }
+  }
+  return { checked, changed, failing, cursor: page.list_complete ? null : page.cursor, done: page.list_complete };
 }
 
 /// { n, current, newer, app_url } for a build on a line, else null.
@@ -8230,6 +8291,11 @@ async function adminApi(request, pathname, env) {
     if (answer) return answer;
   }
 
+  // The phones' screen check over apps already published (IC-1015):
+  // POST { cursor } until it answers done.
+  if (route === "phone/backfill" && request.method === "POST") {
+    return json(await phoneBackfill(env, body));
+  }
   if (route === "overview") {
     const users = await env.APPS.list({ prefix: "user:", limit: 1000 });
     const ticks = await env.APPS.list({ prefix: "tick:", limit: 1000 });

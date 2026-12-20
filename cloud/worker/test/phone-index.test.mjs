@@ -12,10 +12,12 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { orgEnv, call } from "./org-tools.mjs";
-import { judgeDeclaration, ratingOf, prefilled } from "../src/phone-index.js";
+import { judgeDeclaration, ratingOf, prefilled, indexPut, BIGGER_SCREENS } from "../src/phone-index.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const bytes = new Uint8Array(readFileSync(join(here, "fixtures", "notes-0.1.0.krate")));
+// The same app with its design pinned at 920x680 (fixtures/make-notes-desktop.py).
+const desktop = new Uint8Array(readFileSync(join(here, "fixtures", "notes-desktop.krate")));
 const hubEnv = () => {
   const env = orgEnv({ PUBLIC_BASE: "https://hub.example" });
   env.USAGE = { writeDataPoint() {} };
@@ -28,9 +30,9 @@ const answered = {
   summary: "Notes that stay on your phone",
   data: ["Keeps data on this device: your notes"],
 };
-const publish = (env, listing, extra = {}) =>
+const publish = (env, listing, extra = {}, body = bytes) =>
   call(env, "alice", "POST", "/publish", {
-    bytes,
+    bytes: body,
     headers: {
       "x-krate-name": "Notes",
       "x-krate-encoding": "uri",
@@ -162,4 +164,59 @@ test("/meta carries the phones' answer, so a link or a received file is gated on
   const meta = await call(env, null, "GET", `/meta/${out.body.id}`);
   assert.equal(meta.status, 200);
   assert.deepEqual(meta.body.meta.phone, { listed: true, age: "9+", data: answered.data });
+});
+
+test("a layout pinned at a desktop size is kept off the phones and still opens from its link", async () => {
+  const env = hubEnv();
+  // Notes pins 320x220, which a 390-point phone shows at 122%: listed.
+  const fits = await publish(env, answered);
+  assert.equal(fits.body.phone.listed, true);
+  const fitsMeta = await call(env, null, "GET", `/meta/${fits.body.id}`);
+  assert.deepEqual(fitsMeta.body.meta.screen, { fits: true, scale: fitsMeta.body.meta.screen.scale, words: null });
+  assert.ok(fitsMeta.body.meta.screen.scale > 1.2, JSON.stringify(fitsMeta.body.meta.screen));
+
+  // The same app pinned at 920x680: 42% on a phone, below check-app's 75%.
+  const env2 = hubEnv();
+  const out = await publish(env2, answered, {}, desktop);
+  assert.equal(out.status, 200, JSON.stringify(out.body));
+  assert.equal(out.body.phone.listed, false);
+  assert.match(out.body.phone.why, /made for bigger screens: it draws at 920x680, which a phone shows at 42%/);
+  assert.equal((await call(env2, null, "GET", "/phone/apps")).body.apps.length, 0, "not on the phones' list");
+  const page = await call(env2, null, "GET", `/meta/${out.body.id}`);
+  assert.equal(page.body.meta.screen.fits, false);
+  assert.equal(page.body.meta.screen.words, "Made for bigger screens. Opens best on a computer");
+  assert.equal(page.body.meta.screen.words, BIGGER_SCREENS);
+  assert.equal((await call(env2, null, "GET", `/a/${out.body.id}?dl=1`)).status, 200, "its link still opens");
+});
+
+test("the backfill takes an app published before the screen check off the phones", async () => {
+  const env = hubEnv();
+  env.KRATE_ADMINS = "boss";
+  const out = await publish(env, answered, {}, desktop);
+  // As it was before the check: listed, with nothing recorded on its screen.
+  const key = `app:${out.body.id}`;
+  const row = JSON.parse(env._kv.get(key));
+  delete row.screen;
+  row.phone = { ...row.phone, listed: true, why: "" };
+  delete row.phone.screen;
+  env._kv.set(key, JSON.stringify(row));
+  await indexPut(env, { url: out.body.url, hash: out.body.id, meta: row, phone: row.phone });
+  assert.equal((await call(env, null, "GET", "/phone/apps")).body.apps.length, 1, "listed before the backfill");
+  assert.equal((await call(env, null, "GET", `/meta/${out.body.id}`)).body.meta.screen, null);
+
+  assert.equal((await call(env, "alice", "POST", "/admin/api/phone/backfill", { json: {} })).status, 404, "the desk only");
+  const run = await call(env, "boss", "POST", "/admin/api/phone/backfill", { json: {} });
+  assert.equal(run.status, 200, JSON.stringify(run.body));
+  assert.equal(run.body.done, true);
+  assert.equal(run.body.checked, 1);
+  assert.deepEqual(run.body.failing.map((f) => [f.hash, f.size]), [[out.body.id, [920, 680]]]);
+  assert.equal((await call(env, null, "GET", "/phone/apps")).body.apps.length, 0, "off the phones' list");
+  const page = await call(env, null, "GET", `/meta/${out.body.id}`);
+  assert.equal(page.body.meta.screen.words, BIGGER_SCREENS);
+  assert.equal(page.body.meta.phone.listed, false);
+  assert.equal((await call(env, null, "GET", `/a/${out.body.id}?dl=1`)).status, 200, "its link still opens");
+
+  // A second run finds nothing left to change.
+  const again = await call(env, "boss", "POST", "/admin/api/phone/backfill", { json: {} });
+  assert.equal(again.body.changed, 0);
 });
