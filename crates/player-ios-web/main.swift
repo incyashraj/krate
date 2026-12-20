@@ -296,9 +296,12 @@ struct AppInfo: Codable, Hashable {
     var author = ""
     var data: [String] = []
     var url = ""
+    /// The hub's words for an app made for bigger screens (its pinned
+    /// layout is too small on a phone), or nil. Only `/meta` says it.
+    var bigger: String? = nil
 
     init(hash: String, name: String, summary: String = "", category: String = "", age: String = "",
-         author: String = "", data: [String] = [], url: String = "") {
+         author: String = "", data: [String] = [], url: String = "", bigger: String? = nil) {
         self.hash = hash
         self.name = name
         self.summary = summary
@@ -307,9 +310,10 @@ struct AppInfo: Codable, Hashable {
         self.author = author
         self.data = data
         self.url = url
+        self.bigger = bigger
     }
 
-    enum CodingKeys: String, CodingKey { case hash, name, summary, category, age, author, data, url }
+    enum CodingKeys: String, CodingKey { case hash, name, summary, category, age, author, data, url, bigger }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         hash = try c.decode(String.self, forKey: .hash)
@@ -320,10 +324,14 @@ struct AppInfo: Codable, Hashable {
         author = try c.decodeIfPresent(String.self, forKey: .author) ?? ""
         data = try c.decodeIfPresent([String].self, forKey: .data) ?? []
         url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+        bigger = try c.decodeIfPresent(String.self, forKey: .bigger)
     }
 
     var link: String { url.isEmpty ? "\(Settings.hub)/a/\(hash)" : url }
-    var categoryWord: String { categories.first { $0.0 == category }?.1 ?? (category.isEmpty ? "" : category.capitalized) }
+    var categoryWord: String {
+        // "" is the All chip, not a category: an app with none has no word.
+        category.isEmpty ? "" : categories.first { $0.0 == category }?.1 ?? category.capitalized
+    }
     var metaLine: String { [age, categoryWord, author].filter { !$0.isEmpty }.joined(separator: " · ") }
 }
 
@@ -482,14 +490,17 @@ enum Hub {
             let name: String?
             let author: String?
             let description: String?
+            let category: String?
             let phone: Phone?
+            let screen: Screen?
         }
         struct Phone: Decodable { let age: String?; let data: [String]? }
+        struct Screen: Decodable { let words: String? }
         let id: String
         let meta: Inner
         var app: AppInfo {
-            AppInfo(hash: id, name: meta.name ?? "App", summary: meta.description ?? "", age: meta.phone?.age ?? "",
-                    author: meta.author ?? "", data: meta.phone?.data ?? [])
+            AppInfo(hash: id, name: meta.name ?? "App", summary: meta.description ?? "", category: meta.category ?? "", age: meta.phone?.age ?? "",
+                    author: meta.author ?? "", data: meta.phone?.data ?? [], bigger: meta.screen?.words)
         }
     }
 
@@ -810,7 +821,55 @@ final class AppCard: UICollectionViewCell {
 
 /// An empty, offline or error state, with the action that fixes it.
 final class StatusCell: UICollectionViewCell {
+    var skeleton: UIView?
+    /// Studio's krShim while the list loads: two cards in the shape of the
+    /// ones coming, a light passing over them, never a spinner on a page.
+    func showLoading() {
+        contentConfiguration = nil
+        guard skeleton == nil else { return }
+        let col = UIStackView()
+        col.axis = .vertical
+        col.spacing = 16
+        for _ in 0..<2 {
+            let card = UIView()
+            card.backgroundColor = .kPanel
+            card.layer.cornerRadius = 20
+            card.layer.cornerCurve = .continuous
+            card.clipsToBounds = true
+            let shot = Shimmer(radius: 0)
+            let icon = Shimmer(radius: 12)
+            let l1 = Shimmer(radius: 5), l2 = Shimmer(radius: 5)
+            for v in [shot, icon, l1, l2] { card.addSubview(v); v.translatesAutoresizingMaskIntoConstraints = false }
+            NSLayoutConstraint.activate([
+                shot.topAnchor.constraint(equalTo: card.topAnchor), shot.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+                shot.trailingAnchor.constraint(equalTo: card.trailingAnchor), shot.heightAnchor.constraint(equalTo: card.widthAnchor, multiplier: 0.5),
+                icon.topAnchor.constraint(equalTo: shot.bottomAnchor, constant: 16), icon.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+                icon.widthAnchor.constraint(equalToConstant: 52), icon.heightAnchor.constraint(equalToConstant: 52),
+                icon.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -16),
+                l1.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 12), l1.topAnchor.constraint(equalTo: icon.topAnchor, constant: 6),
+                l1.widthAnchor.constraint(equalTo: card.widthAnchor, multiplier: 0.36), l1.heightAnchor.constraint(equalToConstant: 14),
+                l2.leadingAnchor.constraint(equalTo: l1.leadingAnchor), l2.topAnchor.constraint(equalTo: l1.bottomAnchor, constant: 10),
+                l2.widthAnchor.constraint(equalTo: card.widthAnchor, multiplier: 0.52), l2.heightAnchor.constraint(equalToConstant: 12),
+            ])
+            col.addArrangedSubview(card)
+        }
+        contentView.addSubview(col)
+        col.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            col.topAnchor.constraint(equalTo: contentView.topAnchor),
+            col.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            col.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            col.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
+        ])
+        col.isAccessibilityElement = true
+        col.accessibilityLabel = "Loading apps"
+        col.accessibilityTraits = .updatesFrequently
+        skeleton = col
+        Motion.play(col, 0.4, Motion.ease, from: { $0.alpha = 0 })
+    }
     func show(_ config: UIContentUnavailableConfiguration) {
+        skeleton?.removeFromSuperview()
+        skeleton = nil
         var c = config
         c.textProperties.font = kFont(.title3, .semibold)
         c.textProperties.color = .kInk
@@ -949,64 +1008,115 @@ final class Header: UICollectionReusableView {
     }
 }
 
-/// The mark before "Krate" and the account at the end of the same line,
-/// both on the navigation bar's own large title: added to the view that
-/// holds the title, placed from the title label's frame, so they move,
-/// shrink away and come back with it as the list scrolls. The title's
-/// first-line indent leaves the mark its room.
-@MainActor final class TitleDecor {
-    weak var bar: UINavigationBar?
-    let mark = UIImageView(image: UIImage(named: "KrateMark"))
-    let avatar = accountItem().customView as! UIButton
+/// A root tab's title, drawn big in the bar's own row (IC-1014): the
+/// system's large title sits under an empty 44-point row, so the title
+/// would start about 60 points below the clock. Here it starts right under
+/// it, as the App Store's Today and Music's Home do, with the search field
+/// and chips stacked beneath. As the page scrolls, the big title folds into
+/// a small centred one on the bar's blur.
+@MainActor final class BrandBar {
     static let gap: CGFloat = 8
-
-    init() {
-        mark.contentMode = .scaleAspectFit
-        mark.isAccessibilityElement = false
-        mark.accessibilityIdentifier = "title:mark"
-        avatar.translatesAutoresizingMaskIntoConstraints = true
-        avatar.removeConstraints(avatar.constraints)
-    }
-
+    /// The mark's side beside a title in `font`.
     static func side(_ font: UIFont) -> CGFloat { (font.capHeight * 1.4).rounded() }
 
-    func attach(to bar: UINavigationBar) {
-        self.bar = bar
-        let font = UIFont.preferredFont(forTextStyle: .largeTitle)
-        let bold = UIFont.systemFont(ofSize: font.pointSize, weight: .bold)
-        let p = NSMutableParagraphStyle()
-        p.firstLineHeadIndent = TitleDecor.side(bold) + TitleDecor.gap
-        bar.largeTitleTextAttributes = [.paragraphStyle: p]
-        place()
-    }
+    let big = UIStackView()
+    let small = UILabel()
+    /// The account button, whose 32-point circle ends on the margin.
+    weak var avatar: UIView?
+    let words: String
 
-    /// The bar's large title. On iOS 26 it draws its own text (no label
-    /// inside), on its margin, its baseline 16 points above its bottom.
-    func titleView(in bar: UIView) -> UIView? {
-        bar.subviews.first { String(describing: type(of: $0)).contains("LargeTitleView") }
-    }
-
-    func place() {
-        guard let bar, let box = titleView(in: bar) else {
-            mark.isHidden = true
-            avatar.isHidden = true
-            return
+    init(_ vc: UIViewController, title: String, mark: Bool, account: Bool) {
+        words = title
+        // The item's title only: the view controller's would rename its tab.
+        vc.navigationItem.title = title
+        vc.navigationItem.largeTitleDisplayMode = .never
+        // At most 34 points: bigger text sizes grow the page, and the title
+        // must still fit the bar's row.
+        let size = min(UIFont.preferredFont(forTextStyle: .largeTitle).pointSize, 34)
+        let font = UIFont.systemFont(ofSize: size, weight: .bold)
+        let label = UILabel()
+        label.text = title
+        label.font = font
+        label.textColor = .kInk
+        label.accessibilityTraits = .header
+        label.accessibilityIdentifier = "title"
+        big.axis = .horizontal
+        big.alignment = .center
+        big.spacing = BrandBar.gap
+        if mark {
+            let m = UIImageView(image: UIImage(named: "KrateMark"))
+            m.contentMode = .scaleAspectFit
+            m.isAccessibilityElement = false
+            m.accessibilityIdentifier = "title:mark"
+            let side = BrandBar.side(font)
+            m.widthAnchor.constraint(equalToConstant: side).isActive = true
+            m.heightAnchor.constraint(equalToConstant: side).isActive = true
+            big.addArrangedSubview(m)
         }
-        if mark.superview !== box { box.addSubview(mark); box.addSubview(avatar) }
-        mark.isHidden = false
-        avatar.isHidden = false
-        let font = UIFont.systemFont(ofSize: UIFont.preferredFont(forTextStyle: .largeTitle).pointSize, weight: .bold)
-        let side = TitleDecor.side(font)
-        let m = sideMargin(bar.bounds.width)
-        let mid = box.bounds.height - 16 - font.capHeight / 2
-        mark.frame = CGRect(x: m, y: (mid - side / 2).rounded(), width: side, height: side)
-        let a: CGFloat = 44, drawn: CGFloat = 32
-        avatar.frame = CGRect(x: box.bounds.width - m - drawn - (a - drawn) / 2, y: (mid - a / 2).rounded(), width: a, height: a)
-        // Fade with the title as it folds into the bar.
-        let shown = max(0, min(1, (box.bounds.height - 28) / 20))
-        mark.alpha = shown
-        avatar.alpha = shown
-        avatar.isUserInteractionEnabled = shown > 0.5
+        big.addArrangedSubview(label)
+        let item = UIBarButtonItem(customView: big)
+        if #available(iOS 26.0, *) { item.hidesSharedBackground = true }
+        vc.navigationItem.leftBarButtonItem = item
+        vc.navigationItem.leftItemsSupplementBackButton = false
+        if account {
+            let item = accountItem()
+            avatar = item.customView
+            vc.navigationItem.rightBarButtonItem = item
+        }
+        small.text = title
+        small.font = .preferredFont(forTextStyle: .headline)
+        small.textColor = .kInk
+        small.alpha = 0
+        small.isAccessibilityElement = false
+        // The bar sets its title view's own alpha in transitions, so the
+        // fade lives on the label inside it.
+        let holder = UIView()
+        holder.addSubview(small)
+        small.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            small.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
+            small.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+            holder.widthAnchor.constraint(equalTo: small.widthAnchor),
+            holder.heightAnchor.constraint(equalToConstant: 44),
+        ])
+        vc.navigationItem.titleView = holder
+    }
+
+    /// Fold the big title into the small one over the first 24 points.
+    func scrolled(_ s: UIScrollView) {
+        let p = max(0, min(1, (s.contentOffset.y + s.adjustedContentInset.top) / 24))
+        if abs(big.alpha - (1 - p)) > 0.01 {
+            big.alpha = 1 - p
+            small.alpha = p
+        }
+    }
+
+    /// The bar puts its first item on its own margin; the page's search
+    /// field and chips sit on `sideMargin`. Line the title up with them.
+    func align() {
+        guard let w = big.window else { return }
+        let want = sideMargin(w.bounds.width)
+        let now = big.convert(CGPoint.zero, to: w).x - big.transform.tx
+        let dx = (want - now).rounded()
+        if big.transform.tx != dx { big.transform = CGAffineTransform(translationX: dx, y: 0) }
+        if let a = avatar {
+            let drawn: CGFloat = 32
+            let end = a.convert(CGPoint(x: a.bounds.midX + drawn / 2, y: 0), to: w).x - a.transform.tx
+            let ax = (w.bounds.width - want - end).rounded()
+            if a.transform.tx != ax { a.transform = CGAffineTransform(translationX: ax, y: 0) }
+        }
+    }
+}
+
+/// The root tabs draw their own title (BrandBar) and say `.never`; a page
+/// pushed on them that left its mode at `.automatic` would inherit that and
+/// lose its large title. It keeps the large title it had.
+@MainActor final class LargeTitles: NSObject, UINavigationControllerDelegate {
+    static let shared = LargeTitles()
+    func navigationController(_ nav: UINavigationController, willShow vc: UIViewController, animated: Bool) {
+        if vc !== nav.viewControllers.first && vc.navigationItem.largeTitleDisplayMode == .automatic {
+            vc.navigationItem.largeTitleDisplayMode = .always
+        }
     }
 }
 
@@ -1124,13 +1234,12 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
     var pasteShown = false
     weak var chipBar: ChipBar?
     let results = SearchVC(embedded: true)
-    let decor = TitleDecor()
+    var brand: BrandBar!
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .kBg
-        navigationItem.title = "Krate"
-        navigationItem.largeTitleDisplayMode = .always
+        brand = BrandBar(self, title: "Krate", mark: true, account: true)
         navigationItem.backButtonTitle = "Home"
 
         results.host = self
@@ -1171,20 +1280,15 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
         checkPasteboard()
     }
 
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        if let bar = navigationController?.navigationBar { decor.attach(to: bar) }
-    }
-
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        decor.place()
+        brand.align()
     }
 
     var warmed = false
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        decor.place()
+        brand.align()
         guard !warmed else { return }
         warmed = true
         // Once Home is up: build the other tabs' screens and ready the next
@@ -1215,6 +1319,13 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
                 let group = NSCollectionLayoutGroup.vertical(layoutSize: item.layoutSize, subitems: [item])
                 let s = NSCollectionLayoutSection(group: group)
                 s.contentInsets = NSDirectionalEdgeInsets(top: sec == .paste ? 8 : 24, leading: m, bottom: 8, trailing: m)
+                // The skeleton sits under the heading the cards will have,
+                // so nothing moves when they land.
+                if sec == .status && self.load == .loading {
+                    s.contentInsets.top = 0
+                    s.boundarySupplementaryItems = [headerItem()]
+                    s.supplementaryContentInsetsReference = .none
+                }
                 return s
             case .recent:
                 let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .absolute(80), heightDimension: .estimated(112)))
@@ -1249,7 +1360,7 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
         }
         let status = UICollectionView.CellRegistration<StatusCell, String> { [weak self] cell, _, _ in
             guard let self else { return }
-            cell.show(self.statusConfig())
+            if self.load == .loading { cell.showLoading() } else { cell.show(self.statusConfig()) }
         }
         ds = UICollectionViewDiffableDataSource<Sec, Item>(collectionView: cv) { cv, path, item in
             switch item {
@@ -1264,7 +1375,7 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
             switch sec {
             case .recent:
                 h.show("Recently opened", more: ("See all", { [weak self] in self?.tabBarController?.selectedIndex = 2 }))
-            case .apps:
+            case .apps, .status:
                 h.show(self.category.isEmpty ? "All apps" : (categories.first { $0.0 == self.category }?.1 ?? ""))
             default: h.show("")
             }
@@ -1329,6 +1440,9 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
             snap.reloadSections([.apps])
         }
         ds.apply(snap, animatingDifferences: false)
+        // The status section's heading follows the load state (loading has
+        // one, an empty or offline list does not): ask the layout again.
+        if apps.isEmpty { cv.collectionViewLayout.invalidateLayout() }
         chipBar?.show(category) { [weak self] key in self?.pick(key) }
     }
 
@@ -1370,7 +1484,7 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
 
     /// A hairline under the category row once the list runs beneath it.
     func scrollViewDidScroll(_ s: UIScrollView) {
-        decor.place()
+        if s === cv { brand.scrolled(s) }
         guard s === cv, let bar = chipBar else { return }
         let under = bar.frame.minY > s.contentOffset.y + s.adjustedContentInset.top + 0.5 ? 0 : (s.contentOffset.y + s.adjustedContentInset.top > 1 ? 1 : 0)
         if bar.line.alpha != CGFloat(under) { bar.line.alpha = CGFloat(under) }
@@ -1510,6 +1624,12 @@ final class SearchVC: UIViewController, UICollectionViewDelegate, UISearchResult
     /// open on Home's navigation.
     let embedded: Bool
     weak var host: UIViewController?
+    var brand: BrandBar?
+    func scrollViewDidScroll(_ s: UIScrollView) { brand?.scrolled(s) }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        brand?.align()
+    }
 
     init(embedded: Bool = false) {
         self.embedded = embedded
@@ -1521,8 +1641,7 @@ final class SearchVC: UIViewController, UICollectionViewDelegate, UISearchResult
         super.viewDidLoad()
         view.backgroundColor = .kBg
         if !embedded {
-            title = "Search"
-            navigationItem.largeTitleDisplayMode = .always
+            brand = BrandBar(self, title: "Search", mark: false, account: false)
             search.searchResultsUpdater = self
             search.obscuresBackgroundDuringPresentation = false
             search.searchBar.placeholder = "Search apps and makers"
@@ -1764,6 +1883,8 @@ final class AppPageVC: UIViewController {
                 if a.summary.isEmpty { a.summary = fuller.summary }
                 if a.data.isEmpty { a.data = fuller.data }
                 if a.age.isEmpty { a.age = fuller.age }
+                if a.category.isEmpty { a.category = fuller.category }
+                a.bigger = fuller.bigger
                 if a != app { app = a; build() }
             }
         }
@@ -1822,6 +1943,12 @@ final class AppPageVC: UIViewController {
         Task { [weak self] in if let img = await Pics.get("shot", self?.app.hash ?? "") { self?.shot.image = img } }
 
         var parts: [UIView] = [head, factsBox, shot]
+        if let bigger = app.bigger {
+            // Said once, plainly, before anyone opens it: it still opens.
+            let note = line(symbol: "desktopcomputer", bigger, tint: .kInk2)
+            note.accessibilityLabel = bigger
+            parts.insert(note, at: 1)
+        }
         if !allowed {
             let note = label("This iPhone opens apps rated up to \(Settings.age). You can change that in Settings.", .footnote, color: .kInk2)
             parts.insert(note, at: 1)
@@ -1858,9 +1985,9 @@ final class AppPageVC: UIViewController {
         return stack([t] + body, spacing: 10)
     }
 
-    func line(symbol: String, _ words: String) -> UIView {
+    func line(symbol: String, _ words: String, tint: UIColor = .kGreen) -> UIView {
         let g = UIImageView(image: UIImage(systemName: symbol))
-        g.tintColor = .kGreen
+        g.tintColor = tint
         g.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
         g.setContentHuggingPriority(.required, for: .horizontal)
         let l = label(words, .body)
@@ -2390,7 +2517,7 @@ final class AppVC: UIViewController, WKUIDelegate, WKNavigationDelegate, UIGestu
                 self.web.scrollView.setContentOffset(CGPoint(x: 0, y: 300), animated: false)
                 self.web.evaluateJavaScript("window.scrollTo(0, 400); document.scrollingElement.scrollTop = 400")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                    self.web.evaluateJavaScript("(() => { const r = (id) => { const e = document.getElementById(id) || document.querySelector(id); if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)]; }; const k = (window.__krate || {}).cube || {}; const cv = document.getElementById('screen'); const g = cv.getContext('2d'); const px = (x, y) => Array.from(g.getImageData(x, y, 1, 1).data).join(','); const K = cv.width / cv.clientWidth; const pix = { size: [cv.width, cv.height], k: K, top2: px(30, 2), top80: px(30, Math.round(80*K)), mid: px(30, Math.round(400*K)), b850: px(30, Math.round(850*K)), b870: px(30, cv.height - 3), b830: px(30, Math.round(830*K)), b800: px(30, Math.round(800*K)), b838: px(30, Math.round(838*K)) }; const at = document.elementFromPoint(40, innerHeight - 20); const sb = getComputedStyle(document.documentElement).getPropertyValue('--strip-b'); return JSON.stringify({pix, y: scrollY, ih: innerHeight, vv: visualViewport.height, bottom: at ? (at.id || at.className || at.tagName) + ' ' + getComputedStyle(at).backgroundColor : null, stripB: sb, htmlBg: getComputedStyle(document.documentElement).backgroundColor, body: document.body.className, bg: getComputedStyle(document.body).backgroundColor, stage: r('stage'), frame: r('.frame'), canvas: r('canvas'), safe: k.safe, cube: [k.x, k.y, k.strip, k.band]}); })()") { v, _ in
+                    self.web.evaluateJavaScript("(() => { const r = (id) => { const e = document.getElementById(id) || document.querySelector(id); if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)]; }; const k = (window.__krate || {}).cube || {}; const cv = document.getElementById('screen'); const g = cv.getContext('2d'); const px = (x, y) => Array.from(g.getImageData(x, y, 1, 1).data).join(','); const K = cv.width / cv.clientWidth; const pix = { size: [cv.width, cv.height], k: K, top2: px(30, 2), top80: px(30, Math.round(80*K)), mid: px(30, Math.round(400*K)), b850: px(30, Math.round(850*K)), b870: px(30, cv.height - 3), b830: px(30, Math.round(830*K)), b800: px(30, Math.round(800*K)), b838: px(30, Math.round(838*K)) }; { const col = g.getImageData(30, 0, 1, cv.height).data; let a = 0; while (a < cv.height && col[a*4] === 255 && col[a*4+1] === 255) a++; let b = cv.height - 1; while (b > 0 && col[b*4] === 255 && col[b*4+1] === 255) b--; pix.drawn = [a, b, (a/K).toFixed(1), (b/K).toFixed(1)]; const row = g.getImageData(0, Math.round(300*K), cv.width, 1).data; let l = 0; while (l < cv.width && row[l*4] === 255) l++; pix.left = l; } const at = document.elementFromPoint(40, innerHeight - 20); const sb = getComputedStyle(document.documentElement).getPropertyValue('--strip-b'); return JSON.stringify({pix, y: scrollY, ih: innerHeight, vv: visualViewport.height, bottom: at ? (at.id || at.className || at.tagName) + ' ' + getComputedStyle(at).backgroundColor : null, stripB: sb, htmlBg: getComputedStyle(document.documentElement).backgroundColor, body: document.body.className, bg: getComputedStyle(document.body).backgroundColor, stage: r('stage'), frame: r('.frame'), canvas: r('canvas'), safe: k.safe, cube: [k.x, k.y, k.strip, k.band]}); })()") { v, _ in
                         print("scrolltest: offset \(self.web.scrollView.contentOffset.y) inset \(self.web.scrollView.adjustedContentInset.top) web \(self.web.frame) page \(v ?? "")")
                     }
                 }
@@ -2703,8 +2830,114 @@ final class AppVC: UIViewController, WKUIDelegate, WKNavigationDelegate, UIGestu
 /// Krate's launch screen while an app opens: its icon, name and maker over
 /// a bar that fills. While the permission sheet is up it steps back to
 /// the top and lets touches through to the sheet.
+/// Krate's mark, three layers in a box, drawn as Studio draws it (krIso in
+/// studio/ui/loaders.js): each layer a top, left and right face with a white
+/// edge. It stacks in bottom first (krStack: the mark arriving), and while
+/// the thing it stands for is still loading it breathes, the layers parting
+/// and closing (krPart).
+final class StackMark: UIView {
+    let side: CGFloat
+    /// Bottom first: k = 2, 1, 0 as Studio orders them.
+    private var layers: [(k: Int, layer: CALayer)] = []
+    private var breathing = false
+
+    init(side: CGFloat = 84) {
+        self.side = side
+        super.init(frame: CGRect(x: 0, y: 0, width: side, height: side))
+        isAccessibilityElement = false
+        let u = side / 100
+        let faces: [(String, [CGPoint], UIColor)] = [
+            ("tp", [CGPoint(x: 50, y: 0), CGPoint(x: 92, y: 21), CGPoint(x: 50, y: 42), CGPoint(x: 8, y: 21)], UIColor(hex: 0x5b9dff)),
+            ("lf", [CGPoint(x: 8, y: 21), CGPoint(x: 50, y: 42), CGPoint(x: 50, y: 54), CGPoint(x: 8, y: 33)], UIColor(hex: 0x1f74f0)),
+            ("rt", [CGPoint(x: 50, y: 42), CGPoint(x: 92, y: 21), CGPoint(x: 92, y: 33), CGPoint(x: 50, y: 54)], UIColor(hex: 0x0f59d4)),
+        ]
+        for k in [2, 1, 0] {
+            let y = CGFloat(6 + k * 15)
+            let g = CALayer()
+            g.frame = bounds
+            for (_, points, fill) in faces {
+                let path = UIBezierPath()
+                for (i, p) in points.enumerated() {
+                    let q = CGPoint(x: p.x * u, y: (p.y + y) * u)
+                    if i == 0 { path.move(to: q) } else { path.addLine(to: q) }
+                }
+                path.close()
+                let f = CAShapeLayer()
+                f.path = path.cgPath
+                f.fillColor = fill.cgColor
+                f.strokeColor = UIColor.white.withAlphaComponent(0.95).cgColor
+                f.lineWidth = 1.4 * u
+                f.lineJoin = .round
+                g.addSublayer(f)
+            }
+            layer.addSublayer(g)
+            layers.append((k, g))
+        }
+        NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: side), heightAnchor.constraint(equalToConstant: side)])
+    }
+    required init?(coder: NSCoder) { nil }
+
+    /// The time it takes to stack, from the call: the last layer's start
+    /// plus its drop.
+    static let stacked: TimeInterval = 0.12 + 2 * 0.19 + 0.62
+
+    /// .iso.stack .ly -> .on: from 34 above and unseen, each layer drops
+    /// into place on cubic-bezier(.3, 1.45, .55, 1) over 0.62 s, its opacity
+    /// over 0.2 s; 120 ms in, then 190 ms between layers.
+    func stackIn() {
+        stop()
+        let now = CACurrentMediaTime()
+        for (i, (_, g)) in layers.enumerated() {
+            g.removeAllAnimations()
+            if Motion.off { continue }
+            let start = now + 0.12 + Double(i) * 0.19
+            let drop = CABasicAnimation(keyPath: "transform.translation.y")
+            drop.fromValue = -34 * side / 100
+            drop.toValue = 0
+            drop.duration = 0.62
+            drop.timingFunction = CAMediaTimingFunction(controlPoints: 0.3, 1.45, 0.55, 1)
+            drop.beginTime = start
+            drop.fillMode = .backwards
+            let show = CABasicAnimation(keyPath: "opacity")
+            show.fromValue = 0
+            show.toValue = 1
+            show.duration = 0.2
+            show.beginTime = start
+            show.fillMode = .backwards
+            g.add(drop, forKey: "drop")
+            g.add(show, forKey: "show")
+        }
+    }
+
+    /// krPart, for as long as it is still loading: 1.5 s on --ease, again
+    /// and again, 70 ms later per layer, the top lifting 6 and the bottom
+    /// settling 6 at 42%.
+    func breathe() {
+        guard !breathing, !Motion.off else { return }
+        breathing = true
+        let now = CACurrentMediaTime()
+        let ease = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+        for (k, g) in layers {
+            let part = CAKeyframeAnimation(keyPath: "transform.translation.y")
+            let lift = CGFloat(1 - k) * -6 * side / 100
+            part.values = [0, lift, 0]
+            part.keyTimes = [0, 0.42, 1]
+            part.timingFunctions = [ease, ease]
+            part.duration = 1.5
+            part.repeatCount = .infinity
+            part.beginTime = now + Double(k) * 0.07
+            g.add(part, forKey: "part")
+        }
+    }
+
+    func stop() {
+        breathing = false
+        for (_, g) in layers { g.removeAnimation(forKey: "part") }
+    }
+}
+
 final class LaunchView: UIView {
-    let icon = IconView(side: 96)
+    let icon = StackMark(side: 84)
     let name = label("", .title2, .bold, lines: 2, align: .center)
     let maker = label("", .subheadline, color: .kInk2, lines: 1, align: .center)
     /// Kept for the steps it counts; what shows is Studio's boot line.
@@ -2762,7 +2995,6 @@ final class LaunchView: UIView {
     required init?(coder: NSCoder) { nil }
 
     func show(_ app: AppInfo) {
-        icon.show(app)
         name.text = app.name
         maker.text = app.author.isEmpty ? "" : "by \(app.author)"
         maker.isHidden = app.author.isEmpty
@@ -2779,11 +3011,34 @@ final class LaunchView: UIView {
         line.isAccessibilityElement = true
         line.accessibilityLabel = "Opening \(app.name)"
         line.accessibilityTraits = .updatesFrequently
-        // Studio's boot: the icon on the spring (krBootIn), then the words.
-        Motion.bootIn(icon)
-        Motion.lgIn(name, delay: 0.12)
-        Motion.lgIn(maker, delay: 0.18)
-        Motion.lgIn(words, delay: 0.26)
+        // Played once the screen is in a window: layer animations added
+        // before that never run, and the mark would arrive already stacked.
+        introPending = true
+        if window != nil { intro() }
+    }
+    private var opened: Date?
+    private var introPending = false
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil && introPending { intro() }
+    }
+
+    /// Studio's opening: Krate's mark stacks in (krStack), the app's name and
+    /// maker rise under it (krBootIn), and if the app is not ready once the
+    /// mark has stacked, the mark breathes (krPart) until it is.
+    private func intro() {
+        introPending = false
+        icon.stackIn()
+        Motion.bootIn(name, delay: 0.3)
+        Motion.bootIn(maker, delay: 0.38)
+        Motion.lgIn(words, delay: 0.5)
+        let shown = Date()
+        opened = shown
+        DispatchQueue.main.asyncAfter(deadline: .now() + StackMark.stacked) { [weak self] in
+            guard let self, self.opened == shown, !self.isHidden, self.alpha > 0.5, !self.passThrough else { return }
+            self.icon.breathe()
+        }
     }
 
     /// The page's own words for each step, and a bar that keeps moving.
@@ -2806,6 +3061,8 @@ final class LaunchView: UIView {
     func toConsent() {
         bar.setProgress(1, animated: true)
         passThrough = true
+        // Waiting on the person now, not on loading.
+        icon.stop()
         UIView.animate(withDuration: 0.35, delay: 0, options: [.curveEaseOut]) {
             self.line.isHidden = true
             self.words.isHidden = true
@@ -2822,7 +3079,7 @@ final class LaunchView: UIView {
         guard !isHidden else { return }
         let a = UIViewPropertyAnimator(duration: Motion.off ? 0.01 : 0.45, timingParameters: Motion.ease)
         a.addAnimations { self.alpha = 0 }
-        a.addCompletion { _ in if self.alpha == 0 { self.isHidden = true } }
+        a.addCompletion { _ in if self.alpha == 0 { self.isHidden = true; self.icon.stop() } }
         a.startAnimation()
     }
 
@@ -2894,12 +3151,17 @@ extension NSLayoutConstraint {
 // MARK: - Library
 
 final class LibraryVC: UITableViewController {
+    var brand: BrandBar!
+    override func scrollViewDidScroll(_ s: UIScrollView) { brand.scrolled(s) }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        brand.align()
+    }
     var items: [Opened] = []
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "Library"
-        navigationController?.navigationBar.prefersLargeTitles = true
+        brand = BrandBar(self, title: "Library", mark: false, account: false)
         tableView.backgroundColor = .kBg
         tableView.register(LibraryCell.self, forCellReuseIdentifier: "lib")
         let gear = UIBarButtonItem(image: UIImage(systemName: "gearshape"), primaryAction: UIAction { [weak self] _ in
@@ -3019,7 +3281,8 @@ final class LibraryVC: UITableViewController {
 final class LibraryCell: UITableViewCell {
     let icon = IconView(side: 52)
     let name = label("", .headline, .semibold, lines: 1)
-    let when = label("", .subheadline, color: .kInk2, lines: 1)
+    // When it was last opened; wraps rather than cutting at large text.
+    let when = label("", .subheadline, color: .kInk2, lines: 2)
     var open: UIButton!
     var onOpen: (() -> Void)?
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
@@ -3047,8 +3310,9 @@ final class LibraryCell: UITableViewCell {
         let f = RelativeDateTimeFormatter()
         f.unitsStyle = .full
         let ago = Date().timeIntervalSince(o.at) < 60 ? "just now" : f.localizedString(for: o.at, relativeTo: Date())
-        when.text = [o.app.author, "Opened \(ago)"].filter { !$0.isEmpty }.joined(separator: " · ")
-        accessibilityLabel = "\(o.app.name), opened \(ago)"
+        // The maker is on the app's page; here it would cut the line short.
+        when.text = "Opened \(ago)"
+        accessibilityLabel = o.app.author.isEmpty ? "\(o.app.name), opened \(ago)" : "\(o.app.name) by \(o.app.author), opened \(ago)"
         accessibilityHint = "Shows the app's page"
         open.accessibilityLabel = "Open \(o.app.name)"
     }
@@ -5174,6 +5438,7 @@ final class TabTimer: NSObject, UITabBarControllerDelegate {
         nav.tabBarItem = UITabBarItem(title: title, image: UIImage(systemName: symbol), selectedImage: UIImage(systemName: symbol + ".fill") ?? UIImage(systemName: symbol))
         nav.navigationBar.tintColor = .kAccent
         nav.navigationBar.prefersLargeTitles = true
+        nav.delegate = LargeTitles.shared
         return nav
     }
     tabs.tabBar.tintColor = .kAccent
@@ -5333,6 +5598,13 @@ final class SD: UIResponder, UIWindowSceneDelegate {
             let onScreen = f.intersects(w.bounds)
             if let id = v.accessibilityIdentifier, !id.isEmpty, onScreen {
                 var line = "\(id) \(box(f))"
+                // In a row that scrolls sideways, running past the edge is
+                // the point (chips, recent apps): said so the check excuses it.
+                var p = v.superview
+                while let q = p {
+                    if let sv = q as? UIScrollView, sv.contentSize.width > sv.bounds.width + 1 { line += " sideways"; break }
+                    p = q.superview
+                }
                 if id.hasPrefix("tap:") || id.hasPrefix("chip:") {
                     let hit = v is HitButton ? CGSize(width: max(44, f.width), height: max(44, f.height)) : f.size
                     line += " hit \(n(hit.width)) \(n(hit.height))"
