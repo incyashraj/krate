@@ -393,6 +393,8 @@ pub struct Phase3GuiHost {
     /// The app's GPU objects (krate:gpu): devices, buffers, textures,
     /// pipelines and surfaces, by the handle the app was given.
     gpu: std::cell::RefCell<gpu_host::GpuState>,
+    /// How the app's GPU frames reach the screen, stage by stage.
+    gpu_present_stats: std::cell::RefCell<gpu_host::PresentStats>,
     /// The next canvas or scene id to hand out; never reused within a run.
     next_canvas_id: std::cell::Cell<u64>,
     /// Per-canvas display lists, recorded only when the adapter renders
@@ -828,6 +830,7 @@ impl Phase3GuiHost {
             copy_keystroke: std::cell::Cell::new(None),
             scenes: std::cell::RefCell::new(std::collections::BTreeMap::new()),
             gpu: Default::default(),
+            gpu_present_stats: Default::default(),
             next_canvas_id: std::cell::Cell::new(1),
             canvas_lists: Default::default(),
             lists_enabled: std::cell::Cell::new(None),

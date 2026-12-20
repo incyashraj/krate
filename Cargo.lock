@@ -2998,6 +2998,7 @@ version = "0.6.2"
 dependencies = [
  "jni 0.21.1",
  "krate-adapter-common",
+ "krate-presenter-gpu",
  "libc",
  "log",
  "softbuffer",
@@ -3420,6 +3421,7 @@ dependencies = [
  "krate-presenter-gpu",
  "krate-scene3d-gpu",
  "libc",
+ "log",
  "mdns-sd",
  "miniz_oxide",
  "mp4",

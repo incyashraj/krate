@@ -91,6 +91,43 @@ pub(crate) fn full_window_pixels(
     fits.then_some((pixels, top as usize))
 }
 
+/// Where a krate:gpu app's frame goes in a window that shows nothing but its
+/// canvas: the widget, and the row, width and height it covers in window
+/// pixels. The layout in which Android's one surface for the whole window can
+/// take the app's frame on the GPU (K-1476); in any other the frame is read
+/// back and painted with the rest. The same fit `full_window_pixels` asks of
+/// CPU pixels, from the placement alone: a GPU frame has none.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn whole_window_canvas(
+    placements: &[WidgetPlacement],
+    width: u32,
+    height: u32,
+    scale: f32,
+) -> Option<(krate_adapter_common::ui::WidgetId, u32, u32, u32)> {
+    let [only] = placements else {
+        return None;
+    };
+    let slack = scale.ceil().max(1.0) as u32;
+    let near = |have: u32, want: u32| have > 0 && have <= want && want - have <= slack;
+    let top = (only.y * scale).round().max(0.0) as u32;
+    let (w, h) = (
+        (only.width * scale).round() as u32,
+        (only.height * scale).round() as u32,
+    );
+    let fits = only.kind == krate_adapter_common::ui::WidgetKind::Canvas
+        && only.x == 0.0
+        && only.y >= 0.0
+        && near(w.min(width), width)
+        && w <= width + slack
+        && h > 0
+        && top + h <= height + slack
+        && only.clip.is_none()
+        && only.r#box.is_none()
+        && only.label.is_none()
+        && only.selection.is_none();
+    fits.then_some((only.widget, top, w.min(width), h))
+}
+
 /// Write a straight-RGBA picture `width` pixels wide into a screen buffer
 /// `out_width` wide (0x00RRGGBB), its first row at row `top`, in one pass:
 /// the rows above take the picture's first row, the rows below its last,
@@ -239,6 +276,18 @@ mod real {
     /// runtime first touches the adapter.
     pub fn set_android_app(app: winit::platform::android::activity::AndroidApp) {
         crate::java::set_handles(app.vm_as_ptr(), app.activity_as_ptr());
+        // A krate:gpu app's frames go to the window on the GPU while it is
+        // one canvas (K-1476). A file named .gpu-readback in the Player's
+        // own folder (adb can put one there) reads them back as before, to
+        // measure the difference.
+        let readback = app
+            .external_data_path()
+            .is_some_and(|dir| dir.join(".gpu-readback").exists());
+        if readback {
+            log::info!("krate-gpu: .gpu-readback is there: frames are read back to the CPU");
+        } else {
+            krate_presenter_gpu::shared::app_frames::add_selective_consumer();
+        }
         ANDROID_APP.with(|slot| *slot.borrow_mut() = Some(app));
     }
 
@@ -388,6 +437,23 @@ mod real {
         /// repaint every tick, spending whole frames re-drawing a still
         /// image.
         dirty: bool,
+        /// The app's GPU frames go here while the window is one canvas
+        /// (K-1476); the softbuffer surface is let go meanwhile, since
+        /// Android lets one kind of producer at a time draw into a window.
+        gpu: Option<krate_presenter_gpu::whole_window::WholeWindowPresenter>,
+        /// The canvas this window told the runtime it takes GPU frames for.
+        accepted: Option<u64>,
+        /// What the GPU frame last showed under the bars (light top, light
+        /// bottom), once a probe has come back.
+        gpu_bars: Option<(bool, bool)>,
+    }
+
+    impl Drop for TrackedWindow {
+        fn drop(&mut self) {
+            if let Some(widget) = self.accepted.take() {
+                krate_presenter_gpu::shared::app_frames::accept(widget, false);
+            }
+        }
     }
 
     /// Normalize a winit logical key into the portable key-name shape.
@@ -478,6 +544,9 @@ mod real {
                             pressed_widget: None,
                             staging: Vec::new(),
                             dirty: true,
+                            gpu: None,
+                            accepted: None,
+                            gpu_bars: None,
                         },
                     );
                 }
@@ -503,6 +572,7 @@ mod real {
             // presenting into a dead window -- black screen at best.
             for tracked in self.windows.values_mut() {
                 tracked.surface = None;
+                tracked.gpu = None;
                 tracked.dirty = true;
             }
             self.touch = None;
@@ -904,6 +974,13 @@ mod real {
         else {
             return;
         };
+        if draw_gpu_frame(tracked, width.get(), height.get()) {
+            tracked.dirty = false;
+            return;
+        }
+        // Back from the GPU: Vulkan lets go of the window when its surface
+        // goes, and softbuffer's next lock takes it.
+        tracked.gpu = None;
         if tracked.surface.is_none() {
             let context = match softbuffer::Context::new(tracked.window.clone()) {
                 Ok(context) => context,
@@ -970,16 +1047,235 @@ mod real {
         tracked.dirty = false;
     }
 
+    /// Show the app's GPU frame for a window that is one canvas (K-1476).
+    /// True when the window shows it, or already shows the last one and no
+    /// new one came; false leaves the window to the CPU painter.
+    fn draw_gpu_frame(tracked: &mut TrackedWindow, width: u32, height: u32) -> bool {
+        use krate_presenter_gpu::shared::app_frames;
+        let scale = tracked.window.scale_factor() as f32;
+        let Some((widget, top, w, h)) =
+            super::whole_window_canvas(&tracked.placements, width, height, scale)
+        else {
+            return false;
+        };
+        // Read-back pixels (before the window took GPU frames, or after the
+        // path was retired) are the CPU painter's.
+        if tracked.placements[0].pixels.is_some() {
+            return false;
+        }
+        let Some(frame) = app_frames::take(widget.get()) else {
+            // Nothing new: the window keeps showing the frame it has.
+            return tracked.gpu.is_some();
+        };
+        if tracked
+            .gpu
+            .as_ref()
+            .is_some_and(|gpu| !gpu.is_on_device(&frame.device))
+        {
+            tracked.gpu = None;
+        }
+        if tracked.gpu.is_none() {
+            match open_gpu_window(tracked, &frame) {
+                Ok(gpu) => {
+                    log::info!(
+                        "krate-gpu: the app's frames go straight to the window ({width}x{height}, frame {}x{} at row {top})",
+                        frame.texture.width(),
+                        frame.texture.height()
+                    );
+                    tracked.gpu = Some(gpu);
+                }
+                Err(why) => {
+                    log::warn!(
+                        "krate-gpu: the app's frames cannot go straight to the window ({why}); reading them back"
+                    );
+                    app_frames::retire();
+                    return false;
+                }
+            }
+        }
+        let Some(gpu) = tracked.gpu.as_mut() else {
+            return false;
+        };
+        // The canvas's own size when it is the frame's within a pixel or
+        // so: a frame drawn at the screen's density is a plain copy.
+        let (fw, fh) = (frame.texture.width(), frame.texture.height());
+        let slack = scale.ceil().max(1.0) as u32;
+        let (pw, ph) = if w.abs_diff(fw) <= slack && h.abs_diff(fh) <= slack {
+            (fw, fh)
+        } else {
+            (w, h)
+        };
+        let placed = krate_presenter_gpu::whole_window::Placed {
+            top,
+            width: pw,
+            height: ph,
+        };
+        if let Err(why) = gpu.present(&frame, (width, height), placed) {
+            log::warn!("krate-gpu: presenting the app's frame failed ({why}); reading frames back");
+            tracked.gpu = None;
+            app_frames::retire();
+            return false;
+        }
+        gpu_bars(tracked, &frame, height, top, ph);
+        true
+    }
+
+    /// The status bar's and gesture bar's icons over a GPU frame: the same
+    /// rule as `colour_bars`, from a few rows read back now and then.
+    fn gpu_bars(
+        tracked: &mut TrackedWindow,
+        frame: &krate_presenter_gpu::shared::app_frames::AppFrame,
+        height: u32,
+        top: u32,
+        shown: u32,
+    ) {
+        let Some(gpu) = tracked.gpu.as_mut() else {
+            return;
+        };
+        let (covered_top, _, covered_bottom, _) = crate::phone::covered_edges();
+        let band = |covered: f32| (covered.max(24.0) as u32).min(height / 4).max(1);
+        let (top_band, bottom_band) = (band(covered_top), band(covered_bottom));
+        const ROWS: u32 = 6;
+        // Window rows, as frame rows: above the frame is its first row.
+        let frame_row = |y: u32| {
+            let y = y.saturating_sub(top);
+            (y as u64 * frame.texture.height() as u64 / shown.max(1) as u64) as u32
+        };
+        let mut rows = Vec::with_capacity(2 * ROWS as usize);
+        for i in 0..ROWS {
+            rows.push(frame_row(i * top_band / ROWS));
+        }
+        for i in 0..ROWS {
+            rows.push(frame_row(height - bottom_band + i * bottom_band / ROWS));
+        }
+        if let Some((pixels, width)) = gpu.probed() {
+            let half = ROWS as usize * width;
+            if pixels.len() == 2 * half {
+                let light_top = super::light_band(&pixels[..half], width, 0, ROWS as usize);
+                let light_bottom = super::light_band(&pixels[half..], width, 0, ROWS as usize);
+                if tracked.gpu_bars.is_none() {
+                    log::info!(
+                        "krate-gpu: the bars sit over a {} top and a {} bottom",
+                        if light_top { "light" } else { "dark" },
+                        if light_bottom { "light" } else { "dark" }
+                    );
+                }
+                tracked.gpu_bars = Some((light_top, light_bottom));
+                say_bars(light_top, light_bottom);
+            }
+        }
+        gpu.probe_rows(frame, &rows);
+    }
+
+    /// A presenter for the window, on the frame's device, once the window's
+    /// CPU drawing has let go of it.
+    fn open_gpu_window(
+        tracked: &mut TrackedWindow,
+        frame: &krate_presenter_gpu::shared::app_frames::AppFrame,
+    ) -> Result<krate_presenter_gpu::whole_window::WholeWindowPresenter, String> {
+        use krate_presenter_gpu::vello::wgpu::{self, rwh};
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let handle = tracked
+            .window
+            .window_handle()
+            .map_err(|e| format!("no window handle: {e}"))?;
+        let RawWindowHandle::AndroidNdk(ndk) = handle.as_raw() else {
+            return Err("not an Android window".to_string());
+        };
+        let native = ndk.a_native_window;
+        // softbuffer locked this window for the CPU, and Android keeps it
+        // connected that way until told otherwise: Vulkan would be refused
+        // the window (VK_ERROR_NATIVE_WINDOW_IN_USE_KHR).
+        tracked.surface = None;
+        // SAFETY: the pointer is the live window winit holds for this
+        // activity; `let_go_of_cpu` checks it is an ANativeWindow first.
+        unsafe { let_go_of_cpu(native.as_ptr()) };
+        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+            raw_display_handle: Some(rwh::RawDisplayHandle::Android(
+                rwh::AndroidDisplayHandle::new(),
+            )),
+            raw_window_handle: rwh::RawWindowHandle::AndroidNdk(rwh::AndroidNdkWindowHandle::new(
+                native,
+            )),
+        };
+        // SAFETY: the presenter is dropped with the tracked window, and on
+        // suspend, before Android destroys the native window.
+        unsafe { krate_presenter_gpu::whole_window::WholeWindowPresenter::new(target, frame) }
+    }
+
+    /// Disconnect a window from CPU drawing, so a GPU API may connect.
+    ///
+    /// `ANativeWindow_lock` connects a window as a CPU producer and nothing
+    /// in the NDK disconnects it; the window's own `perform` hook does
+    /// (NATIVE_WINDOW_API_DISCONNECT, 14, with NATIVE_WINDOW_API_CPU, 2;
+    /// system/window.h, a layout Android has kept since 2.3). Checked by the
+    /// window's magic word, so anything else is left alone. A window not
+    /// connected answers an error, which is fine: nothing to let go of.
+    unsafe fn let_go_of_cpu(window: *mut std::ffi::c_void) {
+        #[repr(C)]
+        struct NativeBase {
+            magic: i32,
+            version: i32,
+            reserved: [*mut std::ffi::c_void; 4],
+            inc_ref: *mut std::ffi::c_void,
+            dec_ref: *mut std::ffi::c_void,
+        }
+        type Perform = unsafe extern "C" fn(*mut std::ffi::c_void, i32, ...) -> i32;
+        #[repr(C)]
+        struct RawWindow {
+            common: NativeBase,
+            flags: u32,
+            min_swap_interval: i32,
+            max_swap_interval: i32,
+            xdpi: f32,
+            ydpi: f32,
+            oem: [isize; 4],
+            set_swap_interval: *mut std::ffi::c_void,
+            dequeue_buffer_deprecated: *mut std::ffi::c_void,
+            lock_buffer_deprecated: *mut std::ffi::c_void,
+            queue_buffer_deprecated: *mut std::ffi::c_void,
+            query: *mut std::ffi::c_void,
+            perform: Option<Perform>,
+        }
+        const MAGIC: i32 =
+            ((b'_' as i32) << 24) | ((b'w' as i32) << 16) | ((b'n' as i32) << 8) | (b'd' as i32);
+        const API_DISCONNECT: i32 = 14;
+        const API_CPU: i32 = 2;
+        if window.is_null() {
+            return;
+        }
+        let raw = window.cast::<RawWindow>();
+        // SAFETY: the caller passes a live ANativeWindow; the magic word is
+        // read before anything past it.
+        unsafe {
+            if (*raw).common.magic != MAGIC {
+                log::warn!("krate-gpu: the window is not one this build knows how to let go of");
+                return;
+            }
+            if let Some(perform) = (*raw).perform {
+                let said = perform(window, API_DISCONNECT, API_CPU);
+                log::info!("krate-gpu: the window's CPU drawing let go ({said})");
+            }
+        }
+    }
+
     /// Dark bar icons over a light top or bottom, light over dark: what the
     /// app drew under the status bar and the navigation bar decides, each
     /// frame, and Android is told only when it changes.
     fn colour_bars(buffer: &[u32], width: usize, height: usize) {
-        static SAID: std::sync::Mutex<Option<(bool, bool)>> = std::sync::Mutex::new(None);
         let (top, _, bottom, _) = crate::phone::covered_edges();
         let band = |covered: f32| (covered.max(24.0) as usize).min(height / 4).max(1);
         let light_top = super::light_band(buffer, width, 0, band(top));
         let light_bottom =
             super::light_band(buffer, width, height.saturating_sub(band(bottom)), height);
+        say_bars(light_top, light_bottom);
+    }
+
+    /// Tell Android the bars' icons, only when they change: one record for
+    /// the CPU painter's frames and the GPU's, so neither thinks the icons
+    /// are what the other last left them.
+    fn say_bars(light_top: bool, light_bottom: bool) {
+        static SAID: std::sync::Mutex<Option<(bool, bool)>> = std::sync::Mutex::new(None);
         let mut said = SAID.lock().expect("bars lock");
         if *said != Some((light_top, light_bottom)) {
             *said = Some((light_top, light_bottom));
@@ -1012,6 +1308,25 @@ mod real {
                         .collect();
                     drawn = tracked.placements.len();
                     tracked.dirty = true;
+                    // Tell the runtime whether this window takes the app's
+                    // GPU frames as they are, or needs them read back.
+                    let size = tracked.window.inner_size();
+                    let takes = super::whole_window_canvas(
+                        &tracked.placements,
+                        size.width,
+                        size.height,
+                        tracked.window.scale_factor() as f32,
+                    )
+                    .map(|(widget, ..)| widget.get());
+                    if takes != tracked.accepted {
+                        if let Some(old) = tracked.accepted.take() {
+                            krate_presenter_gpu::shared::app_frames::accept(old, false);
+                        }
+                        if let Some(new) = takes {
+                            krate_presenter_gpu::shared::app_frames::accept(new, true);
+                        }
+                        tracked.accepted = takes;
+                    }
                     draw_placements(tracked);
                 }
             }
@@ -1653,6 +1968,59 @@ mod full_window_tests {
             !copy_opaque(&see_through, 3, &mut out, 3, 0),
             "a clear pixel needs blending"
         );
+    }
+}
+
+#[cfg(test)]
+mod whole_window_tests {
+    use super::*;
+    use krate_adapter_common::ui::{WidgetId, WidgetKind};
+
+    fn canvas(x: f32, y: f32, w: f32, h: f32) -> WidgetPlacement {
+        WidgetPlacement {
+            widget: WidgetId::new(2).expect("id"),
+            kind: WidgetKind::Canvas,
+            x,
+            y,
+            width: w,
+            height: h,
+            ..Default::default()
+        }
+    }
+
+    /// K-1476: a game's canvas over a whole Galaxy S22 Ultra screen (1080 by
+    /// 2316 pixels at 2.8125) takes its GPU frame straight to the window, in
+    /// physical pixels; a canvas sharing the window, or covering part of it,
+    /// is painted with the rest from read-back pixels.
+    #[test]
+    fn only_a_canvas_that_is_the_whole_window_takes_gpu_frames() {
+        let scale = 2.8125;
+        let (w, h) = (1080, 2316);
+        let game = canvas(0.0, 0.0, 384.0, 823.5);
+        let (widget, top, cw, ch) = whole_window_canvas(std::slice::from_ref(&game), w, h, scale)
+            .expect("the whole window");
+        assert_eq!(widget.get(), 2);
+        assert_eq!(
+            (top, cw, ch),
+            (0, 1080, 2316),
+            "physical pixels, not points"
+        );
+        // Laid out in whole points: a pixel or two short still counts.
+        let short = canvas(0.0, 0.0, 383.6, 823.0);
+        assert!(whole_window_canvas(std::slice::from_ref(&short), w, h, scale).is_some());
+        // Below the status bar.
+        let under = canvas(0.0, 10.0, 384.0, 813.5);
+        let (_, top, _, _) =
+            whole_window_canvas(std::slice::from_ref(&under), w, h, scale).expect("under the bar");
+        assert_eq!(top, 28);
+        let half = canvas(0.0, 0.0, 192.0, 823.5);
+        assert!(whole_window_canvas(std::slice::from_ref(&half), w, h, scale).is_none());
+        let mut button = canvas(10.0, 10.0, 40.0, 20.0);
+        button.kind = WidgetKind::Button;
+        assert!(whole_window_canvas(&[game.clone(), button], w, h, scale).is_none());
+        let mut label = game.clone();
+        label.kind = WidgetKind::Text;
+        assert!(whole_window_canvas(&[label], w, h, scale).is_none());
     }
 }
 

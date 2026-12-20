@@ -25,6 +25,9 @@ winit = { version = "0.30", default-features = false, features = [
 # CPU framebuffer presentation, same as the Linux adapter: the painter is
 # vello_cpu pixels and softbuffer blits them to the NativeWindow.
 softbuffer = { version = "0.4", default-features = false }
+# A krate:gpu app's frames go to the window on the GPU, never through the
+# CPU (K-1466).
+krate-presenter-gpu = { path = "../presenter-gpu" }
 # Activity.setRequestedOrientation: a game wider than tall plays in landscape;
 # and the player activity's pickers, sensors and Bluetooth.
 jni = "0.21"

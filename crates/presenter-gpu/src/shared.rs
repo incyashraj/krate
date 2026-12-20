@@ -249,8 +249,12 @@ pub mod scene_frames {
 /// the macOS window adapter says so when it starts, and retires the path the
 /// first time presenting a frame fails, after which the runtime reads frames
 /// back to the CPU as before. A platform that never says so never gets one.
+///
+/// A window that can show a frame only in some layouts (Android's, which has
+/// one surface for the whole window) consumes selectively: it says per canvas
+/// whether it takes frames (`accept`), and the runtime reads back the rest.
 pub mod app_frames {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
 
@@ -269,10 +273,40 @@ pub mod app_frames {
     static FRAMES: Mutex<BTreeMap<u64, AppFrame>> = Mutex::new(BTreeMap::new());
     static CONSUMER: AtomicBool = AtomicBool::new(false);
     static RETIRED: AtomicBool = AtomicBool::new(false);
+    static SELECTIVE: AtomicBool = AtomicBool::new(false);
+    static ACCEPTED: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
 
     /// A window presenter can take frames from here (the macOS adapter).
     pub fn add_consumer() {
         CONSUMER.store(true, Ordering::SeqCst);
+    }
+
+    /// A window presenter can take frames only for the canvases it accepts
+    /// (the Android adapter: a canvas that is the whole window).
+    pub fn add_selective_consumer() {
+        SELECTIVE.store(true, Ordering::SeqCst);
+        CONSUMER.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether a selective consumer takes this canvas's frames now.
+    pub fn accept(widget: u64, takes: bool) {
+        if let Ok(mut accepted) = ACCEPTED.lock() {
+            if takes {
+                accepted.insert(widget);
+            } else {
+                accepted.remove(&widget);
+            }
+        }
+    }
+
+    /// Whether publishing this canvas's frame will get it on screen.
+    pub fn available_for(widget: u64) -> bool {
+        available()
+            && (!SELECTIVE.load(Ordering::SeqCst)
+                || ACCEPTED
+                    .lock()
+                    .map(|accepted| accepted.contains(&widget))
+                    .unwrap_or(false))
     }
 
     /// Presenting a frame from here failed: stop publishing, read back.
@@ -329,7 +363,20 @@ mod app_frame_tests {
         assert!(!app_frames::available(), "no consumer yet");
         app_frames::add_consumer();
         assert!(app_frames::available(), "the macOS window says it can");
+        assert!(app_frames::available_for(7), "every canvas, on a Mac");
+        app_frames::add_selective_consumer();
+        assert!(
+            !app_frames::available_for(7),
+            "a selective window takes only what it accepts"
+        );
+        app_frames::accept(7, true);
+        assert!(app_frames::available_for(7), "accepted");
+        assert!(!app_frames::available_for(8), "another canvas is not");
+        app_frames::accept(7, false);
+        assert!(!app_frames::available_for(7), "taken back");
+        app_frames::accept(7, true);
         app_frames::retire();
+        assert!(!app_frames::available_for(7), "retired after a failure");
         assert!(!app_frames::available(), "retired after a failure");
     }
 

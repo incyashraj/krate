@@ -525,6 +525,7 @@ impl OffscreenPresenter {
 }
 pub mod present;
 pub mod shared;
+pub mod whole_window;
 pub use present::{PixelPresenter, WindowPresenter};
 pub use shared::{shared_gpu, SharedGpu};
 pub use vello;

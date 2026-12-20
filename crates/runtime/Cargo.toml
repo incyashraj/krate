@@ -190,6 +190,9 @@ mdns-sd = { version = "=0.21.6", default-features = false }
 
 [target.'cfg(target_os = "android")'.dependencies]
 krate-adapter-android = { path = "../adapter-android" }
+# How an app's GPU frames reach the screen, in logcat (stderr goes nowhere
+# on a phone).
+log = "0.4"
 
 [target.'cfg(target_os = "ios")'.dependencies]
 krate-adapter-ios = { path = "../adapter-ios" }

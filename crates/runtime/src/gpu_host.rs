@@ -967,6 +967,14 @@ impl g::Host for Phase3GuiHost {
             Ok(pair) => pair,
             Err(error) => return Ok(Err(t::GpuError::Unsupported(error.to_string()))),
         };
+        // Which GPU an app's frames come from, once per device: a phone's
+        // picture depends on it, and a GL or software adapter there reads as
+        // "the game looks worse" rather than as the cause.
+        let info = a.get_info();
+        say_gpu(&format!(
+            "krate-gpu: device on {} ({:?}, {:?}, driver {} {})",
+            info.name, info.backend, info.device_type, info.driver, info.driver_info
+        ));
         let lost = Arc::new(Mutex::new(None));
         let uncaptured = Arc::new(Mutex::new(Vec::new()));
         {
@@ -2290,10 +2298,7 @@ impl g::Host for Phase3GuiHost {
             }
         };
         let scale = self.canvas_backing_scale(window);
-        Ok(Ok((
-            ((rect.0 * scale).round() as u32).max(1),
-            ((rect.1 * scale).round() as u32).max(1),
-        )))
+        Ok(Ok(surface_pixels(rect, scale)))
     }
 
     fn get_surface_capabilities(
@@ -2507,18 +2512,30 @@ impl g::Host for Phase3GuiHost {
             .min(3);
         // A window that can show the app's GPU frames takes them from the
         // GPU (IC-940); headless and --shoot runs, and every other host, read
-        // them back to the CPU.
+        // them back to the CPU. Android's window takes them only while the
+        // canvas is the whole window (it has one surface for all of it).
+        let canvas = match self.gpu.get_mut().objects.get(&surface) {
+            Some(Entry {
+                obj: Obj::Surface(s),
+                ..
+            }) => Some(s.widget.get()),
+            _ => None,
+        };
+        let stage_started = std::time::Instant::now();
         if !self.headless
             && self.screenshot.is_none()
-            && krate_presenter_gpu::shared::app_frames::available()
+            && canvas.is_some_and(krate_presenter_gpu::shared::app_frames::available_for)
         {
             let (window, widget, frame) = match self.gpu.get_mut().stage_frame(surface) {
                 Ok(staged) => staged,
                 Err(e) => return Ok(Err(e)),
             };
+            let size = (frame.texture.width(), frame.texture.height());
             krate_presenter_gpu::shared::app_frames::publish(widget.get(), frame);
             // No CPU pixels for this canvas: the window draws the frame.
             self.images.borrow_mut().remove(&(window, widget));
+            let stage_ms = stage_started.elapsed().as_secs_f32() * 1000.0;
+            let shown_started = std::time::Instant::now();
             let result = if self.screen.on_main() {
                 self.sync_native_widgets(window)
                     .map_err(|error| t::GpuError::Internal(error.to_string()))
@@ -2526,6 +2543,12 @@ impl g::Host for Phase3GuiHost {
                 self.hand_frame_to_main(window, false);
                 Ok(())
             };
+            self.gpu_present_stats.borrow_mut().record(
+                "direct",
+                size,
+                stage_ms,
+                shown_started.elapsed().as_secs_f32() * 1000.0,
+            );
             self.frame_ended.set(true);
             self.end_stepped_frame();
             return Ok(result);
@@ -2543,6 +2566,9 @@ impl g::Host for Phase3GuiHost {
             self.end_stepped_frame();
             return Ok(Ok(()));
         };
+        let size = (image.width, image.height);
+        let stage_ms = stage_started.elapsed().as_secs_f32() * 1000.0;
+        let shown_started = std::time::Instant::now();
         // A GPU engine's first presents come before its pipelines and assets
         // exist, so they are one flat colour (black, or the clear colour). A
         // picture of one says nothing about the app; `--shoot` waits for the
@@ -2564,6 +2590,12 @@ impl g::Host for Phase3GuiHost {
             self.hand_frame_to_main(window, worth_shooting);
             Ok(())
         };
+        self.gpu_present_stats.borrow_mut().record(
+            "readback",
+            size,
+            stage_ms,
+            shown_started.elapsed().as_secs_f32() * 1000.0,
+        );
         self.frame_ended.set(true);
         self.end_stepped_frame();
         Ok(result)
@@ -2580,6 +2612,89 @@ impl Phase3GuiHost {
     /// Whether `--shoot` asked for a picture that has not been taken yet.
     fn shot_pending(&self) -> bool {
         self.screenshot.is_some() && !self.screenshot_taken.get()
+    }
+}
+
+/// The size a surface is drawn at: the canvas's points times the screen's
+/// density, so a game is as sharp as the screen. A phone's canvas in points
+/// is a third of its pixels; drawn at that size and stretched, a game is
+/// a blur (K-1476).
+pub(crate) fn surface_pixels(rect: (f32, f32), scale: f32) -> (u32, u32) {
+    (
+        ((rect.0 * scale).round() as u32).max(1),
+        ((rect.1 * scale).round() as u32).max(1),
+    )
+}
+
+/// A line about how an app's GPU frames reach the screen: on stderr, and in
+/// logcat on Android, where stderr goes nowhere. Said always on Android (a
+/// phone has no shell to set a variable in), and on other hosts with
+/// KRATE_FRAME_STATS=1.
+pub(crate) fn say_gpu(line: &str) {
+    #[cfg(target_os = "android")]
+    log::info!("{line}");
+    #[cfg(not(target_os = "android"))]
+    if std::env::var("KRATE_FRAME_STATS").as_deref() == Ok("1") {
+        eprintln!("{line}");
+    }
+}
+
+/// How each GPU present went, by stage, for KRATE_FRAME_STATS: getting the
+/// frame ready (a copy on the GPU, or the readback to the CPU) and putting it
+/// on screen (the window's draw), and the time between presents. Its first
+/// line, said once, is the path and size the frames take.
+#[derive(Default)]
+pub(crate) struct PresentStats {
+    said: Option<(&'static str, (u32, u32))>,
+    last: Option<std::time::Instant>,
+    times: Vec<(f32, f32, f32)>,
+}
+
+impl PresentStats {
+    pub(crate) fn record(&mut self, path: &'static str, size: (u32, u32), stage: f32, shown: f32) {
+        if self.said != Some((path, size)) {
+            self.said = Some((path, size));
+            say_gpu(&format!(
+                "krate-gpu: frames {}x{} go to the screen by {path}",
+                size.0, size.1
+            ));
+        }
+        if std::env::var("KRATE_FRAME_STATS").as_deref() != Ok("1") {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let gap = self
+            .last
+            .replace(now)
+            .map(|last| now.duration_since(last).as_secs_f32() * 1000.0)
+            .unwrap_or(0.0);
+        self.times.push((stage, shown, gap));
+        let every = std::env::var("KRATE_FRAME_STATS_EVERY")
+            .ok()
+            .and_then(|n| n.trim().parse::<usize>().ok())
+            .filter(|n| *n > 0)
+            .unwrap_or(60);
+        if self.times.len() < every {
+            return;
+        }
+        let p = |pick: fn(&(f32, f32, f32)) -> f32, q: f32| -> f32 {
+            let mut v: Vec<f32> = self.times.iter().map(pick).collect();
+            v.sort_by(|a, b| a.total_cmp(b));
+            v[((v.len() - 1) as f32 * q) as usize]
+        };
+        say_gpu(&format!(
+            "krate-gpu-present: {path} {}x{} | frame ready p50 {:.2}ms p99 {:.2}ms | on screen p50 {:.2}ms p99 {:.2}ms | between presents p50 {:.2}ms p99 {:.2}ms (n={})",
+            size.0,
+            size.1,
+            p(|t| t.0, 0.5),
+            p(|t| t.0, 0.99),
+            p(|t| t.1, 0.5),
+            p(|t| t.1, 0.99),
+            p(|t| t.2, 0.5),
+            p(|t| t.2, 0.99),
+            self.times.len()
+        ));
+        self.times.clear();
     }
 }
 
@@ -2986,7 +3101,11 @@ impl GpuState {
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     format: staged_format,
-                    usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+                    // COPY_SRC: Android's window reads a few rows back to
+                    // colour the status bar's icons over what the app drew.
+                    usage: wgpu::TextureUsages::COPY_DST
+                        | wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC,
                     view_formats: &[],
                 });
                 s.staged = Some(staged.clone());
@@ -3186,6 +3305,24 @@ impl GpuState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// K-1476: a surface is the canvas's points times the screen's density.
+    /// Hush asks for this size and draws its picture at it; drawn in points
+    /// instead, a phone stretches it about three times each way.
+    #[test]
+    fn a_surface_is_the_canvas_in_physical_pixels() {
+        // A Galaxy S22 Ultra at its default 1080x2316, 450 dpi (2.8125).
+        assert_eq!(surface_pixels((384.0, 823.4667), 2.8125), (1080, 2316));
+        // The same phone at 1440x3088, 600 dpi (3.75).
+        assert_eq!(surface_pixels((384.0, 823.4667), 3.75), (1440, 3088));
+        // The krate-test emulator: 1080x2400 at 420 dpi (2.625).
+        assert_eq!(surface_pixels((411.4286, 914.2857), 2.625), (1080, 2400));
+        // An iPhone 15 Pro's canvas at devicePixelRatio 3.
+        assert_eq!(surface_pixels((393.0, 852.0), 3.0), (1179, 2556));
+        // A desktop window at 1x, and never zero.
+        assert_eq!(surface_pixels((1280.0, 720.0), 1.0), (1280, 720));
+        assert_eq!(surface_pixels((0.0, 0.2), 1.0), (1, 1));
+    }
 
     #[test]
     fn a_device_asks_no_more_than_the_adapter_has() {
