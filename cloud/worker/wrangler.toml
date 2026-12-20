@@ -89,6 +89,14 @@ PUBLIC_BASE = "https://hub.krate.tech"
 # return URL https://hub.krate.tech/login/apple/callback. Not a secret: the
 # hub checks Apple's signed ID token against Apple's published keys.
 APPLE_CLIENT_ID = "tech.krate.signin"
+# App links (IC-1014/IC-1015, src/app-links.js): set these and the hub serves
+# /.well-known/assetlinks.json and apple-app-site-association, so a tapped
+# hub link opens the Krate Player. Public values, not secrets: the SHA-256 of
+# the key Play signs the Player with (Play Console > App signing; comma
+# separated for more than one), and the Apple Developer team id. Unset, both
+# answer 404 and links open in the browser as before.
+# ANDROID_CERT_SHA256 = "AB:CD:..."
+# APPLE_TEAM_ID = "ABCDE12345"
 # The gallery's "Start here" shelf, in order (id prefixes): Aurora, Krate
 # Nova, Track Dash, Diff. Each looks good and works fully in a browser tab,
 # so a stranger's first tap shows the whole app. Calculator left the shelf on

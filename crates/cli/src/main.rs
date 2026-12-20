@@ -1148,6 +1148,18 @@ enum Command {
         /// approve authority approves its digest, and never listed publicly.
         #[arg(long, value_name = "SLUG", conflicts_with_all = ["unlisted", "shot", "icon", "source", "notices"])]
         org: Option<String>,
+
+        /// The app's declaration as the maker confirmed it on a publish
+        /// screen (IC-1015), JSON: age answers, category, one line, data
+        /// use. Without it the app's own listing.toml answers, prefilled
+        /// from what the app asks for.
+        #[arg(long, value_name = "JSON")]
+        listing: Option<String>,
+
+        /// Print the declaration this app would be published with, as JSON,
+        /// and publish nothing: what a publish screen shows prefilled.
+        #[arg(long)]
+        declaration: bool,
     },
 
     /// Author a small app from a request and package it as one shareable
@@ -2468,7 +2480,10 @@ fn run() -> Result<u8> {
             source,
             notices,
             org,
+            listing,
+            declaration,
         } => match org {
+            _ if declaration => print_declaration(&bundle),
             Some(slug) => publish_to_org(
                 &bundle,
                 &slug,
@@ -2487,6 +2502,7 @@ fn run() -> Result<u8> {
                 Attachments {
                     source: source.as_deref(),
                     notices: notices.as_deref(),
+                    listing: listing.as_deref(),
                 },
             ),
         },
@@ -8040,6 +8056,9 @@ fn pack_bundle(
         output,
     )
     .with_context(|| format!("could not pack {}", output.display()))?;
+    if let Some(dir) = &source {
+        embed_listing(output, dir);
+    }
     if needs_entry_rewrite {
         let _ = fs::remove_file(&rewritten);
     }
@@ -9908,6 +9927,78 @@ fn sign_for_org_quietly(
 struct Attachments<'a> {
     source: Option<&'a Path>,
     notices: Option<&'a Path>,
+    /// The declaration a publish screen confirmed (IC-1015), JSON.
+    listing: Option<&'a str>,
+}
+
+/// The line every publish screen shows over the declaration (IC-1015).
+const DECLARATION_OWNER_LINE: &str = "Krate's AI filled these in. Check them -- you are \
+publishing this app, so these answers are yours.";
+
+/// The declaration an app is published with: what it says about itself
+/// (listing.toml, carried in the bundle), prefilled from what it asks for.
+fn declaration_of(opened: &krate_bundle::OpenBundle) -> Result<krate_bundle::Listing> {
+    let own = opened
+        .listing()
+        .map_err(|err| anyhow::anyhow!(err.user_message().unwrap_or_else(|| err.to_string())))?;
+    Ok(own.unwrap_or_default().prefilled(opened.manifest()))
+}
+
+/// `krate publish --declaration`: the prefilled declaration as JSON, for a
+/// publish screen to show before anything is sent.
+fn print_declaration(bundle: &Path) -> Result<u8> {
+    let opened = krate_bundle::open(bundle)
+        .map_err(|err| anyhow::anyhow!(err.user_message().unwrap_or_else(|| err.to_string())))?;
+    let listing = declaration_of(&opened)?;
+    println!(
+        "{}",
+        serde_json::json!({
+            "listing": listing,
+            "rating": listing.rating(),
+            "unanswered": listing.unanswered(),
+            "line": DECLARATION_OWNER_LINE,
+        })
+    );
+    Ok(0)
+}
+
+/// The declaration, as a person reads it before publishing from a terminal.
+fn declaration_words(listing: &krate_bundle::Listing) -> String {
+    let yes_no = |a: Option<bool>| match a {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "not answered",
+    };
+    let age = &listing.age;
+    let mut out = String::from("What this app says about itself:\n");
+    out.push_str(&format!(
+        "  Who it's for: scary or violent {}, adult themes {}, chat with strangers {}, real-money spending {}",
+        yes_no(age.scary),
+        yes_no(age.adult),
+        yes_no(age.strangers),
+        yes_no(age.money)
+    ));
+    match listing.rating() {
+        Some(rating) => out.push_str(&format!(" -- rated {rating}\n")),
+        None => out.push('\n'),
+    }
+    out.push_str(&format!(
+        "  What it is: {} -- {}\n",
+        listing.category.as_deref().unwrap_or("no category"),
+        listing
+            .summary
+            .as_deref()
+            .unwrap_or("no one-line description")
+    ));
+    if listing.data.is_empty() {
+        out.push_str("  Your data: it touches none\n");
+    } else {
+        for line in &listing.data {
+            out.push_str(&format!("  Your data: {line}\n"));
+        }
+    }
+    out.push_str(&format!("  {DECLARATION_OWNER_LINE}\n"));
+    out
 }
 
 /// The publish door takes one request of at most this; a bigger app goes
@@ -10059,6 +10150,27 @@ fn publish_bundle(
     }) {
         request = request.set("X-Krate-Capabilities", &caps);
     }
+    // What the app says about itself for the phones' index (IC-1015): the
+    // answers a publish screen confirmed, or the app's own, prefilled from
+    // what it asks for. Shown before it goes, because publishing makes them
+    // the maker's answers; the hub checks them and lists the app on phones.
+    let listing = match attachments.listing {
+        Some(json) => serde_json::from_str::<krate_bundle::Listing>(json)
+            .map_err(|err| anyhow::anyhow!("--listing is not a declaration: {err}"))
+            .and_then(|l| {
+                l.check()
+                    .map(|_| l)
+                    .map_err(|why| anyhow::anyhow!("the declaration {why}"))
+            })?,
+        None => declaration_of(&opened)?,
+    };
+    if attachments.listing.is_none() {
+        print!("{}", declaration_words(&listing));
+    }
+    request = request.set(
+        "X-Krate-Listing",
+        &percent_encode_text(&serde_json::to_string(&listing)?),
+    );
     if let Some(identity) = &identity {
         // The hub verifies this against GitHub rather than trusting a name in
         // a header, so the author shown on an app's page is a real account.
@@ -10238,6 +10350,21 @@ fn publish_bundle(
     // clean success while the gallery quietly missed the app.
     if let Some(note) = extract_json_string(&body, "note") {
         println!("note: {note}");
+    }
+    // Whether phones list it (IC-1015): listed with its rating, or what is
+    // still to answer. The link works either way.
+    let answered: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+    match (
+        answered["phone"]["listed"].as_bool(),
+        answered["phone"]["age"].as_str(),
+    ) {
+        (Some(true), Some(age)) => println!("On phones: listed, rated {age}."),
+        (Some(false), _) => {
+            if let Some(why) = answered["phone"]["why"].as_str() {
+                println!("Not on phones yet: {why}");
+            }
+        }
+        _ => {}
     }
     // An app published before is updated, not added again (IC-976): its link
     // stays the same and now opens this version.
@@ -10662,6 +10789,29 @@ fn write_build_record(
     };
     krate_bundle::add_build_provenance(staged, &record)
         .with_context(|| format!("write the build record into {}", staged.display()))
+}
+
+/// Carry an app's listing.toml in its bundle (IC-1015): the answers the
+/// AI wrote for the phones' index, signed with everything else. A listing
+/// that does not read is said and left out; the publish screen asks instead.
+fn embed_listing(bundle: &Path, app_dir: &Path) {
+    let path = app_dir.join(krate_bundle::LISTING_FILE);
+    let Ok(text) = fs::read_to_string(&path) else {
+        return;
+    };
+    let read = toml::from_str::<krate_bundle::Listing>(&text)
+        .map_err(|err| err.message().to_string())
+        .and_then(|l| l.check().map(|_| l));
+    match read {
+        Ok(listing) => {
+            if let Err(err) = krate_bundle::add_listing(bundle, &listing) {
+                eprintln!("listing.toml was left out: {err}");
+            }
+        }
+        Err(why) => eprintln!(
+            "listing.toml was left out ({why}); the publish screen asks for these answers instead"
+        ),
+    }
 }
 
 /// Fail now, in plain words, if nothing can be written beside `output`.
@@ -12784,6 +12934,7 @@ fn create_krate(req: CreateRequest) -> Result<u8> {
         build_started_at,
         req.changed_from.as_deref(),
     )?;
+    embed_listing(staged.path(), &app_dir);
     steps.push(serde_json::json!({"step": "pack", "detail": format!("{} bytes", size)}));
     // Signed as its maker, here, before anything judges it (IC-983): the
     // bytes every check below runs on are the bytes that go out, and the
@@ -25378,6 +25529,7 @@ fn package_app_dir(dir: &Path, output: Option<&Path>) -> Result<serde_json::Valu
         staged.path(),
     )
     .with_context(|| format!("pack {}", destination.display()))?;
+    embed_listing(staged.path(), dir);
     sign_as_maker(staged.path(), &mut Vec::new(), true);
     staged.promote()?;
     let requests: Vec<serde_json::Value> = manifest

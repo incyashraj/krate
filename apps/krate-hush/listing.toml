@@ -1,0 +1,13 @@
+category = "games"
+summary = "A co-op horror game: up to four friends hide from the Keeper in one house for five days"
+data = [
+  "Sends data over the internet: your moves and voice go to the house your friends joined",
+  "Uses the microphone: talk to the others in the house while you hold V",
+  "Keeps data on this device: your name and settings",
+]
+
+[age]
+scary = true
+adult = false
+strangers = true
+money = false

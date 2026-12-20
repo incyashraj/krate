@@ -10,9 +10,10 @@
 #   sh scripts/lint-phones.sh android   # needs the NDK and an Android SDK
 #   sh scripts/lint-phones.sh ios       # needs Xcode
 #
-# Both Players embed Krate's home and the wall sheet. A plain cargo build
-# of each is enough to lint against; a Player you install needs them built
-# by `krate check-app`, which makes them components.
+# Both Players embed Krate's home and the wall sheet, built here as
+# components (cargo component) so the same files serve a Player you
+# install: a plain cargo build would leave core modules at that path, and
+# a Player carrying one refuses every app (K-1436).
 
 set -eu
 cd "$(dirname "$0")/.."
@@ -25,8 +26,7 @@ TC="$HOME/.rustup/toolchains/$CHANNEL-$HOST"
 
 for app in krate-home krate-wall; do
   wasm="apps/$app/target/wasm32-wasip1/release/$(echo "$app" | tr - _).wasm"
-  [ -f "$wasm" ] || cargo build -q --release --target wasm32-wasip1 \
-    --manifest-path "apps/$app/Cargo.toml"
+  [ -f "$wasm" ] || (cd "apps/$app" && cargo component build -q --release)
 done
 
 case "${1:-}" in

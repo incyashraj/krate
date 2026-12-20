@@ -2864,12 +2864,17 @@ async fn publish(
     shot: Option<String>,
     icon: Option<String>,
     unlisted: Option<bool>,
+    listing: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = existing(&path)?;
         let engine = engine()?;
         let mut cmd = silent_cmd(&engine);
         cmd.arg("publish").arg(&path);
+        // The declaration the person confirmed on the sheet (IC-1015).
+        if let Some(listing) = listing.filter(|l| l.is_object()) {
+            cmd.arg("--listing").arg(listing.to_string());
+        }
         // What the person asked for IS the app's description; the store
         // card stays blank without it.
         let flag = |cmd: &mut std::process::Command, name: &str, value: &Option<String>| {
@@ -2894,6 +2899,28 @@ async fn publish(
             return Err(text.trim().to_string());
         }
         publish_result(&text)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+/// The declaration the publish sheet shows prefilled (IC-1015), read
+/// through the engine: `krate publish --declaration`, which sends nothing.
+#[tauri::command]
+async fn publish_declaration(path: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = existing(&path)?;
+        let engine = engine()?;
+        let out = silent_cmd(&engine)
+            .arg("publish")
+            .arg("--declaration")
+            .arg(&path)
+            .output()
+            .map_err(|err| format!("could not run the Krate engine: {err}"))?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        serde_json::from_slice(&out.stdout).map_err(|err| err.to_string())
     })
     .await
     .map_err(|err| err.to_string())?
@@ -6494,6 +6521,7 @@ fn main() {
             report_collect,
             report_send,
             publish,
+            publish_declaration,
             app_versions,
             app_make_current,
             org_targets,

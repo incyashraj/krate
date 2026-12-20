@@ -1,0 +1,103 @@
+/* The phones' index (IC-1015, cloud/worker/src/phone-index.js).
+ *
+ * A publish carries its declaration; the hub checks it in the same request
+ * and a pass is on the index at once. A report takes it off; its link keeps
+ * opening. An app with unanswered questions is published and not listed.
+ *
+ *   node --experimental-wasm-modules --test cloud/worker/test/phone-index.test.mjs
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { orgEnv, call } from "./org-tools.mjs";
+import { judgeDeclaration, ratingOf, prefilled } from "../src/phone-index.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const bytes = new Uint8Array(readFileSync(join(here, "fixtures", "notes-0.1.0.krate")));
+const hubEnv = () => {
+  const env = orgEnv({ PUBLIC_BASE: "https://hub.example" });
+  env.USAGE = { writeDataPoint() {} };
+  return env;
+};
+const answered = {
+  v: 1,
+  age: { scary: false, adult: false, strangers: false, money: false },
+  category: "productivity",
+  summary: "Notes that stay on your phone",
+  data: ["Keeps data on this device: your notes"],
+};
+const publish = (env, listing, extra = {}) =>
+  call(env, "alice", "POST", "/publish", {
+    bytes,
+    headers: {
+      "x-krate-name": "Notes",
+      "x-krate-encoding": "uri",
+      ...(listing ? { "x-krate-listing": encodeURIComponent(JSON.stringify(listing)) } : {}),
+      ...extra,
+    },
+  });
+
+test("four answers give one rating; Hush is 13+", () => {
+  assert.equal(ratingOf({ scary: true, adult: false, strangers: true, money: false }), "13+");
+  assert.equal(ratingOf({ scary: false, adult: false, strangers: false, money: false }), "4+");
+  assert.equal(ratingOf({ scary: true, adult: false, strangers: false }), null);
+});
+
+test("an app that meets people online cannot say no to strangers", () => {
+  const caps = [{ cap: "net.connect:hub.krate.tech:443", rationale: "Rooms" }];
+  const said = { ...answered, category: "games", age: { ...answered.age, strangers: false } };
+  const out = judgeDeclaration(said, { caps, name: "Hush" });
+  assert.equal(out.listed, false);
+  assert.match(out.why, /chat with strangers is yes/);
+  // A hand-made app is prefilled yes from the same permission.
+  assert.equal(prefilled({}, caps).age.strangers, true);
+});
+
+test("the content rules and the blanks keep an app off the phones, in words that say what to change", () => {
+  const out = judgeDeclaration({ ...answered, summary: "Best casino in town" }, { caps: [], name: "X" });
+  assert.equal(out.listed, false);
+  assert.match(out.why, /content rules/);
+  const blank = judgeDeclaration({ v: 1, age: {} }, { caps: [], name: "X" });
+  assert.match(blank.why, /answer scary or violent, adult themes, chat with strangers, real-money spending/);
+});
+
+test("a passed publish is on the index at once, and a report takes it off while its link keeps working", async () => {
+  const env = hubEnv();
+  const started = Date.now();
+  const out = await publish(env, answered);
+  assert.equal(out.status, 200, JSON.stringify(out.body));
+  assert.deepEqual(out.body.phone, { listed: true, age: "4+", why: "" });
+  const index = await call(env, null, "GET", "/phone/apps");
+  assert.equal(index.status, 200);
+  assert.deepEqual(index.body.apps.map((a) => [a.name, a.age, a.category, a.url]), [["Notes", "4+", "productivity", out.body.url]]);
+  assert.ok(Date.now() - started < 10_000, "listed within ten seconds");
+
+  // Search, category and the person's age setting.
+  assert.equal((await call(env, null, "GET", "/phone/apps?q=phone")).body.apps.length, 1);
+  assert.equal((await call(env, null, "GET", "/phone/apps?q=zebra")).body.apps.length, 0);
+  assert.equal((await call(env, null, "GET", "/phone/apps?category=games")).body.apps.length, 0);
+
+  const report = await call(env, null, "POST", `/report/app/${out.body.id}`, {
+    json: { why: "harmful", note: "test" },
+  });
+  assert.equal(report.status, 200, JSON.stringify(report.body));
+  assert.equal((await call(env, null, "GET", "/phone/apps")).body.apps.length, 0, "off the index");
+  const opens = await call(env, null, "GET", `/a/${out.body.id}?dl=1`);
+  assert.equal(opens.status, 200, "its link still opens");
+});
+
+test("unanswered questions publish the app and keep it off the phones, saying what is left", async () => {
+  const env = hubEnv();
+  const out = await publish(env, { v: 1, age: { scary: false }, category: "tools" });
+  assert.equal(out.status, 200);
+  assert.equal(out.body.phone.listed, false);
+  assert.match(out.body.phone.why, /answer adult themes/);
+  assert.equal((await call(env, null, "GET", "/phone/apps")).body.apps.length, 0);
+  // A ratings-above-the-setting app is left out for a younger person.
+  const env2 = hubEnv();
+  await publish(env2, { ...answered, age: { ...answered.age, scary: true } });
+  assert.equal((await call(env2, null, "GET", "/phone/apps?age=4")).body.apps.length, 0);
+  assert.equal((await call(env2, null, "GET", "/phone/apps?age=9")).body.apps.length, 1);
+});

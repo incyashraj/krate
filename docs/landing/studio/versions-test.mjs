@@ -198,7 +198,7 @@ const LINE = (extra = {}) => ({
   const $ = (id) => (els[id] ||= Object.assign(element("div"), { id, value: "", checked: false, classList: { add() {}, remove() {}, contains: () => false } }));
   const heads = { "#publishSheet h2": element("h2"), "#pubForm .pub-sub": element("p") };
   const app = { path: "/apps/notes.krate", name: "notes.krate" };
-  const fns = ["pubGoLabel", "paintPublishPlan", "publishFromSheet"].map((n) => topFn(appSrc, n)).join("\n");
+  const fns = ["pubGoLabel", "paintPublishPlan", "publishFromSheet", "declarationFromSheet"].map((n) => topFn(appSrc, n)).join("\n");
   const toasts = [];
   const copied = [];
   const persisted = [];
@@ -206,7 +206,7 @@ const LINE = (extra = {}) => ({
   const publishOut = { url: "https://hub.krate.tech/a/v0123456789a", version: 3, updated: true, version_url: "https://hub.krate.tech/a/cccccccccccc" };
   const world = new Function(
     "BLOCK", "$", "document", "state", "currentApp", "invoke", "tauri", "window", "navigator", "toastish", "persist", "clip", "publishWords", "showPubSignin",
-    `const pubState = { shotPath: null, iconPath: null, plan: null };\n${BLOCK}\n${fns}\nreturn { pubState, paintPublishPlan, publishFromSheet, appVersions };`,
+    `const pubState = { shotPath: null, iconPath: null, plan: null };\nconst declState = { age: { scary: false, adult: false, strangers: false, money: false } };\n${BLOCK}\n${fns}\nreturn { pubState, paintPublishPlan, publishFromSheet, appVersions };`,
   );
   const sent = [];
   const api = world(
@@ -225,6 +225,9 @@ const LINE = (extra = {}) => ({
   check(toasts[0] === "Updated to v3. Everyone with the link now gets it. The link is copied.", "an update says everyone with the link now gets it");
   check(state.lastPublish && state.lastPublish.version === 3 && state.session.result.published_version === 3, "the version it became is kept for Share to say");
   check(!api.appVersions.byPath.has(app.path), "and the versions are asked again next time");
+  // The declaration on the sheet goes up with the publish (IC-1015).
+  const pub = sent.find(([cmd]) => cmd === "publish");
+  check(pub && pub[1].listing && pub[1].listing.v === 1 && pub[1].listing.age.strangers === false, "the sheet's declaration goes up with the publish");
 
   // No versions: a first publish reads as today. The sheet opens the way
   // openPublishSheet opens it: the button ready, saying Publish.

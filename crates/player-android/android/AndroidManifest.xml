@@ -97,15 +97,26 @@
       <!-- A shared app link: https://hub.krate.tech/a/<hash> runs the app
            directly, and so does the link an organisation shares for its
            app, /run/org/<slug>/<app> (K-1171), fetched with the sign-in.
-           Without assetlinks verification Android offers a chooser next to
-           the browser; that is the honest default until a release signing
-           certificate exists to pin. -->
-      <intent-filter>
+           Android 12 and later open these in the browser unless
+           hub.krate.tech/.well-known/assetlinks.json names this app's signing
+           key (autoVerify); until then the krate: filter below opens Krate. -->
+      <intent-filter android:autoVerify="true">
         <action android:name="android.intent.action.VIEW" />
         <category android:name="android.intent.category.DEFAULT" />
         <category android:name="android.intent.category.BROWSABLE" />
         <data android:scheme="https" android:host="hub.krate.tech" android:pathPrefix="/a/" />
         <data android:scheme="https" android:host="hub.krate.tech" android:pathPrefix="/run/" />
+      </intent-filter>
+      <!-- The hub page's "Open in the Krate app": krate://hub.krate.tech/a/<id>.
+           From Android 12 an https link opens in the browser unless the site
+           vouches for the app (hub.krate.tech/.well-known/assetlinks.json,
+           with the signing key's fingerprint, autoVerify above); this scheme
+           opens Krate whatever the browser does. -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="krate" android:host="hub.krate.tech" android:pathPrefix="/a/" />
       </intent-filter>
       <!-- krate:ui/sign-in: the one redirect scheme any app may use
            (krate-signin://<app id>/...). Android returns a sign-in only to

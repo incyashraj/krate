@@ -5413,3 +5413,16 @@ button.inbox-row:hover { border-color: var(--line-strong); }
   .sheet.sheet-inbox { padding: 16px 16px 14px; max-height: 88vh; }
   .inbox-bubble { max-width: 94%; }
 }
+
+/* The declaration on the publish sheet (IC-1015): always visible, prefilled. */
+.pub-decl { border: 1px solid var(--line); border-radius: var(--radius-md, 12px); padding: 12px 14px; margin: 10px 0 14px; display: grid; gap: 8px; }
+.pub-decl-owner { margin: 0; font-size: 13px; color: var(--muted); }
+.pub-decl-age { font-weight: 600; color: var(--text); margin-left: 6px; }
+.pub-decl-qs { display: grid; gap: 6px; }
+.pub-decl-q { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; }
+.pub-decl-q .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+.pub-decl-q .seg button { border: 0; background: transparent; padding: 4px 12px; font: inherit; font-size: 13px; color: var(--text); cursor: pointer; }
+.pub-decl-q .seg button[aria-pressed="true"] { background: var(--text); color: var(--bg); }
+.pub-decl textarea, .pub-decl select { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; padding: 8px 11px; }
+.pub-decl select { min-height: 37px; }
+.pub-decl-left { margin: 0; font-size: 12px; color: var(--muted); min-height: 1em; }

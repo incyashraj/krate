@@ -6746,6 +6746,83 @@ function askMakeCurrent(li, line, v, onChange) {
 }
 /* ---- end of an app's versions ---- */
 
+/* ---- the declaration (IC-1015) -----------------------------------------
+ *
+ * Who it is for, what it is and what it does with a person's data, shown
+ * on the publish sheet always, prefilled: by Krate's AI for an app it made
+ * (listing.toml, carried in the bundle), from the app's permissions for one
+ * made by hand. Publishing is the confirmation; nothing else is asked. An
+ * unanswered question still publishes the link and keeps it off phones.
+ */
+const DECL_QUESTIONS = [
+  ["scary", "Scary or violent"],
+  ["adult", "Adult themes"],
+  ["strangers", "Chat with strangers"],
+  ["money", "Real-money spending"],
+];
+const declState = { age: {} };
+function declRating(age) {
+  if (!DECL_QUESTIONS.every(([k]) => typeof age[k] === "boolean")) return "";
+  return age.money ? "18+" : age.adult ? "16+" : age.strangers ? "13+" : age.scary ? "9+" : "4+";
+}
+function renderDecl() {
+  const box = $("pubAgeQs");
+  box.textContent = "";
+  for (const [key, words] of DECL_QUESTIONS) {
+    const row = document.createElement("div");
+    row.className = "pub-decl-q";
+    const label = document.createElement("span");
+    label.textContent = words;
+    const seg = document.createElement("span");
+    seg.className = "seg";
+    for (const [value, text] of [[true, "Yes"], [false, "No"]]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = text;
+      b.setAttribute("aria-pressed", String(declState.age[key] === value));
+      b.addEventListener("click", () => { declState.age[key] = value; renderDecl(); });
+      seg.appendChild(b);
+    }
+    row.append(label, seg);
+    box.appendChild(row);
+  }
+  const rating = declRating(declState.age);
+  $("pubAge").textContent = rating ? `Rated ${rating}` : "";
+  const left = DECL_QUESTIONS.filter(([k]) => typeof declState.age[k] !== "boolean").map(([, w]) => w.toLowerCase());
+  if (!$("pubCategory").value) left.push("category");
+  $("pubDeclLeft").textContent = left.length
+    ? `Still to answer for phones: ${left.join(", ")}. The link works either way.`
+    : "";
+}
+function declarationFromSheet() {
+  const data = $("pubData").value.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 12);
+  const out = { v: 1, age: { ...declState.age }, data };
+  const category = $("pubCategory").value;
+  if (category) out.category = category;
+  const summary = $("pubDesc").value.trim();
+  if (summary) out.summary = summary.slice(0, 140);
+  return out;
+}
+async function fillDeclaration(app) {
+  declState.age = {};
+  $("pubCategory").value = "";
+  $("pubData").value = "";
+  renderDecl();
+  try {
+    const got = await invoke("publish_declaration", { path: app.path });
+    const l = (got && got.listing) || {};
+    declState.age = { ...(l.age || {}) };
+    if (l.category) $("pubCategory").value = l.category;
+    if (Array.isArray(l.data)) $("pubData").value = l.data.join("\n");
+    // The AI's own one line wins over the plan's first sentence.
+    if (l.summary) $("pubDesc").value = clip(l.summary, 140);
+  } catch (err) {
+    invoke("dbg_log", { line: "declaration: " + clip(err, 300) }).catch(() => {});
+  }
+  renderDecl();
+}
+$("pubCategory").addEventListener("change", renderDecl);
+
 function openPublishSheet() {
   const app = currentApp();
   if (!app) return;
@@ -6782,6 +6859,7 @@ function openPublishSheet() {
   // One sentence, not the whole plan: this is a card in a gallery.
   const firstSentence = fromPlan.split(/(?<=[.!?])\s+/)[0] || fromPlan;
   $("pubDesc").value = clip(firstSentence || firstAsk, 140);
+  fillDeclaration(app);
   const shotImg = $("pubShotImg");
   const noShot = () => {
     shotImg.classList.add("hidden");
@@ -6930,6 +7008,7 @@ async function publishFromSheet() {
       shot: pubState.shotPath,
       icon: pubState.iconPath,
       unlisted: !$("pubListed").checked,
+      listing: declarationFromSheet(),
     }));
     const url = out.url;
     if (!url) throw new Error("published, but no link came back");
@@ -9443,6 +9522,11 @@ async function mockInvoke(cmd, args) {
       return { url: "https://hub.krate.tech/a/v0f2deb8a764", version: 1, updated: false };
     case "app_versions":
       return null;
+    // What the AI wrote in the app's listing.toml (IC-1015): one answer
+    // left blank, so the sheet's "still to answer" line shows too.
+    case "publish_declaration":
+      return { listing: { v: 1, category: "productivity", summary: "Tick off daily habits and see your streaks",
+        data: ["Keeps your habits on this device"], age: { scary: false, adult: false, strangers: false } } };
     default:
       return;
   }

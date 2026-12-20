@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+#
+# Build the App Store form of the Krate Player (IC-1015): the web Player in
+# WebKit, as a guideline 4.7 mini-app host (crates/player-ios-web).
+#
+#   scripts/package-ios-web-player.sh sim      # target/ios-web-sim/KratePlayer.app
+#   scripts/package-ios-web-player.sh device   # target/ios-web/KratePlayer.app, unsigned
+#
+# BUNDLE_ID (default tech.krate.player) names the app; a simulator check can
+# install it beside the native Player under another id. A device build is
+# signed in Xcode's Organizer or with codesign and the team's App Store
+# profile, which must carry the Associated Domains entitlement written
+# beside it (KratePlayer.entitlements): applinks for krate.tech and
+# hub.krate.tech. The hub serves the matching apple-app-site-association
+# once APPLE_TEAM_ID is set (cloud/worker/src/app-links.js).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+. scripts/ios-app-contents.sh
+
+case "${1:-sim}" in
+  sim) SDK=iphonesimulator TARGET=arm64-apple-ios17.0-simulator OUT=target/ios-web-sim/KratePlayer.app PLATFORM=iphonesimulator ;;
+  device) SDK=iphoneos TARGET=arm64-apple-ios17.0 OUT=target/ios-web/KratePlayer.app PLATFORM=iphoneos ;;
+  *) echo "usage: $0 sim|device" >&2; exit 2 ;;
+esac
+BUNDLE_ID="${BUNDLE_ID:-tech.krate.player}"
+
+rm -rf "$OUT" && mkdir -p "$OUT"
+xcrun -sdk "$SDK" swiftc -O -target "$TARGET" -o "$OUT/KratePlayer" \
+  crates/player-ios-web/main.swift 2>&1 | grep -v "^$" || true
+[ -x "$OUT/KratePlayer" ] || { echo "error: the Swift build failed" >&2; exit 1; }
+
+# The same plist, icon and document types as the native Player, then what
+# this form adds: its own bundle id, local networking for a hub on this
+# computer, and no file types (it opens apps by link, not by file).
+ios_app_contents "$OUT" "$PLATFORM"
+P=/usr/libexec/PlistBuddy
+$P -c "Set :CFBundleIdentifier $BUNDLE_ID" "$OUT/Info.plist"
+$P -c "Set :CFBundleExecutable KratePlayer" "$OUT/Info.plist"
+$P -c "Delete :NSAppTransportSecurity" "$OUT/Info.plist" 2>/dev/null || true
+$P -c "Add :NSAppTransportSecurity dict" "$OUT/Info.plist"
+$P -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$OUT/Info.plist"
+$P -c "Delete :CFBundleDocumentTypes" "$OUT/Info.plist" 2>/dev/null || true
+$P -c "Delete :UTExportedTypeDeclarations" "$OUT/Info.plist" 2>/dev/null || true
+$P -c "Delete :LSSupportsOpeningDocumentsInPlace" "$OUT/Info.plist" 2>/dev/null || true
+$P -c "Delete :UIFileSharingEnabled" "$OUT/Info.plist" 2>/dev/null || true
+
+cat > "$OUT/../KratePlayer.entitlements" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>com.apple.developer.associated-domains</key>
+  <array>
+    <string>applinks:krate.tech</string>
+    <string>applinks:hub.krate.tech</string>
+  </array>
+</dict>
+</plist>
+EOF
+if [ "$PLATFORM" = iphonesimulator ]; then
+  codesign -s - --force "$OUT" > /dev/null 2>&1 || true
+fi
+echo "packaged: $OUT ($BUNDLE_ID)"

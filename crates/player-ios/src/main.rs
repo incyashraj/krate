@@ -73,6 +73,16 @@ mod player {
     /// A file someone opened with Krate, waiting for the guest thread.
     static OPENED: Mutex<Option<PathBuf>> = Mutex::new(None);
 
+    /// An app link someone tapped (krate://hub.krate.tech/a/<id>), as the
+    /// hub id it names, waiting for the guest thread to fetch it.
+    static LINKED: Mutex<Option<String>> = Mutex::new(None);
+
+    /// Whether a file or a link is waiting to open.
+    fn waiting() -> bool {
+        OPENED.lock().expect("opened lock").is_some()
+            || LINKED.lock().expect("linked lock").is_some()
+    }
+
     pub struct DelegateState {
         started: Cell<bool>,
     }
@@ -122,6 +132,20 @@ mod player {
                 url: &NSURL,
                 _options: &NSDictionary<UIApplicationOpenURLOptionsKey, objc2::runtime::AnyObject>,
             ) -> objc2::runtime::Bool {
+                // A tapped app link: iOS hands Krate the krate: address the
+                // hub page's "Open in Krate" names (the scheme a
+                // personal-team build can register, with no universal links).
+                let address = url.absoluteString().map(|a| a.to_string()).unwrap_or_default();
+                if !url.isFileURL() {
+                    let Some(id) = crate::home::link_id(&address) else {
+                        return objc2::runtime::Bool::NO;
+                    };
+                    *LINKED.lock().expect("linked lock") = Some(id);
+                    if self.ivars().started.get() {
+                        krate_adapter_ios::uikit_native::close_for_opened_file();
+                    }
+                    return objc2::runtime::Bool::YES;
+                }
                 let Some(path) = url.path() else {
                     return objc2::runtime::Bool::NO;
                 };
@@ -256,6 +280,19 @@ mod player {
                     next = Some(app);
                 }
             }
+            // A tapped link: fetched from the hub, then kept like a file.
+            let linked = LINKED.lock().expect("linked lock").take();
+            if let Some(id) = linked {
+                krate_adapter_ios::uikit_native::show_loading("Krate", "Getting the app");
+                match fetch_into(&id, &data_root) {
+                    Ok(path) => {
+                        if let Some(app) = receive(&path, &library, &data_root) {
+                            next = Some(app);
+                        }
+                    }
+                    Err(why) => notice(&data_root, "Could not get this app", &why),
+                }
+            }
             // A reminder tapped: the app that set it.
             let reminded = REMINDED.lock().expect("reminded lock").take();
             if let Some(opens) = reminded.or_else(krate_adapter_ios::uikit_native::take_notice_open)
@@ -270,7 +307,7 @@ mod player {
                     Some(app) => app,
                     // The home screen closed because a file was opened: go
                     // round and open it. Otherwise Krate's home was closed.
-                    None if OPENED.lock().expect("opened lock").is_some() => continue,
+                    None if waiting() => continue,
                     None if next.is_none() && reminder_waiting() => continue,
                     None => return,
                 },
@@ -1262,6 +1299,17 @@ mod player {
                 return;
             }
         };
+        // The person's own filters, before the sheet (IC-1015): an app rated
+        // above their setting, or from a maker they blocked, does not open.
+        if let (Some(open), App::Received(path)) = (&_opened_bundle, &app) {
+            if let Some((title, words)) =
+                crate::run_config::refused_here(data_root, open, &manifest)
+            {
+                notice(data_root, &title, &words);
+                return;
+            }
+            crate::run_config::note_current_app(data_root, path, open, &manifest.app.name);
+        }
         // Which app runs, for its reminders: their ids are namespaced by the
         // app's id, and a tapped one opens it again by this name.
         let opens = match &app {

@@ -836,6 +836,14 @@ mod player {
             }
         };
 
+        // The person's own filters, before the wall (IC-1015): an app rated
+        // above their setting, or from a maker they blocked, does not open.
+        if let Some((title, words)) = crate::run_config::refused_here(data_root, &opened, &manifest)
+        {
+            return notice(data_root, &title, &words);
+        }
+        crate::run_config::note_current_app(data_root, path, &opened, &manifest.app.name);
+
         // The wall, before anything else happens.
         let granted = match show_wall(&manifest, data_root) {
             Some(granted) => granted,

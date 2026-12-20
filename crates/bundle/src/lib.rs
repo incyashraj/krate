@@ -41,6 +41,9 @@ use std::{
 };
 
 pub mod imports;
+/// What an app says about itself for a store listing (IC-1015).
+pub mod listing;
+pub use listing::{Age, Listing, LISTING_ENTRY, LISTING_FILE, LISTING_NAME};
 
 use krate_manifest::Manifest;
 use tempfile::TempDir;
@@ -323,6 +326,43 @@ pub fn read_build_provenance(bundle_path: &Path) -> Result<Option<BuildProvenanc
             .read_to_end(&mut bytes)
             .map_err(|err| io_err(bundle_path, err))?;
         parse_provenance(&bytes).map(Some)
+    })
+}
+
+/// Put an app's own listing into a bundle in place (IC-1015), replacing any
+/// earlier one. A signature the bundle carried no longer covers it
+/// afterwards; sign it again.
+pub fn add_listing(bundle_path: &Path, listing: &Listing) -> Result<()> {
+    let damaged = |detail: String| BundleError::DamagedExtensions {
+        detail: format!("the listing ({LISTING_ENTRY}) {detail}"),
+    };
+    listing.check().map_err(damaged)?;
+    let bytes = serde_json::to_vec(listing)
+        .map_err(|err| BundleError::Manifest(format!("{LISTING_ENTRY}: {err}")))?;
+    put_krate_extension(bundle_path, LISTING_NAME, LISTING_ENTRY, &bytes)
+}
+
+/// The listing a bundle on disk carries, read without unpacking it.
+pub fn read_listing(bundle_path: &Path) -> Result<Option<Listing>> {
+    with_limits(LOCAL_LIMITS, || {
+        let file = File::open(bundle_path).map_err(|err| io_err(bundle_path, err))?;
+        let mut archive = ZipArchive::new(file)?;
+        let mut entry = match archive.by_name(LISTING_ENTRY) {
+            Ok(entry) => entry,
+            Err(zip::result::ZipError::FileNotFound) => return Ok(None),
+            Err(err) => return Err(err.into()),
+        };
+        let mut bytes = Vec::new();
+        entry
+            .by_ref()
+            .take(64 * 1024)
+            .read_to_end(&mut bytes)
+            .map_err(|err| io_err(bundle_path, err))?;
+        listing::parse_listing(&bytes)
+            .map(Some)
+            .map_err(|detail| BundleError::DamagedExtensions {
+                detail: format!("the listing ({LISTING_ENTRY}) {detail}"),
+            })
     })
 }
 
@@ -2533,6 +2573,21 @@ impl OpenBundle {
         let path = root.join("provenance.json");
         let bytes = fs::read(&path).map_err(|err| io_err(&path, err))?;
         parse_provenance(&bytes).map(Some)
+    }
+
+    /// What the app says about itself for a store listing (IC-1015), or
+    /// `None` when it says nothing.
+    pub fn listing(&self) -> Result<Option<Listing>> {
+        let Some(root) = self.extension_path(ORG_MARK_OWNER, LISTING_NAME) else {
+            return Ok(None);
+        };
+        let path = root.join("listing.json");
+        let bytes = fs::read(&path).map_err(|err| io_err(&path, err))?;
+        listing::parse_listing(&bytes)
+            .map(Some)
+            .map_err(|detail| BundleError::DamagedExtensions {
+                detail: format!("the listing ({LISTING_ENTRY}) {detail}"),
+            })
     }
 
     /// The publisher root whose revocation list applies to this bundle.

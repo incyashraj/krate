@@ -130,6 +130,46 @@ pub fn discover_row(
     )
 }
 
+/// The app a tapped link names, as the id `/a/<id>` downloads: a share
+/// link's version line (`v` and 11 hex digits) or a release hash (64 hex
+/// digits). Takes the hub's own links (`https://hub.krate.tech/a/<id>`,
+/// `/run/<hash>`), krate.tech's (`https://krate.tech/a/<id>`), and the
+/// `krate:` scheme an iPhone opens Krate with (`krate://hub.krate.tech/a/<id>`,
+/// `krate://a/<id>`), where a personal-team build has no universal links.
+/// Anything else is not an app link: None.
+pub fn link_id(url: &str) -> Option<String> {
+    let url = url.trim();
+    let rest = url
+        .strip_prefix("krate://")
+        .or_else(|| url.strip_prefix("https://"))?;
+    let rest = rest.split(['?', '#']).next().unwrap_or("");
+    let path = match rest.split_once('/') {
+        Some(("hub.krate.tech" | "krate.tech" | "www.krate.tech", path)) => path,
+        // krate://a/<id>: the scheme's own short form.
+        Some(("a" | "run", _)) if url.starts_with("krate://") => rest,
+        _ => return None,
+    };
+    let path = path.trim_end_matches('/');
+    let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
+    match path.split('/').collect::<Vec<_>>().as_slice() {
+        ["a", id] if hex(id, 64) => Some(id.to_ascii_lowercase()),
+        ["a", id] if id.len() == 12 && id.starts_with('v') && hex(&id[1..], 11) => {
+            Some(id.to_ascii_lowercase())
+        }
+        ["run", hash] if hex(hash, 64) => Some(hash.to_ascii_lowercase()),
+        _ => None,
+    }
+}
+
+/// A `krate:` app link as the hub address it stands for, so the rest of the
+/// player sees one shape of link; any other address comes back unchanged.
+pub fn hub_link(url: &str) -> String {
+    match link_id(url) {
+        Some(id) if url.trim().starts_with("krate://") => format!("https://hub.krate.tech/a/{id}"),
+        _ => url.to_string(),
+    }
+}
+
 /// A hub id as the player uses it in a link: hex digits only, so an answer
 /// cannot make the download address anything but `/a/<hex>`.
 pub fn hub_id(text: &str) -> String {
@@ -622,6 +662,43 @@ pub fn sync_file(view: &SyncView) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tapped_link_names_the_app_it_opens() {
+        let hash = "0628df269c36590f673fbaa010666098cc055a609cb9408f0d8ae789c2a6e5e0";
+        for url in [
+            "https://hub.krate.tech/a/v4ea007e743e",
+            "krate://hub.krate.tech/a/v4ea007e743e",
+            "krate://a/v4ea007e743e",
+            "https://krate.tech/a/v4ea007e743e?from=chat",
+        ] {
+            assert_eq!(link_id(url).as_deref(), Some("v4ea007e743e"), "{url}");
+        }
+        for url in [
+            format!("https://hub.krate.tech/run/{hash}"),
+            format!("krate://hub.krate.tech/a/{hash}/"),
+            format!("krate://run/{hash}"),
+        ] {
+            assert_eq!(link_id(&url).as_deref(), Some(hash), "{url}");
+        }
+        assert_eq!(
+            hub_link("krate://hub.krate.tech/a/v4ea007e743e"),
+            "https://hub.krate.tech/a/v4ea007e743e"
+        );
+        assert_eq!(hub_link("content://x/hush.krate"), "content://x/hush.krate");
+        // Not app links: another host, another path, a bad id, a file.
+        for url in [
+            "https://evil.example/a/v4ea007e743e",
+            "https://hub.krate.tech/apps",
+            "https://hub.krate.tech/a/v4ea007e743e/../../admin",
+            "https://hub.krate.tech/a/zz",
+            "krate://signed-in?token=x",
+            "file:///var/mobile/Documents/Inbox/hush.krate",
+            "http://hub.krate.tech/a/v4ea007e743e",
+        ] {
+            assert_eq!(link_id(url), None, "{url}");
+        }
+    }
 
     #[test]
     fn a_field_cannot_add_columns_or_rows() {

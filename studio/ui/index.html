@@ -1494,6 +1494,28 @@
         <input id="pubDesc" type="text" maxlength="140" autocomplete="off" spellcheck="false"
                placeholder="What it does, in plain words" />
       </label>
+      <div class="pub-decl" id="pubDecl">
+        <p class="pub-decl-owner">Krate's AI filled these in. Check them -- you are
+        publishing this app, so these answers are yours.</p>
+        <p class="label">Who it's for <span class="pub-decl-age" id="pubAge"></span></p>
+        <div class="pub-decl-qs" id="pubAgeQs"></div>
+        <label class="pub-label">Category
+          <select id="pubCategory">
+            <option value="">Pick one</option>
+            <option value="games">Games</option>
+            <option value="productivity">Productivity</option>
+            <option value="tools">Tools</option>
+            <option value="media">Media</option>
+            <option value="learning">Learning</option>
+            <option value="apps">Other</option>
+          </select>
+        </label>
+        <label class="pub-label">What it does with your data
+          <textarea id="pubData" rows="3" spellcheck="false"
+                    placeholder="One line each, like: Uses the microphone for voice chat"></textarea>
+        </label>
+        <p class="pub-decl-left" id="pubDeclLeft"></p>
+      </div>
       <div class="pub-media">
         <div class="pub-slot">
           <p class="label">Screenshot</p>

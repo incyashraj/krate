@@ -1,37 +1,26 @@
 #!/usr/bin/env bash
 #
-# Package the iOS player for the simulator: a bare .app folder with the
-# binary and a minimal Info.plist, ad-hoc signed. Simulator apps need no
-# certificate; a device build is a different, Apple-account-shaped step.
+# Package the iOS player for the simulator: KratePlayer.app with the same
+# Info.plist, icon and document types as the phone build
+# (scripts/ios-app-contents.sh), ad-hoc signed. Simulator apps need no
+# certificate; a device build is scripts/package-ios-device.sh.
 #
-# Run scripts (build gram + wall via check-app, then):
+# Build first (the chrome apps with cargo component, then the player):
+#   for a in krate-home krate-wall; do (cd apps/$a && cargo component build --release); done
 #   RUSTC=$HOME/.rustup/toolchains/<pin>/bin/rustc cargo build --release \
 #     -p krate-player-ios --target aarch64-apple-ios-sim
+# Then install and open, without Simulator.app on screen:
+#   xcrun simctl boot <device>; xcrun simctl install booted target/ios-sim/KratePlayer.app
+#   xcrun simctl launch booted tech.krate.player
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/ios-app-contents.sh
 
 BIN=target/aarch64-apple-ios-sim/release/krate-player-ios
 OUT=target/ios-sim/KratePlayer.app
 [ -f "$BIN" ] || { echo "error: build the player first" >&2; exit 1; }
 rm -rf "$OUT" && mkdir -p "$OUT"
 cp "$BIN" "$OUT/KratePlayer"
-cat > "$OUT/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>tech.krate.player</string>
-  <key>CFBundleName</key><string>Krate</string>
-  <key>CFBundleDisplayName</key><string>Krate</string>
-  <key>CFBundleExecutable</key><string>KratePlayer</string>
-  <key>CFBundleVersion</key><string>1</string>
-  <key>CFBundleShortVersionString</key><string>0.1.9</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>MinimumOSVersion</key><string>15.0</string>
-  <key>UIDeviceFamily</key><array><integer>1</integer></array>
-  <!-- Modern full-screen launch without a storyboard file. -->
-  <key>UILaunchScreen</key><dict/>
-  <!-- App-delegate lifecycle: no scene manifest on purpose. -->
-</dict></plist>
-PLIST
+ios_app_contents "$OUT" iphonesimulator
 codesign -s - --force "$OUT" > /dev/null 2>&1 || true
 echo "packaged: $OUT"
