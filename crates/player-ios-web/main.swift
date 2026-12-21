@@ -1165,7 +1165,7 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .kBg
-        brand = BrandBar(self, title: "Krate", mark: true, account: true)
+        brand = BrandBar(self, title: "Home", mark: false, account: true)
         navigationItem.backButtonTitle = "Home"
         pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.url.identifier, UTType.plainText.identifier])
 
