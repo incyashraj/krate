@@ -1143,10 +1143,10 @@ final class OnboardingVC: UIViewController {
     var footer: UIStackView?
     var skip: UIButton?, go: UIButton?
 
-    /// The welcome: the mark, "Tap a link. / Get the app.", one line, the
+    /// The welcome: the mark, "Tap a link. / The app opens.", one line, the
     /// preview and the footer.
     func welcome() -> UIView {
-        let h = headline("Tap a link.\nGet the app.")
+        let h = headline("Tap a link.\nThe app opens.")
         let s = subtitle("Apps people send you open right here, with nothing to install.")
         let pv = ObPreview()
         let d = ObDots(count: 4)

@@ -4,7 +4,6 @@
 <dict>
   <key>com.apple.developer.associated-domains</key>
   <array>
-    <string>applinks:krate.tech</string>
     <string>applinks:hub.krate.tech</string>
   </array>
   <key>com.apple.developer.applesignin</key>

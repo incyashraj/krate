@@ -170,8 +170,11 @@ extension Hub {
         }
     }
 
+    /// The apps of one of the store's lists: each is in Krate's index.
     static func apps(_ o: [String: Any]) -> [StoreApp] {
-        ((o["apps"] as? [[String: Any]]) ?? []).map(StoreApp.init).filter(\.shown)
+        let list = ((o["apps"] as? [[String: Any]]) ?? []).map(StoreApp.init)
+        for a in list { PhoneIndex.saw(a.id) }
+        return list.filter(\.shown)
     }
 
     static func front() async throws -> (sections: [StoreSection], categories: [(String, String)]) {
@@ -204,9 +207,10 @@ extension Hub {
         let o: [String: Any]
         do { o = try await store("/phone/app/\(id)") } catch HubError.status(404, _) { throw StoreError.gone }
         var p = StorePage(app: StoreApp((o["app"] as? [String: Any]) ?? [:]))
-        p.listed = (o["listed"] as? Bool) ?? true
-        p.more = ((o["more_from_maker"] as? [[String: Any]]) ?? []).map(StoreApp.init).filter(\.shown)
-        p.alike = ((o["you_might_also_like"] as? [[String: Any]]) ?? []).map(StoreApp.init).filter(\.shown)
+        p.listed = (o["listed"] as? Bool) ?? false
+        PhoneIndex.saw(p.app.id, p.listed)
+        p.more = apps(["apps": o["more_from_maker"] ?? []])
+        p.alike = apps(["apps": o["you_might_also_like"] ?? []])
         if let l = o["links"] as? [String: Any] {
             p.report = s(l, "report")
             p.reasons = (l["report_reasons"] as? [String]) ?? []
@@ -2003,7 +2007,7 @@ final class StorePageVC: UIViewController {
             g.contentMode = .center
             return g
         }
-        let ageWord = a.age.isEmpty ? "4+" : a.age
+        let ageWord = a.age.isEmpty ? "18+" : a.age
         let size = a.sizeWords.split(separator: " ")
         var cols: [UIView] = [
             column("Age", big(ageWord), "Years old", id: "strip:age"),
@@ -2220,7 +2224,7 @@ final class StorePageVC: UIViewController {
         var facts: [(String, String)] = [("Maker", a.maker.name.isEmpty ? "Krate" : a.maker.name)]
         if !a.sizeWords.isEmpty { facts.append(("Size", a.sizeWords)) }
         facts.append(("Category", a.categoryWords.isEmpty ? "App" : a.categoryWords))
-        facts.append(("Age rating", a.age.isEmpty ? "4+" : "\(a.age), \(Settings.ageWords[a.age]?.lowercased() ?? "")".trimmingCharacters(in: CharacterSet(charactersIn: ", "))))
+        facts.append(("Age rating", a.age.isEmpty ? "18+" : "\(a.age), \(Settings.ageWords[a.age]?.lowercased() ?? "")".trimmingCharacters(in: CharacterSet(charactersIn: ", "))))
         if let d = date(a.published) { facts.append(("On Krate since", d)) }
         facts.append(("Runs on", "iPhone, iPad, Mac, Windows, Linux and the web"))
         let rows = facts.enumerated().map { i, f -> UIView in

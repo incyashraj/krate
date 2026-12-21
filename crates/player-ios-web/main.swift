@@ -421,15 +421,53 @@ enum Settings {
     static let ages = ["4+", "9+", "13+", "16+", "18+"]
     static let ageWords = ["4+": "For everyone", "9+": "For ages 9 and up", "13+": "For ages 13 and up",
                            "16+": "For ages 16 and up", "18+": "Every app, whatever its rating"]
-    /// The hub; a launch argument `-hub <url>` points it at a local one.
+    /// The hub. A build from Xcode or for the simulator can point it at
+    /// another one (the `-hub <url>` launch argument, or the testing
+    /// options); an App Store build opens apps from Krate's hub only, the
+    /// index guideline 4.7.4 asks for, with no hidden switch (2.3.1).
     static var hub: String {
+        #if DEBUG || targetEnvironment(simulator)
         if let i = CommandLine.arguments.firstIndex(of: "-hub"), i + 1 < CommandLine.arguments.count {
             return CommandLine.arguments[i + 1]
         }
         return d.string(forKey: "hub") ?? "https://hub.krate.tech"
+        #else
+        return "https://hub.krate.tech"
+        #endif
     }
+
+    // MARK: who the apps are for (guideline 4.7.5)
+
+    /// Krate's own age rating in the App Store (store/ios/age-rating.md;
+    /// store/ios/check.py holds the two the same). An app rated above it
+    /// opens only for someone who has said they are old enough.
+    static let storeRating = 13
+    /// The age the person said, as the youngest age of its band (0 under
+    /// 13, then 13, 16, 18), or nil when they have not been asked. Kept on
+    /// this iPhone only.
+    static var declared: Int? {
+        get { d.object(forKey: "age.declared") == nil ? nil : d.integer(forKey: "age.declared") }
+        set {
+            if let n = newValue { d.set(n, forKey: "age.declared") } else { d.removeObject(forKey: "age.declared") }
+            post(.kList)
+        }
+    }
+    /// The highest rating this iPhone may open: what the person's age
+    /// allows, or Krate's own rating until they say it.
+    static var cap: Int {
+        guard let n = declared else { return storeRating }
+        return n >= 18 ? 18 : n >= 16 ? 16 : n >= 13 ? 13 : 9
+    }
+    /// The bands a person picks from, youngest first.
+    static let bands: [(Int, String)] = [(0, "Under 13"), (13, "13 to 15"), (16, "16 or 17"), (18, "18 or over")]
+    static var declaredWords: String { declared.flatMap { n in bands.last { $0.0 <= n }?.1 } ?? "Not said" }
+    /// "Open apps rated up to": the person's choice, never above `cap`.
     static var age: String {
-        get { d.string(forKey: "age") ?? "18+" }
+        get {
+            let chosen = Int((d.string(forKey: "age") ?? "18+").dropLast()) ?? 18
+            let n = min(chosen, cap)
+            return ages.last { (Int($0.dropLast()) ?? 0) <= n } ?? "4+"
+        }
         set { d.set(newValue, forKey: "age"); post(.kList) }
     }
     static var blocked: [String] {
@@ -445,9 +483,16 @@ enum Settings {
         get { d.bool(forKey: "onboarded") }
         set { d.set(newValue, forKey: "onboarded") }
     }
-    /// Testing options (the hub), shown after seven taps on the version.
+    /// Testing options (the hub), shown after seven taps on the version,
+    /// in a build from Xcode or for the simulator only.
     static var testing: Bool {
-        get { d.bool(forKey: "testing") }
+        get {
+            #if DEBUG || targetEnvironment(simulator)
+            return d.bool(forKey: "testing")
+            #else
+            return false
+            #endif
+        }
         set { d.set(newValue, forKey: "testing") }
     }
     static var library: [Opened] {
@@ -458,12 +503,12 @@ enum Settings {
         get { load("reports") ?? [] }
         set { save(newValue, "reports") }
     }
-    /// An app with no declared rating is not held back; the phone list
-    /// only shows declared apps anyway.
+    /// An app with no declared rating is held back as 18+, as the hub
+    /// says to (its /meta answers `phone: null` for one).
     static func allows(_ rating: String) -> Bool {
-        guard let rated = Int(rating.dropLast()) else { return true }
-        return rated <= (Int(age.dropLast()) ?? 18)
+        rated(rating) <= (Int(age.dropLast()) ?? storeRating)
     }
+    static func rated(_ rating: String) -> Int { Int(rating.dropLast()) ?? 18 }
     static func opened(_ app: AppInfo, store: String?, allowed: [String]?) {
         let old = library.first { $0.app.hash == app.hash }
         // Already first, nothing new: no write, no reload anywhere.
@@ -667,12 +712,47 @@ enum Keychain {
             ])
             return
         }
+        let rating = Settings.rated(app.age)
+        if rating > Settings.cap {
+            // Over Krate's own rating: asked the person's age once, then
+            // held to it (guideline 4.7.5).
+            guard Settings.declared != nil else {
+                print("gate: \(app.name) \(app.age), age not said")
+                askAge(from: top, why: "\(app.name) is rated \(rating)+.") { said in if said { run(app) } }
+                return
+            }
+            print("gate: \(app.name) \(app.age) over the age said")
+            say("\(app.name) is rated \(rating)+", "It's for people aged \(rating) and over, so it doesn't open on this iPhone.")
+            return
+        }
         guard Settings.allows(app.age) else {
             print("gate: \(app.name) \(app.age) over \(Settings.age)")
-            say("\(app.name) is rated \(app.age)", "This iPhone opens apps rated up to \(Settings.age). You can change that in Settings.", actions: [
+            say("\(app.name) is rated \(app.age.isEmpty ? "18+" : app.age)", "This iPhone opens apps rated up to \(Settings.age). You can change that in Settings.", actions: [
                 UIAlertAction(title: "Open Settings", style: .default) { _ in showSettings() },
                 UIAlertAction(title: "OK", style: .cancel),
             ])
+            return
+        }
+        // Only an app in Krate's index opens here (guideline 4.7.4): one
+        // shared by link only opens in Safari, on Krate's web Player.
+        guard PhoneIndex.known(app.hash) else {
+            NotificationCenter.default.post(name: .kOpening, object: true)
+            Task {
+                defer { NotificationCenter.default.post(name: .kOpening, object: false) }
+                switch await PhoneIndex.check(app.hash) {
+                case .some(true): run(app)
+                case .some(false):
+                    print("index: \(app.name) is not in the index")
+                    say("\(app.name) opens in Safari", "It's shared by link and isn't in Krate's list on iPhone yet, so it opens on Krate's web player instead.", actions: [
+                        UIAlertAction(title: "Open in Safari", style: .default) { _ in
+                            if let u = URL(string: "\(Settings.hub)/run/\(app.hash)") { UIApplication.shared.open(u) }
+                        },
+                        UIAlertAction(title: "Cancel", style: .cancel),
+                    ])
+                case .none:
+                    say("Krate can't reach the internet", "Check Wi-Fi or mobile data, then try again.")
+                }
+            }
             return
         }
         Timing.tap("open")
@@ -767,10 +847,46 @@ enum Keychain {
             return u
         }.first
         guard let found else {
-            say("That isn't a Krate link", "Krate links look like krate.tech/a/ and a code. Ask whoever sent it for the app's link.")
+            say("That isn't a Krate link", "Krate links look like hub.krate.tech/a/ and a code. Ask whoever sent it for the app's link.")
             return
         }
         openLink(found)
+    }
+}
+
+/// Krate's index on iPhone (guideline 4.7.4): the apps the hub lists on
+/// phones, each with its universal link (hub.krate.tech/a/<id>). The
+/// Player opens these and nothing else; an app's place in it is asked of
+/// the hub once a session (/phone/app answers `listed`).
+enum PhoneIndex {
+    static let lock = NSLock()
+    nonisolated(unsafe) static var listed: [String: Bool] = [:]
+    /// Seen in the hub's list this session: a store card or page said so.
+    static func saw(_ hash: String, _ yes: Bool = true) {
+        guard !hash.isEmpty else { return }
+        lock.lock(); listed[hash] = yes; lock.unlock()
+    }
+    static func answer(_ hash: String) -> Bool? {
+        lock.lock(); defer { lock.unlock() }
+        return listed[hash]
+    }
+    static func known(_ hash: String) -> Bool { answer(hash) == true }
+    /// True when it is listed, false when it is not, nil offline.
+    static func check(_ hash: String) async -> Bool? {
+        if let known = answer(hash) { return known }
+        do {
+            let yes = try await Hub.page(hash).listed
+            saw(hash, yes)
+            return yes
+        } catch StoreError.gone {
+            saw(hash, false)
+            return false
+        } catch HubError.status(let code, _) where code == 404 || code == 410 || code == 451 {
+            saw(hash, false)
+            return false
+        } catch {
+            return nil
+        }
     }
 }
 
@@ -3445,6 +3561,9 @@ final class SafetyVC: FormVC {
         [
             FormSection(header: "Who it's for", footer: "Apps rated higher are hidden from the list and won't open from a link or a file.", rows: [
                 Row(title: "Open apps rated up to", value: Settings.age, icon: tile("person.2.fill", .systemGreen), id: "row:age") { [weak self] in self?.push(AgeVC()) },
+                Row(title: "Your age", value: Settings.declaredWords, icon: tile("person.crop.circle.fill", .systemBlue), id: "row:declared") { [weak self] in
+                    askAge(from: self, why: nil) { _ in self?.reload() }
+                },
             ]),
             FormSection(header: "Safety", footer: "Block a maker or report an app from its page, or from Krate's menu while it's open.", rows: [
                 Row(title: "Blocked makers", value: Settings.blocked.isEmpty ? "None" : "\(Settings.blocked.count)",
@@ -3510,15 +3629,54 @@ final class AgeVC: FormVC {
         super.viewDidLoad()
     }
     override func build() -> [FormSection] {
-        [FormSection(header: "Open apps rated up to",
-                     footer: "Every app on Krate says who it's for when it's published: whether it has scary or violent parts, adult themes, chat with strangers, or real-money spending.",
-                     rows: Settings.ages.map { a in
-                         Row(title: a, detail: Settings.ageWords[a], kind: .check(Settings.age == a)) { [weak self] in
-                             Settings.age = a
-                             self?.reload()
-                         }
-                     })]
+        let cap = Settings.cap
+        let footer = "Every app on Krate says who it's for when it's published: whether it has scary or violent parts, adult themes, chat with strangers, or real-money spending."
+            + (Settings.declared == nil ? " Apps rated over \(Settings.storeRating)+ open once you say your age." : "")
+        return [FormSection(header: "Open apps rated up to", footer: footer,
+                            rows: Settings.ages.map { a in
+                                let over = Settings.rated(a) > cap
+                                let detail = over ? (Settings.declared == nil ? "Say your age first" : "Not for your age") : Settings.ageWords[a]
+                                return Row(title: a, detail: detail, kind: .check(Settings.age == a)) { [weak self] in
+                                    guard over else { Settings.age = a; self?.reload(); return }
+                                    guard Settings.declared == nil else {
+                                        Router.say("Not for your age", "Apps rated \(a) are for people aged \(Settings.rated(a)) and over.")
+                                        return
+                                    }
+                                    askAge(from: self, why: nil) { said in
+                                        if said, Settings.rated(a) <= Settings.cap { Settings.age = a }
+                                        self?.reload()
+                                    }
+                                }
+                            })]
     }
+}
+
+/// How old the person is, asked once, the first time an app rated over
+/// Krate's own rating is opened (guideline 4.7.5: an age restriction on
+/// declared age). The answer stays on this iPhone; `done` says whether
+/// they answered. Saying it again later can only be done here, in
+/// Content and safety, Your age.
+@MainActor func askAge(from host: UIViewController?, why: String?, done: @escaping (Bool) -> Void) {
+    let a = UIAlertController(title: "How old are you?",
+                              message: (why.map { $0 + " " } ?? "") + "Krate opens apps rated for your age. Your answer stays on this iPhone.",
+                              preferredStyle: .actionSheet)
+    for (n, words) in Settings.bands {
+        a.addAction(UIAlertAction(title: words, style: .default) { _ in
+            Settings.declared = n
+            // Saying an age shows what it allows: the setting moves up to it,
+            // and never stays above it.
+            Settings.age = "\(Settings.cap)+"
+            print("age: said \(words), apps up to \(Settings.age)")
+            done(true)
+        })
+    }
+    a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in done(false) })
+    let from = host ?? Router.top
+    if let pop = a.popoverPresentationController, let v = from?.view {
+        pop.sourceView = v
+        pop.sourceRect = CGRect(x: v.bounds.midX, y: v.bounds.maxY - 40, width: 1, height: 1)
+    }
+    from?.present(a, animated: true)
 }
 
 final class BlockedVC: FormVC {
@@ -3716,12 +3874,14 @@ final class AboutVC: FormVC {
         ]
     }
     func tapVersion() {
+        #if DEBUG || targetEnvironment(simulator)
         taps += 1
         if taps == 7 {
             Settings.testing.toggle()
             toast(Settings.testing ? "Testing options are on, in Settings" : "Testing options are off")
             taps = 0
         }
+        #endif
     }
 }
 

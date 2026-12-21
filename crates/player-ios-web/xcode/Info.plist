@@ -8,6 +8,8 @@
 	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
 	<key>CFBundleDisplayName</key>
 	<string>Krate</string>
 	<key>CFBundleDocumentTypes</key>
@@ -41,6 +43,8 @@
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
 	<key>CFBundleName</key>
 	<string>Krate</string>
 	<key>CFBundlePackageType</key>
@@ -68,6 +72,8 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
 	<key>NSAppTransportSecurity</key>
@@ -75,20 +81,16 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
-	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>An app you opened in Krate asked to reach a Bluetooth device, and you allowed it on Krate's sheet. It reaches only the device you pick.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>An app you opened in Krate asked to use the camera, and you allowed it on Krate's sheet. It sees through it only while it is open.</string>
-	<key>NSFaceIDUsageDescription</key>
-	<string>An app you opened in Krate asked you to prove it is you before it shows something private. Face ID answers only yes or no; the app never sees your face.</string>
+	<string>Apps you open in Krate can use the camera after you allow it on that app's permission sheet, for example to scan a code or take a photo. Only while the app is open.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>An app you opened in Krate asked where you are, and you allowed it on Krate's sheet. It is told only while it is open.</string>
+	<string>Apps you open in Krate can use your location after you allow it on that app's permission sheet, for example to show the weather where you are. Only while the app is open.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>An app you opened in Krate asked to use the microphone, and you allowed it on Krate's sheet. It hears only while it is open.</string>
+	<string>Apps you open in Krate can use the microphone after you allow it on that app's permission sheet, for example for voice chat or a voice note. Only while the app is open.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>An app you opened in Krate asked to add a picture to your Photos, and you allowed it on Krate's sheet. It can add pictures, never see your library.</string>
+	<string>Lets you save a picture from an app you opened in Krate to your Photos, when you choose to save it. Krate never sees your library.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>An app you opened in Krate asked to turn speech into text. Apple's recognizer does it, on this phone where it can.</string>
+	<string>Apps you open in Krate can turn what you say into text after you allow the microphone on that app's sheet, for example to dictate a note. Apple's speech recognizer does it.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -108,7 +110,6 @@
 	</dict>
 	<key>UIBackgroundModes</key>
 	<array>
-		<string>audio</string>
 		<string>fetch</string>
 	</array>
 	<key>UILaunchScreen</key>
