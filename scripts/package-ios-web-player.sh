@@ -10,8 +10,8 @@
 # install it beside the native Player under another id. A device build is
 # signed in Xcode's Organizer or with codesign and the team's App Store
 # profile, which must carry the Associated Domains entitlement written
-# beside it (KratePlayer.entitlements): applinks for krate.tech and
-# hub.krate.tech. The hub serves the matching apple-app-site-association
+# beside it (KratePlayer.entitlements): applinks for hub.krate.tech, where
+# every app's link lives. The hub serves the matching apple-app-site-association
 # once APPLE_TEAM_ID is set (cloud/worker/src/app-links.js).
 #
 # Since IC-1019 the app also carries the Recently opened widget
@@ -108,6 +108,9 @@ xcrun -sdk "$SDK" swiftc -O -wmo -target "$TARGET" -module-name KrateWidgets -ap
   -Xlinker -e -Xlinker _NSExtensionMain ${WIDGETLINK:-} -o "$APPEX/KrateWidgets" crates/player-ios-web/widget/Widgets.swift 2>&1 | grep -v "^$" || true
 [ -x "$APPEX/KrateWidgets" ] || { echo "error: the widget build failed" >&2; exit 1; }
 cp crates/player-ios-web/widget/Info.plist "$APPEX/Info.plist"
+# Each bundle's privacy manifest: what it collects and the required-reason
+# APIs its own code calls (store/ios/check.py checks both).
+cp crates/player-ios-web/widget/PrivacyInfo.xcprivacy "$APPEX/PrivacyInfo.xcprivacy"
 
 # The same plist, icon and document types as the native Player, then what
 # this form adds: its own bundle id and local networking for a hub on this
@@ -115,16 +118,38 @@ cp crates/player-ios-web/widget/Info.plist "$APPEX/Info.plist"
 # by its bytes and runs it from the hub by its hash, so only an app the
 # hub has checked runs (crates/player-ios-web/main.swift, openFile).
 ios_app_contents "$OUT" "$PLATFORM"
+cp crates/player-ios-web/xcode/PrivacyInfo.xcprivacy "$OUT/PrivacyInfo.xcprivacy"
 P=/usr/libexec/PlistBuddy
 $P -c "Set :CFBundleIdentifier $BUNDLE_ID" "$OUT/Info.plist"
 $P -c "Set :CFBundleExecutable KratePlayer" "$OUT/Info.plist"
+# The binary is built for iOS 17 (TARGET above), as the Xcode project is.
+$P -c "Set :MinimumOSVersion 17.0" "$OUT/Info.plist"
 $P -c "Delete :NSAppTransportSecurity" "$OUT/Info.plist" 2>/dev/null || true
 $P -c "Add :NSAppTransportSecurity dict" "$OUT/Info.plist"
 $P -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$OUT/Info.plist"
 $P -c "Delete :UIFileSharingEnabled" "$OUT/Info.plist" 2>/dev/null || true
+# The App Store's own rules for this form (store/ios, check.py reads them):
+# a usage string only for what WebKit can ask of the iPhone, each saying
+# what and why with an example (5.1.1); no Bluetooth or Face ID, which no
+# path here can ask for; no export paperwork, as the only encryption is
+# the system's own (HTTPS, and WebKit's Web Crypto for synced data).
+$P -c "Delete :NSBluetoothAlwaysUsageDescription" "$OUT/Info.plist" 2>/dev/null || true
+$P -c "Delete :NSFaceIDUsageDescription" "$OUT/Info.plist" 2>/dev/null || true
+plutil -replace NSCameraUsageDescription -string "Apps you open in Krate can use the camera after you allow it on that app's permission sheet, for example to scan a code or take a photo. Only while the app is open." "$OUT/Info.plist"
+plutil -replace NSMicrophoneUsageDescription -string "Apps you open in Krate can use the microphone after you allow it on that app's permission sheet, for example for voice chat or a voice note. Only while the app is open." "$OUT/Info.plist"
+plutil -replace NSLocationWhenInUseUsageDescription -string "Apps you open in Krate can use your location after you allow it on that app's permission sheet, for example to show the weather where you are. Only while the app is open." "$OUT/Info.plist"
+plutil -replace NSPhotoLibraryAddUsageDescription -string "Lets you save a picture from an app you opened in Krate to your Photos, when you choose to save it. Krate never sees your library." "$OUT/Info.plist"
+plutil -replace NSSpeechRecognitionUsageDescription -string "Apps you open in Krate can turn what you say into text after you allow the microphone on that app's sheet, for example to dictate a note. Apple's speech recognizer does it." "$OUT/Info.plist"
+$P -c "Add :ITSAppUsesNonExemptEncryption bool false" "$OUT/Info.plist"
+$P -c "Add :CFBundleDevelopmentRegion string en" "$OUT/Info.plist"
+$P -c "Add :CFBundleInfoDictionaryVersion string 6.0" "$OUT/Info.plist"
 # Background refresh for the Player's own notifications (IC-1019: a new
-# version of a Library app, a listing decision), Notify.swift's Watch.
-$P -c "Add :UIBackgroundModes:1 string fetch" "$OUT/Info.plist"
+# version of a Library app, a listing decision), Notify.swift's Watch. It
+# is the only background mode: an app's sound stops when Krate leaves the
+# screen, so "audio" would be a mode with no feature behind it (2.5.4).
+$P -c "Delete :UIBackgroundModes" "$OUT/Info.plist" 2>/dev/null || true
+$P -c "Add :UIBackgroundModes array" "$OUT/Info.plist"
+$P -c "Add :UIBackgroundModes:0 string fetch" "$OUT/Info.plist"
 $P -c "Add :BGTaskSchedulerPermittedIdentifiers array" "$OUT/Info.plist"
 $P -c "Add :BGTaskSchedulerPermittedIdentifiers:0 string tech.krate.player.refresh" "$OUT/Info.plist"
 # The widget's plist, with the values Xcode fills in.
@@ -167,7 +192,6 @@ cat > "$OUT/../KratePlayer.entitlements" <<'EOF'
 <dict>
   <key>com.apple.developer.associated-domains</key>
   <array>
-    <string>applinks:krate.tech</string>
     <string>applinks:hub.krate.tech</string>
   </array>
   <key>com.apple.developer.applesignin</key>
