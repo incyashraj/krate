@@ -722,13 +722,14 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
 
 /// What a cold start shows before Krate's own screens: the page's own
 /// ground (white, or black in dark mode, as the person chose), and Krate's
-/// mark putting itself together in depth. Its four pieces, cut from the
-/// real mark (KrateMark.png), tip down out of space bottom first and land
-/// with a little give, a soft contact shadow firming under them; the
-/// colour of the real mark rises through the stack as it turns to face
-/// the person; a band of light runs across it; it settles with one squash;
-/// then it dips and zooms through as the app shows. About 1.9 s from the
-/// first frame, a tap ends it at once, and with Reduce Motion the finished
+/// mark putting itself together. Its four pieces, cut from the real mark
+/// (KrateMark.png), tip down out of space bottom first as clear liquid
+/// glass: no colour, only rim light, a specular shine and the layers
+/// behind showing through, and nothing under it. A light
+/// runs across the glass as the stack locks with one squash, then the
+/// mark's own colour pours in from the bottom and the glass becomes the
+/// icon; it dips and zooms through as the app shows. About 2 s from the
+/// first frame; a tap ends it at once, and with Reduce Motion the finished
 /// mark simply fades in and out.
 @MainActor final class BootSplash: UIView {
     /// The mark's side on screen, points.
@@ -751,10 +752,12 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
     /// In depth: the pieces tip and the stack turns under one perspective.
     private let stage = CALayer()
     private let turn = CALayer()
-    private let shadow = CAGradientLayer()
+    /// Each piece as clear glass, for light and for dark, by piece.
+    private var glassLight: [UIImage] = []
+    private var glassDark: [UIImage] = []
     private let sheen = CAGradientLayer()
     /// Bottom first: the lowest layer lands first, the lid last.
-    private var pieces: [(piece: CALayer, ink: CALayer)] = []
+    private var pieces: [(piece: CALayer, color: CALayer, ink: CALayer)] = []
     private var done: (() -> Void)?
     private var ended = false
 
@@ -770,15 +773,6 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
         mark.bounds = box
         mark.layer.anchorPoint = CGPoint(x: 0.5, y: 0.92)
         addSubview(mark)
-
-        // The contact shadow: a soft ellipse under the foot of the stack.
-        shadow.type = .radial
-        shadow.startPoint = CGPoint(x: 0.5, y: 0.5)
-        shadow.endPoint = CGPoint(x: 1, y: 1)
-        shadow.bounds = CGRect(x: 0, y: 0, width: s * 0.86, height: s * 0.16)
-        shadow.position = CGPoint(x: s / 2, y: s * 0.95)
-        shadow.opacity = 0
-        mark.layer.addSublayer(shadow)
 
         stage.frame = box
         var p = CATransform3DIdentity
@@ -807,39 +801,16 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
             color.frame = box
             color.contents = cut.cgImage
             color.contentsScale = cut.scale
-            // The same piece in its arrival tint: the tint's hue on the
-            // piece's own light and shade (a colour blend), so its faces
-            // still read as a box.
-            let n = pieces.count
-            let tint = BootSplash.tints[n % BootSplash.tints.count]
-            let tinted = UIGraphicsImageRenderer(size: box.size).image { c in
-                cut.draw(in: box)
-                guard let cg = cut.cgImage else { return }
-                let g = c.cgContext
-                g.saveGState()
-                g.translateBy(x: 0, y: box.height)
-                g.scaleBy(x: 1, y: -1)
-                g.clip(to: box, mask: cg)
-                g.scaleBy(x: 1, y: -1)
-                g.translateBy(x: 0, y: -box.height)
-                g.setBlendMode(.color)
-                tint.setFill()
-                g.fill(box)
-                // Frosted: most of the way to white, the faces' shade kept.
-                g.setBlendMode(.normal)
-                UIColor.white.withAlphaComponent(0.5).setFill()
-                g.fill(box)
-                g.restoreGState()
-            }
+            glassLight.append(BootSplash.glass(cut, box: box, dark: false))
+            glassDark.append(BootSplash.glass(cut, box: box, dark: true))
             let ink = CALayer()
             ink.frame = box
-            ink.contents = tinted.cgImage
-            ink.contentsScale = tinted.scale
+            ink.contentsScale = cut.scale
             piece.addSublayer(color)
             piece.addSublayer(ink)
             // Each piece tips about its own middle.
             turn.addSublayer(piece)
-            pieces.append((piece, ink))
+            pieces.append((piece, color, ink))
         }
 
         // The light that runs across the finished mark, only on the mark.
@@ -865,15 +836,87 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
     }
     required init?(coder: NSCoder) { nil }
 
-    /// The pieces arrive unlit: pale frosted lavender, the mark's own hue
-    /// with the light still in it, a shade lighter toward the top. The
-    /// mark's deep indigo then fills them from the bottom as the stack
-    /// locks. One family of colour, the mark's, never a rainbow.
-    static let tints: [UIColor] = [UIColor(hex: 0x8a8cff), UIColor(hex: 0x9592ff), UIColor(hex: 0xa19bff), UIColor(hex: 0xaca3ff)]
+    /// Clip to an image's own shape (UIKit's context is flipped from CG's).
+    private static func clip(_ g: CGContext, _ img: UIImage, _ box: CGRect) {
+        guard let cg = img.cgImage else { return }
+        g.translateBy(x: 0, y: box.height)
+        g.scaleBy(x: 1, y: -1)
+        g.clip(to: box, mask: cg)
+        g.scaleBy(x: 1, y: -1)
+        g.translateBy(x: 0, y: -box.height)
+    }
+
+    /// A piece as clear liquid glass: no colour of its own, only its faces'
+    /// light and shade, faint; a bright rim where the light catches its top
+    /// and left edges and a darker one under it; and a soft specular band
+    /// across it, as a pane of glass shows a window.
+    static func glass(_ cut: UIImage, box: CGRect, dark: Bool) -> UIImage {
+        let r = UIGraphicsImageRenderer(size: box.size)
+        // Its shape, solid white.
+        let shape = r.image { c in clip(c.cgContext, cut, box); UIColor.white.setFill(); c.cgContext.fill(box) }
+        // Its faces in grey: the mark's own shading, without its colour.
+        let mono = r.image { c in
+            cut.draw(in: box)
+            clip(c.cgContext, cut, box)
+            c.cgContext.setBlendMode(.saturation)
+            UIColor.gray.setFill()
+            c.cgContext.fill(box)
+        }
+        // An edge: the shape less itself moved by (dx, dy).
+        func edge(_ dx: CGFloat, _ dy: CGFloat) -> UIImage {
+            r.image { _ in
+                shape.draw(in: box)
+                shape.draw(in: box.offsetBy(dx: dx, dy: dy), blendMode: .destinationOut, alpha: 1)
+            }
+        }
+        let lit = edge(1.3, 1.3)
+        let under = edge(-1.1, -1.1)
+        // Glass is darker where it is thick: a band just inside every edge.
+        let thick = r.image { _ in
+            shape.draw(in: box)
+            shape.draw(in: box.insetBy(dx: 3.2, dy: 3.2), blendMode: .destinationOut, alpha: 1)
+        }
+        return r.image { c in
+            let g = c.cgContext
+            // The body: nearly clear, the faces only just readable, so the
+            // layers behind show through it.
+            mono.draw(in: box, blendMode: .normal, alpha: dark ? 0.18 : 0.14)
+            g.saveGState()
+            clip(g, cut, box)
+            (dark ? UIColor(white: 1, alpha: 0.05) : UIColor(white: 1, alpha: 0.05)).setFill()
+            g.fill(box)
+            // Two specular bands, top left to bottom right: one bright and
+            // narrow, one wide and faint.
+            let band = CGGradient(colorsSpace: nil, colors: [
+                UIColor(white: 1, alpha: 0).cgColor, UIColor(white: 1, alpha: dark ? 0.6 : 0.95).cgColor,
+                UIColor(white: 1, alpha: 0).cgColor, UIColor(white: 1, alpha: dark ? 0.14 : 0.3).cgColor,
+                UIColor(white: 1, alpha: 0).cgColor,
+            ] as CFArray, locations: [0.22, 0.28, 0.36, 0.5, 0.64])!
+            g.drawLinearGradient(band, start: .zero, end: CGPoint(x: box.width, y: box.height), options: [])
+            g.restoreGState()
+            // Its thickness at the edges.
+            g.saveGState()
+            clip(g, thick, box)
+            (dark ? UIColor(red: 0.8, green: 0.84, blue: 1, alpha: 0.34) : UIColor(red: 0.2, green: 0.24, blue: 0.4, alpha: 0.24)).setFill()
+            g.fill(box)
+            g.restoreGState()
+            // The rims: light catching the top and left, a dark line under.
+            g.saveGState()
+            clip(g, under, box)
+            (dark ? UIColor(white: 1, alpha: 0.45) : UIColor(white: 0, alpha: 0.5)).setFill()
+            g.fill(box)
+            g.restoreGState()
+            g.saveGState()
+            clip(g, lit, box)
+            UIColor.white.setFill()
+            g.fill(box)
+            g.restoreGState()
+        }
+    }
+
     private func paint() {
         let dark = traitCollection.userInterfaceStyle == .dark
-        let shade = UIColor(hex: 0x4f5cff).withAlphaComponent(dark ? 0.42 : 0.3)
-        shadow.colors = [shade.cgColor, shade.withAlphaComponent(0).cgColor]
+        for (i, p) in pieces.enumerated() { p.ink.contents = (dark ? glassDark : glassLight)[i].cgImage }
     }
 
     override func layoutSubviews() {
@@ -922,7 +965,7 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
         let inOut = CAMediaTimingFunction(controlPoints: 0.65, 0, 0.35, 1)
 
         if UIAccessibility.isReduceMotionEnabled {
-            for p in pieces { p.ink.opacity = 0 }
+            for p in pieces { p.ink.opacity = 0; p.color.opacity = 1 }
             mark.layer.add(group([ease("opacity", from: 0, to: 1, at: t0, for: 0.3, out)], 0.4), forKey: "show")
             endAfter = 0.9
             return
@@ -938,26 +981,25 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
             let size = spring("transform.scale", from: 1.14, to: 1, at: at, stiffness: 220, damping: 18)
             let show = ease("opacity", from: 0, to: 1, at: at, for: 0.2, out)
             p.piece.add(group([drop, tip, size, show], at + max(drop.duration, tip.duration, size.duration)), forKey: "arrive")
-            // The colour rises through the stack, bottom first.
-            let tint = ease("opacity", from: 1, to: 0, at: t0 + 0.55 + Double(i) * 0.06, for: 0.55, inOut)
+            // Glass first; then the colour pours in, bottom first, and the
+            // glass gives way to the mark.
+            let pour = t0 + 0.92 + Double(i) * 0.07
+            let fill = ease("opacity", from: 0, to: 1, at: pour, for: 0.42, inOut)
+            p.color.add(group([fill], pour + 0.42), forKey: "pour")
+            let clear = ease("opacity", from: 1, to: 0, at: pour + 0.1, for: 0.46, inOut)
             p.ink.opacity = 0
-            p.ink.add(group([tint], tint.beginTime + tint.duration), forKey: "tint")
+            p.ink.add(group([clear], pour + 0.56), forKey: "clear")
         }
-        // The shadow firms as the pieces land.
-        let shade = ease("opacity", from: 0, to: 1, at: t0 + 0.15, for: 0.5, out)
-        let spread = ease("transform.scale.x", from: 0.45, to: 1, at: t0 + 0.15, for: 0.6, out)
-        shadow.opacity = 1
-        shadow.add(group([shade, spread], 0.9), forKey: "land")
         // The stack turns to face the person while it fills with colour.
         let face = spring("transform.rotation.y", from: -0.42, to: 0, at: t0 + 0.38, stiffness: 120, damping: 14)
         turn.add(group([face], face.beginTime + face.duration), forKey: "face")
         // The light runs across, left to right.
-        let run = ease("position.x", from: -s * 0.25, to: s * 1.25, at: t0 + 1.0, for: 0.55, inOut)
+        let run = ease("position.x", from: -s * 0.25, to: s * 1.25, at: t0 + 0.6, for: 0.6, inOut)
         let glint = CAKeyframeAnimation(keyPath: "opacity")
         glint.values = [0, 1, 1, 0]
         glint.keyTimes = [0, 0.2, 0.75, 1]
-        glint.beginTime = t0 + 1.0
-        glint.duration = 0.55
+        glint.beginTime = t0 + 0.6
+        glint.duration = 0.6
         glint.fillMode = .backwards
         sheen.add(group([run, glint], 1.6), forKey: "run")
         // It locks: a gentle squash from the foot and a small rebound.
@@ -974,7 +1016,7 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
         lock.beginTime = t0 + 0.86
         lock.fillMode = .backwards
         mark.layer.add(group([lock], lock.beginTime + lock.duration), forKey: "lock")
-        endAfter = t0 + 1.62
+        endAfter = t0 + 1.75
     }
 
     /// When the cover lifts, from the first frame, counted on the screen's
@@ -982,9 +1024,11 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
     private var endAfter: CFTimeInterval = 0
     private var firstFrame: CFTimeInterval = 0
     private var link: CADisplayLink?
+    /// Drawn frame by frame for a review video, not played (simulator only).
+    private var offline = false
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard window != nil, link == nil else { return }
+        guard window != nil, link == nil, !offline else { return }
         let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
         l.add(to: .main, forMode: .common)
         link = l
@@ -1028,6 +1072,43 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
         done = nil
     }
 
+    #if targetEnvironment(simulator)
+    /// For a review video: the boot's clock stopped and stepped 1/60 s at a
+    /// time, each step drawn over the app beneath into
+    /// tmp/bootframes/NNN.png. A screen recording drops frames in the
+    /// simulator; this cannot.
+    func drawFrames(_ w: UIWindow) {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("bootframes")
+        try? FileManager.default.removeItem(at: dir)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        link?.invalidate()
+        link = nil
+        w.layer.speed = 0
+        w.layer.timeOffset = 0
+        var t: CFTimeInterval = 0
+        var n = 0
+        func step() {
+            w.layer.timeOffset = t
+            if !ended, t >= endAfter { end() }
+            CATransaction.flush()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                let size = w.bounds.size
+                let img = UIGraphicsImageRenderer(size: size).image { _ in
+                    for under in (w.windowScene?.windows ?? []).sorted(by: { $0.windowLevel < $1.windowLevel }) where !under.isHidden && under !== w {
+                        under.drawHierarchy(in: under.frame, afterScreenUpdates: false)
+                    }
+                    w.drawHierarchy(in: w.bounds, afterScreenUpdates: true)
+                }
+                try? img.pngData()?.write(to: dir.appendingPathComponent(String(format: "%03d.png", n)))
+                n += 1
+                t += 1.0 / 60
+                if t < self.endAfter + 0.6 { step() } else { try? Data().write(to: dir.appendingPathComponent("done")) }
+            }
+        }
+        DispatchQueue.main.async { step() }
+    }
+    #endif
+
     /// A window over everything for the boot; gone when the mark is done.
     static func show(in scene: UIWindowScene, done: @escaping () -> Void) -> UIWindow {
         let w = UIWindow(windowScene: scene)
@@ -1038,6 +1119,9 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
             w?.isHidden = true
             done()
         }
+        #if targetEnvironment(simulator)
+        if CommandLine.arguments.contains("-bootframes") { splash.offline = true }
+        #endif
         splash.frame = w.bounds
         splash.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         vc.view = splash
@@ -1045,6 +1129,9 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
         w.isHidden = false
         splash.layoutIfNeeded()
         splash.play()
+        #if targetEnvironment(simulator)
+        if splash.offline { splash.drawFrames(w) }
+        #endif
         return w
     }
 }
