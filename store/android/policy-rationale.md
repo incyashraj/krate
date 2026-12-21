@@ -17,7 +17,7 @@ Krate opens Krate apps: small WebAssembly programs that people share as a link o
 
 Krate never downloads or loads dex, JAR or .so files. Its only native code is the libkrate_player.so in this bundle, and Krate updates only through Google Play.
 
-Apps in Krate's Store are made by people. Every app page and every running app has Report, which takes the app off the phones' list at once until we review it, and Block, which removes a maker's apps from that person's Store. Publishing needs a Krate account, and signing in means agreeing to Krate's terms (https://krate.tech/terms/). Account deletion is in the app (Account > Delete account) and at https://krate.tech/account/.
+Apps in Krate's Store are made by people. Every app page and every running app has Report, which takes the app off the phones' list at once until we review it, and Block, which removes a maker's apps from that person's Store. Publishing needs a Krate account, and signing in means agreeing to Krate's terms (https://krate.tech/terms/). Account deletion is in the app (Account > Delete account) and on the web, with the steps at https://krate.tech/privacy/#delete.
 ```
 
 ## What makes each line true

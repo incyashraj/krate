@@ -64,7 +64,7 @@
   <span class="eye">Privacy</span>
   <h1>What Krate collects, in plain words.</h1>
   <p class="lede">This page is written from the source code, which is public; every claim here can be checked against it.</p>
-  <span class="updated">Last updated 2026-11-21</span>
+  <span class="updated">Last updated 2026-12-21</span>
 </section>
 
 <div class="wrap doc lg">
@@ -75,6 +75,8 @@
     <a href="#website">The website</a>
     <a href="#account">Your account, if you sign in</a>
     <a href="#claude-connector">The Claude connector</a>
+    <a href="#phone">Krate on your phone</a>
+    <a href="#delete">Deleting your account</a>
     <a href="#questions">Questions</a>
   </aside>
   <article class="prose">
@@ -152,6 +154,39 @@
     connection on Krate's side yourself, open
     <a href="/account/#conn">your account</a>: every connected AI app is
     listed there with an End button, and it stops at once.</p>
+
+    <h2 id="phone">Krate on your phone</h2>
+    <p>The Krate Player for iPhone and Android opens the same apps, under
+    the same rules: an app reaches the camera, microphone, location,
+    photos or anything else only after you allow it on the Player's own
+    sheet, and its data stays on the phone unless it asked for the network
+    and you said yes. The Player itself has no ads, no advertising id, no
+    usage counting, no crash upload and no third-party code, and it talks
+    only to krate.tech, over https.</p>
+    <p>What it sends, and when: browsing the Store loads the public list of
+    apps and their pictures; opening an app downloads it; signing in works
+    as on the website (above). If you sign in and turn on sync, an app's
+    data is encrypted on your phone before it leaves, so krate.tech only
+    holds ciphertext it cannot read, and only your own devices can open it.
+    If you report an app, we receive the app, the reason you picked and the
+    note you wrote, so we can review it. Notifications and reminders an app
+    sets are made on the phone itself; there is no push service and no
+    device id. On iPhone, to tell you a newer version of an app in your
+    library is out, the Player asks krate.tech about those apps now and
+    then, the same request opening their pages makes.</p>
+
+    <h2 id="delete">Deleting your account</h2>
+    <p>You can delete your Krate account and everything it holds, with no
+    email to anyone. In the iPhone or Android Player: Account, then Delete
+    account. On the web: sign in at <a href="/account/">krate.tech/account</a>
+    and choose Delete my account. Before anything goes, it lists exactly
+    what will be deleted: your sign-ins, your synced app data, your Studio
+    work, the apps you published (or, if you choose, you leave them up at
+    their links), and the account itself. The same page lets you take a
+    copy of everything first. What stays: apps and files on your own devices, an
+    organisation's own record of what you did there, reports other people
+    made, payment receipts at Stripe, and counts with nothing about you in
+    them.</p>
 
     <h2 id="questions">Questions</h2>
     <p>Open an issue at

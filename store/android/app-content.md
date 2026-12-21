@@ -53,14 +53,15 @@ microphone, location or the network, and the Player keeps that decision
 The deletion web link Play asks for, under Data safety > Data deletion:
 
 ```
-https://krate.tech/account/
+https://krate.tech/privacy/#delete
 ```
 
-That page (docs/landing/account/index.html) has **Delete my account**: sign
-in, choose it, and it lists exactly what goes before anything is deleted
-(the hub's account-delete.js). It names Krate and needs no app installed.
-Play prefers a page that explains the steps without signing in first: see
-K-1475 in BUGS.md.
+That section of the privacy page says the steps without signing in (in the
+app: Account > Delete account; on the web: sign in at krate.tech/account and
+choose Delete my account), what is deleted and what stays. It names Krate and
+needs no app installed. The deletion itself is on
+https://krate.tech/account/ (docs/landing/account/index.html), which lists
+exactly what goes before anything is deleted (the hub's account-delete.js).
 
 ## Content rating (IARC questionnaire)
 
