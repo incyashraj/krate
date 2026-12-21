@@ -262,8 +262,24 @@ final class NoticeBridge: NSObject, WKScriptMessageHandlerWithReply {
         return yes
     }
 
+    /// Whether this build hands apps' notifications to the iPhone. Guideline
+    /// 4.7.2 lets a mini-app host give its apps no native API beyond what
+    /// WebKit gives a page without Apple's prior permission, and WebKit in
+    /// an app has no Notification. So an App Store build leaves it out until
+    /// Apple says yes (store/ios/README.md); a build from Xcode or for the
+    /// simulator keeps it, to test. Without it an app's ui.notify is told
+    /// "unavailable", as in any browser without notifications.
+    static var offered: Bool {
+        #if DEBUG || targetEnvironment(simulator)
+        return true
+        #else
+        return false
+        #endif
+    }
+
     /// Heard by this app's web view, while it runs.
     @MainActor static func attach(_ web: WKWebView, app: AppInfo) {
+        guard offered else { return }
         let ucc = web.configuration.userContentController
         ucc.removeScriptMessageHandler(forName: name, contentWorld: .page)
         ucc.addScriptMessageHandler(NoticeBridge(app: app), contentWorld: .page, name: name)
@@ -548,11 +564,12 @@ final class NotificationsVC: FormVC {
                            on: signedIn && Notices.on(.listings), enabled: signedIn, id: "notify:listings") { on in self?.turn(.listings, on) }
             }),
         ]
-        return [
-            FormSection(rows: [state]),
-            FormSection(header: "From apps", footer: posters.isEmpty ? "Apps that send notifications are listed here, each with its own switch." : nil, rows: apps),
-            FormSection(header: "From Krate", footer: "Krate checks now and then, on this iPhone. It never sends advertising.", rows: krate),
-        ]
+        var out = [FormSection(rows: [state])]
+        if NoticeBridge.offered {
+            out.append(FormSection(header: "From apps", footer: posters.isEmpty ? "Apps that send notifications are listed here, each with its own switch." : nil, rows: apps))
+        }
+        out.append(FormSection(header: "From Krate", footer: "Krate checks now and then, on this iPhone. It never sends advertising.", rows: krate))
+        return out
     }
 }
 
