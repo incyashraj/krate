@@ -1102,7 +1102,7 @@ final class StatusCell: UICollectionViewCell {
     static let markGap: CGFloat = 8
 
     weak var vc: UIViewController?
-    let words: String
+    var words: String
     var mark: UIImageView?
     var avatar: UIButton?
     weak var onLabel: UILabel?
@@ -1112,11 +1112,12 @@ final class StatusCell: UICollectionViewCell {
     /// navigation bar while another page is on top.
     static let all = NSHashTable<BrandBar>.weakObjects()
 
-    init(_ vc: UIViewController, title: String, mark: Bool, account: Bool) {
+    init(_ vc: UIViewController, title: String, large: String? = nil, mark: Bool, account: Bool) {
         self.vc = vc
-        words = title
+        words = large ?? title
         BrandBar.all.add(self)
         vc.navigationItem.title = title
+        if let large { BrandBar.wear(vc.navigationItem, large: large, under: nil) }
         vc.navigationItem.largeTitleDisplayMode = .always
         if mark {
             let m = UIImageView(image: UIImage(named: "KrateMark"))
@@ -1141,6 +1142,48 @@ final class StatusCell: UICollectionViewCell {
             }
         }
         if account { avatar = accountButton() }
+    }
+
+    /// A large title other than the bar's own (Home's greeting), and the
+    /// line under it. iOS 26 draws both while the folded bar keeps the
+    /// page's name; earlier systems show the greeting in both places.
+    static func wear(_ item: UINavigationItem, large: String, under: String?) {
+        if #available(iOS 26.0, *) {
+            item.largeTitle = large
+            // The line under it reads as a line of its own, the
+            // subheadline's size in the page's quieter ink (the bar's own
+            // subtitle is caption-sized and takes no font).
+            if let under {
+                let l = (item.largeSubtitleView as? UILabel) ?? UILabel()
+                l.font = kFont(.subheadline, .semibold)
+                l.adjustsFontForContentSizeCategory = true
+                l.textColor = .secondaryLabel
+                l.text = under
+                l.accessibilityIdentifier = "title:under"
+                item.largeSubtitleView = l
+            } else {
+                item.largeSubtitleView = nil
+            }
+            // At the top the bar stays clear, so Home's glow shows through.
+            if item.scrollEdgeAppearance == nil {
+                let edge = UINavigationBarAppearance()
+                edge.configureWithTransparentBackground()
+                item.scrollEdgeAppearance = edge
+            }
+        } else {
+            item.title = large
+        }
+    }
+
+    /// Change the large title (the greeting moves with the clock): the
+    /// label is looked for again by its new words.
+    func retitle(large: String, under: String?) {
+        guard let vc, large != words || under != nil else { return }
+        words = large
+        onLabel = nil
+        BrandBar.wear(vc.navigationItem, large: large, under: under)
+        vc.navigationController?.navigationBar.setNeedsLayout()
+        DispatchQueue.main.async { [weak self] in self?.align() }
     }
 
     /// The large title's size: the text style's, as the system draws it.
@@ -1251,6 +1294,161 @@ final class HitButton: UIButton {
     }
 }
 
+// MARK: - Home's header
+
+/// What Home says at the top: a greeting for the hour, with the person's
+/// first name when it fits beside their picture, and today's date.
+struct Greeting {
+    var title: String
+    var date: String
+
+    @MainActor static func now(_ at: Date = Date()) -> Greeting {
+        let h = Calendar.current.component(.hour, from: at)
+        let hello = h < 5 ? "Up late" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : h < 22 ? "Good evening" : "Up late"
+        var title = hello
+        if Account.shared.me != nil {
+            let first = Who.now.name.split(separator: " ").first.map(String.init) ?? ""
+            let named = "\(hello), \(first)"
+            let font = UIFont.systemFont(ofSize: BrandBar.largeSize, weight: .bold)
+            let room = (UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.width }.first ?? 390) - 2 * 20 - 44 - 12
+            if !first.isEmpty, first != "You", (named as NSString).size(withAttributes: [.font: font]).width <= room { title = named }
+        }
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("EEEEdMMMM")
+        return Greeting(title: title, date: f.string(from: at))
+    }
+}
+
+/// A soft light behind Home's greeting, mixed from the colours of the
+/// apps the person opens most lately (each icon's most vivid colour), so
+/// it is theirs and changes as they use Krate. Before any app, Krate's
+/// own blue, violet and teal. It drifts slowly unless Reduce Motion is on,
+/// and is lighter on a light page.
+final class AmbientGlow: UIView {
+    static let height: CGFloat = 460
+    private var blobs: [CAGradientLayer] = []
+    private let fade = CAGradientLayer()
+    private var hashes: [String] = []
+    private static let start: [UIColor] = [UIColor(hex: 0x3d6df0), UIColor(hex: 0x7c5cff), UIColor(hex: 0x0e9f9a)]
+    private var colors: [UIColor] = AmbientGlow.start
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        accessibilityIdentifier = "home:glow"
+        for _ in 0 ..< 3 {
+            let b = CAGradientLayer()
+            b.type = .radial
+            b.startPoint = CGPoint(x: 0.5, y: 0.5)
+            b.endPoint = CGPoint(x: 1, y: 1)
+            layer.addSublayer(b)
+            blobs.append(b)
+        }
+        // The light ends in the page itself, never in a line.
+        fade.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
+        fade.locations = [0, 0.45, 1]
+        layer.mask = fade
+        paint()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (v: AmbientGlow, _: UITraitCollection) in v.paint() }
+        NotificationCenter.default.addObserver(forName: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.drift() }
+        }
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let w = bounds.width, h = bounds.height
+        // Three lights: one high on the left, one on the right under the
+        // picture, one low in the middle.
+        let spots: [(CGFloat, CGFloat, CGFloat)] = [(0.12, 0.18, 1.05), (0.92, 0.22, 0.95), (0.5, 0.62, 1.2)]
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (b, s) in zip(blobs, spots) {
+            let side = w * s.2
+            b.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+            b.position = CGPoint(x: w * s.0, y: h * s.1)
+        }
+        fade.frame = bounds
+        CATransaction.commit()
+        drift()
+    }
+
+    /// The apps to take colours from, most recent first.
+    func show(_ hashes: [String]) {
+        guard hashes != self.hashes else { return }
+        self.hashes = hashes
+        Task { [weak self] in
+            var found: [UIColor] = []
+            for h in hashes {
+                guard found.count < 3 else { break }
+                let img: UIImage?
+                if let c = Pics.cached("icon", h) { img = c } else { img = await Pics.get("icon", h) }
+                if let img, let c = AmbientGlow.vivid(img) { found.append(c) }
+            }
+            guard let self, self.hashes == hashes else { return }
+            var next = found
+            for c in AmbientGlow.start where next.count < 3 { next.append(c) }
+            self.colors = next
+            UIView.transition(with: self, duration: 0.6, options: [.transitionCrossDissolve, .allowUserInteraction]) { self.paint() }
+        }
+    }
+
+    private func paint() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let strength: [CGFloat] = dark ? [0.55, 0.45, 0.35] : [0.30, 0.26, 0.20]
+        for (i, b) in blobs.enumerated() {
+            let c = colors[safe: i] ?? AmbientGlow.start[i]
+            b.colors = [c.withAlphaComponent(strength[i]).cgColor, c.withAlphaComponent(0).cgColor]
+        }
+    }
+
+    /// Each light wanders a little, out of step with the others.
+    private func drift() {
+        for (i, b) in blobs.enumerated() {
+            b.removeAnimation(forKey: "drift")
+            guard !UIAccessibility.isReduceMotionEnabled, window != nil || superview != nil else { continue }
+            let a = CABasicAnimation(keyPath: "position")
+            let p = b.position
+            let dx: [CGFloat] = [28, -24, 18], dy: [CGFloat] = [14, 18, -16]
+            a.fromValue = NSValue(cgPoint: p)
+            a.toValue = NSValue(cgPoint: CGPoint(x: p.x + dx[i], y: p.y + dy[i]))
+            a.duration = [11, 14, 17][i]
+            a.autoreverses = true
+            a.repeatCount = .infinity
+            a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            a.isRemovedOnCompletion = false
+            b.add(a, forKey: "drift")
+        }
+    }
+
+    /// An icon's most vivid colour: the brightest saturated pixel of a
+    /// 12 x 12 copy, lifted so a dark icon still gives light. Nil for an
+    /// icon with no colour in it (grey, black, white).
+    static func vivid(_ img: UIImage) -> UIColor? {
+        let n = 12
+        var px = [UInt8](repeating: 0, count: n * n * 4)
+        guard let cg = img.cgImage,
+              let ctx = CGContext(data: &px, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: n, height: n))
+        var best: (score: CGFloat, h: CGFloat, s: CGFloat) = (0, 0, 0)
+        for i in 0 ..< n * n {
+            let a = CGFloat(px[i * 4 + 3]) / 255
+            guard a > 0.5 else { continue }
+            let c = UIColor(red: CGFloat(px[i * 4]) / 255 / a, green: CGFloat(px[i * 4 + 1]) / 255 / a, blue: CGFloat(px[i * 4 + 2]) / 255 / a, alpha: 1)
+            var h: CGFloat = 0, s: CGFloat = 0, v: CGFloat = 0
+            c.getHue(&h, saturation: &s, brightness: &v, alpha: nil)
+            let score = s * (0.35 + v)
+            if s > 0.3, v > 0.18, score > best.score { best = (score, h, s) }
+        }
+        guard best.score > 0 else { return nil }
+        return UIColor(hue: best.h, saturation: min(1, max(0.55, best.s)), brightness: 0.95, alpha: 1)
+    }
+}
+
 // MARK: - Home
 
 /// Home is the person's own: the link they copied, the apps they opened,
@@ -1281,18 +1479,22 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .kBg
-        brand = BrandBar(self, title: "Krate", mark: true, account: true)
+        brand = BrandBar(self, title: "Home", large: Greeting.now().title, mark: false, account: true)
+        view.addSubview(glow)
         navigationItem.backButtonTitle = "Home"
         pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.url.identifier, UTType.plainText.identifier])
 
         cv = UICollectionView(frame: view.bounds, collectionViewLayout: layout())
         cv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        cv.backgroundColor = .kBg
+        cv.backgroundColor = .clear
         cv.delegate = self
         cv.alwaysBounceVertical = true
         cv.refreshControl = UIRefreshControl()
         cv.refreshControl?.addAction(UIAction { [weak self] _ in self?.reload() }, for: .valueChanged)
         view.addSubview(cv)
+        // The glow sits behind the list, so the list is no longer the
+        // view's first child: say which one the bar folds its title by.
+        setContentScrollView(cv, for: .top)
         makeSource()
         NotificationCenter.default.addObserver(forName: .kList, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reload() }
@@ -1305,19 +1507,45 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
                 MainActor.assumeIsolated { self?.checkPasteboard() }
             }
         }
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.greet() }
+        }
         reload()
         checkPasteboard()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        glow.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: AmbientGlow.height)
         brand.align()
+        follow()
     }
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
+        greet()
         arrival.land(cv, ds)
     }
-    func scrollViewDidScroll(_ s: UIScrollView) { if s === cv { brand.align() } }
+    func scrollViewDidScroll(_ s: UIScrollView) {
+        guard s === cv else { return }
+        brand.align()
+        follow()
+    }
+
+    /// Home's glow: the colours of the apps this person opens, behind the
+    /// greeting. It rises with the page and fades as the title folds.
+    let glow = AmbientGlow()
+    func follow() {
+        guard let cv else { return }
+        let y = cv.contentOffset.y + cv.adjustedContentInset.top
+        glow.transform = CGAffineTransform(translationX: 0, y: -max(0, y) * 0.6)
+        glow.alpha = max(0, min(1, 1 - y / 240))
+    }
+
+    /// The greeting follows the clock: looked at whenever Home shows.
+    func greet() {
+        let g = Greeting.now()
+        brand.retitle(large: g.title, under: g.date)
+    }
 
     var warmed = false
     override func viewDidAppear(_ animated: Bool) {
@@ -1353,7 +1581,8 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
                 let s = NSCollectionLayoutSection(group: .vertical(layoutSize: item.layoutSize, subitems: [item]))
                 // The first card sits right under the large title, as
                 // Settings' first card does (16 points under its baseline).
-                s.contentInsets = NSDirectionalEdgeInsets(top: index == 0 ? 0 : 8, leading: m, bottom: sec == .welcome ? 24 : 20, trailing: m)
+                // Home's greeting has its date under it: a little more air.
+                s.contentInsets = NSDirectionalEdgeInsets(top: index == 0 ? 12 : 8, leading: m, bottom: sec == .welcome ? 24 : 20, trailing: m)
                 return s
             case .recent:
                 let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .absolute(80), heightDimension: .estimated(112)))
@@ -1442,11 +1671,13 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
         guard now.map(\.app.hash) != recent.map(\.app.hash) else { return }
         recent = now
         apply()
+        glow.show(recent.prefix(6).map(\.app.hash))
     }
 
     func reload() {
         recent = Settings.library.filter { Settings.allows($0.app.age) && !Settings.blocked.contains($0.app.author) }
         apply()
+        glow.show(recent.prefix(6).map(\.app.hash))
         Task {
             if let (sections, _) = try? await Hub.front() {
                 // The store's own picks; before there are any, what is new.

@@ -1540,6 +1540,8 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   };
   const typeKey = () => { const b = $('typeKey'); if (b) b.hidden = !(wantsText && coarse() && !keyboardUp()); };
   function typing(on) {
+    // A field starts empty, and one put away leaves nothing behind.
+    if (!!on !== wantsText) resetIme();
     wantsText = !!on;
     if (on) $('ime').focus({ preventScroll: true }); else { $('ime').blur(); canvas.focus(); }
     typeKey();
@@ -2310,6 +2312,15 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     }
   });
   canvas.addEventListener('pointercancel', (e) => { if (e.pointerType === 'touch') touch(e); });
+  // A tap on the app while its keyboard is up keeps the keyboard up. The
+  // mouse events a phone sends after the finger lifts would focus the
+  // canvas, take the focus from the field the keyboard types into, and
+  // shut the keyboard in the middle of a word (K-1485).
+  let lastTouch = -Infinity;
+  canvas.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') lastTouch = performance.now(); }, true);
+  canvas.addEventListener('mousedown', (e) => {
+    if (document.activeElement === ime && performance.now() - lastTouch < 1000) e.preventDefault();
+  });
   canvas.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'touch') return touch(e);
     // The mouse's motion adds up for take-motion, held or not, as the WIT
@@ -2357,17 +2368,59 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     e.preventDefault();
   });
   // A phone's keyboard types into the hidden field; its text goes to the
-  // app. One placeholder character stays in the field so Backspace always
-  // has something to delete (an empty field sends no event for it), and a
-  // word being composed (predictive text, accents, CJK) goes once it is
-  // committed, not letter by letter.
+  // app. One placeholder character stays at the front so Backspace always
+  // has something to delete (an empty field sends no event for it).
+  //
+  // The field keeps what was typed, as a real one does, and after each
+  // change the app is sent the difference: Backspaces for what went, then
+  // the text that came. So the keyboard sees the word it is working on: a
+  // predictive suggestion, an autocorrection, dictation, an emoji, a paste,
+  // a word composed in Japanese or on Android's keyboard each reach the
+  // app as exactly the change they made. Emptying the field after every
+  // key hid the word from the keyboard, and a suggestion tapped after
+  // "Hel" typed "HelHello" (K-1485).
   const ime = $('ime');
   const HOLD = ' ';
+  // The characters the app has been sent since the field was last emptied.
+  let imeSent = [];
   function resetIme() {
     ime.value = HOLD;
+    imeSent = [];
     try { ime.setSelectionRange(1, 1); } catch {}
   }
   resetIme();
+  const imeSync = (e) => {
+    const v = ime.value;
+    const held = v.startsWith(HOLD);
+    let now = Array.from(held ? v.slice(HOLD.length) : v);
+    let back = 0;
+    if (held) {
+      let same = 0;
+      while (same < imeSent.length && same < now.length && imeSent[same] === now[same]) same += 1;
+      back = imeSent.length - same;
+      now = now.slice(same);
+    } else {
+      // The placeholder itself went (Backspace at the front): one of the
+      // app's own characters goes too.
+      back = imeSent.length + 1;
+    }
+    for (let i = 0; i < back; i += 1) press('Backspace', e);
+    // A line break from the keyboard is the Return key; from a paste it is
+    // part of the text.
+    const lineKey = e && /^insert(LineBreak|Paragraph)$/.test(e.inputType || '');
+    const added = now.join('');
+    if (lineKey && added.includes('\n')) {
+      added.split('\n').forEach((piece, i) => { if (i > 0) press('Enter', e); typed(piece, e); });
+      resetIme();
+      return;
+    }
+    typed(added, e);
+    imeSent = Array.from(held ? v.slice(HOLD.length) : v);
+    if (!held || imeSent.length > 400) {
+      // Put the placeholder back (and keep a long field short).
+      resetIme();
+    }
+  };
   // The tap on "Tap to type" is the gesture a phone needs to open its keyboard.
   $('typeKey').addEventListener('click', (e) => {
     e.preventDefault();
@@ -2382,19 +2435,11 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     ring.push({ type: 'key', window: win(), key: name, pressed: true, mods: 0, at: at(e) });
     ring.push({ type: 'key', window: win(), key: name, pressed: false, mods: 0, at: at(e) });
   };
+  // A word being composed goes as it changes too, so the app's field shows
+  // it while it is typed, as the marked text of a native field does.
   ime.addEventListener('compositionstart', () => { composing = true; });
-  ime.addEventListener('compositionend', (e) => {
-    composing = false;
-    typed(ime.value.replace(HOLD, '') || e.data || '', e);
-    resetIme();
-  });
-  ime.addEventListener('input', (e) => {
-    if (composing || e.isComposing) return;
-    if (e.inputType === 'deleteContentBackward') press('Backspace', e);
-    else if (e.inputType === 'insertLineBreak') press('Enter', e);
-    else typed(ime.value.replace(HOLD, ''), e);
-    resetIme();
-  });
+  ime.addEventListener('compositionend', (e) => { composing = false; imeSync(e); });
+  ime.addEventListener('input', imeSync);
   // Keys sent as keys rather than text: Enter, Tab, arrows, Escape, the
   // keys that move in a line, and a computer's shortcuts (Cmd or Ctrl with a
   // key: select all, copy, cut), so an app's own text field still answers
@@ -2406,6 +2451,8 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     if (composing || e.isComposing || !asKey(e)) return;
     ring.push({ type: 'key', window: win(), key: e.key, pressed: true, mods: mods(e), at: at(e) });
     if (!browserKeepsKey(e)) e.preventDefault();
+    // Return ends the line: the next word starts in an empty field.
+    if (e.key === 'Enter') resetIme();
   });
   ime.addEventListener('keyup', (e) => {
     if (composing || e.isComposing || !asKey(e)) return;
