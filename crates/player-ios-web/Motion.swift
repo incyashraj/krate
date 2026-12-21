@@ -825,8 +825,9 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
                 g.setBlendMode(.color)
                 tint.setFill()
                 g.fill(box)
-                g.setBlendMode(.softLight)
-                tint.withAlphaComponent(0.5).setFill()
+                // Frosted: most of the way to white, the faces' shade kept.
+                g.setBlendMode(.normal)
+                UIColor.white.withAlphaComponent(0.5).setFill()
                 g.fill(box)
                 g.restoreGState()
             }
@@ -864,10 +865,11 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
     }
     required init?(coder: NSCoder) { nil }
 
-    /// The pieces arrive each in its own bright tint, bottom to top cyan,
-    /// blue, violet and pink, and settle into the mark's own lavender over
-    /// blue as the stack locks. The shadow is the mark's blue.
-    static let tints: [UIColor] = [UIColor(hex: 0x22c7f0), UIColor(hex: 0x3d6dff), UIColor(hex: 0x8b5cf6), UIColor(hex: 0xec4fb4)]
+    /// The pieces arrive unlit: pale frosted lavender, the mark's own hue
+    /// with the light still in it, a shade lighter toward the top. The
+    /// mark's deep indigo then fills them from the bottom as the stack
+    /// locks. One family of colour, the mark's, never a rainbow.
+    static let tints: [UIColor] = [UIColor(hex: 0x8a8cff), UIColor(hex: 0x9592ff), UIColor(hex: 0xa19bff), UIColor(hex: 0xaca3ff)]
     private func paint() {
         let dark = traitCollection.userInterfaceStyle == .dark
         let shade = UIColor(hex: 0x4f5cff).withAlphaComponent(dark ? 0.42 : 0.3)
