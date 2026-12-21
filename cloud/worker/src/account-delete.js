@@ -39,6 +39,7 @@ import { eraseSync, syncSummary } from "./account-sync.js";
 import { webPackKey } from "./web-player.js";
 import { deleteShots } from "./phone-store.js";
 import { indexHold } from "./phone-index.js";
+import { revokeAppleTokens } from "./apple-tokens.js";
 
 export const CONFIRM_PHRASE = "delete my account";
 /// The sign-in a deletion needs: made within the last half hour.
@@ -64,6 +65,7 @@ export const STEPS = [
   "referrals",
   "orgs-index",
   "connectors",
+  "apple",
   "sessions",
   "identity",
   "account",
@@ -275,6 +277,8 @@ async function whoOf(env, user, githubLogin = "") {
     owners: [`account:${id}`, ...github.map((l) => `github:${l}`)],
     org_principals: [...github.map((l) => `github:${l}`), ...verified.map((e) => `email:${e}`)],
     refcode: String(user.refcode || ""),
+    // The Apple accounts that sign in to it, for the `apple` step.
+    apple: unique((Array.isArray(user.ways) ? user.ways : []).filter((w) => w && w.kind === "apple").map((w) => String(w.id || ""))),
   };
 }
 
@@ -566,6 +570,19 @@ const STEP = {
   async connectors(env, deps, job) {
     const ended = await endConnectorGrants(env, job.who.id);
     job.counts.connectors = (job.counts.connectors || 0) + ended;
+  },
+
+  // Sign in with Apple ends at Apple too, so Krate leaves the person's
+  // Apple ID list now (Apple's account-deletion rule, K-1497). Before the
+  // identity step, which removes the records that name the Apple ids.
+  async apple(env, deps, job) {
+    const subs = new Set(job.who.apple || []);
+    await eachKey(env, "ident:apple:", async (key) => {
+      if ((await env.APPS.get(key)) === job.who.id) subs.add(key.slice("ident:apple:".length));
+    }, job, "ident:apple:");
+    const ended = await revokeAppleTokens(env, [...subs]);
+    job.counts.apple_revoked = (job.counts.apple_revoked || 0) + ended.revoked;
+    job.counts.apple_not_revoked = (job.counts.apple_not_revoked || 0) + ended.left;
   },
 
   async sessions(env, deps, job) {

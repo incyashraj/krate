@@ -123,6 +123,7 @@ import { accountSessionsRoute, recordSession, sessionLabel, endEverySession, end
 import { studioUiRoute } from "./studio-ui.js";
 // One account, every way in (IC-996): list, add and remove sign-ins.
 import { addWay, wayFor, waysOf, signInsRoute, removeWayFrom, addable, appleAuthorizeUrl, verifyAppleIdToken } from "./sign-ins.js";
+import { keepAppleToken } from "./apple-tokens.js";
 // Deleting an account, and its export (K-1245).
 import { accountDeleteRoute, deskDelete, resumeAccountDeletions } from "./account-delete.js";
 // A signed-in person's own app data on every device (IC-981), kept in one
@@ -5226,6 +5227,8 @@ async function appleCallback(request, url, env) {
   const start = startOfState(state, stored);
   const claims = await verifyAppleIdToken(env, String(form.get("id_token") || ""), state, env.__appleKeys);
   if (!claims) return signInFailedFor(url, "failed", start.from === "phone");
+  // Kept so deleting the account can end this sign-in at Apple (K-1497).
+  await keepAppleToken(env, { sub: claims.sub, code: form.get("code"), clientId: env.APPLE_CLIENT_ID, redirectUri: `${env.PUBLIC_BASE}/login/apple/callback` });
   // Apple gives the name once, on the first sign-in, beside the token.
   let name = "";
   try {
@@ -5545,6 +5548,8 @@ async function appleNative(request, env) {
     : APPLE_APP_IDS;
   const claims = await verifyAppleIdToken(env, String(body.identity_token || ""), hashed, env.__appleKeys, { audiences });
   if (!claims) return json({ error: "token", message: "Apple didn't confirm this sign-in. Try again." }, 401);
+  // The code was issued to the app the token names (K-1497).
+  await keepAppleToken(env, { sub: claims.sub, code: body.authorization_code, clientId: String(claims.aud || "") });
   const verified = claims.email_verified === true || claims.email_verified === "true";
   const email = claims.email ? String(claims.email).toLowerCase() : "";
   const name = String(body.name || "").trim().slice(0, 80);

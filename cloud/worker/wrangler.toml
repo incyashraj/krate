@@ -97,6 +97,11 @@ APPLE_CLIENT_ID = "tech.krate.signin"
 # answer 404 and links open in the browser as before.
 # ANDROID_CERT_SHA256 = "AB:CD:..."
 APPLE_TEAM_ID = "DBYD4AW5Q8"
+# Sign in with Apple's key (K-1497, src/apple-tokens.js): its id is public;
+# the .p8 itself is the Worker secret APPLE_PRIVATE_KEY
+# (`wrangler secret put APPLE_PRIVATE_KEY < AuthKey_<id>.p8`). With both, a
+# sign-in keeps Apple's refresh token and deleting the account revokes it.
+APPLE_KEY_ID = "QX4R8QTD99"
 # The gallery's "Start here" shelf, in order (id prefixes): Aurora, Krate
 # Nova, Track Dash, Diff. Each looks good and works fully in a browser tab,
 # so a stranger's first tap shows the whole app. Calculator left the shelf on

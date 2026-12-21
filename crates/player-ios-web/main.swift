@@ -4006,10 +4006,11 @@ final class Account: NSObject, ASWebAuthenticationPresentationContextProviding {
         await answer("/login/email/code", ["email": address, "code": code], or: "That code didn't work. Send a new one.")
     }
 
-    /// Sign in with Apple's own sheet: its token, and the nonce behind the
-    /// hash Apple signed into it.
-    func apple(token: String, nonce: String, name: String) async -> String? {
-        await answer("/login/apple/native", ["identity_token": token, "nonce": nonce, "name": name], or: "Apple didn't confirm the sign-in. Try again.")
+    /// Sign in with Apple's own sheet: its token, the nonce behind the hash
+    /// Apple signed into it, and the one-time code the hub swaps for the
+    /// token it hands back to Apple if the account is deleted (K-1497).
+    func apple(token: String, nonce: String, name: String, code: String) async -> String? {
+        await answer("/login/apple/native", ["identity_token": token, "nonce": nonce, "name": name, "authorization_code": code], or: "Apple didn't confirm the sign-in. Try again.")
     }
 
     /// A door that answers the session as JSON: nil when signed in, or the
@@ -4402,9 +4403,10 @@ final class AppleSignIn: NSObject, ASAuthorizationControllerDelegate, ASAuthoriz
         guard let cred = a.credential as? ASAuthorizationAppleIDCredential, let t = cred.identityToken,
               let token = String(data: t, encoding: .utf8) else { return finish("Apple didn't confirm the sign-in. Try again.") }
         let name = cred.fullName.map { PersonNameComponentsFormatter().string(from: $0) } ?? ""
+        let code = cred.authorizationCode.flatMap { String(data: $0, encoding: .utf8) } ?? ""
         let raw = self.raw
         Task {
-            let problem = await Account.shared.apple(token: token, nonce: raw, name: name)
+            let problem = await Account.shared.apple(token: token, nonce: raw, name: name, code: code)
             finish(problem)
         }
     }

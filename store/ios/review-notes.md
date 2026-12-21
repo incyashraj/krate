@@ -39,7 +39,7 @@ Payments
 
 Accounts
 - No account is needed to open apps. Signing in (Sign in with Apple, GitHub, Google, or an email code) adds sync across devices, encrypted on the phone.
-- Delete account: Account tab > your name > Delete account. Type the phrase shown and tap Delete. Everything listed on that screen is deleted at once. Steps without the app: https://krate.tech/privacy/#delete
+- Delete account: Account tab > your name > Delete account. Type the phrase shown and tap Delete. Everything listed on that screen is deleted at once. An account made with Sign in with Apple is also revoked at Apple through its REST API, so Krate leaves the person's Apple ID list. Steps without the app: https://krate.tech/privacy/#delete
 
 Things to try
 1. Open the Discover tab and tap Open on any app. The permission sheet appears first.
