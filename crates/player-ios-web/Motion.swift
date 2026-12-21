@@ -807,13 +807,33 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
             color.frame = box
             color.contents = cut.cgImage
             color.contentsScale = cut.scale
+            // The same piece in its arrival tint: the tint's hue on the
+            // piece's own light and shade (a colour blend), so its faces
+            // still read as a box.
+            let n = pieces.count
+            let tint = BootSplash.tints[n % BootSplash.tints.count]
+            let tinted = UIGraphicsImageRenderer(size: box.size).image { c in
+                cut.draw(in: box)
+                guard let cg = cut.cgImage else { return }
+                let g = c.cgContext
+                g.saveGState()
+                g.translateBy(x: 0, y: box.height)
+                g.scaleBy(x: 1, y: -1)
+                g.clip(to: box, mask: cg)
+                g.scaleBy(x: 1, y: -1)
+                g.translateBy(x: 0, y: -box.height)
+                g.setBlendMode(.color)
+                tint.setFill()
+                g.fill(box)
+                g.setBlendMode(.softLight)
+                tint.withAlphaComponent(0.5).setFill()
+                g.fill(box)
+                g.restoreGState()
+            }
             let ink = CALayer()
             ink.frame = box
-            let shape = CALayer()
-            shape.frame = box
-            shape.contents = cut.cgImage
-            shape.contentsScale = cut.scale
-            ink.mask = shape
+            ink.contents = tinted.cgImage
+            ink.contentsScale = tinted.scale
             piece.addSublayer(color)
             piece.addSublayer(ink)
             // Each piece tips about its own middle.
@@ -844,13 +864,13 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
     }
     required init?(coder: NSCoder) { nil }
 
-    /// The pieces arrive in the page's ink: near black on white, a graphite
-    /// that still shows on black; the shadow is the ink's too.
+    /// The pieces arrive each in its own bright tint, bottom to top cyan,
+    /// blue, violet and pink, and settle into the mark's own lavender over
+    /// blue as the stack locks. The shadow is the mark's blue.
+    static let tints: [UIColor] = [UIColor(hex: 0x22c7f0), UIColor(hex: 0x3d6dff), UIColor(hex: 0x8b5cf6), UIColor(hex: 0xec4fb4)]
     private func paint() {
         let dark = traitCollection.userInterfaceStyle == .dark
-        let ink = dark ? UIColor(hex: 0x4a4a54) : UIColor(hex: 0x15151b)
-        for p in pieces { p.ink.backgroundColor = ink.cgColor }
-        let shade = dark ? UIColor(hex: 0x5b6cff).withAlphaComponent(0.35) : UIColor.black.withAlphaComponent(0.28)
+        let shade = UIColor(hex: 0x4f5cff).withAlphaComponent(dark ? 0.42 : 0.3)
         shadow.colors = [shade.cgColor, shade.withAlphaComponent(0).cgColor]
     }
 
@@ -917,7 +937,7 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
             let show = ease("opacity", from: 0, to: 1, at: at, for: 0.2, out)
             p.piece.add(group([drop, tip, size, show], at + max(drop.duration, tip.duration, size.duration)), forKey: "arrive")
             // The colour rises through the stack, bottom first.
-            let tint = ease("opacity", from: 1, to: 0, at: t0 + 0.5 + Double(i) * 0.07, for: 0.5, inOut)
+            let tint = ease("opacity", from: 1, to: 0, at: t0 + 0.55 + Double(i) * 0.06, for: 0.55, inOut)
             p.ink.opacity = 0
             p.ink.add(group([tint], tint.beginTime + tint.duration), forKey: "tint")
         }
