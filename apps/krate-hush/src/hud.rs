@@ -408,9 +408,17 @@ impl Ui {
     }
 }
 
-/// Text a person types: letters and digits only, in capitals.
+/// Backspace among the typed text: it takes the character before it.
+pub const BACK: char = '\u{8}';
+
+/// Text a person types: letters and digits only, in capitals, and
+/// Backspace ([`BACK`]) where it came.
 pub fn take_typing(into: &mut String, typed: &str, max: usize, digits_only: bool) {
     for c in typed.chars() {
+        if c == BACK {
+            into.pop();
+            continue;
+        }
         if into.chars().count() >= max {
             break;
         }
