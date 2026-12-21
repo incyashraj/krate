@@ -717,3 +717,312 @@ final class Zoom: NSObject, UIViewControllerTransitioningDelegate, UIViewControl
         }
     }
 }
+
+// MARK: - The boot
+
+/// What a cold start shows before Krate's own screens: the page's own
+/// ground (white, or black in dark mode, as the person chose), and Krate's
+/// mark putting itself together in depth. Its four pieces, cut from the
+/// real mark (KrateMark.png), tip down out of space bottom first and land
+/// with a little give, a soft contact shadow firming under them; the
+/// colour of the real mark rises through the stack as it turns to face
+/// the person; a band of light runs across it; it settles with one squash;
+/// then it dips and zooms through as the app shows. About 1.9 s from the
+/// first frame, a tap ends it at once, and with Reduce Motion the finished
+/// mark simply fades in and out.
+@MainActor final class BootSplash: UIView {
+    /// The mark's side on screen, points.
+    static let side: CGFloat = 132
+    /// The cuts between the pieces, in KrateMark.png's 415 x 410 pixels:
+    /// the lid sits over a level cut; each layer over a chevron, as the
+    /// boxes' top faces meet (measured on the picture's own gaps).
+    static let cuts: [[CGPoint]] = {
+        let lidCut = [CGPoint(x: 0, y: 125), CGPoint(x: 415, y: 125)]
+        let upper = [CGPoint(x: 0, y: 168.5), CGPoint(x: 207.5, y: 274.5), CGPoint(x: 415, y: 168.5)]
+        let lower = [CGPoint(x: 0, y: 216.3), CGPoint(x: 207.5, y: 326), CGPoint(x: 415, y: 216.3)]
+        let top = [CGPoint(x: 0, y: 0), CGPoint(x: 415, y: 0)]
+        let bottom = [CGPoint(x: 0, y: 410), CGPoint(x: 415, y: 410)]
+        // Each piece: its upper cut left to right, its lower cut right to left.
+        return [(top, lidCut), (lidCut, upper), (upper, lower), (lower, bottom)].map { $0.0 + $0.1.reversed() }
+    }()
+
+    /// The mark: it squashes and zooms (from its foot).
+    private let mark = UIView()
+    /// In depth: the pieces tip and the stack turns under one perspective.
+    private let stage = CALayer()
+    private let turn = CALayer()
+    private let shadow = CAGradientLayer()
+    private let sheen = CAGradientLayer()
+    /// Bottom first: the lowest layer lands first, the lid last.
+    private var pieces: [(piece: CALayer, ink: CALayer)] = []
+    private var done: (() -> Void)?
+    private var ended = false
+
+    init(done: @escaping () -> Void) {
+        self.done = done
+        super.init(frame: .zero)
+        backgroundColor = .kBg
+        accessibilityIdentifier = "boot"
+        isAccessibilityElement = true
+        accessibilityLabel = "Krate"
+        let s = BootSplash.side
+        let box = CGRect(x: 0, y: 0, width: s, height: s)
+        mark.bounds = box
+        mark.layer.anchorPoint = CGPoint(x: 0.5, y: 0.92)
+        addSubview(mark)
+
+        // The contact shadow: a soft ellipse under the foot of the stack.
+        shadow.type = .radial
+        shadow.startPoint = CGPoint(x: 0.5, y: 0.5)
+        shadow.endPoint = CGPoint(x: 1, y: 1)
+        shadow.bounds = CGRect(x: 0, y: 0, width: s * 0.86, height: s * 0.16)
+        shadow.position = CGPoint(x: s / 2, y: s * 0.95)
+        shadow.opacity = 0
+        mark.layer.addSublayer(shadow)
+
+        stage.frame = box
+        var p = CATransform3DIdentity
+        p.m34 = -1 / 420
+        stage.sublayerTransform = p
+        mark.layer.addSublayer(stage)
+        turn.frame = box
+        stage.addSublayer(turn)
+
+        let whole = UIImage(named: "KrateMark") ?? UIImage(contentsOfFile: Bundle.main.path(forResource: "KrateMark", ofType: "png") ?? "") ?? UIImage()
+        let k = s / 415
+        for poly in BootSplash.cuts.reversed() {
+            let cut = UIGraphicsImageRenderer(size: box.size).image { _ in
+                let path = UIBezierPath()
+                for (i, p) in poly.enumerated() {
+                    let q = CGPoint(x: p.x * k, y: p.y * k * 415 / 410)
+                    if i == 0 { path.move(to: q) } else { path.addLine(to: q) }
+                }
+                path.close()
+                path.addClip()
+                whole.draw(in: box)
+            }
+            let piece = CALayer()
+            piece.frame = box
+            let color = CALayer()
+            color.frame = box
+            color.contents = cut.cgImage
+            color.contentsScale = cut.scale
+            let ink = CALayer()
+            ink.frame = box
+            let shape = CALayer()
+            shape.frame = box
+            shape.contents = cut.cgImage
+            shape.contentsScale = cut.scale
+            ink.mask = shape
+            piece.addSublayer(color)
+            piece.addSublayer(ink)
+            // Each piece tips about its own middle.
+            turn.addSublayer(piece)
+            pieces.append((piece, ink))
+        }
+
+        // The light that runs across the finished mark, only on the mark.
+        sheen.frame = box.insetBy(dx: -s * 0.6, dy: 0)
+        sheen.startPoint = CGPoint(x: 0, y: 0.35)
+        sheen.endPoint = CGPoint(x: 1, y: 0.65)
+        sheen.colors = [UIColor(white: 1, alpha: 0).cgColor, UIColor(white: 1, alpha: 0.75).cgColor, UIColor(white: 1, alpha: 0).cgColor]
+        sheen.locations = [0.42, 0.5, 0.58]
+        sheen.opacity = 0
+        let sheenHolder = CALayer()
+        sheenHolder.frame = box
+        let sheenMask = CALayer()
+        sheenMask.frame = box
+        sheenMask.contents = whole.cgImage
+        sheenMask.contentsGravity = .resize
+        sheenHolder.mask = sheenMask
+        sheenHolder.addSublayer(sheen)
+        turn.addSublayer(sheenHolder)
+
+        paint()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (v: BootSplash, _: UITraitCollection) in v.paint() }
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(end)))
+    }
+    required init?(coder: NSCoder) { nil }
+
+    /// The pieces arrive in the page's ink: near black on white, a graphite
+    /// that still shows on black; the shadow is the ink's too.
+    private func paint() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let ink = dark ? UIColor(hex: 0x4a4a54) : UIColor(hex: 0x15151b)
+        for p in pieces { p.ink.backgroundColor = ink.cgColor }
+        let shade = dark ? UIColor(hex: 0x5b6cff).withAlphaComponent(0.35) : UIColor.black.withAlphaComponent(0.28)
+        shadow.colors = [shade.cgColor, shade.withAlphaComponent(0).cgColor]
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // A touch above the middle, where the eye goes first. The layer
+        // hangs from its foot, so its position is the foot's.
+        let hang = mark.layer.anchorPoint.y - 0.5
+        mark.center = CGPoint(x: bounds.midX, y: bounds.midY - 16 + BootSplash.side * hang)
+    }
+
+    func play() {
+        // Every time counts from the first frame drawn: each layer's moves
+        // are one group, and a group with no begin time starts as the screen
+        // shows it, however long the launch holds the main thread first.
+        let t0: CFTimeInterval = 0.06
+        func group(_ parts: [CAAnimation], _ length: CFTimeInterval) -> CAAnimationGroup {
+            let g = CAAnimationGroup()
+            g.animations = parts
+            g.duration = length
+            g.fillMode = .both
+            return g
+        }
+        func spring(_ key: String, from: CGFloat, to: CGFloat, at: CFTimeInterval, stiffness: CGFloat, damping: CGFloat) -> CASpringAnimation {
+            let a = CASpringAnimation(keyPath: key)
+            a.fromValue = from
+            a.toValue = to
+            a.mass = 1
+            a.stiffness = stiffness
+            a.damping = damping
+            a.duration = a.settlingDuration
+            a.beginTime = at
+            a.fillMode = .backwards
+            return a
+        }
+        func ease(_ key: String, from: Any, to: Any, at: CFTimeInterval, for d: CFTimeInterval, _ curve: CAMediaTimingFunction) -> CABasicAnimation {
+            let a = CABasicAnimation(keyPath: key)
+            a.fromValue = from
+            a.toValue = to
+            a.beginTime = at
+            a.duration = d
+            a.timingFunction = curve
+            a.fillMode = .backwards
+            return a
+        }
+        let out = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+        let inOut = CAMediaTimingFunction(controlPoints: 0.65, 0, 0.35, 1)
+
+        if UIAccessibility.isReduceMotionEnabled {
+            for p in pieces { p.ink.opacity = 0 }
+            mark.layer.add(group([ease("opacity", from: 0, to: 1, at: t0, for: 0.3, out)], 0.4), forKey: "show")
+            endAfter = 0.9
+            return
+        }
+
+        let s = BootSplash.side
+        for (i, p) in pieces.enumerated() {
+            let at = t0 + Double(i) * 0.085
+            // Out of space: high, a little larger and tipped toward the
+            // person, landing with a little give.
+            let drop = spring("transform.translation.y", from: -s * 0.62, to: 0, at: at, stiffness: 230, damping: 15)
+            let tip = spring("transform.rotation.x", from: -0.9, to: 0, at: at, stiffness: 200, damping: 17)
+            let size = spring("transform.scale", from: 1.14, to: 1, at: at, stiffness: 220, damping: 18)
+            let show = ease("opacity", from: 0, to: 1, at: at, for: 0.2, out)
+            p.piece.add(group([drop, tip, size, show], at + max(drop.duration, tip.duration, size.duration)), forKey: "arrive")
+            // The colour rises through the stack, bottom first.
+            let tint = ease("opacity", from: 1, to: 0, at: t0 + 0.5 + Double(i) * 0.07, for: 0.5, inOut)
+            p.ink.opacity = 0
+            p.ink.add(group([tint], tint.beginTime + tint.duration), forKey: "tint")
+        }
+        // The shadow firms as the pieces land.
+        let shade = ease("opacity", from: 0, to: 1, at: t0 + 0.15, for: 0.5, out)
+        let spread = ease("transform.scale.x", from: 0.45, to: 1, at: t0 + 0.15, for: 0.6, out)
+        shadow.opacity = 1
+        shadow.add(group([shade, spread], 0.9), forKey: "land")
+        // The stack turns to face the person while it fills with colour.
+        let face = spring("transform.rotation.y", from: -0.42, to: 0, at: t0 + 0.38, stiffness: 120, damping: 14)
+        turn.add(group([face], face.beginTime + face.duration), forKey: "face")
+        // The light runs across, left to right.
+        let run = ease("position.x", from: -s * 0.25, to: s * 1.25, at: t0 + 1.0, for: 0.55, inOut)
+        let glint = CAKeyframeAnimation(keyPath: "opacity")
+        glint.values = [0, 1, 1, 0]
+        glint.keyTimes = [0, 0.2, 0.75, 1]
+        glint.beginTime = t0 + 1.0
+        glint.duration = 0.55
+        glint.fillMode = .backwards
+        sheen.add(group([run, glint], 1.6), forKey: "run")
+        // It locks: a gentle squash from the foot and a small rebound.
+        let lock = CAKeyframeAnimation(keyPath: "transform")
+        lock.values = [
+            CATransform3DIdentity,
+            CATransform3DMakeScale(1.045, 0.94, 1),
+            CATransform3DMakeScale(0.985, 1.025, 1),
+            CATransform3DIdentity,
+        ].map { NSValue(caTransform3D: $0) }
+        lock.keyTimes = [0, 0.32, 0.68, 1]
+        lock.timingFunctions = [CAMediaTimingFunction(name: .easeOut), inOut, out]
+        lock.duration = 0.46
+        lock.beginTime = t0 + 0.86
+        lock.fillMode = .backwards
+        mark.layer.add(group([lock], lock.beginTime + lock.duration), forKey: "lock")
+        endAfter = t0 + 1.62
+    }
+
+    /// When the cover lifts, from the first frame, counted on the screen's
+    /// own frames so a busy launch never cuts the stacking short.
+    private var endAfter: CFTimeInterval = 0
+    private var firstFrame: CFTimeInterval = 0
+    private var link: CADisplayLink?
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, link == nil else { return }
+        let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+    @objc private func tick(_ l: CADisplayLink) {
+        if firstFrame == 0 { firstFrame = l.timestamp; return }
+        guard endAfter > 0, l.timestamp - firstFrame >= endAfter else { return }
+        end()
+    }
+
+    /// The cover lifts: the mark dips, then zooms through as the page
+    /// fades to the app beneath.
+    @objc func end() {
+        guard !ended else { return }
+        ended = true
+        link?.invalidate()
+        link = nil
+        // Grow from the middle now, not the foot.
+        mark.layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        setNeedsLayout()
+        layoutIfNeeded()
+        if UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: 0.3, animations: { self.alpha = 0 }) { _ in self.finish() }
+            return
+        }
+        UIView.animateKeyframes(withDuration: 0.5, delay: 0, options: [.allowUserInteraction, .calculationModeCubic]) {
+            UIView.addKeyframe(withRelativeStartTime: 0, relativeDuration: 0.26) {
+                self.mark.transform = CGAffineTransform(scaleX: 0.93, y: 0.93)
+            }
+            UIView.addKeyframe(withRelativeStartTime: 0.26, relativeDuration: 0.74) {
+                self.mark.transform = CGAffineTransform(scaleX: 2.4, y: 2.4)
+                self.mark.alpha = 0
+            }
+            UIView.addKeyframe(withRelativeStartTime: 0.36, relativeDuration: 0.64) {
+                self.backgroundColor = self.backgroundColor?.withAlphaComponent(0)
+            }
+        } completion: { _ in self.finish() }
+    }
+    private func finish() {
+        done?()
+        done = nil
+    }
+
+    /// A window over everything for the boot; gone when the mark is done.
+    static func show(in scene: UIWindowScene, done: @escaping () -> Void) -> UIWindow {
+        let w = UIWindow(windowScene: scene)
+        w.windowLevel = .normal + 2
+        w.backgroundColor = .clear
+        let vc = UIViewController()
+        let splash = BootSplash { [weak w] in
+            w?.isHidden = true
+            done()
+        }
+        splash.frame = w.bounds
+        splash.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        vc.view = splash
+        w.rootViewController = vc
+        w.isHidden = false
+        splash.layoutIfNeeded()
+        splash.play()
+        return w
+    }
+}

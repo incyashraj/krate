@@ -6519,6 +6519,8 @@ final class SD: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     /// The first run's welcome card, over the window while it is up.
     var firstWindow: UIWindow?
+    /// The boot cover, while Krate's mark puts itself together.
+    var bootWindow: UIWindow?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let ws = scene as? UIWindowScene else { return }
@@ -6564,6 +6566,10 @@ final class SD: UIResponder, UIWindowSceneDelegate {
             cw.rootViewController = first
             cw.makeKeyAndVisible()
             firstWindow = cw
+        }
+        // A cold start: Krate's mark puts itself together over the app.
+        if Shots.screen == nil, !CommandLine.arguments.contains("-noboot") {
+            bootWindow = BootSplash.show(in: ws) { [weak self] in self?.bootWindow = nil }
         }
         applyAppearance()
         Reach.start()
