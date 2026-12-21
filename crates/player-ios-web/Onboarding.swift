@@ -1143,11 +1143,11 @@ final class OnboardingVC: UIViewController {
     var footer: UIStackView?
     var skip: UIButton?, go: UIButton?
 
-    /// The welcome: the mark, "Tap a link. / The app opens.", one line, the
+    /// The welcome: the mark, "Mini apps and games. / Made with Krate.", one line, the
     /// preview and the footer.
     func welcome() -> UIView {
-        let h = headline("Tap a link.\nThe app opens.")
-        let s = subtitle("Apps people send you open right here, with nothing to install.")
+        let h = headline("Mini apps and games.\nMade with Krate.")
+        let s = subtitle("Each one is checked before it is listed, and runs right here.")
         let pv = ObPreview()
         let d = ObDots(count: 4)
         pv.onScene = { [weak d] i in d?.select(i) }
@@ -1369,8 +1369,8 @@ extension UIViewPropertyAnimator {
         super.init(frame: .zero)
         let signedIn = Account.shared.signedIn
         steps = [
-            Step(c: .obAccent, tab: 0, t: "Links open here",
-                 p: "When someone sends you a Krate link, tap it in Messages, WhatsApp or Mail. The app opens right here, with nothing to install."),
+            Step(c: .obAccent, tab: 0, t: "Start here",
+                 p: "Home shows mini apps and games made with Krate, and once you open some, they wait for you here. A Krate link you tap opens here too."),
             Step(c: .obViolet, tab: 1, t: "Find apps in Discover",
                  p: "Tap an app's picture to see its page, with what it does and what it can use. Open runs it."),
             Step(c: .obOrange, tab: 2, t: "Your apps stay here",

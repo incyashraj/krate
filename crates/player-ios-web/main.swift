@@ -1288,31 +1288,6 @@ final class HitButton: UIButton {
     }
 }
 
-// MARK: - Home's header
-
-/// What Home says at the top: a greeting for the hour, with the person's
-/// first name when it fits beside their picture, and today's date.
-struct Greeting {
-    var title: String
-    var date: String
-
-    @MainActor static func now(_ at: Date = Date()) -> Greeting {
-        let h = Calendar.current.component(.hour, from: at)
-        let hello = h < 5 ? "Up late" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : h < 22 ? "Good evening" : "Up late"
-        var title = hello
-        if Account.shared.me != nil {
-            let first = Who.now.name.split(separator: " ").first.map(String.init) ?? ""
-            let named = "\(hello), \(first)"
-            let font = UIFont.systemFont(ofSize: BrandBar.largeSize, weight: .bold)
-            let room = (UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.width }.first ?? 390) - 2 * 20 - 44 - 12
-            if !first.isEmpty, first != "You", (named as NSString).size(withAttributes: [.font: font]).width <= room { title = named }
-        }
-        let f = DateFormatter()
-        f.setLocalizedDateFormatFromTemplate("EEEEdMMMM")
-        return Greeting(title: title, date: f.string(from: at))
-    }
-}
-
 // MARK: - Home
 
 /// Home is the person's own: the link they copied, the apps they opened,
@@ -1329,7 +1304,10 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
     var picksTitle = "Start here"
     var picksSub = "Picked by Krate"
     var pasteShown = false
-    var brand: BrandBar!
+    /// A few of the index's apps, for the first card's fan of icons.
+    var fan: [StoreApp] = []
+    /// The header's file button, and a spinner in its place while a link opens.
+    var fileItem: UIBarButtonItem!
     let arrival = Arrival()
     /// Home is the page in front (the welcome card's plane flies only then).
     static var showing = false { didSet { if showing != oldValue { NotificationCenter.default.post(name: shown, object: nil) } } }
@@ -1343,7 +1321,7 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .kBg
-        brand = BrandBar(self, title: "Home", large: Greeting.now().title, mark: false, account: true)
+        header()
         navigationItem.backButtonTitle = "Home"
         pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.url.identifier, UTType.plainText.identifier])
 
@@ -1367,37 +1345,75 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
                 MainActor.assumeIsolated { self?.checkPasteboard() }
             }
         }
-        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.greet() }
+        NotificationCenter.default.addObserver(forName: .kOpening, object: nil, queue: .main) { [weak self] n in
+            let on = (n.object as? Bool) ?? false
+            MainActor.assumeIsolated { self?.opening(on) }
         }
         reload()
         checkPasteboard()
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        brand.align()
-    }
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
-        greet()
         arrival.land(cv, ds)
     }
-    func scrollViewDidScroll(_ s: UIScrollView) {
-        guard s === cv else { return }
-        brand.align()
+
+    /// Home's header is Krate's own: the mark and the name at the leading
+    /// edge, as Instagram's or Threads' home is, and on the trailing edge
+    /// a file button and the person's picture. No large title: Home is the
+    /// front page, and the space under the bar goes to the person's apps.
+    func header() {
+        navigationItem.title = "Home"
+        navigationItem.titleView = UIView(frame: .zero)
+        navigationItem.largeTitleDisplayMode = .never
+        let mark = UIImageView(image: UIImage(named: "KrateMark"))
+        mark.contentMode = .scaleAspectFit
+        let name = UILabel()
+        name.attributedText = NSAttributedString(string: "Krate", attributes: [
+            .font: UIFont.systemFont(ofSize: 24, weight: .bold), .kern: -0.3, .foregroundColor: UIColor.kInk,
+        ])
+        let row = UIStackView(arrangedSubviews: [mark, name])
+        row.spacing = 8
+        row.alignment = .center
+        mark.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([mark.widthAnchor.constraint(equalToConstant: 28), mark.heightAnchor.constraint(equalToConstant: 28)])
+        row.isAccessibilityElement = true
+        row.accessibilityLabel = "Krate"
+        row.accessibilityTraits = .header
+        row.accessibilityIdentifier = "home:wordmark"
+        let brand = UIBarButtonItem(customView: row)
+        let avatar = UIBarButtonItem(customView: accountButton())
+        fileItem = UIBarButtonItem(image: UIImage(systemName: "folder"), primaryAction: UIAction { _ in Router.pickFile() })
+        fileItem.accessibilityLabel = "Open a file"
+        fileItem.accessibilityIdentifier = "tap:open-file"
+        if #available(iOS 26.0, *) {
+            brand.hidesSharedBackground = true
+            avatar.hidesSharedBackground = true
+        }
+        navigationItem.leftBarButtonItem = brand
+        navigationItem.rightBarButtonItems = [avatar, fileItem]
     }
 
-    /// The greeting follows the clock: looked at whenever Home shows.
-    func greet() {
-        let g = Greeting.now()
-        brand.retitle(large: g.title, under: g.date)
+    /// A link is being read and the first card is not there to say so: a
+    /// spinner takes the file button's place until it opens.
+    func opening(_ on: Bool) {
+        guard !recent.isEmpty || !on else { return }
+        if on {
+            let spin = UIActivityIndicatorView(style: .medium)
+            spin.color = .kAccent
+            spin.startAnimating()
+            spin.accessibilityLabel = "Opening the link"
+            let item = UIBarButtonItem(customView: spin)
+            if #available(iOS 26.0, *) { item.hidesSharedBackground = true }
+            navigationItem.rightBarButtonItems = [navigationItem.rightBarButtonItems?.first, item].compactMap { $0 }
+        } else if let first = navigationItem.rightBarButtonItems?.first {
+            navigationItem.rightBarButtonItems = [first, fileItem]
+        }
     }
 
     var warmed = false
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        brand.appeared()
         HomeVC.showing = true
         guard !warmed else { return }
         warmed = true
@@ -1426,17 +1442,17 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
             case .paste, .welcome:
                 let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(120)))
                 let s = NSCollectionLayoutSection(group: .vertical(layoutSize: item.layoutSize, subitems: [item]))
-                // The first card sits right under the large title, as
-                // Settings' first card does (16 points under its baseline).
-                // Home's greeting has its date under it: a little more air.
-                s.contentInsets = NSDirectionalEdgeInsets(top: index == 0 ? 12 : 8, leading: m, bottom: sec == .welcome ? 24 : 20, trailing: m)
+                // The first card sits just under the bar.
+                s.contentInsets = NSDirectionalEdgeInsets(top: index == 0 ? 8 : 0, leading: m, bottom: sec == .welcome ? 24 : 16, trailing: m)
                 return s
             case .recent:
-                let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .absolute(80), heightDimension: .estimated(112)))
-                let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .absolute(80), heightDimension: .estimated(112)), subitems: [item])
+                // The person's apps, as a home screen sets them out: four
+                // across on a phone, six on a wide screen, two rows at most.
+                let cols = width - 2 * m >= 560 ? 6 : 4
+                let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1 / CGFloat(cols)), heightDimension: .estimated(104)))
+                let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(104)), repeatingSubitem: item, count: cols)
                 let s = NSCollectionLayoutSection(group: group)
-                s.orthogonalScrollingBehavior = .continuous
-                s.interGroupSpacing = 16
+                s.interGroupSpacing = 18
                 s.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: m, bottom: 24, trailing: m)
                 s.boundarySupplementaryItems = [head]
                 s.supplementaryContentInsetsReference = .none
@@ -1464,7 +1480,7 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
             cell.show(target: self)
         }
         let welcome = UICollectionView.CellRegistration<WelcomeCell, Item> { [weak self] cell, _, _ in
-            cell.show(compact: !(self?.recent.isEmpty ?? true))
+            cell.show(apps: self?.fan ?? [])
         }
         let pick = UICollectionView.CellRegistration<HeroCell, Item> { [weak self] cell, _, item in
             guard case .pick(let n) = item, let a = self?.picks[safe: n] else { return }
@@ -1482,7 +1498,7 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
             guard let self, let sec = self.ds.sectionIdentifier(for: path.section) else { return }
             switch sec {
             case .recent:
-                h.show("Recently opened", more: { [weak self] in self?.tabBarController?.selectedIndex = 2 })
+                h.show("Your apps", more: { [weak self] in self?.tabBarController?.selectedIndex = 2 })
             case .picks:
                 h.show(self.picksTitle, sub: self.picksSub, more: { [weak self] in self?.tabBarController?.selectedIndex = 1 })
                 h.more.accessibilityLabel = "See more in Discover"
@@ -1494,15 +1510,18 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
 
     func apply() {
         var snap = NSDiffableDataSourceSnapshot<Sec, Item>()
-        // "Open an app someone sent you" is always Home's first card: full
-        // before anything was opened, compact after.
-        snap.appendSections([.welcome])
-        snap.appendItems([.welcome])
-        snap.reconfigureItems([.welcome])
+        // A link the person copied comes first. Before anything was opened,
+        // the first card shows what Krate holds; after, the person's own
+        // apps lead and the card is gone.
         if pasteShown { snap.appendSections([.paste]); snap.appendItems([.paste]) }
-        if !recent.isEmpty {
+        if recent.isEmpty {
+            snap.appendSections([.welcome])
+            snap.appendItems([.welcome])
+            snap.reconfigureItems([.welcome])
+        } else {
+            let cols = cv.bounds.width - 2 * sideMargin(cv.bounds.width) >= 560 ? 6 : 4
             snap.appendSections([.recent])
-            snap.appendItems(recent.prefix(12).map { .recent($0.app.hash) })
+            snap.appendItems(recent.prefix(2 * cols).map { .recent($0.app.hash) })
         }
         if !picks.isEmpty {
             snap.appendSections([.picks])
@@ -1528,6 +1547,8 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
                 // The store's own picks; before there are any, what is new.
                 let first = sections.first { $0.kind == "hero" } ?? sections.first
                 picks = Array((first?.apps ?? []).prefix(5))
+                var seen = Set<String>()
+                fan = Array(sections.flatMap(\.apps).filter { seen.insert($0.id).inserted }.prefix(4))
                 // The proof pictures (`-heroall`): every app in the Store on
                 // the hero card, to show the stage suits each of them.
                 if CommandLine.arguments.contains("-heroall") {
@@ -1601,173 +1622,129 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
     }
 }
 
-/// Home's first card, always: how apps arrive, and the ways in. Before
-/// anything was opened it says it in full; after, it is compact (one line,
-/// the two buttons side by side), and never goes away.
-///
-/// Its paper plane glides now and then, the way Studio's preview scenes
-/// breathe: off to the top right, back in from the bottom left, every few
-/// seconds, only while the card is on screen and Home is in front, never
-/// with Reduce Motion. While a link is being opened (pasted, tapped, a
-/// file), the plane keeps flying and Studio's loading line runs under the
-/// words.
+/// Home's first card, before anything was opened: what Krate holds, in
+/// the words App Review's guideline 4.7 uses (mini apps and games), a few
+/// of the index's own icons fanned out over it, and the way to Discover.
+/// Once something was opened the card is gone and the person's own apps
+/// lead Home. While a link is being opened, a spinner sits by the title
+/// and the line under it says so.
 final class WelcomeCell: UICollectionViewCell {
     let panel = Panel(radius: Theme.card, color: .kSurface)
-    /// The plane sits in its own soft tile, which clips it: the glide reads
-    /// as a message leaving and a new one arriving, and the tile never
-    /// stands empty beside the title.
-    let tile = UIView()
-    let glyph = UIImageView(image: UIImage(systemName: "paperplane.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 19, weight: .semibold)))
+    let fan = UIView()
+    /// Front to back: the middle icon, then left, right and the small one
+    /// behind on the left.
+    var icons: [IconView] = []
+    var holders: [UIView] = []
+    /// Each icon's distance from the middle, narrowed on a narrow card.
+    var spread: [NSLayoutConstraint] = []
     let spinner = UIActivityIndicatorView(style: .medium)
-    let title = label("Open an app someone sent you", .headline, .semibold)
-    let words = label("", .subheadline, color: .kInk2)
-    var buttons: UIStackView!
+    let title = label("Mini apps and games", .title2, .bold)
+    static let line = "Made by people with Krate. Each one is checked before it is listed, and runs right in Krate."
+    let words = label(WelcomeCell.line, .subheadline, color: .kInk2)
     var store: UIButton!
-    var file: UIButton!
-    var compact = false
-    var timer: Timer?
     var busy = false
+
+    /// Each icon's side, its centre from the fan's middle and top, and its tilt.
+    static let spots: [(side: CGFloat, dx: CGFloat, y: CGFloat, tilt: CGFloat)] = [
+        (88, 0, 62, 0), (72, -96, 78, -0.2), (72, 102, 78, 0.2), (54, -146, 34, -0.1),
+    ]
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         panel.layer.borderWidth = 1
-        tile.backgroundColor = .kAccentSoft
-        tile.layer.cornerRadius = 12
-        tile.layer.cornerCurve = .continuous
-        tile.clipsToBounds = true
-        glyph.tintColor = .kAccent
-        glyph.contentMode = .center
-        glyph.accessibilityIdentifier = "welcome:plane"
+        title.accessibilityTraits = .header
         spinner.color = .kAccent
         spinner.hidesWhenStopped = true
-        for v in [glyph, spinner] as [UIView] {
-            tile.addSubview(v)
-            v.translatesAutoresizingMaskIntoConstraints = false
-            v.centerXAnchor.constraint(equalTo: tile.centerXAnchor).isActive = true
-            v.centerYAnchor.constraint(equalTo: tile.centerYAnchor).isActive = true
+        store = studioButton("Discover", primary: true, id: "tap:to-store") { Router.tabs?.selectedIndex = 1 }
+        store.accessibilityLabel = "Discover mini apps and games"
+        fan.isAccessibilityElement = false
+        fan.translatesAutoresizingMaskIntoConstraints = false
+        fan.heightAnchor.constraint(equalToConstant: 128).isActive = true
+        // Drawn back to front, so the middle icon lies on top.
+        for n in (0..<WelcomeCell.spots.count).reversed() {
+            let spot = WelcomeCell.spots[n]
+            let holder = UIView()
+            holder.translatesAutoresizingMaskIntoConstraints = false
+            holder.layer.shadowColor = UIColor.black.cgColor
+            holder.layer.shadowOpacity = 0.32
+            holder.layer.shadowRadius = 14
+            holder.layer.shadowOffset = CGSize(width: 0, height: 8)
+            holder.layer.shadowPath = UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: spot.side, height: spot.side), cornerRadius: spot.side * 0.225).cgPath
+            let icon = IconView(side: spot.side)
+            holder.addSubview(icon)
+            fan.addSubview(holder)
+            NSLayoutConstraint.activate([
+                holder.widthAnchor.constraint(equalToConstant: spot.side),
+                holder.heightAnchor.constraint(equalToConstant: spot.side),
+                icon.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
+                icon.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+                holder.centerYAnchor.constraint(equalTo: fan.topAnchor, constant: spot.y),
+            ])
+            let x = holder.centerXAnchor.constraint(equalTo: fan.centerXAnchor, constant: spot.dx)
+            x.isActive = true
+            spread.insert(x, at: 0)
+            holder.transform = CGAffineTransform(rotationAngle: spot.tilt)
+            icons.insert(icon, at: 0)
+            holders.insert(holder, at: 0)
         }
-        title.accessibilityTraits = .header
-        file = studioButton("Open a file", primary: false, image: UIImage(systemName: "folder"), id: "tap:open-file") { Router.pickFile() }
-        store = studioButton("Discover apps", primary: true, id: "tap:to-store") { Router.tabs?.selectedIndex = 1 }
-        buttons = stack([store, file], spacing: 10)
-        buttons.distribution = .fillEqually
-        let text = stack([title, words], spacing: 3)
-        let head = stack([tile, text], axis: .horizontal, spacing: 12, align: .top)
-        let s = stack([head, buttons], spacing: 16)
+        spinner.setContentHuggingPriority(.required, for: .horizontal)
+        let head = stack([title, spinner], axis: .horizontal, spacing: 8, align: .center)
+        let s = stack([fan, head, words, store], spacing: 6)
+        s.setCustomSpacing(14, after: fan)
+        s.setCustomSpacing(18, after: words)
         contentView.addSubview(panel)
         panel.addSubview(s)
-        for v in [panel, s, tile] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false }
+        for v in [panel, s] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false }
         NSLayoutConstraint.activate([
-            tile.widthAnchor.constraint(equalToConstant: 44),
-            tile.heightAnchor.constraint(equalToConstant: 44),
             panel.topAnchor.constraint(equalTo: contentView.topAnchor),
             panel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             panel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             panel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            s.topAnchor.constraint(equalTo: panel.topAnchor, constant: 16),
-            s.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 16),
-            s.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -16),
-            s.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -16),
+            s.topAnchor.constraint(equalTo: panel.topAnchor, constant: 20),
+            s.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 20),
+            s.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -20),
+            s.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -20),
         ])
         panel.accessibilityIdentifier = "welcome"
-        show(compact: false)
+        show(apps: [])
         NotificationCenter.default.addObserver(forName: .kOpening, object: nil, queue: .main) { [weak self] n in
             let on = (n.object as? Bool) ?? false
             MainActor.assumeIsolated { self?.opening(on) }
         }
-        for n in [HomeVC.shown, UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification] {
-            NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.keepTime() }
-            }
-        }
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (c: WelcomeCell, _: UITraitCollection) in c.show(compact: c.compact) }
     }
     required init?(coder: NSCoder) { nil }
 
-    /// A reused card never keeps a plane caught mid-glide.
-    override func prepareForReuse() {
-        super.prepareForReuse()
-        glyph.layer.removeAllAnimations()
-        glyph.transform = .identity
-        glyph.alpha = 1
-    }
-
-    /// Full: the whole sentence, the buttons stacked. Compact: one short
-    /// line, the buttons side by side (stacked again at the biggest text).
-    func show(compact c: Bool) {
-        compact = c
-        if !busy {
-            words.text = c ? "Tap a Krate link in any chat, or open a .krate file."
-                : "Tap a Krate link in Messages, WhatsApp or Mail, or open a .krate file from Files. It opens here in seconds."
-        }
-        let big = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        buttons.axis = c && !big ? .horizontal : .vertical
-        store.configuration?.title = c && !big ? "Discover" : "Discover apps"
-        store.accessibilityLabel = "Discover apps"
-    }
-
-    // MARK: the plane
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        keepTime()
-    }
-
-    /// The glide runs only while someone can see it.
-    var seen: Bool {
-        guard let w = window, HomeVC.showing, UIApplication.shared.applicationState == .active else { return false }
-        return glyph.convert(glyph.bounds, to: w).intersects(w.bounds)
-    }
-
-    func keepTime() {
-        let want = window != nil && HomeVC.showing && !Motion.off
-        if want && timer == nil {
-            let t = Timer(timeInterval: 5.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.glide() } }
-            t.tolerance = 0.5
-            RunLoop.main.add(t, forMode: .default)
-            timer = t
-        } else if !want {
-            timer?.invalidate()
-            timer = nil
+    /// The fan was set out for a 360 point card; a narrower one draws it
+    /// closer, so the outer icons always stay inside.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let k = min(1, fan.bounds.width / 360)
+        for (n, c) in spread.enumerated() where c.constant != WelcomeCell.spots[n].dx * k {
+            c.constant = WelcomeCell.spots[n].dx * k
         }
     }
 
-    /// Off to the top right on --ease, back in from the bottom left on
-    /// --spring: a message sent, 1.1 s in all. The tile clips it, and the
-    /// plane always ends whole and in place.
-    func glide() {
-        guard seen, !Motion.off, !busy, glyph.layer.animationKeys() == nil else { return }
-        Motion.run(0.45, Motion.curve(0.55, 0, 0.9, 0.4), {
-            self.glyph.transform = Motion.moved(30, -30, 0.9)
-        }, done: {
-            UIView.performWithoutAnimation { self.glyph.transform = Motion.moved(-30, 30, 0.9) }
-            Motion.run(Motion.enter + 0.2, Motion.spring, delay: 0.1, {
-                self.glyph.transform = .identity
-            }, done: { self.glyph.transform = .identity; self.glyph.alpha = 1 })
-        })
+    /// The fan: the index's first apps, the hero in the middle. Before the
+    /// index answers, the fan waits empty rather than showing placeholders.
+    func show(apps: [StoreApp]) {
+        for (n, holder) in holders.enumerated() {
+            if let a = apps[safe: n] {
+                icons[n].show(a.info)
+                holder.isHidden = false
+            } else {
+                holder.isHidden = true
+            }
+        }
     }
 
-    /// A link is being read: the plane gives way to a spinner in its tile
-    /// and the line under the title says so, in place. Nothing else moves.
+    /// A link is being read: a spinner by the title, the line says so.
     func opening(_ on: Bool) {
         guard busy != on else { return }
         busy = on
-        if on {
-            glyph.layer.removeAllAnimations()
-            glyph.transform = .identity
-            Motion.run(Motion.fade, Motion.ease, { self.glyph.alpha = 0 })
-            spinner.startAnimating()
-            UIView.transition(with: words, duration: Motion.fade, options: .transitionCrossDissolve) {
-                self.words.text = "Opening the link\u{2026}"
-                self.words.textColor = .kAccent
-            }
-        } else {
-            spinner.stopAnimating()
-            Motion.run(Motion.fade, Motion.ease, { self.glyph.alpha = 1 })
-            UIView.transition(with: words, duration: Motion.fade, options: .transitionCrossDissolve) {
-                self.words.textColor = .kInk2
-                self.show(compact: self.compact)
-            }
+        if on { spinner.startAnimating() } else { spinner.stopAnimating() }
+        UIView.transition(with: words, duration: Motion.fade, options: .transitionCrossDissolve) {
+            self.words.text = on ? "Opening the link\u{2026}" : WelcomeCell.line
+            self.words.textColor = on ? .kAccent : .kInk2
         }
     }
 }
@@ -1813,7 +1790,7 @@ final class PasteCell: UICollectionViewCell {
         glyph.tintColor = .kAccent
         glyph.setContentHuggingPriority(.required, for: .horizontal)
         let title = label("Open the link you copied", .headline, .semibold)
-        let words = label("Someone sent you a Krate app? It opens right here.", .subheadline, color: .kInk2)
+        let words = label("It runs right here in Krate.", .subheadline, color: .kInk2)
         var cfg = UIPasteControl.Configuration()
         cfg.displayMode = .iconAndLabel
         cfg.cornerStyle = .capsule
@@ -3075,7 +3052,7 @@ final class LibraryVC: UITableViewController {
             var c = UIContentUnavailableConfiguration.empty()
             c.image = UIImage(systemName: "square.stack")
             c.text = "Apps you open show up here"
-            c.secondaryText = "Open a Krate link someone sent you, or a .krate file from Files, Messages or WhatsApp."
+            c.secondaryText = "Find one in Discover, or open a .krate file from Files."
             c.textProperties.font = kFont(.title3, .semibold)
             c.secondaryTextProperties.color = .kInk2
             var b = UIButton.Configuration.filled()
