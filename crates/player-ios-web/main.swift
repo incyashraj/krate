@@ -1631,8 +1631,8 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
 final class WelcomeCell: UICollectionViewCell {
     let panel = Panel(radius: Theme.card, color: .kSurface)
     let fan = UIView()
-    /// Front to back: the middle icon, then left, right and the small one
-    /// behind on the left.
+    /// One even arc, as a hand of cards is held: the two in the middle a
+    /// size larger and nearly upright, the outer two lower and tilted out.
     var icons: [IconView] = []
     var holders: [UIView] = []
     /// Each icon's distance from the middle, narrowed on a narrow card.
@@ -1644,10 +1644,12 @@ final class WelcomeCell: UICollectionViewCell {
     var store: UIButton!
     var busy = false
 
-    /// Each icon's side, its centre from the fan's middle and top, and its tilt.
+    /// Each icon's side, its centre from the fan's middle and top, and its
+    /// tilt: the hero and the next app in the middle, then the outer two.
     static let spots: [(side: CGFloat, dx: CGFloat, y: CGFloat, tilt: CGFloat)] = [
-        (88, 0, 62, 0), (72, -96, 78, -0.2), (72, 102, 78, 0.2), (54, -146, 34, -0.1),
+        (80, -46, 58, -0.08), (80, 46, 58, 0.08), (64, -132, 74, -0.22), (64, 132, 74, 0.22),
     ]
+    var shownApps: [String] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1659,7 +1661,7 @@ final class WelcomeCell: UICollectionViewCell {
         store.accessibilityLabel = "Discover mini apps and games"
         fan.isAccessibilityElement = false
         fan.translatesAutoresizingMaskIntoConstraints = false
-        fan.heightAnchor.constraint(equalToConstant: 128).isActive = true
+        fan.heightAnchor.constraint(equalToConstant: 118).isActive = true
         // Drawn back to front, so the middle icon lies on top.
         for n in (0..<WelcomeCell.spots.count).reversed() {
             let spot = WelcomeCell.spots[n]
@@ -1671,6 +1673,9 @@ final class WelcomeCell: UICollectionViewCell {
             holder.layer.shadowOffset = CGSize(width: 0, height: 8)
             holder.layer.shadowPath = UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: spot.side, height: spot.side), cornerRadius: spot.side * 0.225).cgPath
             let icon = IconView(side: spot.side)
+            // A hairline edge, as the App Store draws on icons, so a dark
+            // icon still has an edge on the dark card.
+            icon.layer.borderWidth = 1 / UIScreen.main.scale
             holder.addSubview(icon)
             fan.addSubview(holder)
             NSLayoutConstraint.activate([
@@ -1706,7 +1711,13 @@ final class WelcomeCell: UICollectionViewCell {
             s.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -20),
         ])
         panel.accessibilityIdentifier = "welcome"
+        edges()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (c: WelcomeCell, _: UITraitCollection) in c.edges() }
         show(apps: [])
+        // The system drops a layer's animations while the app is away.
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.float() }
+        }
         NotificationCenter.default.addObserver(forName: .kOpening, object: nil, queue: .main) { [weak self] n in
             let on = (n.object as? Bool) ?? false
             MainActor.assumeIsolated { self?.opening(on) }
@@ -1727,14 +1738,58 @@ final class WelcomeCell: UICollectionViewCell {
     /// The fan: the index's first apps, the hero in the middle. Before the
     /// index answers, the fan waits empty rather than showing placeholders.
     func show(apps: [StoreApp]) {
+        let ids = apps.prefix(holders.count).map(\.id)
+        let arriving = shownApps.isEmpty && !ids.isEmpty && window != nil
+        shownApps = ids
         for (n, holder) in holders.enumerated() {
             if let a = apps[safe: n] {
                 icons[n].show(a.info)
                 holder.isHidden = false
+                // The first time the index answers, the icons settle in one
+                // after another rather than appearing at once.
+                if arriving && !Motion.off {
+                    holder.alpha = 0
+                    let tilt = CGAffineTransform(rotationAngle: WelcomeCell.spots[n].tilt)
+                    holder.transform = tilt.translatedBy(x: 0, y: 10).scaledBy(x: 0.92, y: 0.92)
+                    Motion.run(Motion.enter + 0.15, Motion.spring, delay: 0.06 * Double(n), {
+                        holder.alpha = 1
+                        holder.transform = tilt
+                    })
+                }
             } else {
                 holder.isHidden = true
             }
         }
+        float()
+    }
+
+    func edges() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        for i in icons { i.layer.borderColor = UIColor(white: dark ? 1 : 0, alpha: dark ? 0.18 : 0.08).cgColor }
+    }
+
+    /// A slow float, each icon on its own beat, so the card is never still
+    /// and never busy; none with Reduce Motion.
+    func float() {
+        for (n, holder) in holders.enumerated() {
+            holder.layer.removeAnimation(forKey: "float")
+            guard !Motion.off, window != nil, !holder.isHidden else { continue }
+            let a = CABasicAnimation(keyPath: "position.y")
+            a.isAdditive = true
+            a.fromValue = -2.5
+            a.toValue = 2.5
+            a.duration = 2.4 + 0.35 * Double(n)
+            a.autoreverses = true
+            a.repeatCount = .infinity
+            a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            a.timeOffset = 0.7 * Double(n)
+            holder.layer.add(a, forKey: "float")
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        float()
     }
 
     /// A link is being read: a spinner by the title, the line says so.
