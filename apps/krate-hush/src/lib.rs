@@ -881,6 +881,12 @@ struct Touch {
     safe: [f32; 4],
     /// The walking stick's reach, pixels: sized in points like the buttons.
     stick_r: f32,
+    /// Each finger seen lately: id, where it landed, where it was last,
+    /// and when (seconds). A finger is the pointer too, so a host sends a
+    /// tap also as a pointer press, where it landed or where it lifted
+    /// and not always in the frame the finger goes: that press is the same
+    /// tap, already counted when the finger lifts.
+    recent: Vec<(u64, (f32, f32), (f32, f32), f64)>,
 }
 
 // Touch buttons, as fractions of the screen and of its height.
@@ -986,6 +992,27 @@ fn touch_shown(id: u32, online: bool) -> bool {
 }
 
 impl Touch {
+    /// Remember every finger down now, for [`Touch::is_finger`].
+    fn note(&mut self, now: &[(u64, f32, f32)], wall: f64) {
+        self.recent.retain(|f| wall - f.3 < 0.6);
+        for &(id, x, y) in now {
+            match self.recent.iter_mut().find(|f| f.0 == id) {
+                Some(f) => {
+                    f.2 = (x, y);
+                    f.3 = wall;
+                }
+                None => self.recent.push((id, (x, y), (x, y), wall)),
+            }
+        }
+    }
+
+    /// Whether a pointer press at (x, y) is a finger seen lately, where it
+    /// landed or where it was last: within `near` pixels.
+    fn is_finger(&self, x: f32, y: f32, near: f32) -> bool {
+        let close = |p: (f32, f32)| (p.0 - x).abs() <= near && (p.1 - y).abs() <= near;
+        self.recent.iter().any(|f| close(f.1) || close(f.2))
+    }
+
     fn update(&mut self, now: &[(u64, f32, f32)], w: f32, h: f32, playing: bool) {
         self.pressed.clear();
         self.taps.clear();
@@ -4343,6 +4370,7 @@ impl Guest for Component {
             spots: Vec::new(),
             safe: [0.0; 4],
             stick_r: 80.0,
+            recent: Vec::new(),
         };
         let mut logical = (1280.0f32, 720.0f32);
         let mut touch_tick = 0u32;
@@ -4359,7 +4387,6 @@ impl Guest for Component {
         let mut told_layout = String::new();
         let mut pause_done = false;
         let mut density_now = 1.0f32;
-        let mut hover: Option<(f32, f32)> = None;
         let mut want_capture = false;
         let mut saved_ok = true;
         let mut placed = opt.start_at == 0;
@@ -4388,7 +4415,17 @@ impl Guest for Component {
                         fr.resized = Some((s.width.max(1) as f32, s.height.max(1) as f32))
                     }
                     types::Event::Pointer(p) if p.pressed => fr.clicks.push((p.x, p.y)),
-                    types::Event::Key(k) if k.pressed => fr.keys.push(k.key.to_ascii_lowercase()),
+                    types::Event::Key(k) if k.pressed => {
+                        // Backspace goes in with the text, in the order it
+                        // came: a phone's keyboard sends a correction as
+                        // Backspaces and then the new word, often in one
+                        // frame, and taking the text first and one
+                        // Backspace after ate the last letter (K-1487).
+                        if k.key.eq_ignore_ascii_case("backspace") {
+                            fr.typed.push(BACK);
+                        }
+                        fr.keys.push(k.key.to_ascii_lowercase())
+                    }
                     types::Event::TextInput(s) => fr.typed.push_str(&s),
                     _ => {}
                 }
@@ -4435,9 +4472,9 @@ impl Guest for Component {
             let density = (screen.0 / logical.0).max(0.5);
             density_now = density;
             let to_px = |p: (f32, f32)| (p.0 * density, p.1 * density);
-            if let Some(p) = pointer::position(win) {
-                hover = Some(to_px(p));
-            }
+            // No pointer, no hover: a button stays lit only while the
+            // mouse is on it or a finger holds it, never after a tap.
+            let hover = pointer::position(win).map(to_px);
             let fingers: Vec<(u64, f32, f32)> = touch::touches(win)
                 .iter()
                 .map(|t| (t.id, t.x * density, t.y * density))
@@ -4483,7 +4520,18 @@ impl Guest for Component {
                     && app.me.reading.is_none()
                     && app.me.pad.is_none(),
             );
-            let mut clicks: Vec<(f32, f32)> = fr.clicks.iter().map(|c| to_px(*c)).collect();
+            // A tap is counted once, when the finger lifts: the pointer
+            // press the host also sends for it is dropped. Counting both
+            // moved every + and - in Settings two steps and flipped every
+            // switch twice, back where it was (K-1486). A mouse click is
+            // never near a finger, so a computer's clicks all count.
+            touch.note(&fingers, app.wall);
+            let mut clicks: Vec<(f32, f32)> = fr
+                .clicks
+                .iter()
+                .map(|c| to_px(*c))
+                .filter(|&(x, y)| !touch.is_finger(x, y, 6.0 * density))
+                .collect();
             clicks.extend(touch.taps.iter().copied());
             let pressed = |k: &str| fr.keys.iter().any(|x| x == k);
             let focus_now = focus;
@@ -4633,9 +4681,6 @@ impl Guest for Component {
             match app.screen {
                 Screen::Name => {
                     take_typing(&mut app.name_typing, &fr.typed, 12, false);
-                    if pressed("backspace") {
-                        app.name_typing.pop();
-                    }
                     let name = clean_name(&app.name_typing);
                     let ready = !name.is_empty();
                     if ready && (pressed("enter") || clicked(B_NAME_OK)) {
@@ -4909,9 +4954,6 @@ impl Guest for Component {
                 }
                 Screen::Join => {
                     take_typing(&mut app.join_code, &fr.typed.to_ascii_lowercase(), 5, false);
-                    if pressed("backspace") {
-                        app.join_code.pop();
-                    }
                     let ready = app.join_code.chars().count() >= 4;
                     if (pressed("enter") && ready) || clicked(B_JOIN_GO) {
                         if ready {
@@ -5287,9 +5329,6 @@ impl Guest for Component {
                     let mut changed = false;
                     if app.name_edit {
                         take_typing(&mut app.settings.name, &fr.typed, 12, false);
-                        if pressed("backspace") {
-                            app.settings.name.pop();
-                        }
                         if pressed("enter") {
                             app.name_edit = false;
                             text_entry::stop(win);
@@ -5945,12 +5984,11 @@ impl Guest for Component {
                     if app.chat_open {
                         // What was typed this frame lands before its Enter.
                         for c in fr.typed.chars() {
-                            if app.chat_text.chars().count() < 80 && !c.is_control() {
+                            if c == BACK {
+                                app.chat_text.pop();
+                            } else if app.chat_text.chars().count() < 80 && !c.is_control() {
                                 app.chat_text.push(c.to_ascii_uppercase());
                             }
-                        }
-                        if pressed("backspace") {
-                            app.chat_text.pop();
                         }
                         if pressed("enter") {
                             app.send_chat(&out);
@@ -6343,6 +6381,10 @@ impl Guest for Component {
                     if *mode == PAD_PIANO {
                         // Letters as the keys are named, or 1..7.
                         for c in fr.typed.chars() {
+                            if c == BACK {
+                                code.pop();
+                                continue;
+                            }
                             let k = match c.to_ascii_uppercase() {
                                 'C' | '1' => Some(0),
                                 'D' | '2' => Some(1),
@@ -6362,9 +6404,6 @@ impl Guest for Component {
                         }
                     } else {
                         take_typing(code, &fr.typed, len, true);
-                    }
-                    if pressed("backspace") {
-                        code.pop();
                     }
                     let (mode, code_now) = (*mode, code.clone());
                     // Buttons on screen for a mouse or a finger.
