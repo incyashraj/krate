@@ -113,7 +113,7 @@
     counted apart from people.</p>
 
     <h2 id="account">Your account, if you sign in</h2>
-    <p>Signing in (with GitHub, Google or an email link) stores the name,
+    <p>Signing in (with Apple, GitHub, Google or an email link) stores the name,
     email address and picture that provider gives us, and the apps you
     publish, because published apps are credited to their publisher and
     support replies need somewhere to go. Nothing else about your account is
@@ -161,15 +161,20 @@
     photos or anything else only after you allow it on the Player's own
     sheet, and its data stays on the phone unless it asked for the network
     and you said yes. The Player itself has no ads, no advertising id, no
-    usage counting, no crash upload and no third-party code, and it talks
-    only to krate.tech, over https.</p>
+    crash upload and no third-party code. Its own screens talk to
+    krate.tech over https, and show your GitHub or Google picture from
+    there if you signed in with one.</p>
     <p>What it sends, and when: browsing the Store loads the public list of
-    apps and their pictures; opening an app downloads it; signing in works
-    as on the website (above). If you sign in and turn on sync, an app's
+    apps and their pictures; opening an app downloads it, and krate.tech
+    counts that open the way it counts one in a browser: which app, with
+    the daily visitor code described above, never who you are; signing in
+    works as on the website (above). If you sign in and turn on sync, an app's
     data is encrypted on your phone before it leaves, so krate.tech only
     holds ciphertext it cannot read, and only your own devices can open it.
     If you report an app, we receive the app, the reason you picked and the
-    note you wrote, so we can review it. Notifications and reminders an app
+    note you wrote, so we can review it. If you write to support from
+    the Player, your message carries the phone's model, its system
+    version and Krate's version, to help find the problem. Notifications and reminders an app
     sets are made on the phone itself; there is no push service and no
     device id. On iPhone, to tell you a newer version of an app in your
     library is out, the Player asks krate.tech about those apps now and
