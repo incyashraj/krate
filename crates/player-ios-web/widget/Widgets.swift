@@ -95,7 +95,7 @@ struct Empty: View {
             Text("Apps you open in Krate show here")
                 .font(.subheadline.weight(.semibold))
                 .minimumScaleFactor(0.8)
-            Text("Open the Store")
+            Text("Discover apps")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -180,7 +180,7 @@ struct CircularView: View {
             }
         }
         .widgetURL(apps.first.map(Shelf.link) ?? Shelf.store)
-        .accessibilityLabel(apps.first.map { "Open \($0.name) in Krate" } ?? "Open Krate's Store")
+        .accessibilityLabel(apps.first.map { "Open \($0.name) in Krate" } ?? "Open Discover in Krate")
     }
 }
 

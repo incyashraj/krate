@@ -78,7 +78,7 @@ If any of these does not work, do not submit.
   Program.
 - **Only apps on the list open in Krate.** A link-only app opens in Safari
   instead (4.7.4 asks for an index of everything the app offers).
-- **The word "Store".** The tab, a Siri phrase and a quick action call the
-  list "Store". The developer agreement says interpreted code must not
-  "create a store or storefront for other Applications". Renaming it to
-  something like "Discover" removes the easiest reason to reject.
+- **No "Store" on iPhone.** The developer agreement says interpreted code
+  must not "create a store or storefront for other Applications", so the
+  list is called Discover everywhere on iPhone: the tab, Home's button, the
+  quick action, the Siri phrases and the widget. Android keeps "Store".

@@ -26,7 +26,7 @@ How it works
 - Contact: in-app Help and support, or krate.tech/support/.
 
 4.7.4 Index
-- Everything Krate opens is in its list: the Store tab, its categories and search. Every app has its own page and a universal link (hub.krate.tech/a/...).
+- Everything Krate opens is in its list: the Discover tab, its categories and search. Every app has its own page and a universal link (hub.krate.tech/a/...).
 - An app that is shared by link but not on the list does not open in Krate. Krate offers to open it in Safari instead.
 
 4.7.5 Age
@@ -42,7 +42,7 @@ Accounts
 - Delete account: Account tab > your name > Delete account. Type the phrase shown and tap Delete. Everything listed on that screen is deleted at once. Steps without the app: https://krate.tech/privacy/#delete
 
 Things to try
-1. Open the Store tab and tap Open on any app. The permission sheet appears first.
+1. Open the Discover tab and tap Open on any app. The permission sheet appears first.
 2. Touch and hold the top of the running app for Close, Restart, Share, Allowed and Report.
 3. Library keeps every app opened; it works offline.
 4. Add the "Recently opened" widget to the Home Screen.
@@ -79,7 +79,8 @@ points, in this order, in plain words:
    links. Krate's list is that index, and Krate opens nothing that is not
    in it.
 3. Every 4.7.1 to 4.7.5 point is listed in the notes, with where to tap.
-4. Offer to rename anything that reads like a store.
+4. Krate never calls its list a store on iPhone: it is Discover. Offer to
+   rename anything else that reads like one.
 
 If it is about notifications or another native feature: Krate's App Store
 build gives apps no native API beyond what WebKit offers any page

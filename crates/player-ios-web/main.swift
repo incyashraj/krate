@@ -1485,7 +1485,7 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
                 h.show("Recently opened", more: { [weak self] in self?.tabBarController?.selectedIndex = 2 })
             case .picks:
                 h.show(self.picksTitle, sub: self.picksSub, more: { [weak self] in self?.tabBarController?.selectedIndex = 1 })
-                h.more.accessibilityLabel = "See the Store"
+                h.more.accessibilityLabel = "See more in Discover"
             default: h.show("")
             }
         }
@@ -1546,7 +1546,7 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
                     }
                     print("heroall: \(picks.map(\.name).joined(separator: ", "))")
                 }
-                picksTitle = first?.kind == "hero" ? first?.title ?? "Start here" : "From the Store"
+                picksTitle = first?.kind == "hero" ? first?.title ?? "Start here" : "From Discover"
                 picksSub = first?.kind == "hero" ? first?.subtitle ?? "" : first?.title ?? ""
             }
             cv.refreshControl?.endRefreshing()
@@ -1648,7 +1648,7 @@ final class WelcomeCell: UICollectionViewCell {
         }
         title.accessibilityTraits = .header
         file = studioButton("Open a file", primary: false, image: UIImage(systemName: "folder"), id: "tap:open-file") { Router.pickFile() }
-        store = studioButton("Browse the Store", primary: true, id: "tap:to-store") { Router.tabs?.selectedIndex = 1 }
+        store = studioButton("Discover apps", primary: true, id: "tap:to-store") { Router.tabs?.selectedIndex = 1 }
         buttons = stack([store, file], spacing: 10)
         buttons.distribution = .fillEqually
         let text = stack([title, words], spacing: 3)
@@ -1702,8 +1702,8 @@ final class WelcomeCell: UICollectionViewCell {
         }
         let big = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         buttons.axis = c && !big ? .horizontal : .vertical
-        store.configuration?.title = c && !big ? "Store" : "Browse the Store"
-        store.accessibilityLabel = "Browse the Store"
+        store.configuration?.title = c && !big ? "Discover" : "Discover apps"
+        store.accessibilityLabel = "Discover apps"
     }
 
     // MARK: the plane
@@ -5361,9 +5361,9 @@ struct MyApp: Hashable {
 
     static func words(_ s: Standing) -> (symbol: String, color: UIColor, title: String, detail: String) {
         switch s {
-        case .checking: return ("ellipsis.circle", .kInk3, "Checking the Store", "")
-        case .listed: return ("checkmark.seal.fill", .kGreen, "Listed on phones", "People find it in the Store on their phones.")
-        case .linkOnly: return ("link.circle.fill", .kAccent, "Link only", "It opens from its link on any phone. It isn't in the Store.")
+        case .checking: return ("ellipsis.circle", .kInk3, "Checking its listing", "")
+        case .listed: return ("checkmark.seal.fill", .kGreen, "Listed on phones", "People find it in Discover on their phones.")
+        case .linkOnly: return ("link.circle.fill", .kAccent, "Link only", "It opens from its link. It isn't in Discover.")
         case .not(let why):
             let w = why.trimmingCharacters(in: .whitespacesAndNewlines)
             let detail = w.isEmpty ? "It opens from its link on any phone. Krate's publish screen says what it needs to be listed."
@@ -5615,7 +5615,7 @@ final class MyAppVC: FormVC {
         let w = Mine.words(standing)
         var store = [Row(title: w.title, detail: w.detail.isEmpty ? nil : w.detail, icon: tile(w.symbol, w.color), kind: .info, id: "row:mine-standing")]
         if standing == .listed {
-            store.append(Row(title: "See it in the Store", icon: tile("square.grid.2x2.fill", .kAccent), id: "row:mine-store") { [weak self] in
+            store.append(Row(title: "See it in Discover", icon: tile("square.grid.2x2.fill", .kAccent), id: "row:mine-store") { [weak self] in
                 guard let self else { return }
                 self.push(StorePageVC(info: self.app.info))
             })
@@ -5665,7 +5665,7 @@ final class MyAppVC: FormVC {
         let linkWords = app.line.isEmpty ? "Tap to copy. This link opens version \(app.current.n)."
             : "Tap to copy. This link always opens the newest version, so people you sent it to get every update."
         return [
-            FormSection(header: "Store", rows: store),
+            FormSection(header: "Discover", rows: store),
             FormSection(header: "Versions", rows: versions),
             FormSection(header: "Link", footer: linkWords, rows: [link]),
         ]
@@ -6462,7 +6462,7 @@ final class TabTimer: NSObject, UITabBarControllerDelegate {
     let tabs = PortraitTabs()
     let pages: [(UIViewController, String, String)] = [
         (HomeVC(), "Home", "house"),
-        (StoreVC(), "Store", "square.grid.2x2"),
+        (StoreVC(), "Discover", "square.grid.2x2"),
         (LibraryVC(style: .insetGrouped), "Library", "square.stack"),
         (AccountVC(), "Account", "person.crop.circle"),
     ]

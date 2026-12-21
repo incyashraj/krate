@@ -391,8 +391,8 @@ final class NoticeBridge: NSObject, WKScriptMessageHandlerWithReply {
             guard let before, before[app.key] != word, post else { continue }
             switch s {
             case .listed:
-                await Notices.krate("listing.\(app.key)", title: "\(app.name) is in the Store",
-                                    body: "People can find it in the Store on their phones now.",
+                await Notices.krate("listing.\(app.key)", title: "\(app.name) is in Discover",
+                                    body: "People can find it in Discover on their phones now.",
                                     info: ["kind": "listing", "hash": app.iconHash], thread: "listings")
             case .not(let why):
                 let w = why.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -558,8 +558,8 @@ final class NotificationsVC: FormVC {
                 SwitchCell(title: "New versions", detail: "When an app in your Library has a new version.",
                            on: Notices.on(.updates), id: "notify:updates") { on in self?.turn(.updates, on) }
             }),
-            Row(title: "Your apps in the Store", id: "notify:listings", cell: CellBox { [weak self] in
-                SwitchCell(title: "Your apps in the Store",
+            Row(title: "Your apps in Discover", id: "notify:listings", cell: CellBox { [weak self] in
+                SwitchCell(title: "Your apps in Discover",
                            detail: signedIn ? "When an app you published is listed on phones, or held back." : "Sign in to hear about apps you publish.",
                            on: signedIn && Notices.on(.listings), enabled: signedIn, id: "notify:listings") { on in self?.turn(.listings, on) }
             }),

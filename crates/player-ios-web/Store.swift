@@ -848,8 +848,8 @@ final class StoreVC: UIViewController, UICollectionViewDelegate, UISearchResults
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .kBg
-        brand = BrandBar(self, title: "Store", mark: false, account: true)
-        navigationItem.backButtonTitle = "Store"
+        brand = BrandBar(self, title: "Discover", mark: false, account: true)
+        navigationItem.backButtonTitle = "Discover"
         results.host = self
         search = UISearchController(searchResultsController: results)
         search.searchResultsUpdater = self
@@ -2621,14 +2621,14 @@ final class Tapper: UITapGestureRecognizer {
         let home = (tabs.selectedViewController as? UINavigationController)?.viewControllers.first
         if press("tap:to-store", in: home?.view) {
             await wait(0.6)
-            say(tabs.selectedIndex == 1, "Home's Browse the Store opens the Store tab")
+            say(tabs.selectedIndex == 1, "Home's Discover apps opens the Discover tab")
         } else {
-            let see = home.flatMap { labelled("See the Store", in: $0.view) }
+            let see = home.flatMap { labelled("See more in Discover", in: $0.view) }
             print("tour: (the button under \((see?.superview?.superview as? StoreHeader)?.title.text ?? "?"), \(see?.window != nil ? "on screen" : "off screen"))")
             see?.sendActions(for: .touchUpInside)
             say(see != nil, "Home's Start here See all")
             await wait(0.6)
-            say(tabs.selectedIndex == 1, "it opens the Store tab (now on tab \(tabs.selectedIndex))")
+            say(tabs.selectedIndex == 1, "it opens the Discover tab (now on tab \(tabs.selectedIndex))")
         }
         print("tour: done, \(fails) failed")
     }

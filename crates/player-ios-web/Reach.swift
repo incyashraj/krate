@@ -104,7 +104,7 @@ extension Router {
 @MainActor enum QuickActions {
     static func set(_ recent: [Opened]) {
         var items = [
-            UIApplicationShortcutItem(type: "store", localizedTitle: "Store", localizedSubtitle: nil,
+            UIApplicationShortcutItem(type: "store", localizedTitle: "Discover", localizedSubtitle: nil,
                                       icon: UIApplicationShortcutIcon(systemImageName: "square.grid.2x2"), userInfo: nil),
             UIApplicationShortcutItem(type: "paste", localizedTitle: "Open the link you copied", localizedSubtitle: nil,
                                       icon: UIApplicationShortcutIcon(systemImageName: "doc.on.clipboard"), userInfo: nil),
@@ -270,8 +270,8 @@ struct OpenLibraryAppIntent: AppIntent {
 }
 
 struct OpenStoreIntent: AppIntent {
-    static var title: LocalizedStringResource = "Open the Krate Store"
-    static var description = IntentDescription("Shows the Store, where every app is checked before it's listed.")
+    static var title: LocalizedStringResource = "Discover apps in Krate"
+    static var description = IntentDescription("Shows Discover, where every app is checked before it's listed.")
     static var openAppWhenRun = true
 
     @MainActor func perform() async throws -> some IntentResult {
@@ -291,9 +291,9 @@ struct KrateShortcuts: AppShortcutsProvider {
             "Open an app in \(.applicationName)",
         ], shortTitle: "Open an app", systemImageName: "square.stack")
         AppShortcut(intent: OpenStoreIntent(), phrases: [
-            "Open the \(.applicationName) Store",
-            "Show the \(.applicationName) Store",
-        ], shortTitle: "Open the Store", systemImageName: "square.grid.2x2")
+            "Discover apps in \(.applicationName)",
+            "Open Discover in \(.applicationName)",
+        ], shortTitle: "Discover apps", systemImageName: "square.grid.2x2")
     }
     static var shortcutTileColor: ShortcutTileColor = .blue
 }

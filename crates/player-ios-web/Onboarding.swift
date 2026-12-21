@@ -1371,7 +1371,7 @@ extension UIViewPropertyAnimator {
         steps = [
             Step(c: .obAccent, tab: 0, t: "Links open here",
                  p: "When someone sends you a Krate link, tap it in Messages, WhatsApp or Mail. The app opens right here, with nothing to install."),
-            Step(c: .obViolet, tab: 1, t: "Find apps in the Store",
+            Step(c: .obViolet, tab: 1, t: "Find apps in Discover",
                  p: "Tap an app's picture to see its page, with what it does and what it can use. Open runs it."),
             Step(c: .obOrange, tab: 2, t: "Your apps stay here",
                  p: "Every app you open is kept in Library, so it's one tap away next time."),
@@ -1786,7 +1786,7 @@ extension UIViewPropertyAnimator {
         if tabs.selectedIndex != 0 { tabs.selectedIndex = 0 }
         UIView.animate(withDuration: Motion.off ? 0 : 0.28, delay: 0, options: [], animations: { self.alpha = 0 }) { _ in
             self.removeFromSuperview()
-            if done { toast("You're all set. Open a link, or find an app in the Store.", in: self.tabs.view) }
+            if done { toast("You're all set. Open a link, or find an app in Discover.", in: self.tabs.view) }
         }
     }
 }
