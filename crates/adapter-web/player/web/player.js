@@ -345,7 +345,6 @@ const WHAT = {
   'krate:store/group': 'data shared with other apps',
   'krate:net/ws': 'live connections',
   'krate:net/sockets': 'network connections',
-  'krate:resources/assets': 'its own pictures and files',
   'krate:ui/dialog': 'choosing a folder',
   'krate:ui/reminders': 'reminders',
   'krate:ui/menu': 'its own menus',
@@ -958,6 +957,51 @@ async function iconOfBundle(bundle) {
   } else return null;
   if (png.length < 24 || png[0] !== 0x89 || png[1] !== 0x50 || png[2] !== 0x4e || png[3] !== 0x47) return null;
   return URL.createObjectURL(new Blob([png], { type: 'image/png' }));
+}
+
+/// Every file the bundle carries under assets/, by its path below assets/
+/// (krate:resources/assets, K-1525), read from the zip's own directory as
+/// iconOfBundle reads the icon. A stored entry is a view of the bundle; a
+/// deflated one goes through DecompressionStream. Past 64 MB an entry is
+/// left out and reads as too-large, as on a computer.
+const ASSET_MOST = 64 * 1024 * 1024;
+async function assetsOfBundle(bundle) {
+  const b = bundle instanceof Uint8Array ? bundle : new Uint8Array(bundle);
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let end = -1;
+  for (let i = b.length - 22; i >= Math.max(0, b.length - 22 - 65535); i--) {
+    if (v.getUint32(i, true) === 0x06054b50) { end = i; break; }
+  }
+  const files = new Map();
+  const large = new Set();
+  if (end < 0) return { files, large };
+  const count = v.getUint16(end + 10, true);
+  let at = v.getUint32(end + 16, true);
+  const dec = new TextDecoder();
+  for (let n = 0; n < count && at + 46 <= b.length; n++) {
+    if (v.getUint32(at, true) !== 0x02014b50) break;
+    const method = v.getUint16(at + 10, true);
+    const size = v.getUint32(at + 20, true);
+    const usize = v.getUint32(at + 24, true);
+    const nameLen = v.getUint16(at + 28, true);
+    const skip = nameLen + v.getUint16(at + 30, true) + v.getUint16(at + 32, true);
+    const local = v.getUint32(at + 42, true);
+    const name = dec.decode(b.subarray(at + 46, at + 46 + nameLen));
+    at += 46 + skip;
+    if (!name.startsWith('assets/') || name.endsWith('/') || name.length <= 7) continue;
+    const path = name.slice(7);
+    if (usize > ASSET_MOST) { large.add(path); continue; }
+    if (local + 30 > b.length || v.getUint32(local, true) !== 0x04034b50) continue;
+    const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+    const raw = b.subarray(start, start + size);
+    if (method === 0) files.set(path, raw.slice());
+    else if (method === 8 && typeof DecompressionStream === 'function') {
+      try {
+        files.set(path, new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()));
+      } catch { /* a broken entry reads as not there */ }
+    }
+  }
+  return { files, large };
 }
 
 /// The tab can run an app: it is cross-origin isolated (the shared memory
@@ -2624,8 +2668,13 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     setTimeout(() => { if (report.exit === undefined && !report.trap) finish(`${name} closed.`); }, 2000);
   };
 
+  // The app's own pictures and files (krate:resources/assets), only for an
+  // app that asks for them: read once here, handed over, never fetched.
+  const wantsAssets = (meta.imports || []).some((i) => /^krate:resources\/assets(@|$)/.test(i));
+  const assets = wantsAssets && bundle ? await assetsOfBundle(bundle).catch(() => null) : null;
   report.marks.workerStarted = performance.now();
   worker.postMessage({
+    assets,
     t: 'start',
     playerModule,
     meta,

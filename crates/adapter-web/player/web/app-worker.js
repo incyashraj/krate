@@ -198,6 +198,8 @@ self.onmessage = async ({ data }) => {
       fs: data.fs ? workerBridge(data.fs.memory, (msg, transfer) => data.fs.port.postMessage(msg, transfer || [])) : null,
       // Mouse-look (IC-1010): motion, held and wanted, shared with the page.
       pointerLock: data.pointerLock ? new Int32Array(data.pointerLock) : null,
+      // The bundle's assets/ (krate:resources/assets), read by the page.
+      assets: data.assets || null,
       lockPointer: (on) => post({ t: 'pointer-lock', on }),
     };
     // ?profile3d=1 (the proofs): every import timed (hosts.js profileImports).

@@ -945,6 +945,41 @@ export function buildImports(ctx) {
   const geo = (a, r) => (r ? [a.x, a.y, a.width, a.height, r.topLeft, r.topRight, r.bottomRight, r.bottomLeft] : [a.x, a.y, a.width, a.height]);
   const sty = (s) => [s.weight, s.italic ? 1 : 0, s.letterSpacing, { sans: 0, serif: 1, mono: 2 }[s.family] ?? 0];
   let lastPresent = 0;
+  // The bundle's own pictures and files, as a computer serves them from
+  // the unpacked assets/ folder (runtime phase2_host.rs): the same path
+  // rules, the same errors, list sorted, a folder is not a file. No
+  // permission: an app reads what it shipped with.
+  const assetPath = (path, root) => {
+    const p = String(path);
+    if ((!root && !p) || p.includes('\\') || /[\u0000-\u001f\u007f]/.test(p) || p.startsWith('/')) {
+      throw new HostError({ tag: 'invalid-path' });
+    }
+    const parts = p.split('/').filter(Boolean);
+    if (parts.some((part) => part === '.' || part === '..')) throw new HostError({ tag: 'invalid-path' });
+    return parts.join('/');
+  };
+  const assets = ctx.assets || { files: new Map(), large: new Set() };
+  impl['krate:resources/assets'] = {
+    read(path) {
+      const p = assetPath(path, false);
+      if (assets.large.has(p)) throw new HostError({ tag: 'too-large' });
+      const bytes = assets.files.get(p);
+      if (!bytes) throw new HostError({ tag: 'not-found' });
+      return bytes.slice();
+    },
+    list(path) {
+      const p = assetPath(path, true);
+      const prefix = p ? `${p}/` : '';
+      const names = new Set();
+      for (const key of [...assets.files.keys(), ...assets.large]) {
+        if (!key.startsWith(prefix)) continue;
+        names.add(key.slice(prefix.length).split('/')[0]);
+      }
+      if (!names.size) throw new HostError({ tag: 'not-found' });
+      return [...names].sort();
+    },
+  };
+
   impl['krate:gfx/types'] = {};
   impl['krate:gfx/canvas2d'] = {
     bind: (w, widget) => BigInt(unwrap(ui.c_bind(w.toString(), widget.toString()))),

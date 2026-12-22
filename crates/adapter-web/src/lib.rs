@@ -14,8 +14,8 @@
 //!   `net.connect` judgement every request gets before the page fetches;
 //! - [`web_kv`]: `krate:store/kv` under the desktop store's own rules.
 //!
-//! The text is vector text (parley + vello_cpu) in Geist Regular, bundled
-//! from the site's own copy (`fonts/`, SIL Open Font License 1.1,
+//! The text is vector text (parley + vello_cpu) in Geist, every weight, bundled
+//! as one variable font (`fonts/`, SIL Open Font License 1.1,
 //! `fonts/OFL.txt`): a browser build finds no system fonts.
 //!
 //! Every rule is exercised by native tests; the wasm-bindgen face is
@@ -30,8 +30,11 @@ pub mod web_ui;
 #[cfg(target_arch = "wasm32")]
 mod bindings;
 
-/// The bundled font, Geist Regular (OFL 1.1, `fonts/OFL.txt`).
-pub const BUNDLED_FONT: &[u8] = include_bytes!("../fonts/Geist-Regular.ttf");
+/// The bundled font, Geist as one variable font (OFL 1.1, `fonts/OFL.txt`;
+/// Vercel's `geist` 1.7.2, `Geist-Variable.ttf`): every weight from 100 to
+/// 900 from one file, so a heading at 700 draws bold in a tab as it does on
+/// a computer. Regular alone drew every weight at 400 (K-1525).
+pub const BUNDLED_FONT: &[u8] = include_bytes!("../fonts/Geist-Variable.ttf");
 
 /// Hand the text engine the bundled font. A desktop build has system fonts
 /// and never calls this; the Player calls it once at start.
@@ -54,6 +57,44 @@ mod tests {
         let m = krate_adapter_common::vector_text::measure_canvas_text("Hello", 13.0)
             .expect("vector text measures");
         assert!(m.width > 20.0 && m.width < 60.0, "{}", m.width);
+    }
+
+    /// A heading drawn at 800 has more ink than the same word at 400 (K-1525):
+    /// with Geist Regular alone every weight drew at 400, so the two matched.
+    #[test]
+    fn the_bundled_font_draws_bold_bolder_than_regular() {
+        use krate_adapter_common::vector_text::{
+            draw_canvas_text_styled, CanvasTarget, CanvasTextStyle,
+        };
+        assert!(super::use_bundled_font());
+        let ink = |weight: u16| {
+            let (w, h) = (240u32, 60u32);
+            let mut buffer = vec![0u32; (w * h) as usize];
+            let style = CanvasTextStyle {
+                weight,
+                ..CanvasTextStyle::default()
+            };
+            assert!(draw_canvas_text_styled(
+                CanvasTarget {
+                    buffer: &mut buffer,
+                    width: w,
+                    height: h
+                },
+                "Krate",
+                4.0,
+                44.0,
+                40.0,
+                0xff00_0000,
+                style,
+            ));
+            buffer.iter().map(|px| (px >> 24) as u64).sum::<u64>()
+        };
+        let (regular, heavy) = (ink(400), ink(800));
+        assert!(regular > 0, "nothing drawn at 400");
+        assert!(
+            heavy as f64 > regular as f64 * 1.3,
+            "800 drew {heavy} against {regular} at 400: the weights look the same"
+        );
     }
 }
 
