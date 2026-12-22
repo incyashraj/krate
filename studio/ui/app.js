@@ -2865,13 +2865,34 @@ function wallActions(err) {
     actions[1].primary = false;
   }
   if (err && err.download) {
-    actions.push({
-      label: "Get Krate Studio",
-      // krate.tech/studio/ is the DOWNLOAD page, not the receive page.
-      run: () => invoke("open_external", { url: "https://krate.tech/studio/" }).catch(() => {}),
-    });
+    // On a phone a desktop download leads nowhere: the link goes to the
+    // person's computer instead, through the phone's own share sheet (K-1370).
+    actions.push(onPhone()
+      ? { label: "Send Studio to my computer", run: sendStudioLink }
+      : {
+          label: "Get Krate Studio",
+          // krate.tech/studio/ is the DOWNLOAD page, not the receive page.
+          run: () => invoke("open_external", { url: "https://krate.tech/studio/" }).catch(() => {}),
+        });
   }
   return actions;
+}
+
+/* A phone, in a tab (bridge.js's thisSystem; the desktop app has none). */
+function onPhone() {
+  return typeof thisSystem === "function" && thisSystem() === "phone";
+}
+
+/* Krate Studio's page, sent on from a phone: the share sheet, or copied. */
+function sendStudioLink() {
+  const url = "https://krate.tech/studio/";
+  if (navigator.share) {
+    navigator.share({ title: "Krate Studio", text: "Krate Studio, to make apps on my computer", url }).catch(() => {});
+    return;
+  }
+  (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject())
+    .then(() => toastish("Copied. Open the link on your computer."))
+    .catch(() => toastish(`Open ${url} on your computer.`));
 }
 
 function setRevisePlaceholders() {
@@ -3277,6 +3298,9 @@ async function make(request, opts) {
   // a rail chip left the previous failure card on screen while the plan
   // step ran and the next build started -- the founder watched exactly
   // that after a timeout.
+  // What was on screen, for a question that turns out to change nothing
+  // (K-1509): its answer puts it back.
+  const shownBefore = state.phase;
   if (state.phase === "failed" || state.phase === "done") show("idle");
   const files = state.attachments.slice();
   state.attachments = [];
@@ -3317,6 +3341,13 @@ async function make(request, opts) {
     );
     return buildNow(request, files, true);
   }
+  // A question about the app is not a change to it (K-1509). "How do I
+  // share this with my sister?" after the first app went straight to a
+  // change build: the person's build spent, an app rewritten for a
+  // question, and still no answer. Words that end asking (a question mark
+  // in any script) are read first by the same plan step; only a reply
+  // stops the change, so "can you add a dark mode?" still builds.
+  if (currentApp() && endsAsking(request)) return answerOrChange(request, files, shownBefore);
   // A change to an app that already works goes straight to the build: the
   // conversation already happened.
   if (currentApp()) return buildNow(request, files, true);
@@ -3595,6 +3626,68 @@ function showReply(text) {
   setIdleNote("");
   show("idle");
   unlockComposer("Describe an app to make…");
+  $("send").disabled = false;
+  persist();
+}
+
+/* Words that end the way a question ends, in any script: ? ？ ؟ (K-1509).
+ * Only a gate for asking first; the plan step decides what they are. */
+function endsAsking(text) {
+  return /[?\uFF1F\u061F]["'\u201D\u2019)\s]*$/.test(String(text || ""));
+}
+
+/* What the plan step is told when an app already exists: which app, and
+ * that a change to it is a request to make. Without the first line it
+ * read "can it remember a camping list too?" as a question about Krate. */
+function aboutTheApp(app, words) {
+  const name = (app && app.name) || "their app";
+  return `(They already have an app they made with Krate, "${name}". ` +
+    `If these words ask for a change to it, that is a request to make. ` +
+    `They now said:) ${words}`;
+}
+
+/* A question asked about an app that exists (K-1509): the plan step
+ * answers it or says it is a change. A reply is said and nothing builds;
+ * anything else, a failure included, is the change it would have been. */
+async function answerOrChange(request, files, shownBefore) {
+  const S = state.session;
+  $("send").disabled = true;
+  say("KRATE", "Reading that\u2026", null, { variant: "note" });
+  let answer = null;
+  try {
+    await ensureUsableAgent();
+    const raw = await invoke("plan_request", {
+      request: aboutTheApp(currentApp(), request),
+      attachments: files,
+      agent: state.agent,
+    });
+    answer = JSON.parse(raw);
+  } catch (err) {
+    // A wall (paused, allowance) is said by the build it falls to.
+    answer = null;
+  }
+  const reply = answer && typeof answer.reply === "string" ? answer.reply.trim() : "";
+  if (state.session !== S) {
+    if (S && reply) {
+      S.messages.push({ who: "KRATE", body: reply, files: [], when: Math.floor(Date.now() / 1000) });
+      persistSession(S);
+      if (window.__paintDrawerSessions) window.__paintDrawerSessions();
+    }
+    return;
+  }
+  if (reply) return showAppReply(reply, shownBefore);
+  $("send").disabled = false;
+  return buildNow(request, files, true);
+}
+
+/* The answer to a question about the app: said, what was on screen (the
+ * app, or the last try's failure) comes back, and the box is open for a
+ * change. */
+function showAppReply(text, shownBefore) {
+  clearAnsweredActions();
+  say("KRATE", String(text || "").trim(), null, { variant: "ask", actions: [] });
+  if (shownBefore === "done" || shownBefore === "failed") show(shownBefore);
+  unlockComposer("Say what to change\u2026");
   $("send").disabled = false;
   persist();
 }

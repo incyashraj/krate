@@ -2302,6 +2302,10 @@
     </div>
   </div>`;
   document.body.appendChild(poolWrap);
+  if (typeof thisSystem === "function" && thisSystem() === "phone") {
+    const b = poolWrap.querySelector('[data-way="studio"] b');
+    if (b) b.textContent = "Send Krate Studio to your computer";
+  }
   const poolClose = () => {
     if (!poolWrap.classList.contains("on")) return;
     poolWrap.classList.add("out");
@@ -2315,7 +2319,10 @@
     const way = b.dataset.way;
     poolClose();
     if (way === "claude") openOut("https://krate.tech/claude/");
-    else if (way === "studio") openOut("https://krate.tech/studio/");
+    else if (way === "studio") {
+      if (typeof sendStudioLink === "function" && typeof onPhone === "function" && onPhone()) sendStudioLink();
+      else openOut("https://krate.tech/studio/");
+    }
     else if (typeof openKeyPane === "function") setTimeout(openKeyPane, reduce ? 0 : 300);
   }));
   window.krPoolWall = () => {
@@ -3707,6 +3714,9 @@
     const failed = shown("stateFailed") && !/stop/i.test((document.getElementById("failTitle") || {}).textContent || "");
     if (building && !nowBuilding && (shown("stateDone") || failed) && open) set("app");
     else if (!building && nowBuilding && view.dataset.mob === "chat") sw.classList.add("news");
+    // A build that ended with nothing on the App side (the free-app wall
+    // answers in the chat) leaves no dot there (K-1370).
+    else if (building && !nowBuilding && !shown("stateDone") && !failed) sw.classList.remove("news");
     building = nowBuilding;
   };
   if (!window.MutationObserver) return;
