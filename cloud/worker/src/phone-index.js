@@ -366,7 +366,7 @@ export async function makerOf(meta) {
 
 /// What an app may do, in the validator's plain words: only what a person
 /// is asked for, as /meta lists it.
-export function canDo(capabilities) {
+export function canDo(capabilities, most = 16) {
   return (Array.isArray(capabilities) ? capabilities : [])
     .filter((c) => c && c.asks !== false)
     .map((c) => String(c.words || c.cap || "").trim())
@@ -376,7 +376,7 @@ export function canDo(capabilities) {
     .map((w) => w.replace(/^(connect to \S+?):443 /, "$1 "))
     .filter(Boolean)
     .filter((w, i, all) => all.indexOf(w) === i)
-    .slice(0, 16);
+    .slice(0, most);
 }
 
 /// Put an app on the index, or take it off when it no longer passes. Keyed

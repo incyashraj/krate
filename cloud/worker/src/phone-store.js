@@ -15,7 +15,7 @@
 /// of KV's 1,000 writes a day. The old single `shot:<hash>` stays what it
 /// was, for every page that already shows it.
 
-import { CATEGORIES, CATEGORY_WORDS, card, indexRows, indexShots, makerOrName, sizeWords } from "./phone-index.js";
+import { CATEGORIES, CATEGORY_WORDS, canDo, card, indexRows, indexShots, makerOrName, sizeWords } from "./phone-index.js";
 import { REPORT_REASONS } from "./receive.js";
 
 export const SHOTS_MAX = 8;
@@ -376,7 +376,8 @@ export async function phoneApp(env, url, found, { base, shots, icon, version, op
     updated: m.published,
     notes: String(m.notes || ""),
     maker: maker || makerOrName(null, { name: m.author, avatar_url: m.avatar_url, verified: Boolean(m.author_url) }),
-    can_do: caps.map((c) => String(c.words || c.cap)).filter((w, i, all) => w && all.indexOf(w) === i),
+    // Its own page says everything it may use (4.7.3), however long.
+    can_do: canDo(caps, Infinity),
     data: (phone && phone.listing && phone.listing.data) || [],
     screen: m.screen ? { fits: m.screen.fits !== false } : null,
   };
