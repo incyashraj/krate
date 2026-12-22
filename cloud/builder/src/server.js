@@ -44,7 +44,16 @@ import {
 const PORT = Number(process.env.PORT || 8787);
 const KRATE = process.env.KRATE_BIN || "krate";
 const AGENT = process.env.KRATE_AGENT || "claude";
-const HUB = process.env.KRATE_HUB || "https://hub.krate.tech";
+// The live hub only for the live builder (K-1501). A dev builder -- every
+// test that starts this file -- used to fall back to hub.krate.tech when it
+// named no hub of its own, and opened a case there with no sign-in on every
+// build: 1,330 "Sign in first" refusals in 90 days, three a night from CI,
+// which read as people failing to start. With no hub named, a dev builder
+// talks to a port nothing listens on, which every call already treats as the
+// hub being away.
+const HUB =
+  process.env.KRATE_HUB ||
+  (process.env.KRATE_BUILDER_DEV === "1" ? "http://127.0.0.1:9" : "https://hub.krate.tech");
 
 /* How long one build may take before it is called dead. Real builds are
  * minutes; a run past this is stuck, and a stuck run holds a queue slot
@@ -2712,7 +2721,7 @@ await initState();
 // (sandbox.js, K-1297): a box where a build user could write it refuses.
 await sandbox.ready;
 server.listen(PORT, () => {
-  console.log(`krate builder on :${PORT} (engine: ${KRATE}, agent: ${AGENT})`);
+  console.log(`krate builder on :${PORT} (engine: ${KRATE}, agent: ${AGENT}, hub: ${HUB})`);
   gifts.warm();
 });
 
