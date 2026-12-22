@@ -1938,7 +1938,11 @@ jobs:
     name: Promote to stable
     runs-on: ubuntu-latest
     needs: verify
-    if: ${{ !contains(inputs.tag || github.ref_name, '-rc') }}
+    # Said outright: with no status check in it, `if` means success() of
+    # the whole chain, and a verify-only dispatch skips publish on purpose,
+    # so v0.6.3's verified release was not promoted. Verify passing is the
+    # condition.
+    if: ${{ !cancelled() && needs.verify.result == 'success' && !contains(inputs.tag || github.ref_name, '-rc') }}
     # One promotion at a time, repository-wide. Two releases finishing together
     # would both call `gh release edit --latest` and the channel would be
     # whichever happened to run second -- a coin toss deciding what the public
