@@ -467,18 +467,29 @@ async function resultBytes(job) {
   return null;
 }
 
-/* Results expire; expired jobs say so rather than vanish. */
+/* Results expire; expired jobs say so rather than vanish. After the same
+ * 30 days every finished build, failed ones too, forgets what the person
+ * asked for and its engine log: the record keeps only that a build
+ * happened, whose, and when (the privacy page says 30 days). */
 async function expireOldResults() {
   const now = Date.now();
   for (const job of jobs.values()) {
-    if (job.state !== "done" || !job.finished) continue;
-    if (now - job.finished < RESULT_TTL_MS) continue;
-    job.state = "expired";
-    job.result = null;
-    job.error = "This finished a while ago and the download has expired. Start the build again if you still need the file.";
-    try { await unlink(join(JOBS_DIR, `${job.id}.krate`)); } catch (e) {}
+    if (!job.finished || now - job.finished < RESULT_TTL_MS) continue;
+    if (job.forgotten) continue;
+    const done = job.state === "done";
+    if (done) {
+      job.state = "expired";
+      job.result = null;
+      job.error = "This finished a while ago and the download has expired. Start the build again if you still need the file.";
+      try { await unlink(join(JOBS_DIR, `${job.id}.krate`)); } catch (e) {}
+    }
+    job.request = null;
+    job.line = "";
+    job.shot = null;
+    job.forgotten = true;
+    try { await unlink(join(LOGS_DIR, `${job.id}.log`)); } catch (e) {}
     await persistJob(job);
-    await audit({ action: "expire", account: job.account, job: job.id });
+    await audit({ action: done ? "expire" : "forget", account: job.account, job: job.id });
   }
 }
 

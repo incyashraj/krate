@@ -742,6 +742,11 @@ await until(async () => (await get("/health")).status === 200);
 const expired = JSON.parse((await get(`/build/${jobId}`, asAlice)).body);
 assert.strictEqual(expired.state, "expired", "an old result expires");
 assert.strictEqual((await get(`/build/${jobId}/file`, asAlice)).status, 404, "an expired file is gone");
+// What the person asked for goes with it: the record on the volume keeps
+// only that a build happened (the privacy page's 30 days).
+const kept = JSON.parse(await readFile(join(stateDir, "jobs", `${jobId}.json`), "utf8"));
+assert.strictEqual(kept.request, null, "an expired build forgets the request");
+assert.strictEqual(kept.forgotten, true);
 
 /* ---- audit --------------------------------------------------------------- */
 const log = await readFile(join(stateDir, "audit.log"), "utf8");
