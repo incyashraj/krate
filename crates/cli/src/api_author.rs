@@ -481,6 +481,49 @@ fn run_tool(app_dir: &Path, krate_bin: &str, call: &ToolCall) -> String {
                 }
             }
         }
+        // A long file in parts, one per reply (K-1365): a reply cut off at
+        // MAX_REPLY_TOKENS arrives with its write_file contents lost, so a
+        // file bigger than one reply could only ever be thrown away and
+        // written again, round after round, until the money ran out.
+        "append_file" => {
+            let path = call.input["path"].as_str().unwrap_or_default();
+            let contents = call.input["contents"].as_str().unwrap_or_default();
+            if contents.is_empty() {
+                return "refused: `contents` is empty; give the next part of the file".to_string();
+            }
+            match resolve_in_app(app_dir, path) {
+                Err(why) => format!("refused: {why}"),
+                Ok(target) => {
+                    let before = match read_in_app(&target) {
+                        Ok(text) => text,
+                        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+                        Err(err) => return format!("could not read {path}: {err}"),
+                    };
+                    if let Some(parent) = target.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    let next = before + contents;
+                    match write_in_app(&target, &next) {
+                        Ok(()) => {
+                            crate::report_progress_note(&format!("writing {path}"));
+                            let digest = {
+                                use sha2::{Digest, Sha256};
+                                let mut hasher = Sha256::new();
+                                hasher.update(next.as_bytes());
+                                format!("{:x}", hasher.finalize())
+                            };
+                            format!(
+                                "appended to {path} ({} bytes now, {} lines, sha256:{})",
+                                next.len(),
+                                next.lines().count(),
+                                &digest[..16]
+                            )
+                        }
+                        Err(err) => format!("could not write {path}: {err}"),
+                    }
+                }
+            }
+        }
         "edit_file" => {
             let path = call.input["path"].as_str().unwrap_or_default();
             let find = call.input["find"].as_str().unwrap_or_default();
@@ -571,12 +614,24 @@ fn tool_schema(vendor: ApiVendor) -> serde_json::Value {
     let tools = serde_json::json!([
         {
             "name": "write_file",
-            "description": "Write a file inside the app directory, creating or replacing it. Use relative paths like src/lib.rs.",
+            "description": "Write a file inside the app directory, creating or replacing it. Use relative paths like src/lib.rs. One reply holds about 1,200 lines of Rust at most, and a reply that runs past that is cut off and its file lost: for a longer file, write the first part here and add each next part with append_file, one part per reply.",
             "input_schema": {
                 "type": "object",
                 "properties": {
                     "path": {"type": "string", "description": "Relative path inside the app, e.g. src/lib.rs"},
                     "contents": {"type": "string", "description": "The complete new contents of the file"}
+                },
+                "required": ["path", "contents"]
+            }
+        },
+        {
+            "name": "append_file",
+            "description": "Add text to the end of a file inside the app directory (creating it if missing): the way to write a file too long for one reply, in parts, one part per reply. The reply says the file's size and line count so far.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Relative path inside the app, e.g. src/lib.rs"},
+                    "contents": {"type": "string", "description": "The next part of the file, exactly as it continues"}
                 },
                 "required": ["path", "contents"]
             }
@@ -1179,9 +1234,11 @@ pub fn run(vendor: ApiVendor, app_dir: &str, request: &str) -> Result<u8> {
             messages.push(serde_json::json!({
                 "role": "user",
                 "content": "Your last reply hit the length limit and was cut \
-                            off, so any file you wrote in it is incomplete. \
-                            Write that file again, and keep it shorter: split \
-                            large modules rather than emitting one long file.",
+                            off, so the file you were writing in it is \
+                            incomplete or missing. Write it again in parts: \
+                            write_file with the first part (well under 1,200 \
+                            lines), then append_file with each next part, one \
+                            part per reply.",
             }));
             eprintln!(
                 "  (!) the model hit its length limit; asking it to write that file again, shorter"
@@ -1222,6 +1279,66 @@ mod tests {
         let out = super::run_tool(dir.path(), "krate", &call("", "x"));
         assert!(out.starts_with("refused"), "{out}");
         assert!(super::run_tool(dir.path(), "krate", &call("fn z", "y")).starts_with("no match"));
+    }
+
+    /// K-1365: a file too long for one reply goes in parts, and the parts
+    /// join exactly; an empty part and a path outside the app are refused.
+    #[test]
+    fn append_file_writes_a_long_file_in_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let call = |name: &str, path: &str, contents: &str| super::ToolCall {
+            id: String::new(),
+            name: name.to_string(),
+            input: serde_json::json!({ "path": path, "contents": contents }),
+        };
+        let out = super::run_tool(
+            dir.path(),
+            "krate",
+            &call("append_file", "src/lib.rs", "fn a() {}\n"),
+        );
+        assert!(out.starts_with("appended to src/lib.rs"), "{out}");
+        let out = super::run_tool(
+            dir.path(),
+            "krate",
+            &call("append_file", "src/lib.rs", "fn b() {}\n"),
+        );
+        assert!(out.contains("2 lines"), "{out}");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("src/lib.rs")).unwrap(),
+            "fn a() {}\nfn b() {}\n"
+        );
+        let out = super::run_tool(
+            dir.path(),
+            "krate",
+            &call("write_file", "src/lib.rs", "fn c() {}\n"),
+        );
+        assert!(out.starts_with("wrote src/lib.rs"), "{out}");
+        let out = super::run_tool(
+            dir.path(),
+            "krate",
+            &call("append_file", "src/lib.rs", "fn d() {}\n"),
+        );
+        assert!(out.starts_with("appended"), "{out}");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("src/lib.rs")).unwrap(),
+            "fn c() {}\nfn d() {}\n"
+        );
+        let out = super::run_tool(dir.path(), "krate", &call("append_file", "src/lib.rs", ""));
+        assert!(out.starts_with("refused"), "{out}");
+        let out = super::run_tool(
+            dir.path(),
+            "krate",
+            &call("append_file", "../escape.rs", "x"),
+        );
+        assert!(out.starts_with("refused"), "{out}");
+        assert!(!dir.path().parent().unwrap().join("escape.rs").exists());
+        // The model is told the tool exists, for both vendors.
+        for vendor in [ApiVendor::Anthropic, ApiVendor::OpenAi] {
+            assert!(
+                tool_schema(vendor).to_string().contains("append_file"),
+                "{vendor:?}"
+            );
+        }
     }
 
     use super::*;
