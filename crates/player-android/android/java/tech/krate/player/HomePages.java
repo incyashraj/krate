@@ -20,9 +20,9 @@ import java.util.Collections;
 
 /**
  * The Home and Library tabs, and an app's own page in the library, as the
- * iPhone Player has them: what was opened lately, the Store's picks, a
- * link copied from a chat, and every app this phone keeps, with what each
- * may use and what it keeps here.
+ * iPhone Player has them: the person's apps, Discover's picks, a link
+ * copied from a chat, and every app this phone keeps, with what each may
+ * use and what it keeps here.
  */
 final class HomePages {
     private HomePages() {}
@@ -547,13 +547,13 @@ final class HomePages {
             LinearLayout info = group();
             row(info, Ui.DOC, Ui.ink2(), "The app", null, Page.size(a.optLong("size")), false, null);
             row(info, Ui.DRIVE, Ui.ink2(), "What it keeps", null, Page.size(a.optLong("data")), false, null);
-            row(info, Ui.STORE, Ui.ink2(), "From", null, a.optBoolean("from_hub") ? "The Store" : "A link or file", false, null);
+            row(info, Ui.DISCOVER, Ui.ink2(), "From", null, a.optBoolean("from_hub") ? "Discover" : "A link or file", false, null);
 
             groupHeading("Manage");
             LinearLayout acts = group();
             final JSONObject card = storeCard(a);
             if (card != null) {
-                row(acts, Ui.STORE, Ui.accent(), "See it in the Store", null, null, true,
+                row(acts, Ui.DISCOVER, Ui.accent(), "See it in Discover", null, null, true,
                         x -> home.push(new StorePages.AppPage(card)));
             }
             if (a.optBoolean("from_hub") || card != null) {

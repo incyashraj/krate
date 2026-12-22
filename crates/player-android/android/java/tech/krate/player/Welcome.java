@@ -62,13 +62,13 @@ final class Welcome {
 
         StackMark mark = new StackMark(c, 30);
         card.addView(mark, Ui.margins(new LinearLayout.LayoutParams(Ui.dp(30), Ui.dp(30)), 0, 0, 0, Ui.dp(14)));
-        TextView h = Ui.text(c, "Tap a link.\nGet the app.", small ? 28 : 32, 600, Ui.ink());
+        TextView h = Ui.text(c, "Mini apps and games.\nMade with Krate.", small ? 26 : 30, 600, Ui.ink());
         h.setGravity(Gravity.CENTER);
         h.setLetterSpacing(-0.03f);
         h.setLineSpacing(0, 1.0f);
         h.setAccessibilityHeading(true);
         card.addView(h);
-        TextView s = Ui.text(c, "Apps people send you open right here, in seconds. Take a quick tour, or close this and start.",
+        TextView s = Ui.text(c, "Each one is checked before it is listed, and runs right here. Take the quick tour, or skip it and start.",
                 15, 400, Ui.ink3());
         s.setGravity(Gravity.CENTER);
         s.setLineSpacing(0, 1.4f);
@@ -207,7 +207,7 @@ final class Welcome {
         int scene = -1;
 
         static final String[][] SCENES = {
-            {"Tap a link, get the app", "A Krate link in a chat opens the app right here. Nothing to install."},
+            {"Tap a link, it opens", "A Krate link someone sends you in a chat opens right here in Krate."},
             {"Apps ask first", "Before an app uses anything, Krate asks. You decide, every time."},
             {"Hold under the camera", "Touch and hold right under the camera, and Krate's menu comes down over any app."},
             {"Sign in later, if you like", "You don't need an account to open apps. Sign in to publish your own."},

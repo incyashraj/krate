@@ -439,26 +439,27 @@ final class StorePages {
 
     static final class Front extends Page {
         Front() {
-            title = "Store";
+            title = "Discover";
         }
 
         @Override
         void fill() {
-            largeTitle("Store");
+            largeTitle("Discover");
             // The search box: tapping it opens search with the keyboard up.
-            TextView box = Ui.text(c, "Apps, makers and categories", 16, 400, Ui.ink3());
+            TextView box = Ui.oneLine(Ui.text(c, "Apps, makers and categories", 16, 400, Ui.ink3()));
             box.setGravity(Gravity.CENTER_VERTICAL);
+            box.setMinHeight(Ui.dp(48));
             box.setCompoundDrawablesRelativeWithIntrinsicBounds(new Ui.Glyph(Ui.SEARCH, 20, Ui.ink3()), null, null, null);
             box.setCompoundDrawablePadding(Ui.dp(10));
             box.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
             box.setBackground(Ui.pressable(Ui.round(Ui.fieldFill(), Ui.RADIUS), Ui.RADIUS));
             box.setOnClickListener(v -> home.push(new Search()));
-            box.setContentDescription("Search the Store");
-            body.addView(box, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(48)));
+            box.setContentDescription("Search Discover");
+            body.addView(box, Ui.fill());
             if (store == null) {
                 if (offline && !loading) {
-                    body.addView(emptyState(c, Ui.STORE, "The store is getting ready",
-                            "Krate can't reach the Store right now. Check Wi-Fi or mobile data.",
+                    body.addView(emptyState(c, Ui.DISCOVER, "Discover needs the internet",
+                            "Krate can't reach it right now. Check Wi-Fi or mobile data. Apps in your Library still open.",
                             Ui.outlinePill(c, "Try again", v -> {
                                 offline = false;
                                 refill();
@@ -509,8 +510,8 @@ final class StorePages {
                 shownSections++;
             }
             if (shownSections == 0) {
-                body.addView(emptyState(c, Ui.STORE, "The store is getting ready",
-                        "New apps show up here as soon as they're listed. Check back soon.", null), Ui.fill());
+                body.addView(emptyState(c, Ui.DISCOVER, "Nothing listed yet",
+                        "New mini apps and games show up here as soon as they're listed. Check back soon.", null), Ui.fill());
             }
             TextView foot = Ui.foot(c, "Every app on Krate is checked before it's listed.");
             foot.setGravity(Gravity.CENTER);
@@ -578,7 +579,7 @@ final class StorePages {
             }
             if (apps == null) {
                 if (failed) {
-                    body.addView(emptyState(c, Ui.STORE, "This list didn't load",
+                    body.addView(emptyState(c, Ui.DISCOVER, "This list didn't load",
                             "Check Wi-Fi or mobile data, then try again.",
                             Ui.outlinePill(c, "Try again", v -> {
                                 failed = false;
@@ -649,8 +650,9 @@ final class StorePages {
             field.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
             field.setBackground(Ui.round(Ui.fieldFill(), Ui.RADIUS));
             field.setText(query);
-            field.setContentDescription("Search the Store");
-            body.addView(field, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(48)));
+            field.setContentDescription("Search Discover");
+            field.setMinHeight(Ui.dp(48));
+            body.addView(field, Ui.fill());
             list = Ui.column(c);
             body.addView(list, Ui.fill());
             field.addTextChangedListener(new TextWatcher() {
@@ -837,7 +839,7 @@ final class StorePages {
             gallery(a);
             if (page == null) {
                 if (failed) {
-                    body.addView(emptyState(c, Ui.STORE, "This page didn't load",
+                    body.addView(emptyState(c, Ui.DISCOVER, "This page didn't load",
                             "Check Wi-Fi or mobile data, then try again.",
                             Ui.outlinePill(c, "Try again", v -> {
                                 failed = false;
@@ -1227,7 +1229,7 @@ final class StorePages {
     /** Block a maker: their apps leave the store here, and do not open. */
     static void block(final Home home, final JSONObject maker, final String name) {
         home.alert("Block " + name + "?",
-                "Their apps are hidden from the store and their links won't open on this phone. You can unblock them in Account, Content and safety.",
+                "Their apps are hidden from Discover and their links won't open on this phone. You can unblock them in Account, Content and safety.",
                 "Cancel", "Block", true, () -> {
                     JSONArray b = blocked();
                     try {

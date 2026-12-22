@@ -84,10 +84,10 @@ final class Tour {
     // ---- the steps --------------------------------------------------------
 
     private static final String[][] WORDS = {
-        {"This is Home", "Apps you've opened wait here, with picks from the Store below. Tap a Krate link anywhere and it opens right here."},
-        {"Open any app in the Store", "Every app has a page with its pictures and what it can do. Tap Open and it runs in seconds, with nothing to install."},
-        {"Your Library", "Every app you open stays here. Touch and hold one to share it, clear its data or remove it."},
-        {"Signing in is optional", "Sign in to publish your own apps and keep your library on every device. Apps open without an account."},
+        {"This is Home", "Home shows mini apps and games made with Krate, and once you open some, they wait for you here. A Krate link you tap opens here too."},
+        {"Find apps in Discover", "Every app has a page with its pictures, what it does and what it can use. Tap Open and it runs right here in Krate."},
+        {"Your apps stay here", "Every app you open is kept in Library, one tap away next time. Touch and hold one to share it or remove it."},
+        {"Sign in, if you like", "An account lets you publish apps and keep your library on every device. Opening apps never needs one."},
         {"Touch and hold under the camera", "While an app runs, Krate's menu is right here: close the app, restart it, share it or see what it can use. Try it now: hold the dot."},
     };
 

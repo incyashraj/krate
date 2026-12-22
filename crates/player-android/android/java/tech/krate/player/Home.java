@@ -76,8 +76,8 @@ final class Home {
     private Launch launch;
     private boolean lastDark;
 
-    static final String[] TABS = {"Home", "Store", "Library", "Account"};
-    static final String[] TAB_GLYPHS = {Ui.HOME, Ui.STORE, Ui.LIBRARY, Ui.PERSON};
+    static final String[] TABS = {"Home", "Discover", "Library", "Account"};
+    static final String[] TAB_GLYPHS = {Ui.HOME, Ui.DISCOVER, Ui.LIBRARY, Ui.PERSON};
 
     private Home(KrateActivity a) {
         activity = a;
@@ -759,7 +759,7 @@ final class Home {
         }
         String icon = card.optString("icon", "");
         Behind.keep(root, activity.getFilesDir());
-        showLaunch(card.optString("name"), icon.isEmpty() ? null : icon, "Getting it from the Store");
+        showLaunch(card.optString("name"), icon.isEmpty() ? null : icon, "Opening it from Discover");
         send("home:get:" + hash);
     }
 

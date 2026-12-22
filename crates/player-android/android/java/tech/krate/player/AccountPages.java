@@ -163,7 +163,7 @@ final class AccountPages {
                     LinearLayout col = Ui.column(c);
                     col.setPadding(Ui.dp(14), 0, 0, 0);
                     col.addView(Ui.oneLine(Ui.body(c, a.optString("name", "App"))));
-                    String line = a.optBoolean("unlisted") ? "Only people with the link" : "In the Store";
+                    String line = a.optBoolean("unlisted") ? "Only people with the link" : "Listed in Discover";
                     col.addView(Ui.oneLine(Ui.foot(c, line)));
                     row.addView(col, Ui.weight());
                     row.setBackground(Ui.rowPress());
@@ -880,7 +880,7 @@ final class AccountPages {
                 hub.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
                 hub.setBackground(null);
                 h.addView(hub, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(52)));
-                row(h, Ui.CHECK, Ui.accent(), "Use this hub", "Store, sign-in and pictures come from it", null, false, v -> {
+                row(h, Ui.CHECK, Ui.accent(), "Use this hub", "Discover, sign-in and pictures come from it", null, false, v -> {
                     Net.prefs.edit().putString("hub", hub.getText().toString().trim().replaceAll("/+$", "")).apply();
                     StorePages.reload(home);
                     home.toast("Hub set to " + Net.hub());
@@ -999,7 +999,7 @@ final class AccountPages {
                     StorePages.reload(home);
                 });
             }
-            groupFoot("The Store shows apps up to this rating, and apps rated higher don't open on this phone.");
+            groupFoot("Discover shows apps up to this rating, and apps rated higher don't open on this phone.");
             groupHeading("Blocked makers");
             LinearLayout b = group();
             final JSONArray blocked = StorePages.blocked();
@@ -1014,7 +1014,7 @@ final class AccountPages {
                 }
                 row(b, Ui.BLOCK, Ui.danger(), m.optString("name"), "Tap to unblock", null, false,
                         v -> home.alert("Unblock " + m.optString("name") + "?",
-                                "Their apps show in the store again and their links open on this phone.",
+                                "Their apps show in Discover again and their links open on this phone.",
                                 "Cancel", "Unblock", false, () -> {
                                     blocked.remove(at);
                                     Net.prefs.edit().putString("blocked", blocked.toString()).apply();
