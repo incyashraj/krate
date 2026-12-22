@@ -1429,9 +1429,9 @@ extension UIViewPropertyAnimator {
                  p: "Every app you open is kept in Library, so it's one tap away next time."),
             signedIn
                 ? Step(c: .obGreen, tab: 3, t: "Your account",
-                       p: "Your library and the apps you publish follow you to every device you sign in on.")
+                       p: "The apps you publish are here, with every version, and Krate can tell you when one is listed.")
                 : Step(c: .obGreen, tab: 3, t: "Sign in, if you like",
-                       p: "An account lets you publish apps and keep your library on every device. Opening apps never needs one."),
+                       p: "With an account you see the apps you publish, and hear when one is listed. Opening apps never needs one."),
             Step(c: .obPink, tab: nil, t: "Krate's menu", p: "", practice: true),
         ]
         isAccessibilityElement = false

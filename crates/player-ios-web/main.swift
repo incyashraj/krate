@@ -3794,7 +3794,7 @@ final class AppsDataVC: FormVC {
             return [FormSection(header: "Apps", footer: "Each app you open shows up here, with what you allowed it.",
                                 rows: [Row(title: "No apps opened on this iPhone yet", kind: .info)]), iphone]
         }
-        return [FormSection(header: "Apps", footer: "Krate asks before an app uses anything, every time it opens. Reset an app's permissions to forget what you allowed.", rows: list.map { o in
+        return [FormSection(header: "Apps", footer: "What each app was allowed the last time it opened. Krate asks again every time an app opens.", rows: list.map { o in
             Row(title: o.app.name, detail: o.allowed.map { $0.isEmpty ? "Asked for nothing" : "Allowed: \($0.joined(separator: ", "))" } ?? "Hasn't asked for anything",
                 icon: appTile(o.app.hash)) { [weak self] in self?.push(AppDataVC(opened: o)) }
         }), iphone]
@@ -3848,13 +3848,10 @@ final class AppDataVC: FormVC {
     override func build() -> [FormSection] {
         let allowed = opened.allowed ?? []
         var permissions: [Row] = allowed.map { Row(title: $0, icon: tile("checkmark", .systemGreen), kind: .info) }
-        if allowed.isEmpty { permissions = [Row(title: opened.allowed == nil ? "Nothing yet" : "Nothing: it asked for nothing", kind: .info)] }
-        if !allowed.isEmpty {
-            permissions.append(Row(title: "Reset permissions", kind: .button) { [weak self] in self?.reset() })
-        }
+        if allowed.isEmpty { permissions = [Row(title: opened.allowed == nil ? "Nothing yet" : "It asks for nothing", kind: .info)] }
         let size = measuring ? "Measuring\u{2026}" : used.map { $0 == 0 ? "Nothing" : bytesWords($0) } ?? "Can't measure right now"
         return [
-            FormSection(header: "What it may use", footer: "Krate asks before \(opened.app.name) uses anything, every time it opens.", rows: permissions),
+            FormSection(header: "Allowed the last time it opened", footer: "Krate asks again every time \(opened.app.name) opens, and it gets only what you allow then.", rows: permissions),
             FormSection(header: "On this iPhone", rows: [
                 Row(title: "Its data", value: size, kind: .info),
                 Row(title: "Clear its data", kind: .danger) { [weak self] in
@@ -3871,18 +3868,6 @@ final class AppDataVC: FormVC {
                 },
             ]),
         ]
-    }
-
-    func reset() {
-        var list = Settings.library
-        if let i = list.firstIndex(where: { $0.app.hash == opened.app.hash }) {
-            list[i].allowed = nil
-            opened = list[i]
-            Settings.library = list
-        }
-        if let store = opened.store { Task { _ = await DataTool.shared.usage(store: store, forget: true) } }
-        toast("Permissions reset. \(opened.app.name) will ask again.")
-        reload()
     }
 }
 
@@ -3919,12 +3904,17 @@ final class AboutVC: FormVC {
                 Row(title: "Version", value: "\(v) (\(b))", kind: .info) { [weak self] in self?.tapVersion() },
             ]),
             FormSection(rows: [
-                Row(title: "Privacy policy", icon: tile("hand.raised.fill", .systemBlue), kind: .link) { openWeb("https://krate.tech/privacy/") },
-                Row(title: "Terms of use", icon: tile("doc.text.fill", .systemGray), kind: .link) { openWeb("https://krate.tech/terms/") },
+                Row(title: "Privacy Policy", icon: tile("hand.raised.fill", .systemBlue), kind: .link) { openWeb("https://krate.tech/privacy/") },
+                Row(title: "Terms of Use", icon: tile("doc.text.fill", .systemGray), kind: .link) { openWeb("https://krate.tech/terms/") },
                 Row(title: "Open source licences", icon: tile("chevron.left.forwardslash.chevron.right", .systemIndigo)) { [weak self] in self?.push(LicencesVC()) },
             ]),
             FormSection(header: "Help", rows: [
-                Row(title: "Contact support", icon: tile("questionmark.bubble.fill", .systemGreen), kind: .link) { openWeb("https://krate.tech/contact/") },
+                Row(title: "Help and support", icon: tile("questionmark", .systemGreen), kind: .link) { openWeb("https://krate.tech/faq/") },
+                // Written here and answered by email: krate.tech/contact is
+                // GitHub's public issues, made for people who code.
+                Row(title: "Report a problem", icon: tile("exclamationmark.bubble.fill", .systemOrange)) { [weak self] in
+                    self?.present(ProblemNav(), animated: true)
+                },
             ]),
             FormSection(footer: "Made with Krate. Make your own app at krate.tech on a computer, then send the link to anyone.", rows: [
                 Row(title: "krate.tech", icon: tile("globe", .kAccent), kind: .link) { openWeb("https://krate.tech/") },
@@ -4656,7 +4646,7 @@ final class SignInVC: UIViewController {
         t.accessibilityTraits = .header
         t.accessibilityIdentifier = "sheet:title"
         let w = label(again ? "For your safety, Krate asks you to sign in again before your account is deleted."
-                            : "Publish your apps and keep your library on every device.",
+                            : "See the apps you publish and hear when one is listed. Opening apps never needs an account.",
                       .subheadline, color: .secondaryLabel, align: .center)
         w.accessibilityIdentifier = "sheet:words"
         buttons.accessibilityIdentifier = "sheet:buttons"
@@ -5180,7 +5170,7 @@ final class AccountVC: FormVC {
         guard Account.shared.signedIn else {
             let card = Row(title: "Sign in to Krate", id: "account:signin", action: { [weak self] in presentSignIn(from: self) }, cell: CellBox {
                 AccountCard(picture: personDisc(side: 60), title: "Sign in to Krate",
-                            words: "Publish apps and keep your library on every device", id: "account:signin")
+                            words: "See the apps you publish, on every device", id: "account:signin")
             })
             return [FormSection(footer: "You don't need an account to open apps.", rows: [card]), settings, help, about]
         }
