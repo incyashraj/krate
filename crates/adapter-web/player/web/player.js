@@ -526,11 +526,23 @@ function deviceInsets() {
 /// On a phone or a tablet (a touch screen), either way round, a running
 /// app takes the whole screen, edge to edge: Krate's bar and the Made with
 /// line give way to one small button.
+/// True when this browser can give an app no GPU at all: no WebGPU, or
+/// WebGPU with no adapter (an old phone, a locked-down browser).
+async function noGpuHere() {
+  try { return !(navigator.gpu && await navigator.gpu.requestAdapter()); } catch { return true; }
+}
+/// What a 3D app says when the browser has no 3D for it, and where it does run.
+function no3dWords(name) {
+  const why = `${name} needs 3D graphics, and this browser can't give it any.`;
+  if (/Android/i.test(navigator.userAgent)) return `${why} Open it in the Krate app instead.`;
+  if (isIos()) return `${why} Update your iPhone in Settings, or open it on a computer.`;
+  return `${why} Open it in Krate, or in a newer Chrome, Edge or Safari.`;
+}
 function phoneScreen() {
   return matchMedia('(pointer: coarse)').matches;
 }
 function immersive() {
-  const on = report.state === 'app' && phoneScreen();
+  const on = report.state === 'app' && phoneScreen() && !report.no3d;
   document.body.classList.toggle('immersive', on);
   const b = $('immersiveMenu');
   if (b) b.hidden = !on;
@@ -2194,6 +2206,26 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
       case 'exit':
         report.exit = data.code;
         showSpace();
+        if (data.code !== 0 && report.needs3d) {
+          // A 3D app that stopped where the browser has no 3D device: said
+          // as that, with the way on, never as a bare exit code.
+          noGpuHere().then((none) => {
+            if (!none) return finish(`${name} stopped (exit ${data.code}).`);
+            // The page around it comes back, the empty frame goes, and on
+            // Android the same app opens in the Krate app in one tap.
+            report.no3d = true;
+            immersive();
+            finish(no3dWords(name));
+            $('frame').hidden = true;
+            if (/Android/i.test(navigator.userAgent) && HASH) {
+              const a = $('another');
+              a.textContent = 'Open in Krate';
+              a.href = `intent://${location.host}/run/${HASH}#Intent;scheme=${location.protocol.replace(':', '')};package=tech.krate.player;end`;
+              a.hidden = false;
+            }
+          });
+          break;
+        }
         finish(data.code === 0 ? `${name} finished.` : `${name} stopped (exit ${data.code}).`);
         break;
       case 'trap':

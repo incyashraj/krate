@@ -155,7 +155,7 @@ img { display: block; }
 @media (pointer: coarse) { .card .mail input { font-size: 16px; } }
 .term { width: min(760px, 100%); max-height: 100%; overflow: auto; padding: 16px 18px; border-radius: 14px; background: var(--s1); box-shadow: var(--sh-2); font: 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .term .err { color: var(--warn); }
-.ended { font-size: 14px; color: var(--ink-2); }
+.ended { font-size: 14px; color: var(--ink-2); text-align: center; }
 
 .notice { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); width: min(560px, calc(100% - 32px)); display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 16px; border-radius: 16px; background: var(--s1); box-shadow: var(--sh-2); font-size: 14px; color: var(--ink-2); }
 .notice #noticeWords { flex: 1; min-width: 0; }
