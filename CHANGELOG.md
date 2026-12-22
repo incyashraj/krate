@@ -17,18 +17,20 @@ Contributors: add a line here with your change.
 
 ## [0.6.3] - 2026-12-22
 
-- Changing an app on krate.tech works: every "Change it" there used to stop with a developer message.
-- An app that asks for music or scenery "in the background" is built, not refused.
-- An app made from a request in Russian, Arabic or any other language is no longer called "not what you asked for" because its code is in English, and the check reads code in folders too.
-- When a build fails, the reason is kept, so the next fix is aimed at the real cause.
-- Studio's AI Sign in signs you in in the browser, instead of opening an empty Terminal.
+- Ask Studio a question, like how Krate works, and it answers you in your own language, then asks what you would like to make.
+- The app engine (wasmtime 48.0.12) and the spreadsheet reader (calamine 0.39) carry the latest security fixes.
+- Change it on krate.tech changes your app, every time.
+- Apps with music or scenery "in the background" are built as asked.
+- An app asked for in Russian, Arabic or any other language is checked by what it does, and the check reads code in folders too.
+- Every build keeps its outcome with the reason, so the next fix goes straight to the real cause.
+- Studio's AI Sign in signs you in right in the browser.
 - Apps can draw with the GPU and in 3D in a browser tab, Bevy scenes included, and a finger steers them on a phone.
 - Every app the AI makes gets its own icon.
 - One publish screen for every app, in Studio, on the web and in the terminal.
 - Game rooms for up to four players pick the nearest host; Hush, a co-op horror game, is built on them.
 - A .krate sent in a chat opens in Krate on both phones, and an app has a phone's whole screen.
-- A phone's keyboard types into apps in a tab without doubled words.
-- The app cache removes an old version's lock file along with its entry, so `.locks/` no longer piles up one file per version.
+- A phone's keyboard types into apps in a tab exactly as you type.
+- The app cache clears an old version's lock file along with its entry, so `.locks/` stays small.
 - The CLI doctor test runs with an empty home and PATH, so it never starts the AI agents installed on the machine and does not depend on them.
 
 ## [0.6.2] - 2026-11-26
