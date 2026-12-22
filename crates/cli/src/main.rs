@@ -26967,8 +26967,10 @@ fn run_check_app(
     // phone stage's frame times beside a usability run sat inside the
     // spread of its times alone (p95 2.3-4.8 ms against 2.1-4.4 ms).
     let mut fresh_usability_notes: Vec<String> = Vec::new();
+    let usability_observed;
     if is_gui {
-        if let Some((_, reused_notes, _)) = &reused {
+        if let Some((reused_passed, reused_notes, _)) = &reused {
+            usability_observed = reused_passed.contains(&"usability");
             // Reached only with a picture asked for (see above): the frames
             // are painted again for whoever looks at them, and the stages
             // the reused pass already judged on these bytes are not re-run.
@@ -27004,14 +27006,17 @@ fn run_check_app(
                 });
                 (usability, screens_and_phone)
             });
-            let notes = usability?;
+            let (notes, observed) = usability?;
+            usability_observed = observed;
             // Extend, never assign: the shoot stage above may already have
             // added layout findings.
             usability_notes.extend(notes.iter().cloned());
             fresh_usability_notes = notes;
             screens_and_phone?;
         }
-        passed.push("usability");
+        if usability_observed {
+            passed.push("usability");
+        }
         passed.push("screens");
         passed.push("phone");
     }
@@ -27388,11 +27393,14 @@ fn mean_luminance(png_path: &Path) -> Option<f32> {
 /// seen to break.** Anything the driver could not measure comes back as a note.
 /// A stage that fails an app it merely failed to measure gets skipped with
 /// `--skip`, and a skipped stage protects nothing.
+/// The notes come back with whether the app was watched at all: a stage
+/// that never saw the app is not one it passed (K-959), so check-app names
+/// it passed only when it ran.
 fn run_usability_stage(
     dir: &Path,
     wasm_str: &str,
     manifest_str: &str,
-) -> std::result::Result<Vec<String>, CheckFailure> {
+) -> std::result::Result<(Vec<String>, bool), CheckFailure> {
     let scratch = tempfile::tempdir().map_err(|error| CheckFailure {
         stage: CheckStage::Usability,
         detail: format!("could not create a scratch dir for the usability run: {error}"),
@@ -27467,17 +27475,21 @@ fn run_usability_stage(
             // one. That is a gap in the measurement, not proof of a defect, so
             // it is a note. The run stage above already covers "the app does
             // not run".
-            return Ok(vec![format!(
-                "could not observe this app (exit {exit}, no report: {error}); \
-                 the usability checks did not run"
-            )]);
+            return Ok((
+                vec![format!(
+                    "could not observe this app (exit {exit}, no report: {error}); \
+                     the usability checks did not run"
+                )],
+                false,
+            ));
         }
     };
 
     if !report.opened_window {
-        return Ok(vec![
-            "this app never opened a window, so there was nothing to drive".to_string(),
-        ]);
+        return Ok((
+            vec!["this app never opened a window, so there was nothing to drive".to_string()],
+            false,
+        ));
     }
 
     // Failures first, in the order a person would notice them.
@@ -27585,7 +27597,7 @@ fn run_usability_stage(
             report.task_steps_done
         ));
     }
-    Ok(notes)
+    Ok((notes, true))
 }
 
 /// `krate inspect`: the same report the MCP `inspect_bundle` tool gives,
