@@ -1,0 +1,17 @@
+# os	ubuntu
+# arch	x86_64
+# commit	72cde987655da107b50e67a25baa2513ad135c6e
+# tree	c8e510ccd46975770121ba6ed99f2efa635764d8
+# ran_at	2026-12-22T09:33:52Z
+# krate	krate 0.6.3
+hexyl	pass	printed 48 65 6c 6c 6f	53	0
+savings	pass	printed slice:2275	93	0
+ddh	pass	printed Total files	66	0
+envelope	pass	printed quick	78	0
+grex	pass	printed ^a(?:bc?)?	939	0
+eo2	pass	printed eo2:ok	88	0
+mdview	pass	printed blocks:	85	0
+chart	pass	printed drawn:yes	59	0
+bounce	pass	printed playable:yes	10042	0
+cubes	pass	printed rendered3d:yes	549	0
+rssfwd	skip	no replay check defined	0	0

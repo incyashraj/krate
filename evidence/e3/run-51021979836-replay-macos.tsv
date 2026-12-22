@@ -1,0 +1,17 @@
+# os	macos
+# arch	arm64
+# commit	72cde987655da107b50e67a25baa2513ad135c6e
+# tree	c8e510ccd46975770121ba6ed99f2efa635764d8
+# ran_at	2026-12-22T09:52:04Z
+# krate	krate 0.6.3
+hexyl	pass	printed 48 65 6c 6c 6f	359	0
+savings	pass	printed slice:2275	1377	0
+ddh	pass	printed Total files	156	0
+envelope	pass	printed quick	155	0
+grex	pass	printed ^a(?:bc?)?	1759	0
+eo2	pass	printed eo2:ok	401	0
+mdview	pass	printed blocks:	377	0
+chart	pass	printed drawn:yes	254	0
+bounce	pass	printed playable:yes	44955	0
+cubes	pass	printed rendered3d:yes	3175	0
+rssfwd	skip	no replay check defined	0	0
