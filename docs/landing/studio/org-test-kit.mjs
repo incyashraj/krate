@@ -142,7 +142,40 @@ function hubFetch(routes, sent) {
   };
 }
 
-const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 0)); };
+// A page's work in flight: its WebCrypto calls and its requests. Twelve
+// event-loop turns used to be the whole wait, and sealing a credential runs
+// on the crypto thread pool, which on a loaded CI runner outlasts twelve
+// turns: the deploy failed on a different org test each run, never here.
+// So settle waits for the work itself (at most five seconds), then gives
+// the page's own continuations their turns.
+let inflight = 0;
+const tracked = (p) => {
+  inflight += 1;
+  return Promise.resolve(p).finally(() => { inflight -= 1; });
+};
+const trackedSubtle = new Proxy(webcrypto.subtle, {
+  get(target, key) {
+    const value = target[key];
+    return typeof value === "function" ? (...args) => tracked(value.apply(target, args)) : value;
+  },
+});
+const pageCrypto = {
+  subtle: trackedSubtle,
+  getRandomValues: (array) => webcrypto.getRandomValues(array),
+  randomUUID: () => webcrypto.randomUUID(),
+};
+const turns = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 0)); };
+const settle = async () => {
+  const until = Date.now() + 5000;
+  for (;;) {
+    await turns();
+    if (inflight === 0) {
+      await turns();
+      if (inflight === 0) return;
+    }
+    if (Date.now() > until) return;
+  }
+};
 
 /// One page: the kit, then the page's script, in a fresh window.
 async function page(url, script, { token = "", routes = {}, ua = "Mozilla/5.0 (Macintosh) Chrome/120", extra = {} } = {}) {
@@ -150,15 +183,16 @@ async function page(url, script, { token = "", routes = {}, ua = "Mozilla/5.0 (M
   const u = new URL(url);
   const sent = [];
   const localStorage = storage(token ? { krate_tok: token } : {});
+  const hub = hubFetch(routes, sent);
   const location = {
     href: u.href, search: u.search, pathname: u.pathname, hostname: u.hostname, origin: u.origin, hash: u.hash,
     replace(to) { this.href = to; this.replaced = to; },
   };
   const win = {
     document, localStorage, location, URLSearchParams, URL, JSON, Date, Math, Promise, setTimeout, clearTimeout,
-    Uint8Array, crypto: webcrypto, TextEncoder, TextDecoder, btoa, atob, navigator: { userAgent: ua, clipboard: { writeText: async () => {} } },
+    Uint8Array, crypto: pageCrypto, TextEncoder, TextDecoder, btoa, atob, navigator: { userAgent: ua, clipboard: { writeText: async () => {} } },
     history: { replaceState(_s, _t, to) { location.href = new URL(to, u.origin).href; } },
-    fetch: hubFetch(routes, sent), console, TextEncoder,
+    fetch: (...args) => tracked(hub(...args)), console, TextEncoder,
     // A page's "save this file": what a download would have handed over.
     saved: [],
     Blob: class { constructor(parts, opts) { this.parts = parts; this.type = opts && opts.type; } },
