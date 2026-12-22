@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { orgEnv, call } from "./org-tools.mjs";
-import { judgeDeclaration, ratingOf, prefilled, indexPut, BIGGER_SCREENS } from "../src/phone-index.js";
+import { judgeDeclaration, ratingOf, prefilled, indexPut, canDo, BIGGER_SCREENS } from "../src/phone-index.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const bytes = new Uint8Array(readFileSync(join(here, "fixtures", "notes-0.1.0.krate")));
@@ -55,6 +55,14 @@ test("an app that meets people online cannot say no to strangers", () => {
   assert.match(out.why, /chat with strangers is yes/);
   // A hand-made app is prefilled yes from the same permission.
   assert.equal(prefilled({}, caps).age.strangers, true);
+});
+
+test("an app's page says a web address without its usual port, also for words kept from before", () => {
+  const words = canDo([
+    { cap: "net.connect:hub.krate.tech:443", words: "connect to hub.krate.tech:443 over the network" },
+    { cap: "net.connect:127.0.0.1:8787", words: "connect to 127.0.0.1:8787 over the network" },
+  ]);
+  assert.deepEqual(words, ["connect to hub.krate.tech over the network", "connect to 127.0.0.1:8787 over the network"]);
 });
 
 test("an app that takes real money stays off the phones' list (4.7.1, 3.1.1) and says why", () => {

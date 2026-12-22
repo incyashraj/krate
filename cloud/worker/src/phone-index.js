@@ -370,6 +370,10 @@ export function canDo(capabilities) {
   return (Array.isArray(capabilities) ? capabilities : [])
     .filter((c) => c && c.asks !== false)
     .map((c) => String(c.words || c.cap || "").trim())
+    // Words kept from before 34322a9b6 said the web's usual port ("connect
+    // to hub.krate.tech:443 over the network"); say them as the manifest
+    // crate does now. Any other port is still said.
+    .map((w) => w.replace(/^(connect to \S+?):443 /, "$1 "))
     .filter(Boolean)
     .filter((w, i, all) => all.indexOf(w) === i)
     .slice(0, 16);
