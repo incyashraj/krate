@@ -79,7 +79,7 @@ The first Krate for iPhone. Tap a Krate link and the app opens, with your say on
 
 ## URLs
 
-Support URL: `https://krate.tech/support/`
+Support URL: `https://krate.tech/help/`
 Marketing URL: `https://krate.tech/`
 Privacy Policy URL: `https://krate.tech/privacy/`
 Account deletion (for review notes): `https://krate.tech/privacy/#delete`

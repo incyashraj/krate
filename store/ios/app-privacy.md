@@ -28,16 +28,17 @@ For each, answer: linked to the user as stated, **not** used for tracking.
 | Contact Info: Name | Yes | App Functionality | Sign-in (Apple, GitHub, Google or email): `/me` keeps the name the provider gives. Only if you sign in. |
 | Contact Info: Email Address | Yes | App Functionality | The same sign-in, and the email a signed-out person types on the support form. |
 | Identifiers: User ID | Yes | App Functionality | The Krate account id, sent with every signed-in request. |
-| User Content: Other User Content | Yes | App Functionality | Synced app data (encrypted on the phone, see below), the reason and note in a report (`/report/app`). |
+| User Content: Other User Content | Yes | App Functionality | Data an app shares through an invite code the person chose to use (store.shared), and the reason and note in a report (`/report/app`). |
+| Location: Coarse Location | Yes | App Functionality | Only the country a report was sent from, which Cloudflare gives the hub from the connection, kept with the report to spot one person sending many. Never from the phone's location. |
 | User Content: Customer Support | Yes | App Functionality | Messages to support (`/support/new`). |
 | Diagnostics: Other Diagnostic Data | Yes | App Functionality | The support form adds the iPhone model, iOS version and Krate version, to help find a problem. |
 | Usage Data: Product Interaction | No | Analytics, App Functionality | Opening an app tells krate.tech which app opened (`POST /tab` from the web player) with a daily visitor code the hub makes; it is not tied to the account. It drives the open counts makers see. |
 
 Leave everything else unticked. In particular:
 
-- **Location, Photos or Videos, Audio Data, Contacts, Health, Financial
-  Info, Sensitive Info, Browsing History, Search History, Purchases:**
-  not collected by Krate. When an app you open uses the camera, the
+- **Precise Location, Photos or Videos, Audio Data, Contacts, Health,
+  Financial Info, Sensitive Info, Browsing History, Search History,
+  Purchases:** not collected by Krate. When an app you open uses the camera, the
   microphone, your location or a photo, it happens on the phone, after
   you allow it on that app's sheet. Store searches are answered and not
   kept.
@@ -47,11 +48,11 @@ Leave everything else unticked. In particular:
 
 ## Two judgment calls to know about
 
-1. **Synced app data is end-to-end encrypted.** Apple's form has no box for
-   that, and krate.tech cannot read it (it holds ciphertext, and only your
-   own devices hold the key). It is still declared above under Other User
-   Content, because it leaves the phone and is kept. Declaring it is the
-   safe answer; leaving it out is the one a reviewer could question.
+1. **The iPhone has no account sync.** Account sync (end-to-end
+   encrypted) is on Android only. What an iPhone app keeps stays on the
+   phone, except data it shares through an invite code the person chose to
+   use, which is declared above under Other User Content because it leaves
+   the phone and is kept. Declaring it is the safe answer.
 2. **Apps you open can have their own network.** An app reaches the
    internet only if it asked for it and you allowed it on its sheet, and
    what it sends is that app's, the way a page in Safari is the page's.

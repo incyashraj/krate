@@ -24,7 +24,7 @@ How it works
 - Report: touch and hold the top of any running app, then Report. Or tap Report on any app page. No account needed.
 - Block: the Report sheet has "Block [maker]". Their apps leave the list on that iPhone.
 - A reported app comes off the list at once until we review it. Reports reach the Krate team directly.
-- Contact: in-app Help and support, or krate.tech/support/.
+- Contact: Account > Report a problem (answered by email), krate.tech/help/, or yashraj@krate.tech.
 
 4.7.4 Index
 - Everything Krate opens is in its list: the Discover tab, its categories and search. Every app has its own page and a universal link (hub.krate.tech/a/...).

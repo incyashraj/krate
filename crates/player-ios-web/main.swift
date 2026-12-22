@@ -3909,7 +3909,7 @@ final class AboutVC: FormVC {
                 Row(title: "Open source licences", icon: tile("chevron.left.forwardslash.chevron.right", .systemIndigo)) { [weak self] in self?.push(LicencesVC()) },
             ]),
             FormSection(header: "Help", rows: [
-                Row(title: "Help and support", icon: tile("questionmark", .systemGreen), kind: .link) { openWeb("https://krate.tech/faq/") },
+                Row(title: "Help and support", icon: tile("questionmark", .systemGreen), kind: .link) { openWeb("https://krate.tech/help/") },
                 // Written here and answered by email: krate.tech/contact is
                 // GitHub's public issues, made for people who code.
                 Row(title: "Report a problem", icon: tile("exclamationmark.bubble.fill", .systemOrange)) { [weak self] in
@@ -5153,7 +5153,7 @@ final class AccountVC: FormVC {
 
     override func build() -> [FormSection] {
         let help = FormSection(header: "Help", rows: [
-            Row(title: "Help and support", icon: tile("questionmark", .systemGreen), kind: .link, id: "row:help") { openWeb("https://krate.tech/faq/") },
+            Row(title: "Help and support", icon: tile("questionmark", .systemGreen), kind: .link, id: "row:help") { openWeb("https://krate.tech/help/") },
             Row(title: "Report a problem", icon: tile("exclamationmark.bubble.fill", .systemOrange), id: "row:problem") { [weak self] in
                 self?.present(ProblemNav(), animated: true)
             },
