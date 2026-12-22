@@ -777,9 +777,11 @@ async function allowedToBuild(token, device) {
         wall: true,
         download: true,
         message:
-          "You have made your app. Krate Studio is free and unlimited, and " +
-          "this session is waiting in it -- sign in and carry on editing. " +
-          "Or add your own API key in Settings and keep building here.",
+          "You have made your free app. To keep going, add Krate to Claude " +
+          "and ask for your next app in any Claude chat, on your own Claude " +
+          "plan. Krate Studio on your computer is free and unlimited too, " +
+          "and this session is waiting in it. Or add your own API key in " +
+          "Settings and keep building here.",
       };
     }
 

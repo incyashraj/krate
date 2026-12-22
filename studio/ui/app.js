@@ -2852,15 +2852,21 @@ function resumeWhenKeyed(run) {
   };
 }
 
-/* What the wall offers: the key, here, and Studio on your own machine. */
+/* The page that adds Krate to Claude: any Claude chat, phones included,
+   on the person's own Claude plan (the free plan takes one connector). */
+const CLAUDE_CONNECTOR_URL = "https://krate.tech/docs/pages/make-an-app-with-claude.html";
+
+/* What the wall offers. After the free app (download) or when the day's
+   free pot is empty (pool), Claude comes first: most people who reach this
+   wall have no API key, and a key screen is where they stop. The key stays,
+   second, for people who have one; Studio on your own machine is last. */
 function wallActions(err) {
   const actions = [{ label: "Add my API key", primary: true, run: openKeyPane }];
-  // The day's shared free pot is empty: Claude is a free way on today.
-  if (err && err.pool) {
+  if (err && (err.pool || err.download)) {
     actions.unshift({
-      label: "Make it in Claude",
+      label: "Keep going in Claude",
       primary: true,
-      run: () => invoke("open_external", { url: "https://krate.tech/claude/" }).catch(() => {}),
+      run: () => invoke("open_external", { url: CLAUDE_CONNECTOR_URL }).catch(() => {}),
     });
     actions[1].primary = false;
   }

@@ -2318,7 +2318,7 @@
   qa(".kr-pool-way", poolWrap).forEach((b) => b.addEventListener("click", () => {
     const way = b.dataset.way;
     poolClose();
-    if (way === "claude") openOut("https://krate.tech/claude/");
+    if (way === "claude") openOut("https://krate.tech/docs/pages/make-an-app-with-claude.html");
     else if (way === "studio") {
       if (typeof sendStudioLink === "function" && typeof onPhone === "function" && onPhone()) sendStudioLink();
       else openOut("https://krate.tech/studio/");
