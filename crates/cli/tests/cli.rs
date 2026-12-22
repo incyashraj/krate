@@ -23984,7 +23984,9 @@ fn an_update_that_adds_a_capability_is_approved_only_once_it_is_named() {
     let listed = world.says("bob", &["org", "candidates", "acme"], true);
     assert!(
         listed.contains("new since 1.0.0, check each before approving:")
-            && listed.contains("connect to api.acme.example:443 over the network (net.connect:api.acme.example:443)"),
+            && listed.contains(
+                "connect to api.acme.example over the network (net.connect:api.acme.example:443)"
+            ),
         "{listed}"
     );
     let refused = world.says("bob", &["org", "approve", "acme", &digest], false);

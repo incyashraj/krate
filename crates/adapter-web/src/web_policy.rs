@@ -279,10 +279,7 @@ mod tests {
             .iter()
             .find(|r| r["cap"] == "net.connect:api.example.com:443")
             .unwrap();
-        assert_eq!(
-            net["plain"],
-            "connect to api.example.com:443 over the network"
-        );
+        assert_eq!(net["plain"], "connect to api.example.com over the network");
     }
 
     /// The `net.connect` judgement: only the granted host and port, any

@@ -32332,7 +32332,10 @@ again: {} -> {}",
         // Every friendly label must still convey what the capability does; a
         // recognized one gets a plain phrase, and the resource survives it.
         assert!(human_label(&cap("fs.read:notes/**")).contains("notes"));
-        assert!(human_label(&cap("net.connect:example.com:443")).contains("example.com:443"));
+        // The host always survives; a port survives unless it is a web
+        // address's usual 443, which tells a person nothing.
+        assert!(human_label(&cap("net.connect:example.com:443")).contains("example.com"));
+        assert!(human_label(&cap("net.connect:example.com:8443")).contains("example.com:8443"));
     }
 
     #[test]

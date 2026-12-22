@@ -864,8 +864,13 @@ impl Capability {
                 Some(r) => format!("delete files in {}", tidy_resource(r)),
                 None => "delete files".to_string(),
             },
+            // A web address on its usual port (443) is said without it:
+            // "connect to hub.krate.tech", not "hub.krate.tech:443".
             ("net", "connect") => match resource {
-                Some(r) => format!("connect to {r} over the network"),
+                Some(r) => format!(
+                    "connect to {} over the network",
+                    r.strip_suffix(":443").unwrap_or(r)
+                ),
                 None => "connect over the network".to_string(),
             },
             // IC-952: the organisation set the address and credential up; the
@@ -1995,6 +2000,21 @@ mod tests {
             .expect_err("a system port")
             .to_string();
         assert!(low.contains("below 1024"), "{low}");
+    }
+
+    /// A web address on its usual port is said without the port; any other
+    /// port is said, since it is part of where the app reaches.
+    #[test]
+    fn a_web_address_is_said_without_its_usual_port() {
+        let say = |c: &str| c.parse::<Capability>().unwrap().plain();
+        assert_eq!(
+            say("net.connect:hub.krate.tech:443"),
+            "connect to hub.krate.tech over the network"
+        );
+        assert_eq!(
+            say("net.connect:127.0.0.1:8787"),
+            "connect to 127.0.0.1:8787 over the network"
+        );
     }
 
     /// `process.run` names one program by its bare name (IC-977): a folder,
