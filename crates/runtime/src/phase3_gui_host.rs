@@ -106,6 +106,12 @@ fn headless_run_budget() -> std::time::Duration {
 /// `KRATE_SHOOT_SERIES`: delays in milliseconds, comma-separated, in the
 /// order taken. At most eight; nonsense entries are left out.
 fn shoot_series_asked() -> Option<Vec<std::time::Duration>> {
+    if let Some(clip) = std::env::var("KRATE_SHOOT_CLIP")
+        .ok()
+        .and_then(|raw| clip_delays(&raw))
+    {
+        return Some(clip);
+    }
     let raw = std::env::var("KRATE_SHOOT_SERIES").ok()?;
     let mut delays: Vec<std::time::Duration> = raw
         .split(',')
@@ -115,6 +121,35 @@ fn shoot_series_asked() -> Option<Vec<std::time::Duration>> {
         .collect();
     delays.sort();
     (!delays.is_empty()).then_some(delays)
+}
+
+/// Most frames one clip may ask for: a minute at 30 frames a second.
+const CLIP_MAX_FRAMES: u64 = 1_800;
+
+/// `KRATE_SHOOT_CLIP=<fps>x<seconds>` ("30x6"): every frame of a clip, as a
+/// series with one delay per frame. On the stepped clock a screenshot run
+/// keeps, each delay is a count of the app's own frames, so the clip is the
+/// same on every machine and needs no screen to record. Frames come out as
+/// `<stem>-0.png` ... for a video tool to join. None for anything that does
+/// not read as a positive rate and length, or asks for more than
+/// `CLIP_MAX_FRAMES`.
+fn clip_delays(raw: &str) -> Option<Vec<std::time::Duration>> {
+    let (fps, secs) = raw.trim().split_once('x')?;
+    let fps: u64 = fps.trim().parse().ok().filter(|f| (1..=120).contains(f))?;
+    let secs: f64 = secs
+        .trim()
+        .parse()
+        .ok()
+        .filter(|s: &f64| s.is_finite() && *s > 0.0)?;
+    let frames = (secs * fps as f64).round() as u64;
+    if frames == 0 || frames > CLIP_MAX_FRAMES {
+        return None;
+    }
+    Some(
+        (0..frames)
+            .map(|i| std::time::Duration::from_nanos(i * 1_000_000_000 / fps))
+            .collect(),
+    )
 }
 
 /// Frame `n` of a series beside `path`: `shot.png` gives `shot-0.png`.
@@ -11245,6 +11280,27 @@ mod tests {
                 stepped.frames(),
                 expected,
                 "each presented frame must advance the stepped clock exactly once"
+            );
+        }
+    }
+
+    #[test]
+    fn a_shoot_clip_asks_for_every_frame_of_its_length() {
+        let delays = clip_delays("30x2").expect("30 frames a second for 2 seconds");
+        assert_eq!(delays.len(), 60);
+        assert_eq!(delays[0], std::time::Duration::ZERO);
+        assert_eq!(delays[1], std::time::Duration::from_nanos(33_333_333));
+        assert_eq!(
+            delays[59],
+            std::time::Duration::from_nanos(59 * 1_000_000_000 / 30)
+        );
+        assert_eq!(clip_delays(" 24 x 0.5 ").map(|d| d.len()), Some(12));
+        for nonsense in [
+            "", "30", "x6", "0x6", "30x0", "30x-1", "200x1", "30xnan", "60x31",
+        ] {
+            assert!(
+                clip_delays(nonsense).is_none(),
+                "{nonsense:?} is not a clip"
             );
         }
     }
