@@ -1,7 +1,7 @@
 # Advisory scan
 
-Scanned: 2026-11-22T04:30:41Z
-Commit:  9f7cff8f11d14ebcd0d4ad03021a51a6ae6dbdad
+Scanned: 2026-12-22T06:04:42Z
+Commit:  158c3e32a149a670c3cddf13294ca9151c8ca9c0
 Scanner: cargo-deny 0.19.4
 Verdict: ok
 
@@ -12,31 +12,386 @@ a record that disagrees with the scanner is worse than none.
 
 ```
 warning[yanked]: detected yanked crate (try `cargo update -p clipboard-win`)
-   ┌─ /Users/yashrajpardeshi/Projects/layer6x6/.claude/worktrees/next/Cargo.lock:70:1
+   ┌─ /Users/yashrajpardeshi/Projects/layer6x6/Cargo.lock:88:1
    │
-70 │ clipboard-win 5.4.1 registry+https://github.com/rust-lang/crates.io-index
+88 │ clipboard-win 5.4.1 registry+https://github.com/rust-lang/crates.io-index
    │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ yanked version
    │
    ├ clipboard-win v5.4.1
      └── arboard v3.6.1
-         ├── krate-adapter-linux v0.5.5
-         │   └── krate-runtime v0.5.5
-         │       ├── krate-cli v0.5.5
-         │       ├── krate-orgaccess v0.5.5
-         │       │   ├── krate-cli v0.5.5 (*)
-         │       │   ├── krate-player-android v0.5.5
-         │       │   └── krate-player-ios v0.5.5
-         │       ├── (dev) krate-player-android v0.5.5 (*)
-         │       ├── (dev) krate-player-ios v0.5.5 (*)
-         │       ├── (dev) krate-scene3d-gpu v0.5.5
-         │       │   └── krate-runtime v0.5.5 (*)
-         │       └── krate-tools v0.5.5
-         ├── krate-adapter-macos v0.5.5
-         │   ├── krate-cli v0.5.5 (*)
-         │   └── krate-runtime v0.5.5 (*)
-         └── krate-adapter-windows v0.5.5
-             ├── krate-cli v0.5.5 (*)
-             └── krate-runtime v0.5.5 (*)
+         ├── krate-adapter-linux v0.6.3
+         │   └── krate-runtime v0.6.3
+         │       ├── krate-cli v0.6.3
+         │       ├── krate-orgaccess v0.6.3
+         │       │   ├── krate-cli v0.6.3 (*)
+         │       │   ├── krate-player-android v0.6.3
+         │       │   └── krate-player-ios v0.6.3
+         │       ├── (dev) krate-player-android v0.6.3 (*)
+         │       ├── (dev) krate-player-ios v0.6.3 (*)
+         │       ├── (dev) krate-scene3d-gpu v0.6.3
+         │       │   └── krate-runtime v0.6.3 (*)
+         │       └── krate-tools v0.6.3
+         ├── krate-adapter-macos v0.6.3
+         │   ├── krate-cli v0.6.3 (*)
+         │   └── krate-runtime v0.6.3 (*)
+         └── krate-adapter-windows v0.6.3
+             ├── krate-cli v0.6.3 (*)
+             └── krate-runtime v0.6.3 (*)
+
+warning[yanked]: detected yanked crate (try `cargo update -p pin-project-lite`)
+    ┌─ /Users/yashrajpardeshi/Projects/layer6x6/Cargo.lock:444:1
+    │
+444 │ pin-project-lite 0.2.17 registry+https://github.com/rust-lang/crates.io-index
+    │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ yanked version
+    │
+    ├ pin-project-lite v0.2.17
+      ├── async-broadcast v0.7.2
+      │   └── zbus v5.19.0
+      │       └── ksni v0.3.7
+      │           └── krate-adapter-linux v0.6.3
+      │               └── krate-runtime v0.6.3
+      │                   ├── krate-cli v0.6.3
+      │                   ├── krate-orgaccess v0.6.3
+      │                   │   ├── krate-cli v0.6.3 (*)
+      │                   │   ├── krate-player-android v0.6.3
+      │                   │   └── krate-player-ios v0.6.3
+      │                   ├── (dev) krate-player-android v0.6.3 (*)
+      │                   ├── (dev) krate-player-ios v0.6.3 (*)
+      │                   ├── (dev) krate-scene3d-gpu v0.6.3
+      │                   │   └── krate-runtime v0.6.3 (*)
+      │                   └── krate-tools v0.6.3
+      ├── async-channel v2.5.0
+      │   ├── async-process v2.5.0
+      │   │   └── zbus v5.19.0 (*)
+      │   └── blocking v1.7.0
+      │       ├── async-process v2.5.0 (*)
+      │       └── zbus v5.19.0 (*)
+      ├── async-executor v1.14.1
+      │   ├── ksni v0.3.7 (*)
+      │   └── zbus v5.19.0 (*)
+      ├── async-lock v3.5.0
+      │   ├── async-process v2.5.0 (*)
+      │   ├── async-signal v0.2.14
+      │   │   └── async-process v2.5.0 (*)
+      │   ├── ksni v0.3.7 (*)
+      │   └── zbus v5.19.0 (*)
+      ├── event-listener v5.4.2
+      │   ├── async-broadcast v0.7.2 (*)
+      │   ├── async-lock v3.5.0 (*)
+      │   ├── async-process v2.5.0 (*)
+      │   ├── event-listener-strategy v0.5.4
+      │   │   ├── async-broadcast v0.7.2 (*)
+      │   │   ├── async-channel v2.5.0 (*)
+      │   │   └── async-lock v3.5.0 (*)
+      │   └── zbus v5.19.0 (*)
+      ├── event-listener-strategy v0.5.4 (*)
+      ├── futures-lite v2.6.1
+      │   ├── async-executor v1.14.1 (*)
+      │   ├── async-io v2.6.0
+      │   │   ├── async-process v2.5.0 (*)
+      │   │   ├── async-signal v0.2.14 (*)
+      │   │   ├── ksni v0.3.7 (*)
+      │   │   └── zbus v5.19.0 (*)
+      │   ├── async-process v2.5.0 (*)
+      │   ├── blocking v1.7.0 (*)
+      │   ├── ksni v0.3.7 (*)
+      │   └── zbus v5.19.0 (*)
+      ├── futures-util v0.3.32
+      │   ├── futures v0.3.32
+      │   │   └── wasmtime v48.0.12
+      │   │       └── krate-runtime v0.6.3 (*)
+      │   ├── js-sys v0.3.97
+      │   │   ├── cpal v0.18.1
+      │   │   │   └── krate-runtime v0.6.3 (*)
+      │   │   ├── getrandom v0.2.17
+      │   │   │   ├── krate-validator-wasm v0.1.0
+      │   │   │   ├── nanorand v0.7.0
+      │   │   │   │   └── flume v0.11.1
+      │   │   │   │       └── nokhwa v0.10.11
+      │   │   │   │           └── krate-runtime v0.6.3 (*)
+      │   │   │   ├── rand_core v0.6.4
+      │   │   │   │   ├── crypto-common v0.1.7
+      │   │   │   │   │   ├── aead v0.5.2
+      │   │   │   │   │   │   ├── aes-gcm v0.10.3
+      │   │   │   │   │   │   │   └── hpke v0.13.0
+      │   │   │   │   │   │   │       └── krate-orgkeys v0.6.3
+      │   │   │   │   │   │   │           ├── krate-accountsync v0.6.3
+      │   │   │   │   │   │   │           │   ├── krate-cli v0.6.3 (*)
+      │   │   │   │   │   │   │           │   ├── (dev) krate-player-android v0.6.3 (*)
+      │   │   │   │   │   │   │           │   ├── (dev) krate-player-ios v0.6.3 (*)
+      │   │   │   │   │   │   │           │   └── krate-runtime v0.6.3 (*)
+      │   │   │   │   │   │   │           ├── krate-cli v0.6.3 (*)
+      │   │   │   │   │   │   │           ├── krate-orgaccess v0.6.3 (*)
+      │   │   │   │   │   │   │           ├── krate-orgdata v0.6.3
+      │   │   │   │   │   │   │           │   ├── krate-runtime v0.6.3 (*)
+      │   │   │   │   │   │   │           │   └── krate-validator-wasm v0.1.0 (*)
+      │   │   │   │   │   │   │           ├── (dev) krate-player-android v0.6.3 (*)
+      │   │   │   │   │   │   │           ├── krate-runtime v0.6.3 (*)
+      │   │   │   │   │   │   │           └── krate-validator-wasm v0.1.0 (*)
+      │   │   │   │   │   │   ├── chacha20poly1305 v0.10.1
+      │   │   │   │   │   │   │   ├── hpke v0.13.0 (*)
+      │   │   │   │   │   │   │   └── krate-orgkeys v0.6.3 (*)
+      │   │   │   │   │   │   └── hpke v0.13.0 (*)
+      │   │   │   │   │   ├── cipher v0.4.4
+      │   │   │   │   │   │   ├── aes v0.8.4
+      │   │   │   │   │   │   │   └── aes-gcm v0.10.3 (*)
+      │   │   │   │   │   │   ├── aes-gcm v0.10.3 (*)
+      │   │   │   │   │   │   ├── chacha20 v0.9.1
+      │   │   │   │   │   │   │   └── chacha20poly1305 v0.10.1 (*)
+      │   │   │   │   │   │   ├── chacha20poly1305 v0.10.1 (*)
+      │   │   │   │   │   │   └── ctr v0.9.2
+      │   │   │   │   │   │       └── aes-gcm v0.10.3 (*)
+      │   │   │   │   │   ├── digest v0.10.7
+      │   │   │   │   │   │   ├── blake2 v0.10.6
+      │   │   │   │   │   │   │   └── argon2 v0.5.3
+      │   │   │   │   │   │   │       └── krate-orgkeys v0.6.3 (*)
+      │   │   │   │   │   │   ├── hmac v0.12.1
+      │   │   │   │   │   │   │   ├── hkdf v0.12.4
+      │   │   │   │   │   │   │   │   ├── hpke v0.13.0 (*)
+      │   │   │   │   │   │   │   │   └── krate-orgkeys v0.6.3 (*)
+      │   │   │   │   │   │   │   ├── hpke v0.13.0 (*)
+      │   │   │   │   │   │   │   └── krate-orgkeys v0.6.3 (*)
+      │   │   │   │   │   │   ├── hpke v0.13.0 (*)
+      │   │   │   │   │   │   ├── sha1 v0.10.7
+      │   │   │   │   │   │   │   └── tungstenite v0.24.0
+      │   │   │   │   │   │   │       └── krate-runtime v0.6.3 (*)
+      │   │   │   │   │   │   └── sha2 v0.10.9
+      │   │   │   │   │   │       ├── cranelift-codegen v0.135.12
+      │   │   │   │   │   │       │   ├── cranelift-frontend v0.135.12
+      │   │   │   │   │   │       │   │   └── wasmtime-internal-cranelift v48.0.12
+      │   │   │   │   │   │       │   │       ├── wasmtime v48.0.12 (*)
+      │   │   │   │   │   │       │   │       ├── wasmtime-internal-winch v48.0.12
+      │   │   │   │   │   │       │   │       │   └── wasmtime v48.0.12 (*)
+      │   │   │   │   │   │       │   │       └── winch-codegen v48.0.12
+      │   │   │   │   │   │       │   │           └── wasmtime-internal-winch v48.0.12 (*)
+      │   │   │   │   │   │       │   ├── cranelift-native v0.135.12
+      │   │   │   │   │   │       │   │   └── wasmtime-internal-cranelift v48.0.12 (*)
+      │   │   │   │   │   │       │   ├── wasmtime-internal-cranelift v48.0.12 (*)
+      │   │   │   │   │   │       │   ├── wasmtime-internal-unwinder v48.0.12
+      │   │   │   │   │   │       │   │   ├── wasmtime v48.0.12 (*)
+      │   │   │   │   │   │       │   │   └── wasmtime-internal-cranelift v48.0.12 (*)
+      │   │   │   │   │   │       │   ├── wasmtime-internal-winch v48.0.12 (*)
+      │   │   │   │   │   │       │   └── winch-codegen v48.0.12 (*)
+      │   │   │   │   │   │       ├── hpke v0.13.0 (*)
+      │   │   │   │   │   │       ├── krate-accountsync v0.6.3 (*)
+      │   │   │   │   │   │       ├── (build) krate-bundle v0.6.3
+      │   │   │   │   │   │       │   ├── krate-cli v0.6.3 (*)
+      │   │   │   │   │   │       │   ├── krate-hub v0.6.3
+      │   │   │   │   │   │       │   ├── krate-orgaccess v0.6.3 (*)
+      │   │   │   │   │   │       │   ├── krate-orgkeys v0.6.3 (*)
+      │   │   │   │   │   │       │   ├── krate-player-android v0.6.3 (*)
+      │   │   │   │   │   │       │   ├── krate-player-ios v0.6.3 (*)
+      │   │   │   │   │   │       │   ├── krate-tools v0.6.3 (*)
+      │   │   │   │   │   │       │   └── krate-validator-wasm v0.1.0 (*)
+      │   │   │   │   │   │       ├── krate-cli v0.6.3 (*)
+      │   │   │   │   │   │       ├── krate-hub v0.6.3 (*)
+      │   │   │   │   │   │       ├── krate-orgkeys v0.6.3 (*)
+      │   │   │   │   │   │       ├── (build) krate-player-ios v0.6.3 (*)
+      │   │   │   │   │   │       ├── krate-runtime v0.6.3 (*)
+      │   │   │   │   │   │       ├── krate-tools v0.6.3 (*)
+      │   │   │   │   │   │       ├── krate-validator-wasm v0.1.0 (*)
+      │   │   │   │   │   │       ├── wasmtime-environ v48.0.12
+      │   │   │   │   │   │       │   ├── wasmtime v48.0.12 (*)
+      │   │   │   │   │   │       │   ├── wasmtime-internal-cache v48.0.12
+      │   │   │   │   │   │       │   │   └── wasmtime v48.0.12 (*)
+      │   │   │   │   │   │       │   ├── wasmtime-internal-cranelift v48.0.12 (*)
+      │   │   │   │   │   │       │   ├── wasmtime-internal-fiber v48.0.12
+      │   │   │   │   │   │       │   │   └── wasmtime v48.0.12 (*)
+      │   │   │   │   │   │       │   ├── wasmtime-internal-unwinder v48.0.12 (*)
+      │   │   │   │   │   │       │   ├── wasmtime-internal-winch v48.0.12 (*)
+      │   │   │   │   │   │       │   └── winch-codegen v48.0.12 (*)
+      │   │   │   │   │   │       └── wasmtime-internal-cache v48.0.12 (*)
+      │   │   │   │   │   └── universal-hash v0.5.1
+      │   │   │   │   │       ├── poly1305 v0.8.0
+      │   │   │   │   │       │   └── chacha20poly1305 v0.10.1 (*)
+      │   │   │   │   │       └── polyval v0.6.2
+      │   │   │   │   │           └── ghash v0.5.1
+      │   │   │   │   │               └── aes-gcm v0.10.3 (*)
+      │   │   │   │   ├── password-hash v0.5.0
+      │   │   │   │   │   └── argon2 v0.5.3 (*)
+      │   │   │   │   ├── rand v0.8.7
+      │   │   │   │   │   └── tungstenite v0.24.0 (*)
+      │   │   │   │   ├── rand_chacha v0.3.1
+      │   │   │   │   │   └── rand v0.8.7 (*)
+      │   │   │   │   └── x25519-dalek v2.0.1
+      │   │   │   │       └── hpke v0.13.0 (*)
+      │   │   │   ├── redox_users v0.4.6
+      │   │   │   │   └── dirs-sys-next v0.1.2
+      │   │   │   │       └── directories-next v2.0.0
+      │   │   │   │           ├── krate-runtime v0.6.3 (*)
+      │   │   │   │           └── wasmtime-internal-cache v48.0.12 (*)
+      │   │   │   └── ring v0.17.14
+      │   │   │       ├── krate-apksig v0.6.3
+      │   │   │       │   ├── krate-cli v0.6.3 (*)
+      │   │   │       │   └── krate-validator-wasm v0.1.0 (*)
+      │   │   │       ├── krate-bundle v0.6.3 (*)
+      │   │   │       ├── krate-cli v0.6.3 (*)
+      │   │   │       ├── krate-lease v0.6.3
+      │   │   │       │   ├── krate-cli v0.6.3 (*)
+      │   │   │       │   └── krate-orgaccess v0.6.3 (*)
+      │   │   │       ├── krate-runtime v0.6.3 (*)
+      │   │   │       ├── rustls v0.23.46
+      │   │   │       │   ├── krate-http v0.6.3
+      │   │   │       │   │   ├── krate-accountsync v0.6.3 (*)
+      │   │   │       │   │   ├── krate-bundle v0.6.3 (*)
+      │   │   │       │   │   ├── krate-cli v0.6.3 (*)
+      │   │   │       │   │   ├── krate-orgaccess v0.6.3 (*)
+      │   │   │       │   │   ├── krate-orgkeys v0.6.3 (*)
+      │   │   │       │   │   └── krate-runtime v0.6.3 (*)
+      │   │   │       │   ├── rustls-platform-verifier v0.7.1
+      │   │   │       │   │   └── krate-http v0.6.3 (*)
+      │   │   │       │   ├── tungstenite v0.24.0 (*)
+      │   │   │       │   └── ureq v2.12.1
+      │   │   │       │       ├── krate-accountsync v0.6.3 (*)
+      │   │   │       │       ├── krate-bundle v0.6.3 (*)
+      │   │   │       │       ├── krate-cli v0.6.3 (*)
+      │   │   │       │       ├── krate-http v0.6.3 (*)
+      │   │   │       │       ├── krate-orgaccess v0.6.3 (*)
+      │   │   │       │       ├── krate-orgkeys v0.6.3 (*)
+      │   │   │       │       ├── krate-player-android v0.6.3 (*)
+      │   │   │       │       ├── krate-player-ios v0.6.3 (*)
+      │   │   │       │       └── krate-runtime v0.6.3 (*)
+      │   │   │       └── rustls-webpki v0.103.16
+      │   │   │           ├── rustls v0.23.46 (*)
+      │   │   │           └── rustls-platform-verifier v0.7.1 (*)
+      │   │   ├── getrandom v0.4.2
+      │   │   │   ├── tempfile v3.27.0
+      │   │   │   │   ├── (dev) krate-accountsync v0.6.3 (*)
+      │   │   │   │   ├── (dev) krate-adapter-windows v0.6.3
+      │   │   │   │   │   ├── krate-cli v0.6.3 (*)
+      │   │   │   │   │   └── krate-runtime v0.6.3 (*)
+      │   │   │   │   ├── krate-bundle v0.6.3 (*)
+      │   │   │   │   ├── (dev) krate-cli v0.6.3 (*)
+      │   │   │   │   ├── (dev) krate-mcp v0.6.3
+      │   │   │   │   │   └── krate-cli v0.6.3 (*)
+      │   │   │   │   ├── (dev) krate-player-android v0.6.3 (*)
+      │   │   │   │   ├── (dev) krate-player-ios v0.6.3 (*)
+      │   │   │   │   ├── (dev) krate-port v0.6.3
+      │   │   │   │   │   └── krate-cli v0.6.3 (*)
+      │   │   │   │   ├── (dev) krate-runtime v0.6.3 (*)
+      │   │   │   │   ├── krate-tools v0.6.3 (*)
+      │   │   │   │   ├── uds_windows v1.2.1
+      │   │   │   │   │   └── zbus v5.19.0 (*)
+      │   │   │   │   └── wasmtime v48.0.12 (*)
+      │   │   │   └── zip v9.10.0
+      │   │   │       ├── calamine v0.39.0
+      │   │   │       │   ├── (dev) krate v0.6.3
+      │   │   │       │   └── krate-cli v0.6.3 (*)
+      │   │   │       ├── krate-bundle v0.6.3 (*)
+      │   │   │       ├── krate-cli v0.6.3 (*)
+      │   │   │       └── krate-hub v0.6.3 (*)
+      │   │   ├── gilrs-core v0.6.8
+      │   │   │   └── gilrs v0.11.2
+      │   │   │       └── krate-runtime v0.6.3 (*)
+      │   │   ├── glow v0.17.0
+      │   │   │   └── wgpu-hal v29.0.4
+      │   │   │       ├── wgpu v29.0.4
+      │   │   │       │   └── vello v0.9.0
+      │   │   │       │       ├── krate-adapter-ios v0.6.3
+      │   │   │       │       │   ├── krate-player-ios v0.6.3 (*)
+      │   │   │       │       │   └── krate-runtime v0.6.3 (*)
+      │   │   │       │       ├── krate-presenter-gpu v0.6.3
+      │   │   │       │       │   ├── krate-adapter-android v0.6.3
+      │   │   │       │       │   │   ├── krate-player-android v0.6.3 (*)
+      │   │   │       │       │   │   └── krate-runtime v0.6.3 (*)
+      │   │   │       │       │   ├── krate-adapter-linux v0.6.3 (*)
+      │   │   │       │       │   ├── krate-adapter-macos v0.6.3
+      │   │   │       │       │   │   ├── krate-cli v0.6.3 (*)
+      │   │   │       │       │   │   └── krate-runtime v0.6.3 (*)
+      │   │   │       │       │   ├── krate-adapter-windows v0.6.3 (*)
+      │   │   │       │       │   ├── krate-cli v0.6.3 (*)
+      │   │   │       │       │   ├── krate-runtime v0.6.3 (*)
+      │   │   │       │       │   └── krate-scene3d-gpu v0.6.3 (*)
+      │   │   │       │       └── krate-scene3d-gpu v0.6.3 (*)
+      │   │   │       ├── wgpu-core v29.0.4
+      │   │   │       │   └── wgpu v29.0.4 (*)
+      │   │   │       ├── wgpu-core-deps-apple v29.0.4
+      │   │   │       │   └── wgpu-core v29.0.4 (*)
+      │   │   │       ├── wgpu-core-deps-emscripten v29.0.4
+      │   │   │       │   └── wgpu-core v29.0.4 (*)
+      │   │   │       └── wgpu-core-deps-windows-linux-android v29.0.4
+      │   │   │           └── wgpu-core v29.0.4 (*)
+      │   │   ├── krate-adapter-web v0.6.3
+      │   │   ├── nusb v0.2.9
+      │   │   │   └── krate-runtime v0.6.3 (*)
+      │   │   ├── rfd v0.17.2
+      │   │   │   ├── krate-cli v0.6.3 (*)
+      │   │   │   └── krate-runtime v0.6.3 (*)
+      │   │   ├── softbuffer v0.4.8
+      │   │   │   ├── krate-adapter-android v0.6.3 (*)
+      │   │   │   ├── krate-adapter-linux v0.6.3 (*)
+      │   │   │   └── krate-adapter-windows v0.6.3 (*)
+      │   │   ├── sqlite-wasm-rs v0.5.5
+      │   │   │   └── rusqlite v0.41.1
+      │   │   │       └── krate-appsql v0.6.3
+      │   │   │           ├── krate-accountsync v0.6.3 (*)
+      │   │   │           ├── (dev) krate-player-android v0.6.3 (*)
+      │   │   │           ├── (dev) krate-player-ios v0.6.3 (*)
+      │   │   │           ├── krate-runtime v0.6.3 (*)
+      │   │   │           └── krate-sql-web v0.6.3
+      │   │   ├── wasm-bindgen-futures v0.4.70
+      │   │   │   ├── nusb v0.2.9 (*)
+      │   │   │   ├── rfd v0.17.2 (*)
+      │   │   │   ├── wgpu v29.0.4 (*)
+      │   │   │   └── winit v0.30.13
+      │   │   │       ├── krate-adapter-android v0.6.3 (*)
+      │   │   │       ├── krate-adapter-linux v0.6.3 (*)
+      │   │   │       └── krate-adapter-windows v0.6.3 (*)
+      │   │   ├── web-sys v0.3.97
+      │   │   │   ├── cpal v0.18.1 (*)
+      │   │   │   ├── gilrs-core v0.6.8 (*)
+      │   │   │   ├── glow v0.17.0 (*)
+      │   │   │   ├── krate-adapter-web v0.6.3 (*)
+      │   │   │   ├── nusb v0.2.9 (*)
+      │   │   │   ├── plotters v0.3.7
+      │   │   │   │   └── criterion v0.8.2
+      │   │   │   │       ├── (dev) krate-layout v0.6.3
+      │   │   │   │       │   ├── krate-adapter-web v0.6.3 (*)
+      │   │   │   │       │   ├── krate-lowering v0.6.3
+      │   │   │   │       │   │   ├── krate-adapter-web v0.6.3 (*)
+      │   │   │   │       │   │   └── krate-runtime v0.6.3 (*)
+      │   │   │   │       │   └── krate-runtime v0.6.3 (*)
+      │   │   │   │       └── (dev) krate-runtime v0.6.3 (*)
+      │   │   │   ├── rfd v0.17.2 (*)
+      │   │   │   ├── softbuffer v0.4.8 (*)
+      │   │   │   ├── wgpu v29.0.4 (*)
+      │   │   │   ├── wgpu-hal v29.0.4 (*)
+      │   │   │   ├── wgpu-types v29.0.4
+      │   │   │   │   ├── krate-gpu-names v0.6.3
+      │   │   │   │   │   └── krate-runtime v0.6.3 (*)
+      │   │   │   │   ├── wgpu v29.0.4 (*)
+      │   │   │   │   ├── wgpu-core v29.0.4 (*)
+      │   │   │   │   ├── wgpu-hal v29.0.4 (*)
+      │   │   │   │   └── wgpu-naga-bridge v29.0.4
+      │   │   │   │       ├── wgpu-core v29.0.4 (*)
+      │   │   │   │       └── wgpu-hal v29.0.4 (*)
+      │   │   │   └── winit v0.30.13 (*)
+      │   │   ├── web-time v1.1.0
+      │   │   │   ├── cfb v0.16.0
+      │   │   │   │   └── calamine v0.39.0 (*)
+      │   │   │   └── winit v0.30.13 (*)
+      │   │   ├── wgpu v29.0.4 (*)
+      │   │   ├── wgpu-hal v29.0.4 (*)
+      │   │   ├── wgpu-types v29.0.4 (*)
+      │   │   └── winit v0.30.13 (*)
+      │   └── ksni v0.3.7 (*)
+      ├── ordered-stream v0.2.0
+      │   └── zbus v5.19.0 (*)
+      ├── polling v3.11.0
+      │   ├── async-io v2.6.0 (*)
+      │   └── calloop v0.13.0
+      │       └── winit v0.30.13 (*)
+      ├── task-local v0.1.1
+      │   └── ksni v0.3.7 (*)
+      └── tracing v0.1.44
+          ├── krate-runtime v0.6.3 (*)
+          ├── softbuffer v0.4.8 (*)
+          ├── tiny-xlib v0.2.5
+          │   └── softbuffer v0.4.8 (*)
+          ├── tracing-subscriber v0.3.23
+          │   └── krate-cli v0.6.3 (*)
+          ├── winit v0.30.13 (*)
+          └── zbus v5.19.0 (*)
 
 advisories ok
 ```
@@ -45,6 +400,23 @@ advisories ok
 
 An ignored advisory is a decision. Each one below names the path that
 brings it in, so the reasoning can be checked rather than trusted.
+
+### RUSTSEC-2026-0620
+
+Reason recorded in deny.toml:
+
+    curve25519-dalek's AVX-512 backend miscomputes some scalar
+    multiplications. That backend is built only on a nightly compiler;
+    Krate builds on stable (rust-toolchain.toml), which uses the serial or
+    AVX2 backend, both unaffected. It reaches us through hpke ->
+    x25519-dalek 2 (krate-orgkeys), which pins curve25519-dalek 4. Drop
+    this when hpke moves to x25519-dalek 3.
+
+Dependency path (`cargo tree -i <crate> --target all`):
+
+```
+    (no crate mapping recorded for RUSTSEC-2026-0620 -- add one to this script)
+```
 
 ### RUSTSEC-2024-0436
 
@@ -59,15 +431,53 @@ Dependency path (`cargo tree -i <crate> --target all`):
 ```
     paste v1.0.15 (proc-macro)
     └── nokhwa v0.10.11
-        └── krate-runtime v0.5.5 (/crates/runtime)
-            ├── krate-cli v0.5.5 (/crates/cli)
-            ├── krate-orgaccess v0.5.5 (/crates/orgaccess)
-            │   ├── krate-cli v0.5.5 (/crates/cli)
-            │   ├── krate-player-android v0.5.5 (/crates/player-android)
-            │   └── krate-player-ios v0.5.5 (/crates/player-ios)
-            ├── krate-player-android v0.5.5 (/crates/player-android)
-            ├── krate-player-ios v0.5.5 (/crates/player-ios)
-            └── krate-tools v0.5.5 (/crates/tools)
+        └── krate-runtime v0.6.3 (/crates/runtime)
+            ├── krate-cli v0.6.3 (/crates/cli)
+            ├── krate-orgaccess v0.6.3 (/crates/orgaccess)
+            │   ├── krate-cli v0.6.3 (/crates/cli)
+            │   ├── krate-player-android v0.6.3 (/crates/player-android)
+            │   └── krate-player-ios v0.6.3 (/crates/player-ios)
+            ├── krate-player-android v0.6.3 (/crates/player-android)
+            ├── krate-player-ios v0.6.3 (/crates/player-ios)
+            └── krate-tools v0.6.3 (/crates/tools)
+```
+
+### RUSTSEC-2026-0370
+
+Reason recorded in deny.toml:
+
+    zvariant, zvariant_derive and zbus_names are not vulnerable: zbus 6
+    merged them into itself, so the standalone crates are marked
+    unmaintained. They reach us only through ksni (the Linux tray icon,
+    IC-1003), which is on zbus 5 with no zbus 6 release yet. Drop these
+    when ksni moves to zbus 6.
+
+Dependency path (`cargo tree -i <crate> --target all`):
+
+```
+    (no crate mapping recorded for RUSTSEC-2026-0370 -- add one to this script)
+```
+
+### RUSTSEC-2026-0371
+
+Reason recorded in deny.toml:
+
+
+Dependency path (`cargo tree -i <crate> --target all`):
+
+```
+    (no crate mapping recorded for RUSTSEC-2026-0371 -- add one to this script)
+```
+
+### RUSTSEC-2026-0372
+
+Reason recorded in deny.toml:
+
+
+Dependency path (`cargo tree -i <crate> --target all`):
+
+```
+    (no crate mapping recorded for RUSTSEC-2026-0372 -- add one to this script)
 ```
 
 ## What this does not tell you
