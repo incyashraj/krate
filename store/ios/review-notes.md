@@ -20,6 +20,7 @@ How it works
 
 4.7.1 Safety and moderation
 - Every app on Krate's list passed checks at publishing: its file is checked, its name, summary and data lines are checked against content rules, and the maker answers four age questions.
+- The welcome on first open says that continuing agrees to the Terms of Use, which have no tolerance for objectionable content or abusive users.
 - Report: touch and hold the top of any running app, then Report. Or tap Report on any app page. No account needed.
 - Block: the Report sheet has "Block [maker]". Their apps leave the list on that iPhone.
 - A reported app comes off the list at once until we review it. Reports reach the Krate team directly.
@@ -35,7 +36,7 @@ How it works
 - Account > Content and safety lets a person lower the limit.
 
 Payments
-- Krate sells nothing and shows no prices. Apps are opened, never bought. There is no payment feature for apps.
+- Krate sells nothing and shows no prices. Apps are opened, never bought. There is no payment feature for apps, and an app that takes real money is never listed on phones.
 
 Accounts
 - No account is needed to open apps. Signing in (Sign in with Apple, GitHub, Google, or an email code) adds sync across devices, encrypted on the phone.
@@ -44,7 +45,7 @@ Accounts
 Things to try
 1. Open the Discover tab and tap Open on any app. The permission sheet appears first.
 2. Touch and hold the top of the running app for Close, Restart, Share, Allowed and Report.
-3. Library keeps every app opened; it works offline.
+3. Library keeps every app opened, to open again in one tap.
 4. Add the "Recently opened" widget to the Home Screen.
 
 Background refresh is used only to check, now and then, whether a newer version of an app in Library is out, so Krate can tell the person.

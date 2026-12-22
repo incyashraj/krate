@@ -1209,14 +1209,18 @@ final class OnboardingVC: UIViewController {
         let f = UIStackView()
         f.alignment = .center
         footer = f
-        let col = UIStackView(arrangedSubviews: [mark(), h, s, pv, f])
+        // Guideline 1.2: the terms (no objectionable content, no abusive
+        // users) are agreed to before the first app opens.
+        let fine = finePrint()
+        let col = UIStackView(arrangedSubviews: [mark(), h, s, pv, f, fine])
         col.axis = .vertical
         col.alignment = .center
         col.setCustomSpacing(14, after: col.arrangedSubviews[0])
         col.setCustomSpacing(10, after: h)
         col.setCustomSpacing(22, after: s)
         col.setCustomSpacing(18, after: pv)
-        for v in [h, pv, f] { v.widthAnchor.constraint(equalTo: col.widthAnchor).isActive = true }
+        col.setCustomSpacing(14, after: f)
+        for v in [h, pv, f, fine] { v.widthAnchor.constraint(equalTo: col.widthAnchor).isActive = true }
         s.widthAnchor.constraint(lessThanOrEqualToConstant: 380).isActive = true
         s.widthAnchor.constraint(equalTo: col.widthAnchor).withPriority(.defaultHigh).isActive = true
         arrangeFooter(in: col)

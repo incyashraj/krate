@@ -1021,7 +1021,7 @@ final class StoreVC: UIViewController, UICollectionViewDelegate, UISearchResults
         if load == .offline { return offlineState { [weak self] in self?.reload() } }
         var c = UIContentUnavailableConfiguration.empty()
         c.image = UIImage(systemName: "square.grid.2x2")
-        c.text = "The store is getting ready"
+        c.text = "Discover is getting ready"
         c.secondaryText = Settings.age == "18+" ? "New apps are checked and added all the time."
             : "Apps rated up to \(Settings.age) show here. You can change that in Account, Content and safety."
         return c
@@ -2395,7 +2395,7 @@ final class StorePageVC: UIViewController {
             build()
             return
         }
-        let ask = UIAlertController(title: "Block \(who)?", message: "Their apps are hidden from the store and their links won't open on this iPhone. You can unblock them in Account, Content and safety.",
+        let ask = UIAlertController(title: "Block \(who)?", message: "Their apps are hidden from Discover and their links won't open on this iPhone. You can unblock them in Account, Content and safety.",
                                     preferredStyle: .actionSheet)
         ask.addAction(UIAlertAction(title: "Block \(who)", style: .destructive) { [weak self] _ in
             Settings.blocked.append(who)

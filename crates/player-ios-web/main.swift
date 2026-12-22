@@ -5423,10 +5423,10 @@ struct MyApp: Hashable {
         switch s {
         case .checking: return ("ellipsis.circle", .kInk3, "Checking its listing", "")
         case .listed: return ("checkmark.seal.fill", .kGreen, "Listed on phones", "People find it in Discover on their phones.")
-        case .linkOnly: return ("link.circle.fill", .kAccent, "Link only", "It opens from its link. It isn't in Discover.")
+        case .linkOnly: return ("link.circle.fill", .kAccent, "Link only", "It opens from its link in a web browser. It isn't in Discover.")
         case .not(let why):
             let w = why.trimmingCharacters(in: .whitespacesAndNewlines)
-            let detail = w.isEmpty ? "It opens from its link on any phone. Krate's publish screen says what it needs to be listed."
+            let detail = w.isEmpty ? "It opens from its link in a phone's web browser. Krate's publish screen says what it needs to be listed."
                 : w.prefix(1).uppercased() + w.dropFirst()
             return ("exclamationmark.circle.fill", .kOrange, "Not on phones yet", detail)
         }
