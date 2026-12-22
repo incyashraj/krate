@@ -229,7 +229,7 @@ Q: Can Claude make a Krate app?
 A: Yes. Add the Krate connector, https://hub.krate.tech/mcp, to Claude and ask for an app; Claude writes it and Krate builds, checks and publishes it with a link. Claude Code has a Krate plugin (https://github.com/incyashraj/krate-claude-plugin), and Krate Studio works with Claude, Codex, Grok or Gemini.
 
 Q: Is Krate free?
-A: The runtime, the .krate format and the command line are free and open source under MIT OR Apache-2.0. Studio on your computer is free with the AI you already use; in the browser, the first app is free. Licence details (https://github.com/incyashraj/krate#license).
+A: The runtime, the .krate format and the command line are free and open source under MIT OR Apache-2.0. Studio on your computer is free with the AI you already use; in the browser, the first app is free, and after it you keep making apps in Claude with the Krate connector, or with your own AI key. Opening, sharing and keeping Krate apps costs nothing. Licence details (https://github.com/incyashraj/krate#license).
 
 ## The .krate format: one app file for every screen
 
