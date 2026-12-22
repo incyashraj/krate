@@ -44,7 +44,12 @@ concurrency:
   # cancelled full runs and no verdict. Push runs share one group so the
   # newest commit wins; every other run gets a group of its own and runs to
   # its end.
-  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && 'push' || github.run_id }}
+  #
+  # A push marked [full-ci] is a full run too, and it was still in the push
+  # group: on 2026-12-22 the 0.6.3 release candidate's full lanes were
+  # cancelled twice, ninety minutes in, by other work landing on main. So a
+  # [full-ci] push gets a group of its own as well.
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'push' && !contains(github.event.head_commit.message, '[full-ci]')) && 'push' || github.run_id }}
   cancel-in-progress: true
 
 env:
