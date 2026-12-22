@@ -767,6 +767,30 @@ mod tests {
         assert_eq!(utc_offset_minutes(autumn, ny), -300);
     }
 
+    /// K-960: the date an app is handed is the person's local day. A todo
+    /// made at 07:00 on 3 October in Singapore (23:00 UTC on the 2nd) was
+    /// filed as 02/10 when named zones formatted as UTC.
+    #[cfg(feature = "tzdb")]
+    #[test]
+    fn a_named_zone_formats_the_local_day() {
+        let at = utc(2026, 10, 2, 23, 0);
+        let locale = LocaleId {
+            bcp47: "en-SG".to_string(),
+        };
+        assert_eq!(
+            HostLocale::format_date(at, "Asia/Singapore", DateStyle::Short, &locale),
+            "2026-10-03"
+        );
+        assert_eq!(
+            HostLocale::format_date(at, "UTC", DateStyle::Short, &locale),
+            "2026-10-02"
+        );
+        assert_eq!(
+            HostLocale::format_date(at, "America/New_York", DateStyle::Medium, &locale),
+            "2026-10-02 19:00"
+        );
+    }
+
     /// Half-hour zones: India all year, Adelaide with daylight saving
     /// (+10:30 in January, its summer; +09:30 in July).
     #[cfg(feature = "tzdb")]
