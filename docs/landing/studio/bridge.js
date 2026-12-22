@@ -1616,6 +1616,29 @@ try {
   if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(pick)) sessionStorage.setItem(ORG_PICK_KEY, pick);
   if (asked.get("start") === "sheet") sessionStorage.setItem(SHEET_START_KEY, "1");
 } catch (e) {}
+/// #like=<app name> or #idea=<words>, from a shared app's Make your own on
+/// hub.krate.tech: Home's box starts with them and nothing is sent until
+/// the person presses go (K-885). In the fragment so the words never reach
+/// a server log; kept for this tab, read once, and taken off the address.
+const START_WORDS_KEY = "krate_start_words";
+try {
+  const frag = new URLSearchParams(location.hash.slice(1));
+  if (frag.has("like") || frag.has("idea")) {
+    const clean = (v, most) => String(v || "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, most);
+    const idea = clean(frag.get("idea"), 400);
+    const like = clean(frag.get("like"), 60);
+    const words = idea || (like ? `An app like ${like} that ` : "");
+    if (words) sessionStorage.setItem(START_WORDS_KEY, words);
+    history.replaceState(history.state, "", location.pathname + location.search);
+  }
+} catch (e) {}
+window.krStartWords = () => {
+  try {
+    const words = sessionStorage.getItem(START_WORDS_KEY) || "";
+    sessionStorage.removeItem(START_WORDS_KEY);
+    return words;
+  } catch (e) { return ""; }
+};
 window.krOrgPick = () => {
   try { return sessionStorage.getItem(ORG_PICK_KEY) || null; } catch (e) { return null; }
 };

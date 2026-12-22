@@ -2453,10 +2453,17 @@
       }
     } catch (e) {}
     if (seen()) return;
+    // Arrived from a shared app's Make your own with words already in the
+    // box (bridge.js, app.js): they know what they want, so no tour in the
+    // way. The welcome waits for a later visit.
+    const cameWithWords = () => {
+      if (window.krArrivedWithWords) return true;
+      try { return Boolean(sessionStorage.getItem("krate_start_words")); } catch (e) { return false; }
+    };
     let tries = 0;
     const t = setInterval(() => {
       // Closed by the first-run path meanwhile: that was this welcome.
-      if (seen()) { clearInterval(t); return; }
+      if (seen() || cameWithWords()) { clearInterval(t); return; }
       const home = $("viewHome");
       const busy = qa(".sheet-wrap:not(.hidden)").length || obWrap.classList.contains("on") || tourEl.classList.contains("on");
       // After Studio's opening, not under it: the welcome's entrance played

@@ -508,7 +508,7 @@ $('ask').onsubmit = async (e) => {
     $('askHow').textContent = 'You can make it with Krate, in one sentence.';
     $('askRow').hidden = true;
     const make = $('askMake');
-    make.href = `${SITE}/app/?via=player&from=${HASH}`;
+    make.href = makeHref({ idea: words });
     make.onclick = () => { beacon('make'); askDone('sent'); };
     make.hidden = false;
   } else {
@@ -635,6 +635,16 @@ function copyAsk(text) {
   $('copyAskClose').onclick = () => { box.hidden = true; };
 }
 
+/// Krate Studio, ready to make one like this: the app's name (or the
+/// person's own words from the ad ask) rides in the fragment, which no
+/// server sees, and Studio puts it in its box without sending anything.
+function makeHref(words) {
+  const base = `${SITE}/app/?via=player&from=${HASH}`;
+  if (words && words.idea) return `${base}#idea=${encodeURIComponent(String(words.idea).slice(0, 400))}`;
+  const name = report.app && report.app.name;
+  return name && name !== 'This app' ? `${base}#like=${encodeURIComponent(String(name).slice(0, 60))}` : base;
+}
+
 function madeWith(teamApp) {
   if (teamApp || !HASH) return;
   if (FILE) {
@@ -643,7 +653,7 @@ function madeWith(teamApp) {
     $('makeOwn').href = `${SITE}/app/?via=player-file`;
     $('reportOpen').hidden = true;
   } else {
-    $('makeOwn').href = `${SITE}/app/?via=player&from=${HASH}`;
+    $('makeOwn').href = makeHref();
     $('makeOwn').onclick = () => { beacon('make'); };
   }
   $('made').hidden = false;

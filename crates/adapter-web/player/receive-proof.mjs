@@ -112,7 +112,7 @@ for (const [label, viewport, ua] of [['desktop', { width: 1280, height: 800 }, u
     await page.waitForTimeout(200);
   }
   const made = await page.evaluate(() => ({ shown: !document.getElementById('made').hidden && getComputedStyle(document.getElementById('made')).display !== 'none', href: document.getElementById('makeOwn').href, text: document.getElementById('made').innerText }));
-  check(made.shown && made.href === `https://krate.tech/app/?via=player&from=${hash}` && /Made with Krate/.test(made.text) && /Make your own/.test(made.text),
+  check(made.shown && made.href.startsWith(`https://krate.tech/app/?via=player&from=${hash}#like=`) && /Made with Krate/.test(made.text) && /Make your own/.test(made.text),
     `[${label}] Made with Krate, Make your own, linking to Studio with the app`, made);
   const frame = await page.evaluate(() => { const f = document.getElementById('frame').getBoundingClientRect(); const m = document.getElementById('made').getBoundingClientRect(); return { frameBottom: f.bottom, madeTop: m.top, scroll: document.documentElement.scrollWidth, width: innerWidth }; });
   if (label === 'phone') check(frame.scroll <= frame.width, '[phone] the Krate button brings the line over the app, and nothing scrolls sideways', frame);

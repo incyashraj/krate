@@ -129,7 +129,7 @@ for (const [label, viewport, ua] of SIZES) {
   const kept = [...env._kv.keys()].filter((k) => k.startsWith('opinion:'));
   check(kept.length === 1, `[${label}] and is kept as one record`, kept);
   const after = await page.evaluate(() => ({ text: document.getElementById('ask').innerText, make: !document.getElementById('askMake').hidden, href: document.getElementById('askMake').href, row: document.getElementById('askRow').hidden }));
-  check(/Thank you\./.test(after.text) && after.make && after.row && after.href === `https://krate.tech/app/?via=player&from=${hash}`,
+  check(/Thank you\./.test(after.text) && after.make && after.row && after.href === `https://krate.tech/app/?via=player&from=${hash}#idea=${encodeURIComponent('A packing list for my family trips')}`,
     `[${label}] it says thank you, with a way to make it`, after);
   if (shots && label === 'phone 390x844') await page.screenshot({ path: join(shots, 'ad-ask-thanks.png') });
   const [popup] = await Promise.all([context.waitForEvent('page', { timeout: 5000 }).catch(() => null), page.click('#askMake')]);

@@ -10183,6 +10183,17 @@ boot().then(async () => {
       startFromHome();
     }
   } catch (e) {}
+  // Opened from a shared app's Make your own (bridge.js reads #like= and
+  // #idea=): the box starts with "An app like <name> that " or the words
+  // the person already gave, ready to finish. Nothing is sent.
+  const words = typeof window.krStartWords === "function" ? window.krStartWords() : "";
+  const box = $("homePrompt");
+  if (words && box && !box.value.trim()) {
+    window.krArrivedWithWords = true;
+    box.value = words;
+    box.dispatchEvent(new Event("input"));
+    try { box.focus({ preventScroll: true }); box.setSelectionRange(words.length, words.length); } catch (e) {}
+  }
 });
 
 /* =======================================================================
