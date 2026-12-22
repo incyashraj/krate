@@ -56,8 +56,14 @@ case "${1:-}" in
       export JAVA_HOME="$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home"
     fi
     [ -n "${JAVA_HOME:-}" ] && export PATH="$JAVA_HOME/bin:$PATH"
+    # The Player's Java uses lambdas, which compile against core-lambda-stubs
+    # (build-tools): android.jar has no LambdaMetafactory. The same classpath
+    # scripts/package-android.sh compiles with.
+    STUBS=$(ls -d "$SDK"/build-tools/*/core-lambda-stubs.jar 2>/dev/null | sort -V | tail -1)
+    [ -n "$STUBS" ] || { echo "error: no core-lambda-stubs.jar under $SDK/build-tools" >&2; exit 1; }
     CLASSES=$(mktemp -d)
     javac -source 8 -target 8 -Xlint:-options -Werror -bootclasspath "$JAR" \
+      -classpath "$STUBS" \
       -d "$CLASSES" $(find crates/player-android/android/java -name '*.java')
     rm -rf "$CLASSES"
     ;;

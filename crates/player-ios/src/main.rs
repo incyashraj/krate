@@ -927,6 +927,11 @@ mod player {
                     sign_in(data_root, &private, &art_dir);
                     start = Some("you".to_string());
                 }
+                // Only Android's own Sync page (SyncPage.java) sends this; an
+                // iPhone has no such page, so it is the Account tab.
+                HomeAnswer::SyncPage => {
+                    start = Some("you".to_string());
+                }
                 HomeAnswer::SignOut => {
                     crate::account::sign_out(&private);
                     *ACCOUNT.lock().expect("account lock") = None;
