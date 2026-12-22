@@ -1073,6 +1073,9 @@ final class StoreVC: UIViewController, UICollectionViewDelegate, UISearchResults
                 sections = s
                 cats = c
                 load = .ok
+                // Search opened before this answer came shows them now (K-1468).
+                results.cats = c
+                results.apply()
             } catch {
                 if sections.isEmpty { load = .offline }
             }
