@@ -81,11 +81,12 @@ const DELETES = [
   "Your API key, your build history and your email settings",
   "Your invite link and referral record",
 ];
+// Krate has no paid plans (2026-11-07): said only to someone who once had one.
+const PAYMENTS_STAY = "Payment records, without your name or address: Stripe keeps the receipts";
 const STAYS = [
   "Apps and files on your own computers: they were always yours",
   "Organisations keep their own records of what you did there: their activity log, and what you uploaded or approved, under your GitHub login or email address",
   "Reports other people made about your apps, and any takedown record",
-  "Payment records, without your name or address: Stripe keeps the receipts",
   "Counts with nothing about you in them: how many apps were opened, how many people signed in",
 ];
 
@@ -658,7 +659,7 @@ async function preview(env, deps, user, who) {
       ? { cancels: Boolean(env.STRIPE_SECRET_KEY), message: env.STRIPE_SECRET_KEY ? "Your paid plan is cancelled at Stripe first." : "Your paid plan has to be cancelled first: write to yashraj@krate.tech." }
       : null,
     deletes: DELETES,
-    stays: STAYS,
+    stays: ent ? [...STAYS.slice(0, 3), PAYMENTS_STAY, ...STAYS.slice(3)] : STAYS,
     keep_apps_means:
       "Your apps stay at their links, with your name on them. Once your account is gone, nobody can change or remove them from the website" +
       (who.github.length ? " -- unless you sign in again with the same GitHub account." : "; write to yashraj@krate.tech if you change your mind."),

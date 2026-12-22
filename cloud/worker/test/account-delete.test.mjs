@@ -274,6 +274,7 @@ test("deleting an account removes every key that names it, and nothing of anyone
   assert.deepEqual(view.orgs.map((o) => [o.slug, o.roles.join(), o.blocked]), [["acme", "developer", false], ["duo", "owner", false]]);
   assert.equal(view.blocked, null);
   assert.ok(view.deletes.length && view.stays.length);
+  assert.ok(view.stays.some((l) => /Stripe/.test(l)), "she once paid, so she is told her receipts stay at Stripe");
   assert.deepEqual(snapshot(env).kv, was.kv, "looking writes nothing");
 
   // Refused without the typed confirmation or a choice about her apps.
