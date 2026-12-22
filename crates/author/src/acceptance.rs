@@ -126,6 +126,31 @@ const NOISE: &[&str] = &[
     // thing tracked or kept stays in the clause and carries it.
     "track", "tracks", "tracking", "keep", "keeps", "keeping", "manage", "manages",
     "managing", "help", "helps", "helping", "handle", "handles",
+    // How it should feel, which the look step judges from the pixels and no
+    // code spells: "a professional trading terminal in a dark theme, as
+    // polished as Bloomberg", "a tiny sparkline", "a gentle random walk". A
+    // terminal that drew all of it was "not what you asked for" (K-955).
+    "professional", "polished", "beautiful", "clean", "modern", "sleek", "elegant",
+    "gorgeous", "stunning", "pretty", "fancy", "great", "cool", "tiny", "large", "big",
+    "huge", "careful", "carefully", "gentle", "realistic", "smooth", "minimal",
+    "minimalist", "theme", "themed",
+];
+
+/// How code spells a word people write out (K-955): a trading terminal's
+/// code says `pct`, `sma` and `pnl` where its request said percent, moving
+/// averages and profit. Programmers' own short forms, never synonyms.
+#[rustfmt::skip]
+const CODE_SPELLINGS: &[(&str, &[&str])] = &[
+    ("percent", &["pct"]), ("percentage", &["pct"]), ("average", &["avg", "sma", "ema", "mean"]),
+    ("averages", &["avg", "sma", "ema", "mean"]), ("profit", &["pnl"]), ("loss", &["pnl"]),
+    ("volume", &["vol"]), ("quantity", &["qty"]), ("number", &["num"]), ("numbers", &["num"]),
+    ("message", &["msg"]), ("messages", &["msg"]), ("button", &["btn"]), ("buttons", &["btn"]),
+    ("image", &["img"]), ("images", &["img"]), ("minimum", &["min"]), ("maximum", &["max"]),
+    ("previous", &["prev"]), ("temperature", &["temp"]), ("position", &["pos"]),
+    ("positions", &["pos"]), ("description", &["desc"]), ("information", &["info"]),
+    ("settings", &["config", "cfg", "prefs"]), ("preferences", &["prefs"]),
+    ("calculator", &["calc"]), ("coordinates", &["coord"]), ("seconds", &["sec"]),
+    ("second", &["sec"]), ("amount", &["amt"]), ("account", &["acct"]), ("random", &["rand", "rng"]),
 ];
 
 /// Words that point at a file the person attached rather than at anything the
@@ -324,6 +349,17 @@ pub fn judge(request: &str, _name: &str, source: &str) -> Acceptance {
         // Requiring every term would fail on wording ("a game of chess" vs
         // "chess game"); requiring one would pass anything. Requiring most of
         // them tracks whether the app is about this subject at all.
+        // "as polished as Bloomberg or TradingView" compares the app with
+        // others; no code names what it is compared with (K-955).
+        if is_comparison_clause(&req.text) {
+            verdicts.push(Verdict {
+                id: req.id.clone(),
+                text: req.text.clone(),
+                outcome: Outcome::Skip,
+                detail: "how it compares with other apps is checked by using it".to_string(),
+            });
+            continue;
+        }
         let found: Vec<&String> = req
             .terms
             .iter()
@@ -548,6 +584,36 @@ pub fn judge_agreed(request: &str, plan: Option<&str>, name: &str, source: &str)
         };
     }
     first
+}
+
+/// Does this clause compare the app with others ("as polished as X", "like
+/// TradingView", "in the style of Y")?
+fn is_comparison_clause(text: &str) -> bool {
+    let words: Vec<String> = text
+        .split_whitespace()
+        .map(|w| {
+            w.chars()
+                .filter(|c| c.is_alphanumeric())
+                .collect::<String>()
+                .to_lowercase()
+        })
+        .collect();
+    match words.first().map(String::as_str) {
+        // "as soon as", "as long as", "as well as" are not comparisons.
+        Some("as") => {
+            !words.get(1).is_some_and(|w| {
+                matches!(
+                    w.as_str(),
+                    "soon" | "long" | "well" | "much" | "many" | "far" | "often"
+                )
+            }) && words.iter().skip(2).any(|w| w == "as")
+        }
+        Some("like") => true,
+        Some("in") => {
+            words.get(1).is_some_and(|w| w == "the") && words.get(2).is_some_and(|w| w == "style")
+        }
+        _ => false,
+    }
 }
 
 /// Is this clause about how something is shown rather than what the app does?
@@ -793,6 +859,45 @@ fn mentions(haystack: &str, term: &str) -> bool {
             }
         }
     }
+    // The programmer's short form (K-955).
+    if let Some((_, short)) = CODE_SPELLINGS.iter().find(|(word, _)| *word == term) {
+        if short.iter().any(|s| names_whole(haystack, s)) {
+            return true;
+        }
+    }
+    // A long compound named by its first part: `Candle` for candlestick,
+    // `spark_x` for sparkline. Only as a whole name in the code, so the
+    // `check` inside `checklist` never stands for checkmate.
+    if term.len() >= 8 && term.is_ascii() {
+        let shortest = 5.max(term.len().div_ceil(2));
+        for end in shortest..term.len() {
+            if names_whole(haystack, &term[..end]) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether `word` appears as a whole name, or one part of a snake_case
+/// name, a plural allowed: `spark_x`, `candles`, `fn pct(` -- not `checklist`
+/// for `check`, nor `volatility` for `vol`.
+fn names_whole(haystack: &str, word: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    let edge = |b: u8| !b.is_ascii_alphanumeric() || b == b'_';
+    let mut from = 0;
+    while let Some(at) = haystack[from..].find(word) {
+        let start = from + at;
+        let end = start + word.len();
+        let before = start == 0 || edge(bytes[start - 1]);
+        let after = end >= bytes.len()
+            || edge(bytes[end])
+            || (bytes[end] == b's' && (end + 1 >= bytes.len() || edge(bytes[end + 1])));
+        if before && after {
+            return true;
+        }
+        from = start + 1;
+    }
     false
 }
 
@@ -860,6 +965,41 @@ mod tests {
         assert!(judge_agreed(chess, Some("a vague plan"), "chess", right).accepted);
         // A plan of one line vouches for nothing.
         assert!(!judge_agreed(request, Some("a period calendar"), "cycle-log", source).accepted);
+    }
+
+    /// K-955: a trading terminal that draws everything asked for, in code
+    /// that spells it the programmer's way, is the app that was asked for;
+    /// and a checklist is still not a chess game.
+    #[test]
+    fn code_spellings_and_looks_do_not_fail_a_finished_app() {
+        let request = "A professional trading terminal in a dark theme, as polished as \
+                       Bloomberg or TradingView. Left: a watchlist of 12 tickers with price, \
+                       daily change in percent, and a tiny sparkline each. Center: a large \
+                       candlestick chart with volume bars underneath, two moving averages, \
+                       and an open positions table with profit and loss in green and red.";
+        let source = "struct Ticker { price: f64, change_pct: f64, history: Vec<f64> }\n\
+                      struct Candle { open: f64, high: f64, low: f64, close: f64, vol: f64 }\n\
+                      fn draw_spark_x(t: &Ticker) {}\nfn draw_chart(c: &[Candle]) { draw_bars(); }\n\
+                      fn draw_bars() {}\nfn sma(n: usize) -> f64 { 0.0 }\nfn moving_line() {}\n\
+                      struct Position { pnl: f64 }\nfn draw_watchlist() {}\nconst GREEN: u32 = 1;\n\
+                      const RED: u32 = 2;\nfn draw_positions_table() {}\nfn open_trading_terminal() {}\n\
+                      const DARK: u32 = 0; // tickers 12";
+        let verdict = judge(request, "terminal", source);
+        assert!(verdict.accepted, "{}", verdict.summary);
+        assert!(names_whole("let spark_x = 1;", "spark"));
+        assert!(names_whole("struct candles;", "candle"));
+        assert!(!names_whole("struct checklist;", "check"));
+        assert!(!names_whole("let volatility = 1;", "vol"));
+        let wrong = judge(
+            "a chess game that enforces legal moves and detects checkmate",
+            "chess",
+            "struct Checklist { items: Vec<String> }\nfn check_item() {}",
+        );
+        assert!(!wrong.accepted, "{}", wrong.summary);
+        assert!(is_comparison_clause(
+            "as polished as Bloomberg or TradingView."
+        ));
+        assert!(!is_comparison_clause("as soon as the timer ends, ring"));
     }
 
     /// K-1320: Studio's "Fix with AI" sends the compiler's own words; a
