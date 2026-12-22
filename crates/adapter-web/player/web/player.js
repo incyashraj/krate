@@ -259,6 +259,10 @@ async function offerKrate() {
     report.getKrate = { system, href: b.href, words };
   };
   b.hidden = true;
+  // Inside the Krate Player the person already has Krate: no "Get Krate"
+  // and no Home Screen card in its web view (guideline 4.7.2's host draws
+  // its own bar, and an app store's pages never point to another download).
+  if (IN_PLAYER) return;
   if (system === 'ios') {
     if (standalone()) return;
     const o = await stores();

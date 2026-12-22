@@ -130,6 +130,13 @@ export function judgeDeclaration(raw, { caps, name, unlisted }) {
     const words = { scary: "scary or violent", adult: "adult themes", strangers: "chat with strangers", money: "real-money spending" };
     return no(`answer ${left.map((k) => words[k]).join(", ")} on the publish screen.`);
   }
+  // Guidelines 4.7.1 and 3.1.1: anything an app on a phone's list sells
+  // must go through the store's own payments, which Krate apps do not
+  // have. So an app that takes real money stays off the phones' list; its
+  // link still opens it in a browser, where it can.
+  if (age.money === true) {
+    return no("it takes real-money spending, which apps listed on phones cannot do. It still opens from its link in a browser.");
+  }
   if (!CATEGORIES.includes(listing.category)) return no(`pick a category: ${CATEGORIES.join(", ")}.`);
   const summary = String(listing.summary || "").trim();
   if (!summary) return no("write one line about what it does.");

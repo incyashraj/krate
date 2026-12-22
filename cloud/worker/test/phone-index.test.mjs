@@ -57,6 +57,14 @@ test("an app that meets people online cannot say no to strangers", () => {
   assert.equal(prefilled({}, caps).age.strangers, true);
 });
 
+test("an app that takes real money stays off the phones' list (4.7.1, 3.1.1) and says why", () => {
+  const out = judgeDeclaration({ ...answered, age: { ...answered.age, money: true } }, { caps: [{ cap: "net.connect:pay.example.com:443" }], name: "Shop" });
+  assert.equal(out.listed, false);
+  assert.equal(out.age, "18+");
+  assert.match(out.why, /real-money spending.*opens from its link/);
+  assert.equal(judgeDeclaration(answered, { caps: [], name: "Free" }).listed, true);
+});
+
 test("the content rules and the blanks keep an app off the phones, in words that say what to change", () => {
   const out = judgeDeclaration({ ...answered, summary: "Best casino in town" }, { caps: [], name: "X" });
   assert.equal(out.listed, false);

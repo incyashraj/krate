@@ -291,7 +291,7 @@ body.immersive.peek .bar .brand img { visibility: hidden; }
    prompts and the bar's own links give way. The bar stays only while it
    says something about the app (syncing, a space). */
 .in-player .made, .in-player #immersiveMenu, .in-player .keep, .in-player .notice,
-.in-player .bar .brand, .in-player #inKrate, .in-player #backStudio, .in-player #closeApp { display: none !important; }
+.in-player .bar .brand, .in-player #inKrate, .in-player #getKrate, .in-player #backStudio, .in-player #closeApp { display: none !important; }
 .in-player .bar:not(:has(#sync:not([hidden]), #space:not([hidden]), #who:not([hidden]))) { display: none; }
 
 /* Inside the phone Player (IC-1015): the permission sheet is the phone's
