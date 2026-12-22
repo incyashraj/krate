@@ -246,7 +246,7 @@ final class AccountPages {
             row(h, Ui.QUESTION, Ui.accent(), "Help and support", null, null, true,
                     v -> StorePages.open(c, "https://krate.tech/help/"));
             row(h, Ui.MAIL, Ui.accent(), "Report a problem", null, null, true,
-                    v -> StorePages.open(c, "https://krate.tech/contact/"));
+                    v -> mailSupport(c, home.state.optString("version", "")));
             groupHeading("About");
             LinearLayout a = group();
             row(a, Ui.INFO, Ui.ink2(), "About Krate", null, home.state.optString("version", ""), true,
@@ -1091,7 +1091,8 @@ final class AccountPages {
             row(g, null, 0, "Privacy Policy", null, null, true, v -> StorePages.open(c, "https://krate.tech/privacy/"));
             row(g, null, 0, "Terms of Use", null, null, true, v -> StorePages.open(c, "https://krate.tech/terms/"));
             row(g, null, 0, "Open source licences", null, null, true, v -> home.push(new Licences()));
-            row(g, null, 0, "Contact support", null, null, true, v -> StorePages.open(c, "https://krate.tech/contact/"));
+            row(g, null, 0, "Help and support", null, null, true, v -> StorePages.open(c, "https://krate.tech/help/"));
+            row(g, null, 0, "Report a problem", null, null, true, v -> mailSupport(c, home.state.optString("version", "")));
             row(g, null, 0, "krate.tech", null, null, true, v -> StorePages.open(c, "https://krate.tech/"));
         }
     }
@@ -1120,6 +1121,26 @@ final class AccountPages {
             }
             body.addView(Ui.outlinePill(c, "See the source", v -> StorePages.open(c, "https://github.com/incyashraj/krate")),
                     Ui.wrap());
+        }
+    }
+
+    /**
+     * Report a problem: an email to a person, with the phone's model, its
+     * Android version and Krate's filled in, as the iPhone's form adds them.
+     * krate.tech/contact is GitHub's public issues, made for people who code;
+     * with no mail app, the help page says how else to reach us.
+     */
+    static void mailSupport(Context c, String version) {
+        String body = "What happened:\n\n\n--\n" + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL
+                + ", Android " + android.os.Build.VERSION.RELEASE + ", Krate " + version + "\n";
+        android.content.Intent mail = new android.content.Intent(android.content.Intent.ACTION_SENDTO,
+                android.net.Uri.parse("mailto:yashraj@krate.tech?subject=" + android.net.Uri.encode("Android: a problem with Krate")
+                        + "&body=" + android.net.Uri.encode(body)));
+        mail.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            c.startActivity(mail);
+        } catch (android.content.ActivityNotFoundException e) {
+            StorePages.open(c, "https://krate.tech/help/#contact");
         }
     }
 }
