@@ -215,7 +215,7 @@ async function whichApp(env, hash) {
   return { record: null, scope: head.customMetadata && head.customMetadata.org ? "org" : "unlisted" };
 }
 
-const TAB_EVENTS = { open: "open", make: "badge" };
+const TAB_EVENTS = { open: "open", make: "badge", opinion: "opinion" };
 
 /// POST /tab {event, app, via}: the Player saying an app opened in a tab
 /// (its first frame is on the screen), or that the person pressed "Make
@@ -245,6 +245,7 @@ export async function tabEvent(request, env, d) {
   // does not hold, so the gallery's counts cannot be fed invented ones.
   const app = await whichApp(env, hash);
   if (!app) return quiet();
+  if (kind === "opinion") return keepOpinion(request, env, hash, app, body, d);
   let maker = app.record ? "other" : "-";
   if (app.record && request.headers.get("authorization")) {
     const identity = await d.verifyGitHub(request, env).catch(() => null);
@@ -284,6 +285,55 @@ export async function tabEvent(request, env, d) {
   return new Response(JSON.stringify({ ok: true, maker: maker === "maker" }), {
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   });
+}
+
+/// The longest answer kept to the ad question.
+export const OPINION_MAX = 500;
+
+/// POST /tab {event: "opinion", app, via, words}: what someone who came from
+/// an ad would make (Plan/growth/ADS-PLAN-2026-12-22). The ad's link is the
+/// app's own link with `?via=ad-1`, so the open is already counted by that
+/// tag; after a while the Player asks "What would you make with this?" in a
+/// small card, and the answer comes here, with no account.
+///
+/// One KV record per person per app per day (`opinion:<day>:<app>:<visitor>`:
+/// a second answer that day replaces the first, at no extra key), and one
+/// Analytics Engine point in the opens' slots with the words as blob14, so
+/// Plan/growth/ads.py reads the counts and the answers per ad with the same
+/// read-only login loop.py uses. Never an address: the visitor is the daily
+/// hash. A bot, a proof run and a team's private app are kept nowhere.
+async function keepOpinion(request, env, hash, app, body, d) {
+  const answer = (status, value) =>
+    new Response(JSON.stringify(value), {
+      status,
+      headers: { "content-type": "application/json", "cache-control": "no-store" },
+    });
+  const words = line(body.words, OPINION_MAX);
+  if (!words) return answer(400, { error: "words", message: "Write something first." });
+  if (app.scope === "org" || body.probe === true || d.isBot(request)) return answer(200, { ok: true });
+  const via = viaOf(body.via);
+  const day = new Date().toISOString().slice(0, 10);
+  const visitor = await d.visitorHash(request, env);
+  const record = {
+    app: hash,
+    name: (app.record && line(app.record.name, 80)) || "",
+    via,
+    words,
+    at: Math.floor(Date.now() / 1000),
+    day,
+    country: String((request.cf && request.cf.country) || "-"),
+    net: d.netOf(request),
+    scope: app.scope,
+  };
+  await env.APPS.put(`opinion:${day}:${hash.slice(0, 16)}:${String(visitor).slice(0, 16)}`, JSON.stringify(record));
+  if (env.USAGE) {
+    env.USAGE.writeDataPoint({
+      blobs: ["opinion", "-", "tab", "ok", "-", day, "-", hash, record.net, "-", via, app.scope, "human", words],
+      doubles: [1],
+      indexes: [visitor],
+    });
+  }
+  return answer(200, { ok: true });
 }
 
 /// What a person can say is wrong with an app, in the Player's words.

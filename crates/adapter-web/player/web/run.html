@@ -120,6 +120,20 @@
   <button class="x" id="keepClose" type="button" aria-label="Not now">&times;</button>
 </div>
 
+<!-- One question for someone who came from an ad (?via=ad-...), once, after
+     they have used the app for a while: what they would make. -->
+<form class="ask" id="ask" hidden aria-labelledby="askTitle" novalidate>
+  <div class="kwords">
+    <b id="askTitle">What would you make with this?</b>
+    <span id="askHow">One line is plenty. No account needed.</span>
+  </div>
+  <div class="askrow" id="askRow">
+    <input id="askWords" maxlength="500" enterkeyhint="send" autocomplete="off" placeholder="A list for my trips, a tracker for..." aria-label="What you would make">
+    <button class="btn dark small" id="askSend" type="submit">Send</button>
+  </div>
+  <a class="btn dark small" id="askMake" href="https://krate.tech/app/" target="_blank" rel="noopener" hidden>Make it</a>
+  <button class="x" id="askClose" type="button" aria-label="Not now">&times;</button>
+</form>
 <!-- What happens after Get Krate, for this device, while the download runs. -->
 <div class="got" id="got" hidden role="status" aria-labelledby="gotTitle">
   <img class="kicon" src="/player/krate-mark-3d-96.png" alt="" width="36" height="36">

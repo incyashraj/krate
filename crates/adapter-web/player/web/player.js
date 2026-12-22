@@ -390,6 +390,7 @@ function opened() {
   report.counted = null;
   beacon('open').then((b) => { report.counted = b; });
   keepLater();
+  askLater();
 }
 
 // ------------------------------------------------------------ keep it
@@ -419,7 +420,7 @@ function keepDone(how) {
   try { localStorage.setItem(keepKey(), how); } catch { /* nothing to remember it in */ }
 }
 function showKeep() {
-  if (document.visibilityState !== 'visible' || !$('reportSheet').hidden || !$('notice').hidden) {
+  if (document.visibilityState !== 'visible' || !$('reportSheet').hidden || !$('notice').hidden || !$('ask').hidden) {
     // Not now: the person is looking elsewhere or reading something else.
     setTimeout(showKeep, 15000);
     return;
@@ -452,6 +453,70 @@ $('keepAdd').onclick = async () => {
 };
 $('keepClose').onclick = () => keepDone('not-now');
 addEventListener('appinstalled', () => { if (report.keep) keepDone('added'); });
+
+// ------------------------------------------------------- the ad question
+// Someone who came from an ad (`?via=ad-1`, Plan/growth/ADS-PLAN-2026-12-22)
+// is asked one thing, once per app, after using it for a while: what they
+// would make. The answer goes to the hub as a /tab event with the ad's tag,
+// beside the open the same tag already counted. Nobody else is ever asked.
+// `?ask_after=<ms>` shortens the wait for proofs.
+const FROM_AD = /^ad([-_]|$)/.test(VIA);
+const ASK_AFTER = (() => {
+  const q = new URLSearchParams(location.search);
+  const n = Number(q.get('ask_after'));
+  return q.has('ask_after') && Number.isFinite(n) && n >= 0 && n <= 120000 ? n : 20000;
+})();
+function askKey() { return `krate-asked:${HASH}`; }
+function askLater() {
+  report.asked = 'not-asked';
+  if (!FROM_AD || !HASH || FILE) return;
+  try { if (localStorage.getItem(askKey())) { report.asked = 'before'; return; } } catch { /* private mode: ask */ }
+  setTimeout(showAsk, ASK_AFTER);
+}
+function showAsk() {
+  if (document.visibilityState !== 'visible' || !$('reportSheet').hidden || !$('notice').hidden || !$('keep').hidden || !$('got').hidden) {
+    // Not now: the person is looking elsewhere or reading something else.
+    setTimeout(showAsk, 15000);
+    return;
+  }
+  $('ask').hidden = false;
+  report.asked = 'shown';
+}
+function askDone(how) {
+  $('ask').hidden = true;
+  report.asked = how;
+  try { localStorage.setItem(askKey(), how); } catch { /* nothing to remember it in */ }
+}
+$('askClose').onclick = () => askDone(report.asked === 'sent' ? 'sent' : 'not-now');
+$('ask').onsubmit = async (e) => {
+  e.preventDefault();
+  const words = $('askWords').value.trim();
+  if (!words) { $('askWords').focus(); return; }
+  const send = $('askSend');
+  send.disabled = true;
+  const me = session();
+  const res = await fetch('/tab', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(me && me.token ? { authorization: `Bearer ${me.token}` } : {}) },
+    body: JSON.stringify({ event: 'opinion', app: HASH, via: VIA, words, ...(params.get('probe') === '1' ? { probe: true } : {}) }),
+  }).catch(() => null);
+  send.disabled = false;
+  if (res && res.ok) {
+    report.asked = 'sent';
+    try { localStorage.setItem(askKey(), 'sent'); } catch { /* nothing to remember it in */ }
+    $('askTitle').textContent = 'Thank you.';
+    $('askHow').textContent = 'You can make it with Krate, in one sentence.';
+    $('askRow').hidden = true;
+    const make = $('askMake');
+    make.href = `${SITE}/app/?via=player&from=${HASH}`;
+    make.onclick = () => { beacon('make'); askDone('sent'); };
+    make.hidden = false;
+  } else {
+    $('askHow').textContent = res && res.status === 429
+      ? 'Too many from here just now. Try again in a minute.'
+      : 'It did not send. Check the connection and try again.';
+  }
+};
 
 /// Ask the browser to keep what the app stores. Granted quietly by Chrome
 /// for a site the person uses, and by Safari for a home screen app.
