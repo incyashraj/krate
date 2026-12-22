@@ -271,7 +271,21 @@ final class Welcome {
             if (mine != run) {
                 return;
             }
-            show(i, mine);
+            if (scene < 0) {
+                show(i, mine);
+            } else {
+                // The scene before fades out first: cut at once, the little
+                // phone and its words sat empty while the next one rose in.
+                for (View v : new View[] {words, sub}) {
+                    v.animate().alpha(0f).setStartDelay(0).setDuration(200).start();
+                }
+                screen.animate().alpha(0f).setStartDelay(0).setDuration(200).withEndAction(() -> {
+                    screen.setAlpha(1f);
+                    if (mine == run) {
+                        show(i, mine);
+                    }
+                }).start();
+            }
             long[] hold = {3600, 3000, 3800, 3000};
             Home.main().postDelayed(() -> loop((i + 1) % 4, mine), hold[i]);
         }
