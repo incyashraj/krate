@@ -64,40 +64,87 @@
   <span class="eye">Privacy</span>
   <h1>What Krate collects, in plain words.</h1>
   <p class="lede">This page is written from the source code, which is public; every claim here can be checked against it.</p>
-  <span class="updated">Last updated 2026-12-21</span>
+  <span class="updated">Last updated 2026-12-22</span>
 </section>
 
 <div class="wrap doc lg">
   <aside class="toc" aria-label="On this page">
     <h6>On this page</h6>
-    <a href="#apps">Apps you run</a>
-    <a href="#usage">Anonymous usage counting</a>
-    <a href="#website">The website</a>
-    <a href="#account">Your account, if you sign in</a>
-    <a href="#claude-connector">The Claude connector</a>
+    <a href="#short">The short version</a>
+    <a href="#apps">Apps you open</a>
     <a href="#phone">Krate on your phone</a>
+    <a href="#website">The website</a>
+    <a href="#account">Your account</a>
+    <a href="#making">Making apps in the browser</a>
+    <a href="#claude-connector">The Claude connector</a>
+    <a href="#usage">Anonymous usage counting</a>
+    <a href="#others">Who else handles it</a>
+    <a href="#how-long">How long it is kept</a>
+    <a href="#rights">Your choices and rights</a>
+    <a href="#children">Children</a>
     <a href="#delete">Deleting your account</a>
     <a href="#questions">Questions</a>
   </aside>
   <article class="prose">
-    <h2 id="apps">Apps you run</h2>
-    <p>Krate apps run in a permission sandbox. An app can only touch what you
-    granted on its consent screen, and the list you approve is the whole list.
-    App data stays on your computer unless the app declares a network or shared
-    capability and you approve it.</p>
+    <h2 id="short">The short version</h2>
+    <p>Krate Labs runs krate.tech, the Krate apps for iPhone and Android, and
+    the hub (hub.krate.tech) that lists and serves the apps people publish.
+    We keep what it takes to run those, and nothing for advertising: no ads,
+    no advertising ids, no tracking across other companies' apps or sites,
+    and we never sell or rent anything about you. You can open apps without
+    an account. If you make one, you can take a copy of what it holds and
+    delete it yourself, from the app or the website, with no email to
+    anyone.</p>
 
-    <h2 id="usage">Anonymous usage counting</h2>
-    <p>The Krate tool counts how many people use it, without learning who they
-    are. What is sent: a random id generated on your machine, the Krate
-    version, the operating system name, and which of a fixed set of actions
-    happened (make, open, publish). What is never sent: app names, prompts,
-    file paths, usernames, email, location, or any hardware identifier. The id
-    is random bytes in a file; deleting the file makes your install a new
-    anonymous one. The first run prints one line explaining this. Our server
-    also notes whether the event came from a home or office connection or from
-    a cloud network, using the network owner's name that Cloudflare provides,
-    so test machines are not counted as people; the address itself is not kept.
-    Turn it off permanently with <code>KRATE_NO_USAGE=1</code>.</p>
+    <h2 id="apps">Apps you open</h2>
+    <p>Every Krate app runs in a permission sandbox. Before it opens, Krate
+    shows what it wants to use (for example the camera, the microphone, the
+    network or its own storage), and it gets only what you allow there. On a
+    phone it asks again every time the app opens. An app's own data stays
+    on your device unless it asked for the network or for shared data and
+    you said yes. Apps are made by the people who publish them, not by us:
+    what an app does with the network you allowed it is between you and its
+    maker, and its page says, in the maker's words, what data it uses.</p>
+
+    <h2 id="phone">Krate on your phone</h2>
+    <p>The Krate app has no ads, no advertising id, no crash reporting
+    service and no third-party code. It talks only to krate.tech and
+    hub.krate.tech, over https. What it sends, and when:</p>
+    <ul>
+      <li><strong>Discover</strong> loads the public list of apps and their
+      pictures. The request carries the age limit set on the phone (for
+      example 13+), so the list only holds apps for that age. Your age itself
+      never leaves the phone.</li>
+      <li><strong>Opening an app</strong> downloads it from the hub, which
+      counts the open the way it counts one in a browser: which app, with the
+      daily visitor code described under <a href="#website">The
+      website</a>, never who you are.</li>
+      <li><strong>Reporting an app</strong> sends the app, the reason you
+      picked and the note you wrote, with the daily visitor code, the country
+      your connection is in, and your account if you are signed in, so we
+      can review it and spot one person sending many reports.</li>
+      <li><strong>Report a problem</strong> (iPhone) sends what you wrote, the
+      email address you give us or your account's, and the phone's model,
+      system version and Krate's version. On Android it opens an email to us
+      instead, which you send yourself.</li>
+      <li><strong>Signing in</strong> works as on the website (below). The
+      hub notes that the sign-in was made on a phone, such as "Krate on
+      iPhone", so you can tell your sign-ins apart in your account.</li>
+      <li><strong>New versions</strong>: if you turn on these notifications,
+      the app asks the hub now and then whether apps in your Library have a
+      newer version, the same request opening their pages makes.</li>
+      <li><strong>Sync</strong> (Android, if you sign in and turn it on): an
+      app's data is encrypted on the phone before it leaves, so the hub holds
+      only ciphertext it cannot read. To let your devices recognise each
+      other, the hub keeps each one's model name, an id Krate makes for it
+      and its public key.</li>
+    </ul>
+    <p>Kept only on the phone: your Library, the age you said, the age limit,
+    the makers you blocked, the reports you sent, your settings, and what
+    each app was allowed. Notifications an app shows are made on the phone
+    itself; there is no push service. Deleting the Krate app removes all of
+    it, except that on iPhone your sign-in stays in the phone's keychain:
+    sign out first to remove that too.</p>
 
     <h2 id="website">The website</h2>
     <p>krate.tech pages send one small event when a page opens: the page path
@@ -108,20 +155,46 @@
     one-way scramble of your connection and browser mixed with a secret that
     changes every day. It lets us count people instead of page loads. It cannot
     be turned back into an address, and it cannot link your visits across days.
-    The address itself is never kept. No cookies, nothing stored on your
-    device, and no third-party analytics. Search crawlers and link previews are
-    counted apart from people.</p>
+    The address itself is never kept. No cookies, no third-party analytics,
+    and nothing stored on your device except the light or dark look you
+    pick and, once you sign in, your sign-in. Search crawlers and link
+    previews are counted apart from people. When you open a published app in
+    a browser while signed in, the hub also knows the open is yours, so a
+    maker's own opens are not counted as other people's and the maker can be
+    told when someone else first opens their app.</p>
 
-    <h2 id="account">Your account, if you sign in</h2>
-    <p>Signing in (with Apple, GitHub, Google or an email link) stores the name,
-    email address and picture that provider gives us, and the apps you
-    publish, because published apps are credited to their publisher and
-    support replies need somewhere to go. Nothing else about your account is
-    read or stored. Each sign-in step is counted as started, finished or
-    failed on our side, without recording who you are, so we can see when
-    signing in breaks. Shared-store data (an app feature you opt into per app) is synced
-    through krate.tech and readable by anyone holding that store's invite
-    code, which the consent screen says before you approve it.</p>
+    <h2 id="account">Your account</h2>
+    <p>You can sign in with Apple, GitHub, Google or a code sent to your
+    email. We keep the name, email address and picture that provider gives
+    us (with Apple, the private relay address if you chose to hide yours),
+    which ways you sign in with, and each sign-in with the kind of device it
+    was made on, so you can see and end them. GitHub is asked only to read
+    your public profile; Google only for your name, email and picture. Each
+    sign-in step is counted as started, finished or failed, without
+    recording who you are, so we can see when signing in breaks.</p>
+    <p>Then, only as you use them: the apps you publish (credited to you, at
+    their links), your messages to support and the reports you send, your
+    conversations in Krate Studio on the web, an AI provider key if you add
+    one (sealed with a key only the hub holds; it is never shown again, only
+    its last four characters), a record of what each build cost, and data an
+    app shares through an invite code you chose to use. Shared data is
+    readable by anyone holding that invite code, which the app's permission
+    sheet says before you allow it.</p>
+
+    <h2 id="making">Making apps in the browser</h2>
+    <p>When you ask Krate Studio on the web, or krate.tech/make, for an app or
+    a change, what you type and any files you attach go to Krate's build
+    service (build.krate.tech), which runs on Fly.io in the United States.
+    The build service sends them to Anthropic, the company that makes Claude,
+    so its AI can write the app; that is the only AI company that receives
+    them, whether the build is on us or on your own key. Anthropic does not
+    use what it receives through its API to train its models. If we ever
+    add another AI provider, this page says so before it is used.</p>
+    <p>The build service keeps each build's record (your account, what you
+    asked for, when, and the finished file) for 30 days so you can download
+    it again; after that it keeps only that a build happened, whose, and
+    when. Your Studio conversations are kept in your account so you can come
+    back to them, until you delete them or your account.</p>
 
     <h2 id="claude-connector">The Claude connector</h2>
     <p>When you add Krate to Claude as a connector and ask it for an app,
@@ -135,8 +208,8 @@
     <p>For each build the hub keeps a short record (your account, the app's
     name, when, and its link) for 30 days, and the times of your builds for
     two days, to count the hourly and daily limits.</p>
-    <p>Claude signs in to Krate with OAuth. You sign in with GitHub, Google
-    or an email link and choose Allow, and the connector may then only build
+    <p>Claude signs in to Krate with OAuth. You sign in with Apple, GitHub,
+    Google or an email link and choose Allow, and the connector may then only build
     apps you ask for and publish them to your account. Claude holds two
     tokens: an access token that lasts one hour, and a refresh token that
     lasts 30 days and is replaced each time it is used. Both are sealed with
@@ -155,34 +228,77 @@
     <a href="/account/#conn">your account</a>: every connected AI app is
     listed there with an End button, and it stops at once.</p>
 
-    <h2 id="phone">Krate on your phone</h2>
-    <p>The Krate Player for iPhone and Android opens the same apps, under
-    the same rules: an app reaches the camera, microphone, location,
-    photos or anything else only after you allow it on the Player's own
-    sheet, and its data stays on the phone unless it asked for the network
-    and you said yes. The Player itself has no ads, no advertising id, no
-    crash upload and no third-party code. Its own screens talk to
-    krate.tech over https, and show your GitHub or Google picture from
-    there if you signed in with one.</p>
-    <p>What it sends, and when: browsing the Store loads the public list of
-    apps and their pictures; opening an app downloads it, and krate.tech
-    counts that open the way it counts one in a browser: which app, with
-    the daily visitor code described above, never who you are; signing in
-    works as on the website (above). If you sign in and turn on sync, an app's
-    data is encrypted on your phone before it leaves, so krate.tech only
-    holds ciphertext it cannot read, and only your own devices can open it.
-    If you report an app, we receive the app, the reason you picked and the
-    note you wrote, so we can review it. If you write to support from
-    the Player, your message carries the phone's model, its system
-    version and Krate's version, to help find the problem. Notifications and reminders an app
-    sets are made on the phone itself; there is no push service and no
-    device id. On iPhone, to tell you a newer version of an app in your
-    library is out, the Player asks krate.tech about those apps now and
-    then, the same request opening their pages makes.</p>
+    <h2 id="usage">Anonymous usage counting</h2>
+    <p>The Krate tool counts how many people use it, without learning who they
+    are. What is sent: a random id generated on your machine, the Krate
+    version, the operating system name, and which of a fixed set of actions
+    happened (make, open, publish). What is never sent: app names, prompts,
+    file paths, usernames, email, location, or any hardware identifier. The id
+    is random bytes in a file; deleting the file makes your install a new
+    anonymous one. The first run prints one line explaining this. Our server
+    also notes whether the event came from a home or office connection or from
+    a cloud network, using the network owner's name that Cloudflare provides,
+    so test machines are not counted as people; the address itself is not kept.
+    Turn it off permanently with <code>KRATE_NO_USAGE=1</code>.</p>
+
+    <h2 id="others">Who else handles it</h2>
+    <p>These companies run parts of Krate for us and get only what that part
+    needs:</p>
+    <ul>
+      <li><strong>Cloudflare</strong> hosts krate.tech and the hub, stores
+      published apps and account records, and keeps the visit counts.</li>
+      <li><strong>Fly.io</strong> runs the build service for apps made in
+      the browser.</li>
+      <li><strong>Anthropic</strong> receives what you ask for and attach when
+      you make an app in the browser (see above).</li>
+      <li><strong>Resend</strong> and <strong>Google (Gmail)</strong> deliver
+      our emails: sign-in codes, welcome emails, and notices about your account
+      and your apps.</li>
+      <li><strong>Apple</strong>, <strong>GitHub</strong> and
+      <strong>Google</strong> sign you in when you pick them, and learn that
+      you signed in to Krate.</li>
+    </ul>
+    <p>Each one handles it under its own privacy terms and only to provide its
+    service to us. We share nothing else with anyone, unless the law makes us,
+    and we would tell you if it did, where the law allows.</p>
+
+    <h2 id="how-long">How long it is kept</h2>
+    <ul>
+      <li>Your account and what it holds: until you delete them.</li>
+      <li>A sign-in: 90 days, or until you sign out or end it.</li>
+      <li>Email sign-in codes and links: 15 minutes.</li>
+      <li>Builds made in the browser: 30 days, then only that a build
+      happened.</li>
+      <li>Visit and usage counts: three months (Cloudflare's limit for
+      them).</li>
+      <li>Reports about an app: kept with the app, so a repeat problem can be
+      seen. Your account comes off the reports you sent when you delete
+      it.</li>
+      <li>After you delete your account: a note that an account was deleted,
+      when, and how many things went, with nothing about you, for 90 days.</li>
+    </ul>
+
+    <h2 id="rights">Your choices and rights</h2>
+    <p>Wherever you live, you can see, take a copy of, correct and delete what
+    we keep about you. Take a copy from <a href="/account/">your account</a>
+    (one file with everything listed above). Your name and picture come from the way you sign in; write to us to correct
+    them. You
+    can end any sign-in or connected AI app from your account, turn off
+    notifications in the Krate app, and stop usage counting with
+    <code>KRATE_NO_USAGE=1</code>. If you live in the UK, the EU or a place
+    with similar laws, you can also object to how we use your data and
+    complain to your data protection authority; we would rather hear from you
+    first.</p>
+
+    <h2 id="children">Children</h2>
+    <p>You must be 13 or older to make a Krate account. We do not knowingly
+    keep information about children under 13, and we delete an account that
+    belongs to one. The Krate app opens apps without an account, and keeps
+    each app to the age the phone allows.</p>
 
     <h2 id="delete">Deleting your account</h2>
     <p>You can delete your Krate account and everything it holds, with no
-    email to anyone. In the iPhone or Android Player: Account, then Delete
+    email to anyone. In the Krate app on iPhone or Android: Account, your name, then Delete
     account. On the web: sign in at <a href="/account/">krate.tech/account</a>
     and choose Delete my account. Before anything goes, it lists exactly
     what will be deleted: your sign-ins, your synced app data, your Studio
@@ -190,13 +306,19 @@
     their links), and the account itself. The same page lets you take a
     copy of everything first. What stays: apps and files on your own devices, an
     organisation's own record of what you did there, reports other people
-    made, payment receipts at Stripe, and counts with nothing about you in
-    them.</p>
+    made, payment receipts at Stripe if you ever paid for a plan we once had,
+    and counts with nothing about you in them. If you signed in with Apple,
+    Krate also tells Apple to end the connection, so Krate leaves the list
+    of apps that use your Apple ID.</p>
 
     <h2 id="questions">Questions</h2>
-    <p>Open an issue at
-    <a href="https://github.com/incyashraj/krate">github.com/incyashraj/krate</a>,
-    the same place the code that this page describes lives.</p>
+    <p>Krate Labs is responsible for what this page describes. Write to <a
+    href="mailto:yashraj@krate.tech">yashraj@krate.tech</a> about anything
+    on it, or to see, correct or delete what we keep; you get a reply from a
+    person. The code this page describes is public at <a
+    href="https://github.com/incyashraj/krate">github.com/incyashraj/krate</a>.
+    If this page changes in a way that matters, we update the date at the
+    top and tell signed-in people before it applies.</p>
 
     <a class="back" href="/">&larr; Back to krate.tech</a>
   </article>

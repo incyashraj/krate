@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Help with the Krate app on iPhone and Android: opening apps, permissions, age limits, reporting and blocking, your data and your account, and how to reach us." />
+  <link rel="canonical" href="https://krate.tech/help/" />
+  <meta property="og:title" content="Krate: help with the phone app" />
+  <meta property="og:description" content="Help with the Krate app on iPhone and Android: opening apps, permissions, age limits, reporting and blocking, your data and your account, and how to reach us." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://krate.tech/help/" />
+  <meta property="og:image" content="https://krate.tech/og-v5.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <title>Krate: help with the phone app</title>
+  <link rel="icon" href="/krate-favicon.png" />
+  <link rel="apple-touch-icon" href="/krate-favicon.png" />
+<meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#08080a" media="(prefers-color-scheme: dark)">
+<script>(() => { const d = document.documentElement; d.classList.add('js'); let t = null; try { t = localStorage.getItem('krate-theme'); } catch (e) {} if (t !== 'light' && t !== 'dark') t = null; d.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); })();</script>
+<link rel="preload" href="/fonts/geist-var-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/kit/site.css">
+<style>
+.ph .updated { display: block; margin-top: 16px; }
+.lg { margin-top: 64px; padding-bottom: 8px; }
+.lg .toc { padding-top: 6px; }
+.lg .prose { max-width: 680px; }
+.lg .prose > h2:first-child { margin-top: 0; }
+.lg .prose .back { display: inline-flex; align-items: center; gap: 6px; margin-top: 44px; font-size: 14.5px; font-weight: 500; color: var(--ink-2); text-decoration: none; }
+.lg .prose .back:hover { color: var(--ink); }
+@media (pointer: coarse) { .lg .prose .back { min-height: 44px; } }
+@media (max-width: 680px) { .lg { margin-top: 40px; } .lg .prose h2 { margin-top: 44px; font-size: 23px; } }
+</style>
+</head>
+<body>
+<header class="hd">
+  <a class="brand" href="/"><img src="/krate-mark-3d-96.png" alt="" width="26" height="26">Krate</a>
+  <nav class="menu" id="menu" aria-label="Main">
+    <a class="mi" href="/" data-set="product">Product</a>
+    <a class="mi" href="/studio/" data-set="studio">Studio</a>
+    <a class="mi" href="/cloud/" data-set="apps">Apps</a>
+    <a class="mi" href="/docs/" data-set="docs">Docs</a>
+    <a class="mi" href="/download/">Download</a>
+    <div class="drawer" id="drawer" role="menu">
+      <div class="set" data-set="product"><a href="/">Overview</a><a href="/reports/">Measurements</a><a href="/progress/">Progress</a><a href="/faq/">Questions</a><a href="https://github.com/incyashraj/krate/releases" target="_blank" rel="noopener">Changelog <span class="ext">↗</span></a></div>
+      <div class="set" data-set="studio"><a href="/studio/">Krate Studio</a><a href="/app/">Make an app in your browser</a><a href="/download/">Download Studio</a></div>
+      <div class="set" data-set="apps"><a href="/cloud/">Apps</a><a href="/open/">Received an app?</a><a href="/publish/">Publish an app</a><a href="/docs/organisations.html">For teams</a></div>
+      <div class="set" data-set="docs"><a href="/docs/">Docs</a><a href="/docs/quickstart.html">Quickstart</a><a href="/docs/pages/make-an-app-with-ai.html">Make an app with AI</a><a href="https://github.com/incyashraj/krate" target="_blank" rel="noopener">GitHub <span class="ext">↗</span></a><a href="https://discord.gg/XaEegAxDCb" target="_blank" rel="noopener">Discord <span class="ext">↗</span></a></div>
+    </div>
+  </nav>
+  <div class="hr">
+    <button class="thm" id="thm" aria-label="Switch between light and dark"><svg class="sun" width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="9" cy="9" r="3.4"/><path d="M9 1.8v1.6M9 14.6v1.6M1.8 9h1.6M14.6 9h1.6M3.9 3.9l1.1 1.1M13 13l1.1 1.1M3.9 14.1L5 13M13 5l1.1-1.1"/></svg><svg class="moon" width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M15.2 11.2A6.6 6.6 0 0 1 6.8 2.8a6.6 6.6 0 1 0 8.4 8.4z"/></svg></button>
+    <a class="signin" href="/login/">Sign in</a>
+    <a class="cta" href="/app/">Try Krate</a>
+    <button class="burger" id="burger" aria-label="Menu" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 6.5h12M3 11.5h12"/></svg></button>
+  </div>
+</header>
+<nav class="mnav" id="mnav" aria-label="Menu">
+  <h6>Krate</h6><a href="/">Overview</a><a href="/studio/">Studio</a><a href="/app/">Make an app in your browser</a><a href="/cloud/">Apps</a><a href="/docs/organisations.html">For teams</a><a href="/download/">Download</a>
+  <h6>Help</h6><a href="/docs/">Docs</a><a href="/faq/">Questions</a><a href="/open/">Received an app?</a><a href="/contact/">Contact</a><a href="/login/">Sign in</a>
+</nav>
+
+<main>
+<section class="ph sm l wrap">
+  <span class="eye">Help</span>
+  <h1>Help with Krate on your phone.</h1>
+  <p class="lede">Krate opens mini apps and games that people make and
+  publish. Here is how it works on iPhone and Android, and how to reach us
+  when something is wrong.</p>
+  <span class="updated">Last updated 2026-12-22</span>
+</section>
+
+<div class="wrap doc lg">
+  <aside class="toc" aria-label="On this page">
+    <h6>On this page</h6>
+    <a href="#contact">Contact us</a>
+    <a href="#open">Opening an app</a>
+    <a href="#wont-open">When an app won't open</a>
+    <a href="#permissions">What an app can use</a>
+    <a href="#report">Reporting and blocking</a>
+    <a href="#age">Age limits</a>
+    <a href="#data">An app's data</a>
+    <a href="#notifications">Notifications</a>
+    <a href="#account">Your account</a>
+  </aside>
+  <article class="prose">
+    <h2 id="contact">Contact us</h2>
+    <p>In the Krate app, go to Account, then Report a problem. Say what
+    happened and we write back to your email. Or email
+    <a href="mailto:yashraj@krate.tech">yashraj@krate.tech</a>. A person
+    reads every message.</p>
+    <p>To report one app, use Report on its page, or touch and hold the top
+    of the screen while it is open (see <a href="#report">Reporting and
+    blocking</a>).</p>
+
+    <h2 id="open">Opening an app</h2>
+    <ul>
+      <li><strong>From Discover:</strong> tap Open on any app, or tap its
+      picture to read its page first: what it does, who made it, its age
+      rating and what it can use.</li>
+      <li><strong>From a link:</strong> tap a Krate link someone sent you
+      (krate.tech/a/... or hub.krate.tech/a/...) and it opens in Krate. You
+      can also paste a link on Home.</li>
+      <li><strong>From a file:</strong> on iPhone, tap the file button on
+      Home and pick a .krate file from Files, or open one sent in a chat.
+      It opens if it is on Krate.</li>
+    </ul>
+    <p>Every app you open is kept in Library, so it is one tap away next
+    time. To close an app, touch and hold the top of its screen, then
+    Close.</p>
+
+    <h2 id="wont-open">When an app won't open</h2>
+    <ul>
+      <li><strong>"Krate can't reach the internet":</strong> apps load from
+      Krate each time. Check Wi-Fi or mobile data and try again.</li>
+      <li><strong>"Rated ... +":</strong> the app is rated above the age
+      limit on this phone. See <a href="#age">Age limits</a>.</li>
+      <li><strong>"You blocked ...":</strong> you blocked its maker. You can
+      unblock them right there, or in Account, Content and safety.</li>
+      <li><strong>"Opens in Safari":</strong> the app was shared by link but
+      is not listed in Discover yet, so on iPhone it opens on Krate's
+      website instead.</li>
+      <li><strong>"This link doesn't lead to an app":</strong> the app was
+      taken down or the link is cut short. Ask whoever sent it for the
+      link again.</li>
+    </ul>
+    <p>If an app opens and then stops working, touch and hold the top of
+    its screen and tap Restart. If that does not help, tell us from
+    Report a problem.</p>
+
+    <h2 id="permissions">What an app can use</h2>
+    <p>Before an app opens, Krate shows what it wants to use, such as the
+    camera, the microphone, your location or the network. Tap Allow and
+    open, or Cancel. Krate asks again every time the app opens, and the app
+    gets only what you allowed. Your phone may also ask once for Krate
+    itself; you can change that any time in the phone's Settings, Krate.</p>
+    <p>To see what each app was allowed the last time, go to Account, then
+    Apps and permissions.</p>
+
+    <h2 id="report">Reporting and blocking</h2>
+    <p>Every app on Krate is checked before it is listed. If one looks
+    wrong, report it: tap Report on its page, or touch and hold the top of
+    the screen while it is open, then Report. Pick a reason and add a note
+    if you like. No account is needed. A reported app comes off the list
+    while we look at it.</p>
+    <p>On the same sheet you can block the app's maker. Their apps are hidden
+    on this phone and their links don't open. You can see and undo blocks in
+    Account, Content and safety, Blocked makers.</p>
+
+    <h2 id="age">Age limits</h2>
+    <p>Every app has an age rating, from 4+ to 18+, made from the maker's
+    answers about scary parts, adult themes, chatting with strangers and
+    spending money. The first time an app is rated above 13+, Krate asks
+    your age once; the answer stays on your phone. After that Krate opens
+    only apps for your age.</p>
+    <p>To lower the limit, for example on a child's phone, go to Account,
+    Content and safety, Open apps rated up to. It never goes above the age
+    you said.</p>
+
+    <h2 id="data">An app's data</h2>
+    <p>Apps keep their settings, saved work and files on your phone. To see
+    how much, or to clear one app's data, go to Account, then Storage. To
+    take an app out of your Library, open it from Apps and permissions and
+    tap Remove from Library. Deleting the Krate app removes everything apps
+    kept on the phone.</p>
+
+    <h2 id="notifications">Notifications</h2>
+    <p>Go to Account, then Notifications. You can switch on word of new
+    versions of apps in your Library and, if you publish apps, word when one
+    is listed. Krate never sends advertising.</p>
+
+    <h2 id="account">Your account</h2>
+    <p>You don't need an account to open apps. An account lets you see the
+    apps you publish at krate.tech, with every version, on any device. Sign
+    in from Account with Apple, GitHub, Google or a code sent to your
+    email.</p>
+    <p>To delete your account, go to Account, tap your name, then Delete
+    account. It lists exactly what is deleted before anything goes. Apps
+    you opened keep working without an account. What Krate keeps and why is
+    on the <a href="/privacy/">privacy page</a>; the rules are in the
+    <a href="/terms/">terms</a>.</p>
+
+    <a class="back" href="/">&larr; Back to krate.tech</a>
+  </article>
+</div>
+</main>
+
+<footer class="foot">
+  <div class="fm"><img src="/krate-mark-3d-96.png" alt="Krate" width="30" height="30"></div>
+  <div><h5>Krate</h5><a href="/studio/">Studio</a><a href="/app/">Make in your browser</a><a href="/cloud/">Apps</a><a href="/docs/organisations.html">For teams</a><a href="/download/">Download</a><a href="/about/">About</a></div>
+  <div><h5>Developers</h5><a href="/docs/">Docs</a><a href="/docs/quickstart.html">Quickstart</a><a href="https://github.com/incyashraj/krate" target="_blank" rel="noopener">GitHub</a><a href="https://discord.gg/XaEegAxDCb" target="_blank" rel="noopener">Discord</a><a href="https://github.com/incyashraj/krate/releases" target="_blank" rel="noopener">Changelog</a></div>
+  <div><h5>Ship an app</h5><a href="/how-to-distribute-a-desktop-app.html">Ship a desktop app</a><a href="/krate-vs-electron.html">Krate vs Electron</a><a href="/krate-vs-tauri.html">Krate vs Tauri</a><a href="/electron-alternatives.html">Electron alternatives</a><a href="/answers/">All answers</a><a href="/facts/">Facts</a></div>
+  <div><h5>Help</h5><a href="/faq/">Questions</a><a href="/open/">Received an app?</a><a href="/contact/">Contact</a><a href="/account/">Account</a></div>
+  <div><h5>Terms &amp; policies</h5><a href="/terms/">Terms</a><a href="/privacy/">Privacy</a><a href="/security/">Security</a><a href="/copyright/">Copyright</a><a href="/reports/">Measurements</a></div>
+  <div class="copy"><span>Krate © 2026 Krate Labs</span><span>Player and .krate format open source, MIT or Apache-2.0 · Studio and hub BSL 1.1</span></div>
+</footer>
+<script src="/kit/site.js"></script>
+<script>
+// One anonymous page view -- the page name and the day, to our own hub.
+// The page and the site you came from, by name; no cookie (see /privacy/).
+(function () {
+  try {
+    fetch("https://hub.krate.tech/view", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ page: location.pathname, ref: document.referrer }),
+      keepalive: true,
+      mode: "cors",
+    }).catch(function () {});
+  } catch (e) {}
+})();
+</script>
+<script>
+// A click on a download link, counted like a page view: which page, which
+// system. Nothing about the person (see /privacy/).
+(function () {
+  try {
+    document.addEventListener("click", function (e) {
+      var a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+      if (!a) return;
+      var h = a.getAttribute("href") || "";
+      if (!/releases\/(download|latest)|\.(dmg|exe|msi|AppImage|zip|tar\.gz)(\?|$)/i.test(h)) return;
+      var os = /\.dmg|darwin|mac/i.test(h) ? "mac" : /\.exe|\.msi|windows/i.test(h) ? "windows" : /AppImage|linux/i.test(h) ? "linux" : "-";
+      fetch("https://hub.krate.tech/view", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ page: location.pathname, event: "download", os: os }),
+        keepalive: true, mode: "cors",
+      }).catch(function () {});
+    }, true);
+  } catch (e) {}
+})();
+</script>
+</body>
+</html>
