@@ -2433,10 +2433,10 @@ impl Phase3GuiHost {
                             // Compare against the canvas size BEFORE the
                             // resize: anything beyond it is space that only
                             // exists now.
-                            frame.content_in_margin(
-                                before.0.max(0.0) as u32,
-                                before.1.max(0.0) as u32,
-                            )
+                            let (old_w, old_h) =
+                                (before.0.max(0.0) as u32, before.1.max(0.0) as u32);
+                            frame.content_in_margin(old_w, old_h)
+                                || frame.content_recentered(old_w, old_h)
                         });
                     if painted_margin {
                         crate::usability::Observation::Held

@@ -6328,9 +6328,14 @@ required = true
         let forged_path = dir.path().join("forged.krate");
         fs::write(&forged_path, &forged).expect("write forged");
 
+        // Refused either way: by Krate's count check, or, since zip 9.10, by
+        // the parser itself, which now holds the declared count to the
+        // entries it reads. What must never happen is the bundle opening.
         let err = open(&forged_path).expect_err("a claimed extra record must be refused");
+        let said = err.to_string();
         assert!(
-            err.to_string().contains("names the same file twice"),
+            said.contains("names the same file twice")
+                || said.contains("not a valid .krate bundle"),
             "got: {err}"
         );
     }

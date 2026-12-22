@@ -137,6 +137,10 @@ jobs:
             ~/.cargo/git
             target/
           key: ${{ runner.os }}-phones-${{ hashFiles('**/Cargo.lock') }}
+      # The lint builds krate-home and krate-wall as components first: the
+      # Players embed them (K-1436), so it needs cargo component too.
+      - name: Install cargo-component
+        run: cargo install cargo-component --locked --version 0.21.1
       - name: Lint the phone code on its own targets
         run: sh scripts/lint-phones.sh ${{ matrix.phone }}
 

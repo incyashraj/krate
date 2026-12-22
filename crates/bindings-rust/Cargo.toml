@@ -84,4 +84,4 @@ dlmalloc = { version = "0.2", features = ["global"] }
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 # An independent reader for what `sheets::write_xlsx` produces (MIT; the
 # reader `krate port` already uses).
-calamine = "0.38"
+calamine = "0.39"

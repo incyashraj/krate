@@ -2,6 +2,13 @@
 # Path to the advisory database; fetched on first run.
 version = 2
 ignore = [
+    # curve25519-dalek's AVX-512 backend miscomputes some scalar
+    # multiplications. That backend is built only on a nightly compiler;
+    # Krate builds on stable (rust-toolchain.toml), which uses the serial or
+    # AVX2 backend, both unaffected. It reaches us through hpke ->
+    # x25519-dalek 2 (krate-orgkeys), which pins curve25519-dalek 4. Drop
+    # this when hpke moves to x25519-dalek 3.
+    "RUSTSEC-2026-0620",
     # paste is archived, not vulnerable. It reaches us only through nokhwa,
     # the Windows/Linux camera backend, as a proc-macro used at compile time.
     # Drop this when nokhwa moves off it.

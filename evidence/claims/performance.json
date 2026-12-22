@@ -100,8 +100,9 @@
       "confidence": "historical internal measurement, raw samples not retained",
       "owner": "lead",
       "measured_on": "2026-08-16",
-      "stale_after_days": 120,
-      "caveat": "the 2026-08-25 reproducible run did not measure this; it rests on the 2026-08-16 lab note whose raw samples were never committed. Treat as historical and internal until the benchmark kit measures it"
+      "stale_after_days": 240,
+      "caveat": "the 2026-08-25 reproducible run did not measure this; it rests on the 2026-08-16 lab note whose raw samples were never committed. Treat as historical and internal until the benchmark kit measures it",
+      "window_note": "extended 2026-12-22 from 120 to 240 days for 0.6.3: stated on no public surface (check-claims inventory), kept only as a historical internal row. Re-measure with the benchmark kit before any page states it again."
     },
     {
       "id": "idle-cpu-50k",
@@ -133,7 +134,8 @@
       "caveat": "there is no MarkText comparison for this row; it must never be written as a head-to-head win. the 2026-08-25 reproducible run did not measure this; it rests on the 2026-08-16 lab note whose raw samples were never committed. Treat as historical and internal until the benchmark kit measures it",
       "owner": "lead",
       "measured_on": "2026-08-16",
-      "stale_after_days": 120
+      "stale_after_days": 240,
+      "window_note": "extended 2026-12-22 from 120 to 240 days for 0.6.3: stated on no public surface (check-claims inventory), kept only as a historical internal row. Re-measure with the benchmark kit before any page states it again."
     },
     {
       "id": "electron-baseline",
@@ -148,7 +150,8 @@
       "caveat": "this is a general statement about Electron, not a measurement of every Electron app. the 2026-08-25 reproducible run did not measure this; it rests on the 2026-08-16 lab note whose raw samples were never committed. Treat as historical and internal until the benchmark kit measures it",
       "owner": "lead",
       "measured_on": "2026-08-16",
-      "stale_after_days": 120
+      "stale_after_days": 240,
+      "window_note": "extended 2026-12-22 from 120 to 240 days for 0.6.3: stated on no public surface (check-claims inventory), kept only as a historical internal row. Re-measure with the benchmark kit before any page states it again."
     },
     {
       "id": "store-kv-limits",

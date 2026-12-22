@@ -3542,6 +3542,13 @@ function planAnsweredAway(S, P, answer, err) {
     if (window.__paintDrawerSessions) window.__paintDrawerSessions();
     return;
   }
+  if (!err && answer && answer.reply) {
+    S.messages.push({ who: "KRATE", body: String(answer.reply), files: [], when: Math.floor(Date.now() / 1000) });
+    S.planningSaved = null;
+    persistSession(S);
+    if (window.__paintDrawerSessions) window.__paintDrawerSessions();
+    return;
+  }
   if (!err && answer && answer.ask && answer.ask.length && P.rounds < 1) {
     P.rounds += 1;
     P.lastQuestions = answer.ask;
@@ -3577,6 +3584,19 @@ function cannotMessage(answer) {
     instead,
     body: instead ? `${said}\n\nWhat Krate can make instead: ${instead}.` : said,
   };
+}
+
+/* The plan step's answer to words that asked for no app (K-1502): said
+ * plainly, with no Build it, and the box open for what they want to make. */
+function showReply(text) {
+  clearAnsweredActions();
+  say("KRATE", String(text || "").trim(), null, { variant: "ask", actions: [] });
+  state.planning = null;
+  setIdleNote("");
+  show("idle");
+  unlockComposer("Describe an app to make…");
+  $("send").disabled = false;
+  persist();
 }
 
 /* Said as its own answer, calmly: the reason, and the one thing that can
@@ -3653,6 +3673,12 @@ async function runPlanInner() {
     // build -- which `create` refused a second later, in Plan mode too.
     if (answer.cannot) {
       showCannot(answer);
+      return;
+    }
+    // Not a request at all (K-1502): a question, a greeting, "start the
+    // design". The AI answered it; nothing is built and nothing is spent.
+    if (answer.reply) {
+      showReply(answer.reply);
       return;
     }
     if (answer.ask && answer.ask.length && state.planning.rounds < 1) {

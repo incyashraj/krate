@@ -99,6 +99,18 @@ def pins(root: pathlib.Path, want: str) -> list[str]:
         if hit and hit.group(1) != want:
             problems.append(f"{lock} has {crate} at {hit.group(1)}, workspace says {want}")
 
+    # The fuzz workspace's lock, which the nightly builds with --locked. It
+    # stayed at 0.5.5 through 0.6.0, 0.6.1 and 0.6.2, and every fuzz nightly
+    # failed fetching dependencies for a month while this check said ok.
+    fuzz = root / "fuzz" / "Cargo.lock"
+    if fuzz.exists():
+        hit = re.search(r'^name = "krate-bundle"\nversion = "([^"]+)"', fuzz.read_text(), re.M)
+        if hit and hit.group(1) != want:
+            problems.append(
+                f"fuzz/Cargo.lock has krate-bundle at {hit.group(1)}, workspace says {want}\n"
+                f"    fix: (cd fuzz && cargo update -w --offline)"
+            )
+
     # Every app's own lock. This is the one that cost a CI round: 64 files,
     # each pinning the SDK, each built with --locked.
     stale = []

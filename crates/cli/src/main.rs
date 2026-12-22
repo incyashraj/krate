@@ -12230,6 +12230,15 @@ fn plan_prompt(request: &str, attached_line: &str) -> String {
         "A person asked for a desktop app in these words:\n\n{request}\n\n{attached_line}\n\n\
          You are deciding whether this is ready to build. Reply with EXACTLY ONE json object \
          and nothing else -- no prose, no code fences.\n\n\
+         First: do these words ask for an app at all? A question about Krate or how to use \
+         it (\"how do I build without AI?\", \"can it make games?\"), a greeting, a test, or \
+         an instruction that names nothing to make (\"start\", \"start the design\", \"go\") \
+         is not a request, and inventing an app for it spends the person's build on \
+         something they never asked for. Then reply:\n\
+         {{\"reply\": \"a short, friendly answer in the person's own language: answer the \
+         question if there is one, and ask what app they would like to make\"}}\n\
+         Anything that names a thing to make, however briefly (\"a calculator\", \"chess\"), \
+         IS a request: never reply to it this way.\n\n\
          Ask a question ONLY about something that cannot be changed after v1 or that \
          decides what the app may touch: does it need the network, a folder, the camera, \
          or the microphone; whose data it holds; who it is for, if that is unclear. \
@@ -12532,7 +12541,7 @@ fn explain_answer(text: &str, provider: &str) -> Result<String> {
 /// "plan" key. Agents wrap answers in prose and code fences no matter what
 /// the prompt says; the contract survives by extraction, not by trust.
 fn extract_plan_json(text: &str) -> Option<String> {
-    extract_json_with(text, &["ask", "plan", "cannot"])
+    extract_json_with(text, &["ask", "plan", "cannot", "reply"])
 }
 
 /// The first JSON object in an AI's output that carries one of `keys`, in
@@ -31477,6 +31486,23 @@ mod refusal_tests {
         assert!(extract_plan_json(planned).is_some());
         assert!(agent_failure_reason_in(asked).is_none());
         assert!(agent_failure_reason_in(planned).is_none());
+    }
+
+    /// K-1502: a question is answered, not planned into an app. The reply
+    /// is read as the plan step's answer, and the prompt offers it.
+    #[test]
+    fn a_question_gets_a_reply_not_a_plan() {
+        let replied = r#"{"reply":"Krate makes the app with an AI. What would you like to make?"}"#;
+        let json = extract_plan_json(replied).expect("a reply is an answer");
+        let value: serde_json::Value = serde_json::from_str(&json).expect("json");
+        let held = super::plan_held_to_create(value);
+        assert!(held["reply"].as_str().is_some_and(|r| r.contains("make")));
+        assert!(held.get("plan").is_none(), "a reply never becomes a plan");
+        let prompt = super::plan_prompt("How to build without AI?", "Nothing is attached.");
+        assert!(
+            prompt.contains("{\"reply\":"),
+            "the plan prompt offers the reply form"
+        );
     }
 }
 

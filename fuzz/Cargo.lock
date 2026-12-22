@@ -440,14 +440,14 @@ dependencies = [
 
 [[package]]
 name = "krate-adapter-common"
-version = "0.5.5"
+version = "0.6.3"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "krate-bundle"
-version = "0.5.5"
+version = "0.6.3"
 dependencies = [
  "crc32fast",
  "krate-http",
@@ -461,6 +461,7 @@ dependencies = [
  "thiserror",
  "ureq",
  "wasmparser",
+ "windows-sys 0.61.2",
  "zip",
 ]
 
@@ -477,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "krate-http"
-version = "0.5.5"
+version = "0.6.3"
 dependencies = [
  "rustls",
  "rustls-platform-verifier",
@@ -490,7 +491,7 @@ dependencies = [
 
 [[package]]
 name = "krate-manifest"
-version = "0.5.5"
+version = "0.6.3"
 dependencies = [
  "krate-adapter-common",
  "serde",
@@ -500,7 +501,7 @@ dependencies = [
 
 [[package]]
 name = "krate-policy"
-version = "0.5.5"
+version = "0.6.3"
 dependencies = [
  "krate-adapter-common",
  "krate-manifest",
@@ -808,9 +809,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.151"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -837,6 +838,16 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "digest",
+ "sha2-asm",
+]
+
+[[package]]
+name = "sha2-asm"
+version = "0.6.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b845214d6175804686b2bd482bcffe96651bb2d1200742b712003504a2dac1ab"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

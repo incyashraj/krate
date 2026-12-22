@@ -887,6 +887,55 @@ impl FrameBuffer {
         margin.iter().any(|p| *p != first)
     }
 
+    /// Whether the picture moved to the middle of the grown window.
+    ///
+    /// The margin test alone failed every app that draws on a plain ground
+    /// and keeps its subject centred: a GPU cube redrawn at 860x620 sits in
+    /// the new middle with only clear colour around it, which reads as an
+    /// empty margin (krate-gpu-probe, red in CI since 2026-12-15). A layout
+    /// pinned to the old size keeps its content centred on the OLD rect, so
+    /// where the content's middle sits tells the two apart.
+    pub fn content_recentered(&self, old_width: u32, old_height: u32) -> bool {
+        if self.width <= old_width && self.height <= old_height {
+            return false;
+        }
+        let mut counts: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
+        for p in &self.pixels {
+            *counts.entry(*p).or_default() += 1;
+        }
+        let Some((&ground, _)) = counts.iter().max_by_key(|(_, n)| **n) else {
+            return false;
+        };
+        let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0u32, 0u32);
+        for y in 0..self.height {
+            for x in 0..self.width {
+                let i = (y as usize) * (self.width as usize) + x as usize;
+                if self.pixels.get(i).is_some_and(|p| *p != ground) {
+                    x0 = x0.min(x);
+                    y0 = y0.min(y);
+                    x1 = x1.max(x);
+                    y1 = y1.max(y);
+                }
+            }
+        }
+        if x0 == u32::MAX {
+            return false;
+        }
+        let middle = ((x0 + x1) as f32 / 2.0, (y0 + y1) as f32 / 2.0);
+        let far = |c: (f32, f32)| ((middle.0 - c.0).powi(2) + (middle.1 - c.1).powi(2)).sqrt();
+        let new_middle = (
+            (self.width - 1) as f32 / 2.0,
+            (self.height - 1) as f32 / 2.0,
+        );
+        let old_middle = (
+            (old_width.saturating_sub(1)) as f32 / 2.0,
+            (old_height.saturating_sub(1)) as f32 / 2.0,
+        );
+        // Clearly nearer the new middle than the old one: a few pixels of
+        // slack so a rounding difference is never read as following.
+        far(new_middle) + 4.0 < far(old_middle)
+    }
+
     pub fn has_content(&self) -> bool {
         let mut iter = self.pixels.iter();
         let Some(first) = iter.next() else {
@@ -1013,6 +1062,34 @@ mod tests {
             responsive.content_in_margin(4, 4),
             "a responsive layout paints into the space that appeared"
         );
+    }
+
+    /// A subject kept in the middle of a plain ground follows the window
+    /// even though the new margin is only ground; a pinned one does not.
+    #[test]
+    fn a_centred_subject_on_a_plain_ground_follows_the_window() {
+        let (w, h) = (86u32, 62u32);
+        let square = |cx: u32, cy: u32| -> FrameBuffer {
+            let mut pixels = vec![0xFF_10_10_10u32; (w * h) as usize];
+            for y in cy - 5..cy + 5 {
+                for x in cx - 5..cx + 5 {
+                    pixels[(y * w + x) as usize] = 0xFF_E0_40_40;
+                }
+            }
+            FrameBuffer::new(w, h, pixels)
+        };
+        // Grown from 64x48: centred in the new window.
+        let followed = square(43, 31);
+        assert!(
+            !followed.content_in_margin(64, 48),
+            "the margin is only ground"
+        );
+        assert!(followed.content_recentered(64, 48));
+        // Still centred where the old 64x48 window's middle was.
+        let pinned = square(32, 24);
+        assert!(!pinned.content_recentered(64, 48));
+        // A frame that did not grow says nothing.
+        assert!(!followed.content_recentered(w, h));
     }
 
     fn frame(width: u32, height: u32, fill: u32) -> FrameBuffer {
