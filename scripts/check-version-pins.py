@@ -111,6 +111,23 @@ def pins(root: pathlib.Path, want: str) -> list[str]:
                 f"    fix: (cd fuzz && cargo update -w --offline)"
             )
 
+    # The site's facts for AI agents, generated from the changelog. The 0.6.3
+    # bump left them saying 0.6.2, and the only check was in the site deploy,
+    # which then failed on every push that day while the old site stayed up.
+    # A pre-release has no changelog heading of its own, so only a release
+    # is held to it.
+    if re.fullmatch(r"\d+\.\d+\.\d+", want):
+        for name in ("llms.txt", "llms-full.txt"):
+            facts = root / "docs" / "landing" / name
+            if not facts.exists():
+                continue
+            hit = re.search(r"^- Current release: Krate (\S+) ", facts.read_text(), re.M)
+            if hit and hit.group(1) != want:
+                problems.append(
+                    f"docs/landing/{name} says the current release is {hit.group(1)}, workspace says {want}\n"
+                    f"    fix: python3 scripts/public_facts.py && python3 scripts/build-answer-pages.py"
+                )
+
     # Every app's own lock. This is the one that cost a CI round: 64 files,
     # each pinning the SDK, each built with --locked.
     stale = []
@@ -156,6 +173,13 @@ def self_test() -> int:
         if not any("app lockfile" in p for p in caught):
             print("self-test: a stale app lock was NOT caught")
             return 1
+        # The site's facts behind the release are caught too.
+        (fake / "docs/landing").mkdir(parents=True)
+        (fake / "docs/landing/llms.txt").write_text("# Krate\n\n- Current release: Krate 9.9.8 (2026-01-01).\n")
+        if not any("llms.txt says the current release is 9.9.8" in p for p in pins(fake, "9.9.9")):
+            print("self-test: llms.txt naming an older release was NOT caught")
+            return 1
+        (fake / "docs/landing/llms.txt").write_text("# Krate\n\n- Current release: Krate 9.9.9 (2026-01-02).\n")
         # And a tree where everything agrees must be silent, or the checker
         # is just noise that people learn to ignore.
         (fake / "apps/one/Cargo.lock").write_text('[[package]]\nname = "krate"\nversion = "9.9.9"\n')
@@ -164,7 +188,7 @@ def self_test() -> int:
             return 1
 
     print(f"self-test: ok -- {want} agrees everywhere, a stale app lock is caught, "
-          "and an agreeing tree is silent")
+          "and so are llms.txt behind the release, and an agreeing tree is silent")
     return 0
 
 
