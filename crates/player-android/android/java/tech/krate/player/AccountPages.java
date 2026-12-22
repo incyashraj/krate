@@ -76,6 +76,12 @@ final class AccountPages {
             return true;
         }
 
+        /** Storage's size on this page follows the library, as Storage's own page does. */
+        @Override
+        boolean usesLibrary() {
+            return true;
+        }
+
         @Override
         void shown() {
             if (Account.signedIn() && !asked) {
@@ -404,11 +410,22 @@ final class AccountPages {
         b.setContentDescription("Continue with " + b.getText());
     }
 
-    private static void start(Home home, String way) {
-        String why = Account.start(home.activity, way);
-        if (why != null) {
-            home.toast(why);
-        }
+    /**
+     * GitHub, Google or Apple, in the browser -- once the hub answers.
+     * Offline, the browser would open on a page that cannot load (or on its
+     * own first-run screens), so Krate says so here instead.
+     */
+    private static void start(final Home home, final String way) {
+        Net.get("/health", (code, o) -> {
+            if (code == 0) {
+                home.toast("Krate can't reach the internet. Check Wi-Fi or mobile data.");
+                return;
+            }
+            String why = Account.start(home.activity, way);
+            if (why != null) {
+                home.toast(why);
+            }
+        });
     }
 
     static EditText field(Context c, String hint) {

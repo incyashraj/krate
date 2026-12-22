@@ -346,18 +346,22 @@ final class Menu {
                 text.append("• ").append(use);
             }
         }
-        new android.app.AlertDialog.Builder(activity)
+        android.app.AlertDialog.Builder ask = new android.app.AlertDialog.Builder(activity)
                 .setTitle(name + " can use")
                 .setMessage(text.toString())
-                .setPositiveButton("Ask again",
-                        new android.content.DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(android.content.DialogInterface d, int w) {
-                                close(activity, true);
-                            }
-                        })
-                .setNegativeButton("Done", null)
-                .show();
+                .setNegativeButton("Done", null);
+        // Asking again means opening the app again; an app that uses
+        // nothing has nothing to ask.
+        if (list.length > 0) {
+            ask.setPositiveButton("Restart and ask again",
+                    new android.content.DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(android.content.DialogInterface d, int w) {
+                            close(activity, true);
+                        }
+                    });
+        }
+        ask.show();
     }
 
     /**

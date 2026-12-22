@@ -670,9 +670,18 @@ final class HomePages {
             largeTitle("Library", file, gear);
             ArrayList<JSONObject> apps = library(home);
             if (apps.isEmpty()) {
-                body.addView(StorePages.emptyState(c, Ui.LIBRARY, "Apps you open show up here",
-                        "Open a Krate link someone sent you, or a .krate file from Files, Messages or WhatsApp.",
-                        Ui.outlinePill(c, "Open a file", v -> Home.send("home:files"))), Ui.fill());
+                // Two ways on: what Discover holds, or a file. Side by side
+                // where both read in full, else one above the other.
+                boolean stack = home.width() / Ui.density < 400 || Ui.fontScale > 1.15f;
+                LinearLayout ways = stack ? Ui.column(c) : Ui.row(c);
+                ways.setMinimumWidth(Ui.dp(stack ? 240 : 0));
+                ways.addView(Ui.darkPill(c, "Discover", v -> home.select(1)), stack
+                        ? Ui.margins(Ui.fill(), 0, 0, 0, Ui.dp(10)) : Ui.margins(Ui.wrap(), 0, 0, Ui.dp(10), 0));
+                ways.addView(Ui.outlinePill(c, "Open a file", v -> Home.send("home:files")),
+                        stack ? Ui.fill() : Ui.wrap());
+                body.addView(StorePages.emptyState(c, Ui.LIBRARY, "Apps you open stay here",
+                        "Mini apps and games you open from Discover, a Krate link or a .krate file wait here, one tap away.",
+                        ways), Ui.fill());
                 return;
             }
             TextView n = Ui.sub(c, Page.plural(apps.size(), "app", "apps") + " on this phone");

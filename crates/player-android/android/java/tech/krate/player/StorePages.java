@@ -732,25 +732,49 @@ final class StorePages {
             });
         }
 
+        /**
+         * The categories Discover has apps in, as its own index lists them;
+         * the whole list only before the index has loaded. A category with
+         * nothing in it would be a tap to an empty page.
+         */
+        void categories() {
+            TextView h = Ui.title3(c, "Categories");
+            h.setPadding(0, Ui.dp(24), 0, Ui.dp(8));
+            list.addView(h);
+            LinearLayout g = Ui.card(c);
+            list.addView(g, Ui.fill());
+            JSONArray listed = store == null ? null : store.optJSONArray("categories");
+            if (listed != null && listed.length() > 0) {
+                for (int i = 0; i < listed.length(); i++) {
+                    final JSONObject cat = listed.optJSONObject(i);
+                    if (cat == null) {
+                        continue;
+                    }
+                    row(g, categoryGlyph(cat.optString("id")), Ui.accent(), cat.optString("title"), null, null, true,
+                            v -> home.push(new Listing(cat.optString("title"), cat.optString("id"), null)));
+                }
+                return;
+            }
+            for (final String[] cat : CATEGORIES) {
+                row(g, cat[2], Ui.accent(), cat[1], null, null, true,
+                        v -> home.push(new Listing(cat[1], cat[0], null)));
+            }
+        }
+
         void show() {
             list.removeAllViews();
             if (query.trim().isEmpty() || results == null) {
-                TextView h = Ui.title3(c, "Categories");
-                h.setPadding(0, Ui.dp(24), 0, Ui.dp(8));
-                list.addView(h);
-                LinearLayout g = Ui.card(c);
-                list.addView(g, Ui.fill());
-                for (final String[] cat : CATEGORIES) {
-                    row(g, cat[2], Ui.accent(), cat[1], null, null, true,
-                            v -> home.push(new Listing(cat[1], cat[0], null)));
-                }
+                categories();
                 return;
             }
             ArrayList<JSONObject> found = visible(results);
             if (found.isEmpty()) {
                 boolean off = "offline".equals(list.getTag());
-                list.addView(emptyState(c, Ui.SEARCH, off ? "Krate can't reach the Store" : "No apps match \u201c" + query.trim() + "\u201d",
-                        off ? "Check Wi-Fi or mobile data, then try again." : "Try another word, or browse the categories.", null), Ui.fill());
+                list.addView(emptyState(c, Ui.SEARCH, off ? "Krate can't reach the internet" : "No apps match \u201c" + query.trim() + "\u201d",
+                        off ? "Check Wi-Fi or mobile data, then try again." : "Try another word, or pick a category.", null), Ui.fill());
+                if (!off) {
+                    categories();
+                }
                 return;
             }
             for (int i = 0; i < found.size(); i++) {
@@ -1118,6 +1142,10 @@ final class StorePages {
             }
             body.addView(r, Ui.fill());
             String notes = a.optString("notes", "");
+            // No notes: only the first version can say what it is.
+            if (notes.isEmpty() && a.optInt("version_n", 1) > 1) {
+                return;
+            }
             TextView t = Ui.sub(c, notes.isEmpty() ? "The first version on Krate." : notes);
             t.setLineSpacing(0, 1.35f);
             t.setPadding(0, Ui.dp(6), 0, 0);
