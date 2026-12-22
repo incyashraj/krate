@@ -509,11 +509,12 @@ final class HomePages {
             String v = a.optString("version", "");
             words.addView(Ui.foot(c, (v.isEmpty() ? "" : "Version " + v + " \u00b7 ") + Page.size(a.optLong("size"))));
             TextView open = Ui.darkPill(c, "Open", x -> home.open(a));
-            open.setMinHeight(Ui.dp(40));
+            open.setMinHeight(0);
+            Ui.tall(open, 40);
             open.setPadding(Ui.dp(28), 0, Ui.dp(28), 0);
             open.setContentDescription("Open " + a.optString("name"));
             LinearLayout.LayoutParams op = Ui.wrap();
-            op.topMargin = Ui.dp(12);
+            op.topMargin = Ui.dp(8);
             words.addView(open, op);
             head.addView(words, Ui.weight());
             body.addView(head, Ui.fill());

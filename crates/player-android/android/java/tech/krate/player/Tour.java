@@ -235,7 +235,8 @@ final class Tour {
         TextView n = Ui.text(c, (i + 1) + " of " + STEPS, 12, 500, col);
         top.addView(n, Ui.weight());
         ImageView x = Ui.iconButton(c, new Ui.Glyph(Ui.CLOSE, 16, Ui.ink2()), "End the tour", v -> end());
-        x.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(32)));
+        x.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(48), Ui.dp(48)));
+        ((LinearLayout.LayoutParams) x.getLayoutParams()).setMargins(0, -Ui.dp(10), -Ui.dp(10), -Ui.dp(8));
         top.addView(x);
         card.addView(top, Ui.fill());
         final String[] said = i == STEPS - 1 && practised ? DONE : WORDS[i];
@@ -247,7 +248,7 @@ final class Tour {
         p.setLineSpacing(0, 1.45f);
         card.addView(p, Ui.margins(Ui.fill(), 0, Ui.dp(6), Ui.dp(4), 0));
         LinearLayout foot = Ui.row(c);
-        foot.setPadding(0, Ui.dp(14), 0, 0);
+        foot.setPadding(0, Ui.dp(8), 0, 0);
         LinearLayout dots = Ui.row(c);
         for (int k = 0; k < STEPS; k++) {
             View d = new View(c);
@@ -284,19 +285,18 @@ final class Tour {
     private TextView plain(String words, View.OnClickListener tap) {
         TextView t = Ui.text(c, words, 14, 500, Ui.ink2());
         t.setGravity(Gravity.CENTER);
-        t.setMinHeight(Ui.dp(36));
         t.setPadding(Ui.dp(10), 0, Ui.dp(10), 0);
         t.setBackground(Ui.pressable(Ui.round(0, 18), 18));
         t.setOnClickListener(tap);
-        return t;
+        return Ui.tall(t, 36);
     }
 
     private TextView small(String words, View.OnClickListener tap) {
         TextView t = Ui.darkPill(c, words, tap);
-        t.setMinHeight(Ui.dp(36));
+        t.setMinHeight(0);
         t.setTextSize(14);
         t.setPadding(Ui.dp(16), 0, Ui.dp(16), 0);
-        return t;
+        return Ui.tall(t, 36);
     }
 
     /** Below the hole when it fits, else above; never off the sides. */

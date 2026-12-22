@@ -86,9 +86,9 @@ final class Welcome {
         foot.setPadding(0, Ui.dp(18), 0, 0);
         final TextView skip = Ui.text(c, "Skip", 15, 500, Ui.ink2());
         skip.setGravity(Gravity.CENTER);
-        skip.setMinHeight(Ui.dp(42));
         skip.setPadding(Ui.dp(12), 0, Ui.dp(12), 0);
         skip.setBackground(Ui.pressable(Ui.round(0, 18), 18));
+        Ui.tall(skip, 42);
         foot.addView(skip);
         LinearLayout dots = Ui.row(c);
         dots.setGravity(Gravity.CENTER);
@@ -104,7 +104,8 @@ final class Welcome {
         dots.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         foot.addView(dots, Ui.weight());
         final TextView go = Ui.darkPill(c, "Take the tour", null);
-        go.setMinHeight(Ui.dp(42));
+        go.setMinHeight(0);
+        Ui.tall(go, 42);
         go.setTextSize(15);
         go.setPadding(Ui.dp(18), 0, Ui.dp(18), 0);
         foot.addView(go);
@@ -112,7 +113,7 @@ final class Welcome {
         preview.dots = dots;
 
         ImageView x = Ui.iconButton(c, new Ui.Glyph(Ui.CLOSE, 20, Ui.ink2()), "Close", null);
-        FrameLayout.LayoutParams xp = new FrameLayout.LayoutParams(Ui.dp(44), Ui.dp(44), Gravity.TOP | Gravity.END);
+        FrameLayout.LayoutParams xp = new FrameLayout.LayoutParams(Ui.dp(48), Ui.dp(48), Gravity.TOP | Gravity.END);
         final FrameLayout cardBox = new FrameLayout(c);
         cardBox.addView(card, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));

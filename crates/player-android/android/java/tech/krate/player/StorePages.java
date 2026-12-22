@@ -317,9 +317,9 @@ final class StorePages {
         t.setCompoundDrawablesRelativeWithIntrinsicBounds(new Ui.Glyph(glyph, 18, Ui.ink2()), null, null, null);
         t.setCompoundDrawablePadding(Ui.dp(8));
         t.setPadding(Ui.dp(14), 0, Ui.dp(16), 0);
-        t.setMinHeight(Ui.dp(40));
         t.setBackground(Ui.pressable(Ui.outlined(Ui.surface(), 20, Ui.lineStrong()), 20));
         t.setOnClickListener(tap);
+        Ui.tall(t, 40);
         Ui.squish(t, 0.96f);
         return t;
     }
@@ -892,7 +892,7 @@ final class StorePages {
             }
             words.addView(Ui.oneLine(Ui.foot(c, categoryWords(a))));
             LinearLayout buttons = Ui.row(c);
-            buttons.setPadding(0, Ui.dp(12), 0, 0);
+            buttons.setPadding(0, Ui.dp(8), 0, 0);
             if (aboveAge(a)) {
                 TextView rated = Ui.text(c, "Rated " + age(a), 15, 600, Ui.ink2());
                 rated.setGravity(Gravity.CENTER);
@@ -902,7 +902,8 @@ final class StorePages {
                 buttons.addView(rated);
             } else {
                 TextView open = Ui.darkPill(c, "Open", v -> home.openCard(a));
-                open.setMinHeight(Ui.dp(40));
+                open.setMinHeight(0);
+                Ui.tall(open, 40);
                 open.setPadding(Ui.dp(28), 0, Ui.dp(28), 0);
                 open.setContentDescription("Open " + a.optString("name"));
                 buttons.addView(open);

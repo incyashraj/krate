@@ -88,7 +88,8 @@ final class Ui {
     static int btnIdle() { return pair(0xffececf0, 0xff2a2a2f); }
     static int btnIdleInk() { return pair(0xffa1a1aa, 0xff6e6e77); }
     static int scrim() { return 0x7a0a0a10; }
-    static int navBar() { return pair(0xf7fafafc, 0xf4121215); }
+    /** The bottom bar: opaque, so nothing scrolling under it shows through its words. */
+    static int navBar() { return pair(0xfffafafc, 0xff121215); }
 
     // Shapes (redesign.css --radius, --radius-card, the 50 point pill).
     static final float RADIUS = 12;
@@ -251,6 +252,31 @@ final class Ui {
         return b;
     }
 
+    /**
+     * A control drawn `drawnDp` tall that a finger still finds at 48 dp, as
+     * Material asks: the view is 48 tall and its background is inset to the
+     * drawn size, so the pill looks the same and the touch around it works.
+     */
+    static <V extends View> V tall(V v, float drawnDp) {
+        int inset = Math.max(0, dp((48 - drawnDp) / 2f));
+        Drawable bg = v.getBackground();
+        if (bg != null && inset > 0) {
+            // An InsetDrawable hands its insets to the view as padding, which
+            // would replace the button's own: keep the button's.
+            int l = v.getPaddingLeft();
+            int t = v.getPaddingTop();
+            int r = v.getPaddingRight();
+            int b = v.getPaddingBottom();
+            v.setBackground(new android.graphics.drawable.InsetDrawable(bg, 0, inset, 0, inset));
+            v.setPadding(l, t, r, b);
+        }
+        v.setMinimumHeight(dp(48));
+        if (v instanceof TextView) {
+            ((TextView) v).setMinHeight(dp(48));
+        }
+        return v;
+    }
+
     /** Idle grey until it can go on, then the dark pill. */
     static void enable(TextView pill, boolean on) {
         pill.setEnabled(on);
@@ -265,11 +291,12 @@ final class Ui {
     static TextView openPill(Context c, String name, View.OnClickListener tap) {
         TextView b = text(c, "Open", 14.5f, 700, accent());
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(18), dp(7), dp(18), dp(7));
+        b.setPadding(dp(18), 0, dp(18), 0);
         b.setMinWidth(dp(72));
-        b.setBackground(pressable(round(btnIdle(), 18), 18));
+        b.setBackground(pressable(round(btnIdle(), 16), 16));
         b.setContentDescription("Open " + name);
         b.setOnClickListener(tap);
+        tall(b, 32);
         squish(b, 0.94f);
         return b;
     }
@@ -278,7 +305,7 @@ final class Ui {
     static TextView link(Context c, String words, View.OnClickListener tap) {
         TextView b = text(c, words, 15.5f, 500, accent());
         b.setGravity(Gravity.CENTER_VERTICAL);
-        b.setMinHeight(dp(44));
+        b.setMinHeight(dp(48));
         b.setPadding(dp(8), 0, dp(4), 0);
         b.setBackground(rowPress());
         b.setOnClickListener(tap);
