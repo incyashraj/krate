@@ -12238,6 +12238,12 @@ fn plan_prompt(request: &str, attached_line: &str) -> String {
          something they never asked for. Then reply:\n\
          {{\"reply\": \"a short, friendly answer in the person's own language: answer the \
          question if there is one, and ask what app they would like to make\"}}\n\
+         Answer from these facts and never guess past them: a Krate app is one small file that \
+         opens from a link in any browser, phones included, with nothing to install, and runs \
+         natively on Mac, Windows and Linux once Krate is installed there. Share gives a link \
+         anyone can open, or the .krate file can be sent like a picture. An app keeps its data on the device it runs on. A change is made \
+         by saying it in plain words; no code is needed. If the answer is not in these facts, \
+         say what you do know and offer to make the change or the app instead.\n\
          Anything that names a thing to make, however briefly (\"a calculator\", \"chess\"), \
          IS a request: never reply to it this way.\n\n\
          Ask a question ONLY about something that cannot be changed after v1 or that \
@@ -31503,6 +31509,13 @@ mod refusal_tests {
         assert!(
             prompt.contains("{\"reply\":"),
             "the plan prompt offers the reply form"
+        );
+        // Answered from true facts, not a guess: asked in Spanish whether an
+        // app works on a phone, the plan step said no, when every app opens
+        // from a link in a phone's browser.
+        assert!(
+            prompt.contains("phones included"),
+            "the reply is answered from what Krate really does"
         );
     }
 }
