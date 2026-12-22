@@ -39,6 +39,17 @@ on:
         description: Why those lanes are accepted. Required when accept_lanes is set.
         required: false
         type: string
+      verify_only:
+        description: >-
+          Re-check a release that is already published, on every OS, and
+          promote it if every check passes. Builds and uploads nothing: the
+          files people download stay byte for byte the ones checked. For a
+          verify job that failed for a runner's reason (v0.6.3: Git Bash on
+          windows-2022 no longer had unzip), where a rerun would replay the
+          workflow as it was at the tag.
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -69,6 +80,7 @@ jobs:
   # with no way through is its own kind of failure -- but it has to be typed
   # deliberately and it is recorded in the run.
   gate:
+    if: ${{ !inputs.verify_only }}
     name: Require green CI on this exact commit
     runs-on: ubuntu-latest
     permissions:
@@ -1465,6 +1477,9 @@ jobs:
     name: Verify the published assets (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     needs: publish
+    # A verify-only dispatch skips everything that builds or uploads, so
+    # publish is skipped too; the published files are what is checked.
+    if: ${{ !cancelled() && (needs.publish.result == 'success' || inputs.verify_only) }}
     # The arm64 Linux build is optional, so its check is too.
     continue-on-error: ${{ matrix.optional == true }}
     strategy:
@@ -1547,7 +1562,15 @@ jobs:
             # even though extraction succeeded -- with set -e that killed
             # this step and hid every check after it. The extraction is
             # verified by the ls below instead of by the exit code.
-            *.zip) unzip -q -j "$archive" -d unpacked || true ;;
+            # windows-2022's Git Bash stopped carrying unzip (found
+            # verifying v0.6.3); 7-Zip is on every Windows runner, and `e`
+            # flattens the same way -j does.
+            *.zip)
+              if command -v unzip >/dev/null; then
+                unzip -q -j "$archive" -d unpacked || true
+              else
+                7z e -y -bso0 -ounpacked "$archive"
+              fi ;;
             *)     tar xzf "$archive" ;;
           esac
           case "$archive" in

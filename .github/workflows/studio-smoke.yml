@@ -78,7 +78,8 @@ jobs:
       - name: Open a published app by its link, and picture its first frame
         shell: bash
         run: |
-          mkdir -p engine && cd engine && unzip -q ../krate-*-x86_64-pc-windows-msvc.zip && cd ..
+          # 7-Zip when Git Bash has no unzip (windows-2022 lost it, 2026-12).
+          mkdir -p engine && cd engine && { if command -v unzip >/dev/null; then unzip -q ../krate-*-x86_64-pc-windows-msvc.zip; else 7z x -y -bso0 ../krate-*-x86_64-pc-windows-msvc.zip; fi; } && cd ..
           krate=$(find engine -name krate.exe | head -1)
           "$krate" --version
           # The gallery's own showcase app, by URL -- the way a link someone
