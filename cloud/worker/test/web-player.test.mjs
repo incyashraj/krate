@@ -121,6 +121,8 @@ test("the Player page and its files are cross-origin isolated; nothing else is s
   assert.strictEqual(page.headers.get("cross-origin-opener-policy"), "same-origin");
   assert.strictEqual(page.headers.get("cross-origin-embedder-policy"), "require-corp");
   assert.match(page.headers.get("content-security-policy"), /script-src 'self' blob: 'wasm-unsafe-eval'/);
+  // An app's bundled clips play from a Blob (K-1529).
+  assert.match(page.headers.get("content-security-policy"), /media-src 'self' blob: https:/);
   assert.match(page.headers.get("content-type"), /text\/html/);
   const js = await worker.fetch(new Request("https://hub.example/player/player.js"), env);
   assert.strictEqual(js.headers.get("cross-origin-embedder-policy"), "require-corp");

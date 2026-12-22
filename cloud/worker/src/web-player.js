@@ -108,6 +108,10 @@ export const ISOLATED = {
     // ws: and wss: named: a bare * has not always covered them, and the
     // team data's live socket (org-data-live.js) is one.
     "connect-src * ws: wss:; img-src 'self' data: blob:; style-src 'self'; font-src 'self'; " +
+    // An app's own clips and sounds play from a Blob of its bundle, and a
+    // video it names by https address plays from there (media.js). Without
+    // this, default-src refused every one of them (K-1529).
+    "media-src 'self' blob: https:; " +
     "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
