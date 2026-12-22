@@ -262,6 +262,9 @@ jobs:
           # And that the plan step's refusal is said as one, with what Krate
           # can make instead, and never starts a build (K-1243).
           node docs/landing/studio/plan-cannot-test.mjs
+          # And that words asking for no app (a question, a greeting, "start
+          # the design") are answered and never built (K-1502).
+          node docs/landing/studio/plan-reply-test.mjs
           # And that a phone or tablet ports from a .zip, read in the tab into
           # the same files a chosen folder gives (a phone cannot choose one).
           node docs/landing/studio/port-zip-test.mjs
