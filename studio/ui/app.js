@@ -4839,6 +4839,12 @@ function setChips(dot, text, title) {
  * shown and NOT editable here, because Studio overwriting what CI set would
  * be a surprise in the wrong direction.
  */
+/* Where each provider makes a key (their own pages, nothing of ours). */
+const KEY_PAGES = {
+  anthropic: { name: "Anthropic", url: "https://console.anthropic.com/settings/keys" },
+  openai: { name: "OpenAI", url: "https://platform.openai.com/api-keys" },
+};
+
 async function paintApiKeys() {
   const rows = $("aiKeyRows");
   if (!rows) return;
@@ -4871,6 +4877,17 @@ async function paintApiKeys() {
       </div>`;
     })
     .join("");
+  // No key yet: one click to the provider's own key page, so the box is
+  // not a dead end for someone who has never made one.
+  const missing = (Array.isArray(keys) ? keys : []).filter((k) => !k.set && KEY_PAGES[k.vendor]);
+  if (missing.length) {
+    rows.insertAdjacentHTML("beforeend", missing.map((k) =>
+      `<p class="ai-key-get">No ${h(KEY_PAGES[k.vendor].name)} key yet? <button type="button" class="ai-key-get-go" data-get="${h(k.vendor)}">Get one from ${h(KEY_PAGES[k.vendor].name)}</button>, then paste it here.</p>`).join(""));
+    rows.querySelectorAll("[data-get]").forEach((b) => b.addEventListener("click", () => {
+      const url = KEY_PAGES[b.dataset.get].url;
+      invoke("open_external", { url }).catch(() => window.open(url, "_blank", "noopener"));
+    }));
+  }
 
   rows.querySelectorAll("[data-save]").forEach((button) => {
     button.addEventListener("click", async () => {
