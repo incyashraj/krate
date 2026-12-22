@@ -1216,6 +1216,11 @@ final class StoreSearchVC: UIViewController, UICollectionViewDelegate {
             let k = "\(state)-\(query)"
             snap.appendItems([.status(k)])
             snap.reconfigureItems([.status(k)])
+            // No match is not a dead end: the categories are a tap away.
+            if state == .ok && !cats.isEmpty {
+                snap.appendSections([.browse])
+                snap.appendItems(cats.map { .browse($0.0) })
+            }
         } else {
             snap.appendSections([.results])
             snap.appendItems(found.indices.map { .result("\(query)", $0) })
