@@ -172,122 +172,130 @@ final class ObBubble: UIView {
     required init?(coder: NSCoder) { nil }
 }
 
-// MARK: - Scene 1: a friend's link arrives, and a finger taps it
+// MARK: - Scene 1: Discover, and a finger opens Query
 
+/// One of the index's own apps for the preview: its icon once the Player
+/// has fetched it, else its colours and symbol drawn the same way.
+@MainActor enum ObApps {
+    static let query = "d2cffc3c7ebb7efe9ecc4eac8fda823def57562d90a35c11e42e9943b8145d60"
+    static let trace = "d99a25f9690bcd8f66d5cfd2337d889f9cef9f684a46c121f77d519c6626d912"
+    static let aurora = "8091a2066ac2d9d5741f33eccf4bffc9f92fc9cc57cecf76691e3435fffefb3e"
+    static func icon(_ hash: String) -> UIImage {
+        if let own = Pics.cached("icon", hash) { return own }
+        let (bg, sym, fg): (UInt32, String, UIColor) = switch hash {
+        case query: (0x1f4fd1, "cylinder.split.1x2.fill", .white)
+        case trace: (0x111a33, "chart.bar.fill", UIColor(hex: 0x6f94ff))
+        default: (0x0c1a2c, "water.waves", UIColor(hex: 0x5eead4))
+        }
+        let side: CGFloat = 60
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
+            let r = CGRect(x: 0, y: 0, width: side, height: side)
+            UIColor(hex: bg).setFill()
+            UIBezierPath(roundedRect: r, cornerRadius: side * 0.225).fill()
+            let g = UIImage(systemName: sym, withConfiguration: UIImage.SymbolConfiguration(pointSize: 26, weight: .semibold))?.withTintColor(fg, renderingMode: .alwaysOriginal)
+            if let g { g.draw(in: CGRect(x: (side - g.size.width) / 2, y: (side - g.size.height) / 2, width: g.size.width, height: g.size.height)) }
+        }
+    }
+    static func view(_ hash: String) -> UIImageView {
+        let v = UIImageView(image: icon(hash))
+        v.contentMode = .scaleAspectFill
+        v.clipsToBounds = true
+        return v
+    }
+}
+
+/// Discover in the preview: three of the index's real apps, and a finger
+/// pressing Query's Open.
 final class ObChatScene: ObScene {
-    let avatar = UIView(), initial = Ob.text("M", 10, .semibold, .white), name = Ob.text("Maya", 8, .regular, .obInk3)
-    let typing = ObBubble(), dots = [UIView(), UIView(), UIView()]
-    let said1 = ObBubble(), words = Ob.text("Made us a splitter for Bali", 10.5, .regular, .obInk, lines: 2)
-    let card = ObBubble(), icon = Ob.doc(height: 24)
-    let title = Ob.text("Trip splitter", 10.5, .semibold, .obInk), sub = Ob.text("Opens in Krate", 8.5, .regular, .obInk3)
+    let head = Ob.text("Discover", 13, .bold, .obInk)
+    let search = UIView(), searchWords = Ob.text("Apps, makers and categories", 7, .regular, .obInk3)
+    var rows: [(UIView, UIImageView, UILabel, UILabel, UIView, UILabel)] = []
     let ripple = UIView()
-    let grad = CAGradientLayer()
-    override var seconds: TimeInterval { 3.4 }
-    override var said: String { "A friend sends a Trip splitter link in a chat, and you tap it" }
+    override var seconds: TimeInterval { 3 }
+    override var said: String { "Discover shows mini apps and games made with Krate. A finger opens Query, a SQL client" }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .obSurface
-        grad.colors = [UIColor(hex: 0xf59e0b).cgColor, UIColor(hex: 0xee7cad).cgColor]
-        grad.startPoint = CGPoint(x: 0, y: 0)
-        grad.endPoint = CGPoint(x: 1, y: 1)
-        avatar.layer.addSublayer(grad)
-        avatar.clipsToBounds = true
-        avatar.addSubview(initial)
-        initial.textAlignment = .center
-        typing.fill = .obSurface3
-        for (d, c) in zip(dots, [UIColor.obAccent, .obViolet, .obPink]) { d.backgroundColor = c; typing.addSubview(d) }
-        said1.fill = .obSurface3
-        said1.addSubview(words)
-        card.fill = .obSurface2
-        card.stroke = .obHair
-        for v in [icon, title, sub] { card.addSubview(v) }
+        search.backgroundColor = .obSurface3
+        search.addSubview(searchWords)
+        for v in [head, search] as [UIView] { addSubview(v) }
+        for (hash, name, what) in [(ObApps.query, "Query", "A SQL client for a local database"),
+                                   (ObApps.trace, "Trace", "Logs with latency readouts"),
+                                   (ObApps.aurora, "Aurora", "Northern lights, with the live Kp")] {
+            let row = UIView(), icon = ObApps.view(hash), pill = UIView()
+            let n = Ob.text(name, 9.5, .semibold, .obInk), w = Ob.text(what, 7, .regular, .obInk3)
+            let o = Ob.text("Open", 7.5, .semibold, .obAccent)
+            pill.backgroundColor = .obSurface3
+            pill.addSubview(o)
+            for v in [icon, n, w, pill] as [UIView] { row.addSubview(v) }
+            addSubview(row)
+            rows.append((row, icon, n, w, pill, o))
+        }
         ripple.backgroundColor = UIColor.obAccent.withAlphaComponent(0.22)
-        for v in [avatar, name, typing, said1, card, ripple] { addSubview(v) }
+        addSubview(ripple)
     }
     required init?(coder: NSCoder) { nil }
 
     override func lay(_ size: CGSize) {
-        let s = size.width
-        let d = 22 * u
-        avatar.frame = CGRect(x: (s - d) / 2, y: 26 * u, width: d, height: d)
-        avatar.layer.cornerRadius = d / 2
-        grad.frame = avatar.bounds
-        initial.font = Ob.font(10 * u, .semibold)
-        initial.frame = avatar.bounds
-        name.font = Ob.font(8 * u)
-        let nf = Ob.place(name, x: 0, y: 0)
-        name.frame.origin = CGPoint(x: (s - nf.width) / 2, y: avatar.frame.maxY + 3 * u)
-        let top = name.frame.maxY + 10 * u
-        // the typing dots: Studio's .kr-kdots, 14 14 14 5, three 6 px dots
-        typing.radii = (14 * u, 14 * u, 14 * u, 5 * u)
-        typing.frame = CGRect(x: 10 * u, y: top, width: 46 * u, height: 26 * u)
-        let dd = 5.5 * u, gap = 4.5 * u, x0 = (typing.bounds.width - 3 * dd - 2 * gap) / 2
-        for (i, v) in dots.enumerated() {
-            v.bounds = CGRect(x: 0, y: 0, width: dd, height: dd)
-            v.center = CGPoint(x: x0 + dd / 2 + CGFloat(i) * (dd + gap), y: typing.bounds.midY)
-            v.layer.cornerRadius = dd / 2
+        let s = size.width, px = 10 * u
+        head.font = Ob.font(13 * u, .bold)
+        Ob.place(head, x: px, y: 24 * u)
+        search.frame = CGRect(x: px, y: head.frame.maxY + 5 * u, width: s - 2 * px, height: 16 * u)
+        search.layer.cornerRadius = 8 * u
+        searchWords.font = Ob.font(7 * u)
+        let sf = Ob.place(searchWords, x: 7 * u, y: 0)
+        searchWords.frame.origin.y = (search.bounds.height - sf.height) / 2
+        var y = search.frame.maxY + 9 * u
+        for (row, icon, n, w, pill, o) in rows {
+            row.frame = CGRect(x: px, y: y, width: s - 2 * px, height: 26 * u)
+            let d = 22 * u
+            icon.frame = CGRect(x: 0, y: (row.bounds.height - d) / 2, width: d, height: d)
+            icon.layer.cornerRadius = d * 0.225
+            pill.bounds = CGRect(x: 0, y: 0, width: 30 * u, height: 14 * u)
+            pill.frame.origin = CGPoint(x: row.bounds.width - pill.bounds.width, y: (row.bounds.height - pill.bounds.height) / 2)
+            pill.layer.cornerRadius = 7 * u
+            o.font = Ob.font(7.5 * u, .semibold)
+            let of = Ob.place(o, x: 0, y: 0)
+            o.frame.origin = CGPoint(x: (pill.bounds.width - of.width) / 2, y: (pill.bounds.height - of.height) / 2)
+            let tx = icon.frame.maxX + 6 * u, tw = pill.frame.minX - tx - 4 * u
+            n.font = Ob.font(9.5 * u, .semibold)
+            w.font = Ob.font(7 * u)
+            let nf = Ob.place(n, x: tx, y: 0, maxW: tw)
+            let wf = Ob.place(w, x: tx, y: 0, maxW: tw)
+            n.frame.origin.y = (row.bounds.height - nf.height - wf.height - 1 * u) / 2
+            w.frame.origin.y = n.frame.maxY + 1 * u
+            y = row.frame.maxY + 6 * u
         }
-        // the friend's words: an incoming bubble, Studio's .kr-pv-u turned
-        words.font = Ob.font(10.5 * u)
-        let wf = Ob.place(words, x: 10 * u, y: 6.5 * u, maxW: 120 * u)
-        said1.radii = (12 * u, 12 * u, 12 * u, 4 * u)
-        said1.frame = CGRect(x: 10 * u, y: top, width: wf.width + 20 * u, height: wf.height + 13 * u)
-        // the link: Studio's .kr-pv-lk
-        card.radii = (12 * u, 12 * u, 12 * u, 12 * u)
-        card.frame = CGRect(x: 10 * u, y: said1.frame.maxY + 6 * u, width: 132 * u, height: 40 * u)
-        icon.bounds = CGRect(x: 0, y: 0, width: 24 * u * 81 / 120, height: 24 * u)
-        icon.frame.origin = CGPoint(x: 9 * u, y: 8 * u)
-        title.font = Ob.font(10.5 * u, .semibold)
-        sub.font = Ob.font(8.5 * u)
-        let tf = Ob.place(title, x: icon.frame.maxX + 8 * u, y: 0)
-        let sf = Ob.place(sub, x: tf.minX, y: 0)
-        let h = tf.height + 1 * u + sf.height
-        title.frame.origin.y = (card.bounds.height - h) / 2
-        sub.frame.origin.y = title.frame.maxY + 1 * u
-        let r = 34 * u
+        let r = 30 * u
         ripple.bounds = CGRect(x: 0, y: 0, width: r, height: r)
         ripple.layer.cornerRadius = r / 2
-        ripple.center = CGPoint(x: card.frame.minX + card.bounds.width * 0.62, y: card.frame.midY)
+        if let (row, _, _, _, pill, _) = rows.first {
+            ripple.center = CGPoint(x: row.frame.minX + pill.frame.midX, y: row.frame.minY + pill.frame.midY)
+        }
     }
 
     override func reset() {
-        for v in [typing, said1, card] { v.alpha = 0; v.transform = CGAffineTransform(translationX: 0, y: 6) }
+        for (row, _, _, _, pill, _) in rows {
+            row.alpha = 0
+            row.transform = CGAffineTransform(translationX: 0, y: 6)
+            pill.transform = .identity
+        }
         ripple.alpha = 0
         ripple.transform = CGAffineTransform(scaleX: 0.4, y: 0.4)
-        for d in dots { d.layer.removeAllAnimations() }
     }
     override func last() {
-        typing.alpha = 0
-        for v in [said1, card] { v.alpha = 1; v.transform = .identity }
+        for (row, _, _, _, _, _) in rows { row.alpha = 1; row.transform = .identity }
         ripple.alpha = 0
     }
     override func play(_ c: ObClock) {
-        // The dots arrive the way Studio's do (krItIn, 0.4 s) and squash
-        // (krSq, 1.15 s on --ease, each 0.14 s after the last).
-        c.arrive(typing, delay: 0.3, seconds: 0.4, dy: 4)
-        for (i, d) in dots.enumerated() {
-            let k = CAKeyframeAnimation(keyPath: "transform")
-            let up = CATransform3DScale(CATransform3DMakeTranslation(0, -4.5 * u, 0), 0.88, 1.12, 1)
-            let squash = CATransform3DMakeScale(1.18, 0.84, 1)
-            k.values = [CATransform3DIdentity, up, squash, CATransform3DIdentity, CATransform3DIdentity].map { NSValue(caTransform3D: $0) }
-            k.keyTimes = [0, 0.22, 0.44, 0.62, 1]
-            k.timingFunctions = Array(repeating: Ob.caEase, count: 4)
-            k.duration = 1.15
-            k.repeatCount = .infinity
-            k.beginTime = CACurrentMediaTime() + Double(i) * 0.14
-            d.layer.add(k, forKey: "krSq")
-        }
-        c.at(1.3) { [self] in
-            c.run(0.2, Ob.ease) { self.typing.alpha = 0 }
-            c.arrive(said1, delay: 0.05)
-        }
-        c.arrive(card, delay: 1.9)
-        // The finger: a ring grows under it, the card presses in, the ring lifts.
-        c.run(0.4, Ob.ease, delay: 2.55) { [self] in ripple.alpha = 1; ripple.transform = .identity }
-        c.run(0.15, Ob.ease, delay: 2.7) { [self] in card.transform = CGAffineTransform(scaleX: 0.97, y: 0.97) }
-        c.run(0.2, Ob.ease, delay: 2.9) { [self] in card.transform = .identity }
-        c.run(0.35, Ob.ease, delay: 2.95) { [self] in ripple.alpha = 0; ripple.transform = CGAffineTransform(scaleX: 1.3, y: 1.3) }
+        for (n, (row, _, _, _, _, _)) in rows.enumerated() { c.arrive(row, delay: 0.25 + 0.12 * Double(n)) }
+        // The finger: a ring grows on Query's Open, the pill presses in, the ring lifts.
+        guard let pill = rows.first?.4 else { return }
+        c.run(0.4, Ob.ease, delay: 1.7) { [self] in ripple.alpha = 1; ripple.transform = .identity }
+        c.run(0.15, Ob.ease, delay: 1.95) { pill.transform = CGAffineTransform(scaleX: 0.92, y: 0.92) }
+        c.run(0.2, Ob.ease, delay: 2.15) { pill.transform = .identity }
+        c.run(0.35, Ob.ease, delay: 2.2) { [self] in ripple.alpha = 0; ripple.transform = CGAffineTransform(scaleX: 1.3, y: 1.3) }
     }
 }
 
@@ -358,9 +366,9 @@ final class ObLayers: UIView {
 final class ObOpenScene: ObScene {
     let glow = UIView(), pink = CAGradientLayer(), blue = CAGradientLayer(), fade = CAGradientLayer()
     let layers = ObLayers()
-    let name = Ob.text("Trip splitter", 11.5, .medium, .obInk), sub = Ob.text("Opening", 9.5, .regular, .obInk3)
+    let name = Ob.text("Query", 11.5, .medium, .obInk), sub = Ob.text("Opening", 9.5, .regular, .obInk3)
     override var seconds: TimeInterval { 2.6 }
-    override var said: String { "Krate opens Trip splitter, its three layers stacking one after another" }
+    override var said: String { "Krate opens Query, its three layers stacking one after another" }
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .obSurface
@@ -408,13 +416,13 @@ final class ObOpenScene: ObScene {
 // MARK: - Scene 3: the app asks first
 
 final class ObAskScene: ObScene {
-    let card = ObBubble(), icon = Ob.doc(height: 20)
-    let head = Ob.text("\u{201C}Trip splitter\u{201D} wants to:", 9.5, .semibold, .obInk)
+    let card = ObBubble(), icon = ObApps.view(ObApps.query)
+    let head = Ob.text("\u{201C}Query\u{201D} wants to:", 9.5, .semibold, .obInk)
     var rows: [(UIView, UIView, UILabel, UILabel)] = []
     let allow = UIView(), allowWords = Ob.text("Allow and open", 9.5, .semibold, .obBg)
     var ticks: [CAShapeLayer] = []
     override var seconds: TimeInterval { 3 }
-    override var said: String { "Trip splitter asks first: keep its own data, and share with your group. Allow and open" }
+    override var said: String { "Query asks first: keep its own database. Allow and open" }
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .obSurface2
@@ -425,7 +433,7 @@ final class ObAskScene: ObScene {
         card.layer.shadowRadius = 10
         card.layer.shadowOffset = CGSize(width: 0, height: 6)
         for v in [icon, head] { card.addSubview(v) }
-        for (what, why) in [("Keep its own data", "Saves your trips on this phone"), ("Share with your group", "Sends the totals to your friends")] {
+        for (what, why) in [("Keep its own database", "The database this client reads and writes")] {
             let row = UIView(), disc = UIView()
             let b = Ob.text(what, 9, .medium, .obInk), e = Ob.text(why, 7.5, .regular, .obInk3)
             disc.backgroundColor = .obGreen
@@ -443,8 +451,8 @@ final class ObAskScene: ObScene {
         let s = size.width
         card.radii = (14 * u, 14 * u, 14 * u, 14 * u)
         let cw = s - 16 * u, pad = 10 * u
-        icon.bounds = CGRect(x: 0, y: 0, width: 20 * u * 81 / 120, height: 20 * u)
-        icon.frame.origin = CGPoint(x: pad, y: pad)
+        icon.frame = CGRect(x: pad, y: pad, width: 18 * u, height: 18 * u)
+        icon.layer.cornerRadius = 18 * u * 0.225
         head.font = Ob.font(9.5 * u, .semibold)
         let hf = Ob.place(head, x: icon.frame.maxX + 7 * u, y: 0, maxW: cw - icon.frame.maxX - 7 * u - pad)
         head.frame.origin.y = icon.frame.midY - hf.height / 2
@@ -530,38 +538,56 @@ final class ObAskScene: ObScene {
 
 // MARK: - Scene 4: the app, and Krate's menu at the top
 
-/// Studio's trip splitter (.kr-ts): a useful app, drawn, not a picture.
-/// Its own light colours in either mode, as on Studio's phone.
+/// Query running, drawn from its own screen (a dark SQL client: the
+/// tables, then a results grid), not a picture. Its own dark colours in
+/// either mode, as the app itself has.
 final class ObAppScene: ObScene {
-    let t = Ob.text("Bali trip", 10.5, .semibold, UIColor(hex: 0x17171a))
-    let s = Ob.text("4 friends \u{00B7} $1,284", 7.5, .regular, UIColor(hex: 0x6b6b73))
+    let icon = ObApps.view(ObApps.query)
+    let t = Ob.text("Query", 10.5, .semibold, UIColor(hex: 0xe8eaf0))
+    let db = UIView(), dbDot = UIView(), dbWords = Ob.text("app.db", 7, .regular, UIColor(hex: 0xb4b9c6))
+    var chips: [(UIView, UILabel)] = []
+    let grid = UIView(), gridHead = Ob.text("email", 6.5, .regular, UIColor(hex: 0x7b8294)), gridHead2 = Ob.text("revenue", 6.5, .regular, UIColor(hex: 0x7b8294))
     var rows: [(UIView, UIView, UILabel, UILabel)] = []
-    let back = UIView(), backWords = UILabel()
+    let foot = Ob.text("5 rows \u{00B7} connected to app.db", 6.5, .regular, UIColor(hex: 0x7b8294))
     let shade = UIView(), glass = UIView(), ring = UIView()
     var items: [(UIImageView, UILabel)] = []
     override var seconds: TimeInterval { 4.6 }
-    override var said: String { "Trip splitter running. Touch and hold the top for Krate's menu: Close, Restart, Share, Allowed and Report" }
+    override var said: String { "Query running: its tables and a results grid. Touch and hold the top for Krate's menu: Close, Restart, Share, Allowed and Report" }
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = UIColor(hex: 0xfbfbfd)
-        overrideUserInterfaceStyle = .light
-        addSubview(t)
-        addSubview(s)
-        for (c, what, cost) in [(0xf59e0b, "Villa", "$720"), (0x3b82f6, "Scooters", "$136"), (0x10b981, "Dinner", "$94"), (0xa855f7, "Boat day", "$334")] {
-            let row = UIView(), dot = UIView()
-            dot.backgroundColor = UIColor(hex: UInt32(c))
-            let l = Ob.text(what, 8, .regular, UIColor(hex: 0x17171a)), r = Ob.text(cost, 8, .regular, UIColor(hex: 0x3a3a40))
-            r.font = .monospacedDigitSystemFont(ofSize: 8, weight: .regular)
-            let line = UIView()
-            line.backgroundColor = UIColor(hex: 0xececf0)
-            line.tag = 1
-            for v in [line, dot, l, r] { row.addSubview(v) }
-            addSubview(row)
-            rows.append((row, dot, l, r))
+        backgroundColor = UIColor(hex: 0x0f1115)
+        overrideUserInterfaceStyle = .dark
+        db.backgroundColor = UIColor(hex: 0x1a1e26)
+        dbDot.backgroundColor = UIColor(hex: 0x22c55e)
+        for v in [dbDot, dbWords] as [UIView] { db.addSubview(v) }
+        for v in [icon, t, db] as [UIView] { addSubview(v) }
+        for (n, (name, count)) in [("users", "1,284"), ("orders", "8,912"), ("products", "342")].enumerated() {
+            let c = UIView()
+            c.backgroundColor = n == 0 ? UIColor(hex: 0x1e3a6e) : UIColor(hex: 0x1a1e26)
+            let l = UILabel()
+            let a = NSMutableAttributedString(string: name + " ", attributes: [.foregroundColor: UIColor(hex: n == 0 ? 0xdbe6ff : 0xc9cdd8)])
+            a.append(NSAttributedString(string: count, attributes: [.foregroundColor: UIColor(hex: 0x7b8294)]))
+            l.attributedText = a
+            c.addSubview(l)
+            addSubview(c)
+            chips.append((c, l))
         }
-        back.backgroundColor = UIColor(hex: 0xdcf5e6)
-        back.addSubview(backWords)
-        addSubview(back)
+        grid.backgroundColor = UIColor(hex: 0x141821)
+        grid.layer.borderColor = UIColor(white: 1, alpha: 0.07).cgColor
+        grid.layer.borderWidth = 1
+        for v in [gridHead, gridHead2] { grid.addSubview(v) }
+        for (who, money) in [("dana.whitfield@northlane.io", "$12,840.50"), ("m.okonkwo@bridgeport.co", "$11,067.20"),
+                             ("sarah.lindqvist@velum.se", "$9,824.00"), ("t.nakamura@hokkaido-eng.jp", "$8,749.15"),
+                             ("priya.raghavan@sundial.in", "$8,062.40")] {
+            let row = UIView(), line = UIView()
+            line.backgroundColor = UIColor(white: 1, alpha: 0.06)
+            let l = Ob.text(who, 7, .regular, UIColor(hex: 0xe8eaf0)), r = Ob.text(money, 7, .regular, UIColor(hex: 0xe8eaf0))
+            for v in [line, l, r] as [UIView] { row.addSubview(v) }
+            grid.addSubview(row)
+            rows.append((row, line, l, r))
+        }
+        addSubview(grid)
+        addSubview(foot)
         shade.backgroundColor = UIColor(white: 0, alpha: 0.12)
         glass.backgroundColor = UIColor.white.withAlphaComponent(0.94)
         glass.layer.borderColor = UIColor(hex: 0x18181b, alpha: 0.07).cgColor
@@ -585,33 +611,55 @@ final class ObAppScene: ObScene {
     }
     required init?(coder: NSCoder) { nil }
     override func lay(_ size: CGSize) {
-        let w = size.width, k = 1.2 * u, px = 9 * k
-        t.font = Ob.font(10.5 * k, .semibold)
-        s.font = Ob.font(7.5 * k)
-        Ob.place(t, x: px, y: 24 * u)
-        Ob.place(s, x: px, y: t.frame.maxY + 1 * k)
-        var y = s.frame.maxY + 6 * k
-        for (row, dot, l, r) in rows {
-            l.font = Ob.font(8 * k)
-            r.font = .monospacedDigitSystemFont(ofSize: 8 * k, weight: .regular)
-            let lh = ceil(l.font.lineHeight)
-            row.frame = CGRect(x: px, y: y, width: w - 2 * px, height: lh + 8 * k)
-            row.subviews.first { $0.tag == 1 }?.frame = CGRect(x: 0, y: 0, width: row.bounds.width, height: 1)
-            dot.frame = CGRect(x: 0, y: (row.bounds.height - 7 * k) / 2, width: 7 * k, height: 7 * k)
-            dot.layer.cornerRadius = 3.5 * k
-            Ob.place(l, x: 12 * k, y: 4 * k)
-            let rf = Ob.place(r, x: 0, y: 4 * k)
-            r.frame.origin.x = row.bounds.width - rf.width
+        let w = size.width, px = 9 * u
+        // The app's bar: its icon and name, the database it is on.
+        let d = 13 * u
+        icon.frame = CGRect(x: px, y: 26 * u, width: d, height: d)
+        icon.layer.cornerRadius = d * 0.225
+        t.font = Ob.font(10.5 * u, .semibold)
+        let tf = Ob.place(t, x: icon.frame.maxX + 5 * u, y: 0)
+        t.frame.origin.y = icon.frame.midY - tf.height / 2
+        dbWords.font = Ob.font(7 * u)
+        let df = Ob.place(dbWords, x: 10 * u, y: 0)
+        db.frame = CGRect(x: w - px - df.width - 16 * u, y: icon.frame.midY - 7 * u, width: df.width + 16 * u, height: 14 * u)
+        db.layer.cornerRadius = 7 * u
+        dbWords.frame.origin.y = (db.bounds.height - df.height) / 2
+        dbDot.frame = CGRect(x: 5 * u, y: (db.bounds.height - 4 * u) / 2, width: 4 * u, height: 4 * u)
+        dbDot.layer.cornerRadius = 2 * u
+        // The tables.
+        var x = px
+        let cy = icon.frame.maxY + 9 * u
+        for (c, l) in chips {
+            l.font = Ob.font(7 * u)
+            let lf = Ob.place(l, x: 6 * u, y: 0)
+            c.frame = CGRect(x: x, y: cy, width: lf.width + 12 * u, height: 15 * u)
+            c.layer.cornerRadius = 5 * u
+            l.frame.origin.y = (c.bounds.height - lf.height) / 2
+            x = c.frame.maxX + 4 * u
+            c.isHidden = c.frame.maxX > w - px
+        }
+        // The results grid.
+        grid.frame = CGRect(x: px, y: cy + 15 * u + 9 * u, width: w - 2 * px, height: 10)
+        grid.layer.cornerRadius = 7 * u
+        gridHead.font = Ob.font(6.5 * u)
+        gridHead2.font = Ob.font(6.5 * u)
+        Ob.place(gridHead, x: 7 * u, y: 6 * u)
+        let hf = Ob.place(gridHead2, x: 0, y: 6 * u)
+        gridHead2.frame.origin.x = grid.bounds.width - 7 * u - hf.width
+        var y = gridHead.frame.maxY + 5 * u
+        for (row, line, l, r) in rows {
+            l.font = Ob.font(7 * u)
+            r.font = .monospacedDigitSystemFont(ofSize: 7 * u, weight: .regular)
+            row.frame = CGRect(x: 0, y: y, width: grid.bounds.width, height: ceil(l.font.lineHeight) + 9 * u)
+            line.frame = CGRect(x: 0, y: 0, width: row.bounds.width, height: 1)
+            let rf = Ob.place(r, x: 0, y: 4.5 * u)
+            r.frame.origin.x = row.bounds.width - 7 * u - rf.width
+            Ob.place(l, x: 7 * u, y: 4.5 * u, maxW: r.frame.minX - 14 * u)
             y = row.frame.maxY
         }
-        let f = Ob.font(7.5 * k), fb = Ob.font(7.5 * k, .semibold)
-        let a = NSMutableAttributedString(string: "You get back ", attributes: [.font: f, .foregroundColor: UIColor(hex: 0x0f5132)])
-        a.append(NSAttributedString(string: "$86", attributes: [.font: fb, .foregroundColor: UIColor(hex: 0x0f5132)]))
-        backWords.attributedText = a
-        let bf = backWords.sizeThatFits(CGSize(width: 500, height: 100))
-        back.frame = CGRect(x: px, y: y + 6 * k, width: w - 2 * px, height: ceil(bf.height) + 12 * k)
-        back.layer.cornerRadius = 8 * k
-        backWords.frame = CGRect(x: 7 * k, y: 6 * k, width: ceil(bf.width), height: ceil(bf.height))
+        grid.frame.size.height = y
+        foot.font = Ob.font(6.5 * u)
+        Ob.place(foot, x: px, y: grid.frame.maxY + 6 * u)
         // Krate's menu (AppVC.showMenu): a bar under the island, five ways.
         shade.frame = CGRect(origin: .zero, size: size)
         glass.frame = CGRect(x: 6 * u, y: 22 * u, width: w - 12 * u, height: 44 * u)

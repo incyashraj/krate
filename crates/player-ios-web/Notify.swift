@@ -558,8 +558,8 @@ final class NotificationsVC: FormVC {
                 SwitchCell(title: "New versions", detail: "When an app in your Library has a new version.",
                            on: Notices.on(.updates), id: "notify:updates") { on in self?.turn(.updates, on) }
             }),
-            Row(title: "Your apps in Discover", id: "notify:listings", cell: CellBox { [weak self] in
-                SwitchCell(title: "Your apps in Discover",
+            Row(title: "Your published apps", id: "notify:listings", cell: CellBox { [weak self] in
+                SwitchCell(title: "Your published apps",
                            detail: signedIn ? "When an app you published is listed on phones, or held back." : "Sign in to hear about apps you publish.",
                            on: signedIn && Notices.on(.listings), enabled: signedIn, id: "notify:listings") { on in self?.turn(.listings, on) }
             }),

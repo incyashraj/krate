@@ -925,8 +925,10 @@ final class StoreVC: UIViewController, UICollectionViewDelegate, UISearchResults
             case .hero:
                 // One card a page, the next one's edge in view.
                 let w = min(width - 2 * m, 560)
+                // A lone card fills the row rather than leaving a gap.
+                let many: Bool = { if case .hero(let id) = sec { return (self.sections.first { $0.id == id }?.apps.count ?? 0) > 1 }; return true }()
                 let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(400)))
-                let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .absolute(w - 24), heightDimension: .estimated(400)), subitems: [item])
+                let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .absolute(w - (many ? 24 : 0)), heightDimension: .estimated(400)), subitems: [item])
                 let s = NSCollectionLayoutSection(group: group)
                 s.orthogonalScrollingBehavior = .groupPaging
                 s.interGroupSpacing = 12
@@ -1026,11 +1028,18 @@ final class StoreVC: UIViewController, UICollectionViewDelegate, UISearchResults
             snap.appendItems([.status("\(load)")])
             snap.reconfigureItems([.status("\(load)")])
         }
+        // A small shelf that only repeats apps a shelf above already showed
+        // is left out (four apps should not read as six sections); the
+        // chips above still open every kind.
+        var shown = Set<String>()
         for sec in sections {
             if sec.kind == "hero" {
                 snap.appendSections([.hero(sec.id)])
                 snap.appendItems(sec.apps.indices.map { .hero(sec.id, $0) })
+            } else if sec.apps.count < 3, !sec.apps.isEmpty, sec.apps.allSatisfy({ shown.contains($0.id) }) {
+                continue
             } else {
+                shown.formUnion(sec.apps.map(\.id))
                 snap.appendSections([.shelf(sec.id)])
                 snap.appendItems(sec.apps.indices.map { .row(sec.id, $0) })
             }
@@ -2354,7 +2363,7 @@ final class StorePageVC: UIViewController {
 
     func shareLink() {
         guard let url = URL(string: app.info.link) else { return }
-        shareSheet(url, from: self)
+        shareSheet(url, from: self, name: app.info.name, icon: Pics.cached("icon", app.info.hash))
     }
 
     func report() {

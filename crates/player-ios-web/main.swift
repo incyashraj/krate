@@ -1458,9 +1458,11 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
                 s.supplementaryContentInsetsReference = .none
                 return s
             case .picks:
+                // One card fills the row; with more, the next one's edge shows.
                 let w = min(width - 2 * m, 560)
+                let peek: CGFloat = (self?.picks.count ?? 0) > 1 ? 24 : 0
                 let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(400)))
-                let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .absolute(w - 24), heightDimension: .estimated(400)), subitems: [item])
+                let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .absolute(w - peek), heightDimension: .estimated(400)), subitems: [item])
                 let s = NSCollectionLayoutSection(group: group)
                 s.orthogonalScrollingBehavior = .groupPaging
                 s.interGroupSpacing = 12
@@ -2679,7 +2681,7 @@ final class AppVC: UIViewController, WKUIDelegate, WKNavigationDelegate, UIGestu
     @objc func menuShare() {
         liftMenu()
         guard let link = URL(string: app.link) else { return }
-        shareSheet(link, from: self)
+        shareSheet(link, from: self, name: app.name, icon: Pics.cached("icon", app.hash))
     }
 
     @objc func menuAccess() {
@@ -3107,16 +3109,21 @@ final class LibraryVC: UITableViewController {
             var c = UIContentUnavailableConfiguration.empty()
             c.image = UIImage(systemName: "square.stack")
             c.text = "Apps you open show up here"
-            c.secondaryText = "Find one in Discover, or open a .krate file from Files."
+            c.secondaryText = "Find mini apps and games in Discover, or open a .krate file from Files."
             c.textProperties.font = kFont(.title3, .semibold)
             c.secondaryTextProperties.color = .kInk2
             var b = UIButton.Configuration.filled()
-            b.title = "Open a file"
+            b.title = "Discover"
             b.baseBackgroundColor = .kBtn
             b.baseForegroundColor = .kBtnInk
             b.cornerStyle = .capsule
             c.button = b
-            c.buttonProperties.primaryAction = UIAction { _ in Router.pickFile() }
+            c.buttonProperties.primaryAction = UIAction { _ in Router.tabs?.selectedIndex = 1 }
+            var f = UIButton.Configuration.plain()
+            f.title = "Open a file"
+            f.baseForegroundColor = .kAccent
+            c.secondaryButton = f
+            c.secondaryButtonProperties.primaryAction = UIAction { _ in Router.pickFile() }
             contentUnavailableConfiguration = c
         } else {
             contentUnavailableConfiguration = nil
@@ -3769,7 +3776,7 @@ final class AppsDataVC: FormVC {
                                 rows: [Row(title: "No apps opened on this iPhone yet", kind: .info)]), iphone]
         }
         return [FormSection(header: "Apps", footer: "Krate asks before an app uses anything, every time it opens. Reset an app's permissions to forget what you allowed.", rows: list.map { o in
-            Row(title: o.app.name, detail: o.allowed.map { $0.isEmpty ? "Asked for nothing" : "Allowed: \($0.joined(separator: ", "))" } ?? "Not opened yet",
+            Row(title: o.app.name, detail: o.allowed.map { $0.isEmpty ? "Asked for nothing" : "Allowed: \($0.joined(separator: ", "))" } ?? "Hasn't asked for anything",
                 icon: appTile(o.app.hash)) { [weak self] in self?.push(AppDataVC(opened: o)) }
         }), iphone]
     }
@@ -3811,7 +3818,7 @@ final class AppDataVC: FormVC {
     }
 
     func measure() {
-        guard let store = opened.store else { measuring = false; reload(); return }
+        guard let store = opened.store else { used = 0; measuring = false; reload(); return }
         Task {
             used = await DataTool.shared.usage(store: store)
             measuring = false
@@ -3822,13 +3829,13 @@ final class AppDataVC: FormVC {
     override func build() -> [FormSection] {
         let allowed = opened.allowed ?? []
         var permissions: [Row] = allowed.map { Row(title: $0, icon: tile("checkmark", .systemGreen), kind: .info) }
-        if allowed.isEmpty { permissions = [Row(title: opened.allowed == nil ? "It hasn't asked for anything yet" : "It asked for nothing", kind: .info)] }
+        if allowed.isEmpty { permissions = [Row(title: opened.allowed == nil ? "Nothing yet" : "Nothing: it asked for nothing", kind: .info)] }
         if !allowed.isEmpty {
             permissions.append(Row(title: "Reset permissions", kind: .button) { [weak self] in self?.reset() })
         }
         let size = measuring ? "Measuring\u{2026}" : used.map { $0 == 0 ? "Nothing" : bytesWords($0) } ?? "Can't measure right now"
         return [
-            FormSection(header: "You allowed it, last time", footer: "Krate asks before \(opened.app.name) uses anything, every time it opens.", rows: permissions),
+            FormSection(header: "What it may use", footer: "Krate asks before \(opened.app.name) uses anything, every time it opens.", rows: permissions),
             FormSection(header: "On this iPhone", rows: [
                 Row(title: "Its data", value: size, kind: .info),
                 Row(title: "Clear its data", kind: .danger) { [weak self] in
@@ -5181,7 +5188,7 @@ final class AccountVC: FormVC {
         }
         return [
             FormSection(rows: [profile]),
-            FormSection(header: "Your apps", rows: apps),
+            FormSection(header: "Published apps", rows: apps),
             settings,
             help,
             about,
@@ -5503,17 +5510,19 @@ final class MyAppPreview: UIViewController {
 final class MyAppsVC: FormVC, UISearchResultsUpdating {
     enum Sort { case recent, name }
     var apps: [MyApp] = Mine.last
+    /// nil while the list is on its way; false when it could not come.
+    var loaded: Bool? = Mine.last.isEmpty ? nil : true
     var sort = Sort.recent
     var query = ""
     let search = UISearchController(searchResultsController: nil)
 
     override func viewDidLoad() {
-        title = "Your apps"
+        title = "Published apps"
         super.viewDidLoad()
         navigationItem.largeTitleDisplayMode = .always
         search.searchResultsUpdater = self
         search.obscuresBackgroundDuringPresentation = false
-        search.searchBar.placeholder = "Search your apps"
+        search.searchBar.placeholder = "Search your published apps"
         navigationItem.searchController = search
         navigationItem.hidesSearchBarWhenScrolling = false
         navigationItem.preferredSearchBarPlacement = .stacked
@@ -5523,8 +5532,14 @@ final class MyAppsVC: FormVC, UISearchResultsUpdating {
     }
 
     func load() {
+        loaded = nil
         Task {
-            apps = (try? await Mine.load()) ?? apps
+            if let got = try? await Mine.load() {
+                apps = got
+                loaded = true
+            } else {
+                loaded = apps.isEmpty ? false : true
+            }
             Motion.crossfade(tableView) { self.reload() }
         }
     }
@@ -5556,7 +5571,18 @@ final class MyAppsVC: FormVC, UISearchResultsUpdating {
     override func build() -> [FormSection] {
         var list = query.isEmpty ? apps : apps.filter { $0.name.localizedCaseInsensitiveContains(query) }
         if sort == .name { list.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
-        if apps.isEmpty { return [FormSection(rows: [Row(title: "Loading your apps\u{2026}", kind: .info)])] }
+        if apps.isEmpty {
+            switch loaded {
+            case nil: return [FormSection(rows: [Row(title: "Loading your apps\u{2026}", kind: .info)])]
+            case false?:
+                return [FormSection(rows: [Row(title: "Your apps didn't load", detail: "Tap to try again", kind: .button, id: "row:mine-retry") { [weak self] in
+                    self?.reload(); self?.load()
+                }])]
+            case true?:
+                return [FormSection(footer: "Apps you publish from krate.tech show up here, with every version.",
+                                    rows: [Row(title: "You haven't published an app yet", kind: .info, id: "row:mine-empty")])]
+            }
+        }
         if list.isEmpty {
             return [FormSection(rows: [Row(title: "No apps match \u{201C}\(query)\u{201D}", detail: "Check the spelling, or try another word.", kind: .info, id: "row:mine-none")])]
         }

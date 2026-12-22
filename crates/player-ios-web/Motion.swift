@@ -10,6 +10,7 @@
 // and with Reduce Motion on a change crossfades or simply happens.
 
 import UIKit
+import LinkPresentation
 
 extension Motion {
     /// `.btn:active`: transform 0.2 s on --ease.
@@ -304,10 +305,29 @@ extension Motion {
     }
 }
 
+/// A link for the share sheet with its name and icon already known, so the
+/// sheet's header reads "Hush" with Hush's icon at once instead of a bare
+/// address while the page's preview loads.
+final class SharedLink: NSObject, UIActivityItemSource {
+    let url: URL, name: String?, icon: UIImage?
+    init(_ url: URL, name: String?, icon: UIImage?) { self.url = url; self.name = name; self.icon = icon }
+    func activityViewControllerPlaceholderItem(_ c: UIActivityViewController) -> Any { url }
+    func activityViewController(_ c: UIActivityViewController, itemForActivityType t: UIActivity.ActivityType?) -> Any? { url }
+    func activityViewControllerLinkMetadata(_ c: UIActivityViewController) -> LPLinkMetadata? {
+        let m = LPLinkMetadata()
+        m.originalURL = url
+        m.url = url
+        if let name { m.title = name }
+        if let icon { m.iconProvider = NSItemProvider(object: icon) }
+        return m
+    }
+}
+
 /// Share a link: the system's sheet, then a toast saying what happened.
-@MainActor func shareSheet(_ url: URL, from vc: UIViewController?, source: UIView? = nil) {
+/// With the app's name and icon, the sheet shows them at its top.
+@MainActor func shareSheet(_ url: URL, from vc: UIViewController?, source: UIView? = nil, name: String? = nil, icon: UIImage? = nil) {
     guard let vc else { return }
-    let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    let sheet = UIActivityViewController(activityItems: [SharedLink(url, name: name, icon: icon)], applicationActivities: nil)
     sheet.popoverPresentationController?.sourceView = source ?? vc.view
     sheet.completionWithItemsHandler = { type, done, _, _ in
         DispatchQueue.main.async {
