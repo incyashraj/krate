@@ -323,31 +323,51 @@ pub fn judge(request: &str, _name: &str, source: &str) -> Acceptance {
             .iter()
             .filter(|term| mentions(&haystack, term))
             .collect();
-        let needed = required_hits(req.terms.len());
+        // A word in another script is evidence when the app shows it, and
+        // proves nothing when it does not: "калькулятор" is `calculator` in
+        // the code and "арифметическими" is an inflection no code spells. A
+        // working Russian calculator was told "the app does not do this"
+        // with the person's own sentence read back (K-1500). Such a word is
+        // set aside unless it was found, and a clause of nothing else is
+        // judged by using the app.
+        let terms: Vec<&String> = req
+            .terms
+            .iter()
+            .filter(|term| term.is_ascii() || found.contains(term))
+            .collect();
+        if terms.is_empty() {
+            verdicts.push(Verdict {
+                id: req.id.clone(),
+                text: req.text.clone(),
+                outcome: Outcome::Skip,
+                detail: UNREADABLE.to_string(),
+            });
+            continue;
+        }
+        let needed = required_hits(terms.len());
         let outcome = if found.len() >= needed {
             Outcome::Pass
         } else {
             Outcome::Fail
         };
-        let missing: Vec<&str> = req
-            .terms
+        let missing: Vec<&str> = terms
             .iter()
             .filter(|t| !found.contains(t))
-            .map(String::as_str)
+            .map(|t| t.as_str())
             .collect();
         let detail = match outcome {
             // Served, and a word or two not seen: worth a look, not a fault.
             Outcome::Pass if !missing.is_empty() => format!(
                 "the app has {} of {}; worth checking: {}",
                 found.len(),
-                req.terms.len(),
+                terms.len(),
                 missing.join(", ")
             ),
-            Outcome::Pass => format!("the app has {} of {}", found.len(), req.terms.len()),
+            Outcome::Pass => format!("the app has {} of {}", found.len(), terms.len()),
             // Most of it found: name what seems missing, not an accusation
             // over the whole request. Almost nothing found: the app is about
             // something else, and that is said plainly.
-            Outcome::Fail if !found.is_empty() && found.len() * 3 >= req.terms.len() => {
+            Outcome::Fail if !found.is_empty() && found.len() * 3 >= terms.len() => {
                 format!("it may be missing: {}", missing.join(", "))
             }
             Outcome::Fail => format!("the app has nothing about {}", missing.join(", ")),
@@ -435,6 +455,11 @@ pub fn judge(request: &str, _name: &str, source: &str) -> Acceptance {
     let most_pass = judged.len() >= 3 && passed >= 2 && passed * 3 >= judged.len() * 2;
     let accepted = all_pass || most_pass;
 
+    // Nothing the word check can read: a request in another script. That is
+    // not evidence against the app, and the person is not told it failed.
+    let unreadable = judged.is_empty() && verdicts.iter().any(|v| v.detail == UNREADABLE);
+    let accepted = accepted || unreadable;
+
     let summary = if all_pass {
         "the app serves everything the request asked for".to_string()
     } else if accepted {
@@ -447,6 +472,8 @@ pub fn judge(request: &str, _name: &str, source: &str) -> Acceptance {
             "the app serves most of the request; check this part by using it: {}",
             unsure.join("; ")
         )
+    } else if unreadable {
+        "the request is checked by using the app".to_string()
     } else if judged.is_empty() {
         "the request named nothing specific enough to check".to_string()
     } else {
@@ -690,6 +717,9 @@ fn strip_comments(source: &str) -> String {
     out
 }
 
+/// Why a clause was set aside: its words are in a script code never spells.
+const UNREADABLE: &str = "written in words the code does not spell; checked by using the app";
+
 /// Is this term present in the app, allowing for the endings code puts on it?
 ///
 /// `checkmate` matches `checkmate`, `is_checkmate` and `CHECKMATE`; `moves`
@@ -723,6 +753,28 @@ fn mentions(haystack: &str, term: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    /// K-1500: a real Russian request, and a working calculator whose code
+    /// is English. It must not be read back as "the app does not do this".
+    #[test]
+    fn a_request_in_another_script_is_not_held_against_the_app() {
+        let request = "сделай мне калькулятор со всеми главными арифметическими операциями, \
+                       но сделай так, чтобы я мог перемещать кнопки калькулятора и поле \
+                       для ввода как пожелаю, без привязок";
+        let source = "fn add(a: f64, b: f64) -> f64 { a + b }\nstruct Calculator { buttons: Vec<Button> }\nfn drag_button() {}";
+        let verdict = judge(request, "calc", source);
+        assert!(verdict.accepted, "{}", verdict.summary);
+        // A word in that script the app DOES show still counts for it.
+        let shown = judge("калькулятор", "calc", "label(\"калькулятор\")");
+        assert!(shown.accepted, "{}", shown.summary);
+        // And English requests are judged exactly as before.
+        let wrong = judge(
+            "a chess game that enforces legal moves and detects checkmate",
+            "chess",
+            "struct Checklist { items: Vec<String> }",
+        );
+        assert!(!wrong.accepted);
+    }
 
     /// K-1320: Studio's "Fix with AI" sends the compiler's own words; a
     /// repaired app that builds is accepted, whatever those words were.

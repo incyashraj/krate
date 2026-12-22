@@ -248,9 +248,19 @@ const RULES: &[Rule] = &[
     },
     Rule {
         limit: Limit::Background,
+        // The action, never the word: "in the background" alone refused "an
+        // 8-bit rain scene with lofi music in the background" before any code
+        // was written (K-1500), and music behind a scene is ordinary audio.
         triggers: &[
-            "in the background",
+            "run in the background",
             "runs in the background",
+            "running in the background",
+            "work in the background",
+            "works in the background",
+            "working in the background",
+            "keep going in the background",
+            "keeps going in the background",
+            "stay running in the background",
             "even when it is closed",
             "even when closed",
             "when the app is closed",
@@ -515,6 +525,30 @@ mod tests {
     fn refuses_background_execution() {
         let r = refusal("a reminder that pops up even when the app is closed");
         assert_eq!(r.limit, Limit::Background);
+    }
+
+    #[test]
+    fn sound_or_scenery_in_the_background_is_not_a_service() {
+        // K-1500: a real person's first request, refused in a second.
+        for request in [
+            "An 8-bit scene of rain particles falling over a busy, illuminated city at night, \
+             with lofi music in the background.",
+            "a platformer with mountains in the background",
+            "a focus timer that plays rain sounds in the background",
+        ] {
+            assert!(
+                !matches!(screen(request), Verdict::Refuse(_)),
+                "refused: {request}"
+            );
+        }
+        assert_eq!(
+            refusal("an app that runs in the background and checks prices").limit,
+            Limit::Background
+        );
+        assert_eq!(
+            refusal("keep working in the background after I close it").limit,
+            Limit::Background
+        );
     }
 
     #[test]

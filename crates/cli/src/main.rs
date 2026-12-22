@@ -1741,6 +1741,36 @@ fn resolve_agent(name: &str) -> Result<&'static dyn agent_provider::AgentProvide
     Ok(provider)
 }
 
+/// Who writes a change: the command that drives it and the name it is
+/// recorded under. A change needs only these two, so an API vendor -- which
+/// has no CLI for [`resolve_agent`] to find -- changes an app exactly as it
+/// makes one (K-1500: the build service runs `--agent anthropic`, and every
+/// "Change it" on the web answered with the unknown-provider listing).
+pub(crate) struct ChangeAuthor {
+    command: String,
+    name: String,
+}
+
+impl ChangeAuthor {
+    pub(crate) fn of_provider(provider: &'static dyn agent_provider::AgentProvider) -> Self {
+        Self {
+            command: agent_author_command(provider),
+            name: provider.name().to_string(),
+        }
+    }
+
+    /// `--agent <name>` for a change: an API vendor or a provider on PATH.
+    fn named(agent: &str) -> Result<Self> {
+        if let Some(vendor) = api_key::ApiVendor::parse(agent) {
+            return Ok(Self {
+                command: api_vendor_author_command(vendor.name()),
+                name: vendor.name().to_string(),
+            });
+        }
+        Ok(Self::of_provider(resolve_agent(agent)?))
+    }
+}
+
 #[derive(Debug, Subcommand)]
 enum PolicyAction {
     /// Would this app open on this computer? Exit 0 if it would, 1 if not,
@@ -5976,7 +6006,7 @@ fn revise_cli(
     if bundle.is_dir() {
         return revise_project_dir(bundle, change, agent, attachments, output);
     }
-    let provider = resolve_agent(agent)?;
+    let author = ChangeAuthor::named(agent)?;
     let out = output.unwrap_or(bundle);
     // Held until this returns, so two changes to one file cannot both
     // land on it (K-310).
@@ -6003,10 +6033,10 @@ fn revise_cli(
     match bundle_source_dir(bundle)? {
         Some(source) => {
             println!("==> changing the app in its own source");
-            if let Err(err) = revise_app_for_tui(
+            if let Err(err) = revise_app_with(
                 &source,
                 change,
-                provider,
+                &author,
                 out,
                 attachments,
                 derived_from.clone(),
@@ -6043,7 +6073,7 @@ fn revise_cli(
             let code = create_krate(CreateRequest {
                 request,
                 output: out.to_path_buf(),
-                author_cmd: Some(agent_author_command(provider)),
+                author_cmd: Some(author.command.clone()),
                 kind: None,
                 name: None,
                 transcript: None,
@@ -6054,7 +6084,7 @@ fn revise_cli(
                 force: true,
                 derived_from,
                 attachments: Vec::new(),
-                provider: Some(provider.name().to_string()),
+                provider: Some(author.name.clone()),
                 changed_from: Some(bundle.to_path_buf()),
             })?;
             if code == 6 {
@@ -6098,7 +6128,7 @@ fn revise_project_dir(
             project.display()
         );
     }
-    let provider = resolve_agent(agent)?;
+    let author = ChangeAuthor::named(agent)?;
     let _claim = claim_destination(out)?;
     let parent = project
         .canonicalize()?
@@ -6115,7 +6145,7 @@ fn revise_project_dir(
     ));
     copy_project(project, &copy)?;
     println!("==> changing the project in a working copy");
-    let result = revise_app_for_tui(&copy, change, provider, out, attachments, None, None);
+    let result = revise_app_with(&copy, change, &author, out, attachments, None, None);
     let _ = fs::remove_dir_all(&copy);
     match result {
         Ok(()) => {
@@ -6208,6 +6238,27 @@ pub(crate) fn revise_app_for_tui(
     derived_from: Option<krate_bundle::DerivedFrom>,
     changed_from: Option<&Path>,
 ) -> Result<()> {
+    revise_app_with(
+        source,
+        change,
+        &ChangeAuthor::of_provider(provider),
+        output,
+        attachments,
+        derived_from,
+        changed_from,
+    )
+}
+
+/// [`revise_app_for_tui`] for any author, an API vendor included.
+fn revise_app_with(
+    source: &Path,
+    change: &str,
+    author: &ChangeAuthor,
+    output: &Path,
+    attachments: &[PathBuf],
+    derived_from: Option<krate_bundle::DerivedFrom>,
+    changed_from: Option<&Path>,
+) -> Result<()> {
     // The change is authored in the app's own directory, so an attachment
     // goes in beside the code the same way it does for a new app.
     let mut attached = String::new();
@@ -6239,7 +6290,7 @@ pub(crate) fn revise_app_for_tui(
     let code = create_krate(CreateRequest {
         request,
         output: output.to_path_buf(),
-        author_cmd: Some(agent_author_command(provider)),
+        author_cmd: Some(author.command.clone()),
         kind: None,
         name: None,
         transcript: None,
@@ -6254,7 +6305,7 @@ pub(crate) fn revise_app_for_tui(
         force: true,
         derived_from,
         attachments: Vec::new(),
-        provider: Some(provider.name().to_string()),
+        provider: Some(author.name.clone()),
         changed_from: Some(changed_from.unwrap_or(output).to_path_buf()),
     })?;
     if code == 0 {
@@ -13449,7 +13500,11 @@ fn create_krate(req: CreateRequest) -> Result<u8> {
         .unwrap_or(&req.request)
         .trim()
         .to_string();
-    let judged_request = person_words_only(&judged_request);
+    // Every note Studio adds, not only the plan: "(The person was asked
+    // ...)" is Krate's own questions, and an Arabic build was told "the app
+    // does not do this" with those questions read back as the request
+    // (K-1500). The same cut `plan` and the refusal screen use.
+    let judged_request = request_to_judge(&judged_request);
     let mut acceptance = krate_author::acceptance::judge(&judged_request, &name, &app_source);
     // A CHANGE is judged by whether it happened, not by its words (K-915).
     //
@@ -13764,16 +13819,26 @@ fn source_fingerprint_of_bundle(bundle: &Path) -> Option<Vec<(String, Vec<u8>)>>
 
 fn read_app_source(app_dir: &Path) -> String {
     let mut source = String::new();
-    let src = app_dir.join("src");
-    let Ok(entries) = fs::read_dir(&src) else {
-        return source;
-    };
-    let mut paths: Vec<PathBuf> = entries
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|ext| ext == "rs"))
-        .filter(|p| p.file_name().is_some_and(|n| n != "bindings.rs"))
-        .collect();
+    // Every .rs under src/, folders included: an app split into
+    // `src/ui/mod.rs` and `src/game/board.rs` was judged on its top file
+    // alone, and its own windows, clock and buttons counted as missing
+    // (K-1500).
+    let mut paths: Vec<PathBuf> = Vec::new();
+    let mut pending = vec![app_dir.join("src")];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for path in entries.filter_map(|e| e.ok()).map(|e| e.path()) {
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs")
+                && path.file_name().is_some_and(|n| n != "bindings.rs")
+            {
+                paths.push(path);
+            }
+        }
+    }
     // Sorted so the same app always produces the same text, which keeps the
     // verdict reproducible.
     paths.sort();
@@ -22445,6 +22510,55 @@ fn desktop_exec(args: &[String]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+#[cfg(test)]
+mod change_author_tests {
+    use super::ChangeAuthor;
+
+    /// K-1500: code in folders under src/ is the app's code too.
+    #[test]
+    fn the_judge_reads_code_in_folders() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ui = dir.path().join("src").join("ui");
+        std::fs::create_dir_all(&ui).expect("mkdir");
+        std::fs::write(dir.path().join("src/lib.rs"), "mod ui;").expect("write");
+        std::fs::write(ui.join("clock.rs"), "fn draw_clock() {}").expect("write");
+        std::fs::write(dir.path().join("src/bindings.rs"), "generated").expect("write");
+        let source = super::read_app_source(dir.path());
+        assert!(source.contains("draw_clock"), "{source}");
+        assert!(!source.contains("generated"), "{source}");
+    }
+
+    /// K-1500: Krate's own questions are never judged as the request.
+    #[test]
+    fn the_judge_gets_only_the_persons_words() {
+        let request = "a calculator\n\n(The person was asked \"who is it for?\" and \"offline?\")";
+        assert_eq!(super::request_to_judge(request), "a calculator");
+    }
+
+    /// K-1500: the build service changes apps with `--agent anthropic`. A
+    /// change must reach the API author exactly as a new app does, and never
+    /// the unknown-provider listing a person was shown nine times.
+    #[test]
+    fn an_api_vendor_can_change_an_app() {
+        for vendor in ["anthropic", "openai"] {
+            let author = ChangeAuthor::named(vendor).unwrap_or_else(|e| panic!("{vendor}: {e}"));
+            let want = vendor.to_ascii_lowercase();
+            assert!(
+                author.command.ends_with(&format!(" author-agent {want}")),
+                "{vendor}: {}",
+                author.command
+            );
+            assert_eq!(author.name, want);
+        }
+    }
+
+    #[test]
+    fn an_unknown_name_is_still_refused() {
+        let err = ChangeAuthor::named("no-such-ai").err().expect("refused");
+        assert!(err.to_string().contains("unknown AI provider"), "{err}");
+    }
 }
 
 #[cfg(test)]

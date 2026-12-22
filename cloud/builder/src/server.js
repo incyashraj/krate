@@ -1024,7 +1024,7 @@ async function startBuild({ request, token, account, device, revise = null, shap
       await caseAttempt(
         token, device, job.caseId,
         timedOut ? "infra-failed" : "krate-failed",
-        tail.split("\n").filter(Boolean).pop() || "",
+        failureReason(tail),
       );
       await noteSpend(token, job.spend && {
         ...job.spend,
@@ -1856,6 +1856,19 @@ async function cleanup(job, opts = {}) {
     try { await rm(job.sourceDir, { recursive: true, force: true }); } catch (e) {}
   }
   if (!opts.keepFile) job.result = null;
+}
+
+// The line that says WHY a build failed, for the case record. The last line
+// is almost always the engine's wrapper ("error: author command failed"),
+// which is all eight AI failures in the case records said (K-1500), so the
+// cause was lost. The most specific error line before the wrapper wins.
+function failureReason(tail) {
+  const lines = tail.split("\n").map((l) => l.trim()).filter(Boolean);
+  const wrapper = /^error: (the port )?author command failed:?$/i;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (/^(error|Error):/.test(lines[i]) && !wrapper.test(lines[i])) return lines[i].slice(0, 300);
+  }
+  return (lines.pop() || "").slice(0, 300);
 }
 
 /* The engine's failures are for us; the person gets a sentence. The tail
