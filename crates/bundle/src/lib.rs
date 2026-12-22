@@ -2932,6 +2932,15 @@ impl OpenBundle {
             );
         }
 
+        // Open places every asset beside the source as well (K-851), so the
+        // unpacked source tree holds `source/assets/...` files the archive
+        // never stored. They are copies of `assets/` already counted above,
+        // and a digest must name only what the file holds: counted, they
+        // made a signature cover entries no other reader of the same bytes
+        // sees, and the hub refused the app as tampered (K-1528).
+        let stored: std::collections::BTreeSet<&str> =
+            self.records.iter().map(|r| r.name.as_str()).collect();
+        let placed_prefix = format!("{SOURCE_PREFIX}{ASSETS_PREFIX}");
         for (root, prefix) in [
             (self.source_path.as_deref(), SOURCE_PREFIX),
             (self.sdk_path.as_deref(), SDK_PREFIX),
@@ -2940,6 +2949,12 @@ impl OpenBundle {
             let Some(root) = root else { continue };
             for (entry_name, source) in collect_unpacked(root, prefix)? {
                 if !layer.includes(&entry_name) {
+                    continue;
+                }
+                if !stored.is_empty()
+                    && entry_name.starts_with(&placed_prefix)
+                    && !stored.contains(entry_name.as_str())
+                {
                     continue;
                 }
                 entries.insert(
@@ -5738,6 +5753,55 @@ mod tests {
             fs::read(&placed).expect("read"),
             b"PNG-BYTES-HERE",
             "and it is the bytes the app loads",
+        );
+    }
+
+    /// A signature names only what the file holds (K-1528).
+    ///
+    /// The copies `open` places beside the source are not in the archive.
+    /// Signing once counted them, so the hub, reading the same bytes, found
+    /// three "signed for but not in this file" and refused the deck as
+    /// tampered while this machine called it valid.
+    #[test]
+    fn a_signed_app_with_assets_and_source_verifies_from_its_bytes() {
+        let dir = TempDir::new().expect("tempdir");
+        let manifest = write_temp(dir.path(), "manifest.toml", MANIFEST.as_bytes());
+        let component = write_temp(dir.path(), "code.wasm", MINIMAL_COMPONENT);
+        let src = dir.path().join("src");
+        let assets = src.join("assets");
+        fs::create_dir_all(assets.join("clips")).expect("assets dir");
+        fs::write(src.join("lib.rs"), b"// plays assets/clips/a.mp4").expect("lib");
+        fs::write(assets.join("clips/a.mp4"), b"MP4-BYTES").expect("clip");
+        let bundle = dir.path().join("app.krate");
+        pack_with_source(&manifest, &component, Some(&assets), Some(&src), &bundle).expect("pack");
+        // The hazard is really there: open places a copy the file lacks.
+        assert!(open(&bundle)
+            .expect("open")
+            .source_path()
+            .expect("source")
+            .join("assets/clips/a.mp4")
+            .is_file());
+
+        let pkcs8 = signing::SigningKey::generate_pkcs8().expect("generate a key");
+        let key = signing::SigningKey::from_pkcs8(&pkcs8).expect("load the key");
+        let envelope =
+            sign_bundle(&bundle, &key, "pub/test", "1.0.0", 1_700_000_000).expect("sign");
+        assert!(
+            !envelope
+                .signed_entries
+                .keys()
+                .any(|k| k.starts_with("source/assets/")),
+            "a placed copy is not signed for: {:?}",
+            envelope.signed_entries.keys().collect::<Vec<_>>(),
+        );
+        assert!(envelope.signed_entries.contains_key("assets/clips/a.mp4"));
+
+        let judged =
+            judge_bytes(&fs::read(&bundle).expect("read"), 64 * 1024 * 1024).expect("judge");
+        assert_eq!(
+            judged.signature.state, "valid",
+            "the hub's reading of the bytes agrees: {:?}",
+            judged.signature.detail,
         );
     }
 
