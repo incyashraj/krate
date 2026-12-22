@@ -973,12 +973,13 @@ enum Command {
 
     /// Look at a request BEFORE building: answer with up to three short
     /// questions (when answering them would change what gets built), a
-    /// one-paragraph plan of what will be made and what it needs, or -- when
-    /// `create` would refuse the request -- why not and what Krate can build
-    /// instead. Prints one JSON object -- {"ask":[...]},
-    /// {"plan":"...","needs":[...]} or {"cannot":"...","instead":"..."} --
-    /// and never builds anything. A plan only offers what `create` will
-    /// build. This is the Studio's conversation door.
+    /// one-paragraph plan of what will be made and what it needs, why not
+    /// and what Krate can build instead when `create` would refuse the
+    /// request, or an answer when the words ask for no app at all (a
+    /// question, a greeting). Prints one JSON object -- {"ask":[...]},
+    /// {"plan":"...","needs":[...]}, {"cannot":"...","instead":"..."} or
+    /// {"reply":"..."} -- and never builds anything. A plan only offers what
+    /// `create` will build. This is the Studio's conversation door.
     Plan {
         /// What the person asked for, in their own words.
         request: String,
