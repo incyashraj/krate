@@ -39,3 +39,10 @@ krate-apksig = { path = "../apksig" }
 # script selects this backend with `--cfg getrandom_backend="custom"`.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom3 = { package = "getrandom", version = "=0.3.4" }
+# zip 9.10 asks for getrandom 0.4 with its `wasm_js` feature on every wasm32
+# target, and that builds wasm-bindgen without `std`, which does not compile
+# on Rust 1.95 (core::arch::wasm is unstable). getrandom 0.4 takes the same
+# custom backend here (the same __getrandom_v03_custom), so no wasm-bindgen
+# code is used and the module still has no JavaScript imports; `std` only
+# lets it compile.
+wasm-bindgen = { version = "0.2", default-features = false, features = ["std"] }
