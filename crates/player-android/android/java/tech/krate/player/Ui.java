@@ -152,6 +152,24 @@ final class Ui {
         return t;
     }
 
+    /**
+     * Words drawn as part of a picture (the welcome's little phone) or set in
+     * a fixed frame (the tab bar's labels): they grow with the phone's font
+     * size up to `most` times, never past what the frame holds.
+     */
+    static void capScale(View v, float most) {
+        if (v instanceof TextView) {
+            TextView t = (TextView) v;
+            float sp = t.getTextSize() / (density * Math.max(1f, fontScale));
+            t.setTextSize(TypedValue.COMPLEX_UNIT_DIP, sp * Math.min(Math.max(1f, fontScale), most));
+        } else if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                capScale(g.getChildAt(i), most);
+            }
+        }
+    }
+
     static TextView oneLine(TextView t) {
         t.setMaxLines(1);
         t.setEllipsize(TextUtils.TruncateAt.END);

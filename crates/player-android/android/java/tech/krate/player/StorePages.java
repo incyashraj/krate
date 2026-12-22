@@ -1012,7 +1012,10 @@ final class StorePages {
                 rp.gravity = Gravity.CENTER_VERTICAL;
                 s.row.addView(rule, rp);
             }
-            s.row.addView(col, new LinearLayout.LayoutParams(Ui.dp(96), ViewGroup.LayoutParams.WRAP_CONTENT));
+            // A column widens with the phone's font size, so its words still
+            // read in full; the strip scrolls sideways for the rest.
+            int wide = Ui.dp(96 * Math.min(Math.max(1f, Ui.fontScale), 1.7f));
+            s.row.addView(col, new LinearLayout.LayoutParams(wide, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
 
         void gallery(final JSONObject a) {

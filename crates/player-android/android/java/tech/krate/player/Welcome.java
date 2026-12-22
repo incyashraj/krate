@@ -240,6 +240,8 @@ final class Welcome {
             sub.setPadding(0, Ui.dp(6), 0, 0);
             side.addView(words);
             side.addView(sub);
+            // Beside the little phone there is room for a little growth only.
+            Ui.capScale(side, 1.2f);
             FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT);
             sp.leftMargin = Ui.dp(160);
@@ -305,6 +307,8 @@ final class Welcome {
                     signIn();
                     break;
             }
+            // The little phone is a picture: its words keep their size.
+            Ui.capScale(screen, 1f);
         }
 
         private Context ctx() {

@@ -325,9 +325,12 @@ final class Home {
             ImageView icon = new ImageView(activity);
             holder.addView(icon, new FrameLayout.LayoutParams(Ui.dp(24), Ui.dp(24), Gravity.CENTER));
             item.addView(holder, new LinearLayout.LayoutParams(Ui.dp(64), Ui.dp(32)));
-            TextView w = Ui.text(activity, TABS[i], 12.5f, 500, Ui.ink3());
+            TextView w = Ui.oneLine(Ui.text(activity, TABS[i], 12.5f, 500, Ui.ink3()));
             w.setPadding(0, Ui.dp(5), 0, 0);
             w.setGravity(Gravity.CENTER_HORIZONTAL);
+            // Four words share the bar's width: they grow with the font size
+            // only as far as they still sit apart.
+            Ui.capScale(w, 1.3f);
             item.addView(w, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT));
             item.setContentDescription(TABS[i]);
