@@ -298,11 +298,38 @@ final class Menu {
         Runtime.getRuntime().exit(0);
     }
 
-    /** The share sheet with the app's own .krate; Krate's address for the built-in one. */
+    /**
+     * The share sheet: an app Discover lists goes as its link, which opens
+     * for anyone, in Krate or a browser; any other app as its own .krate;
+     * Krate's address for the built-in one.
+     */
     private static void shareApp(KrateActivity activity) {
         String from;
+        String appId;
+        String appName;
         synchronized (Menu.class) {
             from = opens;
+            appId = id;
+            appName = name;
+        }
+        Home home = Home.live;
+        org.json.JSONObject kept = null;
+        if (home != null) {
+            org.json.JSONArray all = home.apps();
+            for (int i = 0; i < all.length() && kept == null; i++) {
+                org.json.JSONObject o = all.optJSONObject(i);
+                if (o != null && appId != null && !appId.isEmpty() && appId.equals(o.optString("id"))) {
+                    kept = o;
+                }
+            }
+            if (kept == null) {
+                kept = home.keptNamed(appName);
+            }
+        }
+        String link = kept == null ? null : HomePages.link(kept);
+        if (link != null) {
+            StorePages.shareLink(activity, appName, link);
+            return;
         }
         if (from == null || !from.startsWith("file://")) {
             activity.krateShare("Krate: open apps anyone can make. https://krate.tech",

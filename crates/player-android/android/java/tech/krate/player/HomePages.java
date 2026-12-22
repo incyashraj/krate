@@ -170,7 +170,7 @@ final class HomePages {
                         home.push(new LocalApp(a.optString("id"), a.optString("name")));
                         break;
                     case 2:
-                        Home.send("home:share:" + a.optInt("n"));
+                        share(home, a);
                         break;
                     case 3:
                         clear(home, a);
@@ -183,6 +183,48 @@ final class HomePages {
             col.addView(r, Ui.fill());
         }
         layer[0] = home.sheet(col);
+    }
+
+    /**
+     * Share an app the way the person it goes to can open it: an app
+     * Discover lists goes as its link, which opens in Krate, or in any
+     * browser where Krate is not there yet; any other goes as the file.
+     */
+    static void share(final Home home, final JSONObject a) {
+        String link = link(a);
+        if (link == null) {
+            Home.send("home:share:" + a.optInt("n"));
+        } else {
+            StorePages.shareLink(home.activity, a.optString("name"), link);
+        }
+    }
+
+    /**
+     * The app's Discover link, the page a browser shows with Open it, if
+     * Discover lists these bytes. (The hub's /a/ with the full hash serves
+     * the bare file, which a browser only downloads, so it is never sent.)
+     */
+    static String link(JSONObject a) {
+        JSONObject card = storeCard(a);
+        String url = card == null ? "" : card.optString("url", "");
+        return url.isEmpty() ? null : url;
+    }
+
+    /** The store's card for this app, if the store lists its bytes. */
+    static JSONObject storeCard(JSONObject a) {
+        JSONObject front = StorePages.store;
+        JSONArray sections = front == null ? null : front.optJSONArray("sections");
+        String sha = a.optString("sha");
+        for (int i = 0; sections != null && i < sections.length(); i++) {
+            JSONArray apps = sections.optJSONObject(i).optJSONArray("apps");
+            for (int k = 0; apps != null && k < apps.length(); k++) {
+                JSONObject o = apps.optJSONObject(k);
+                if (o != null && sha.equals(StorePages.hash(o))) {
+                    return o;
+                }
+            }
+        }
+        return null;
     }
 
     static void clear(final Home home, final JSONObject a) {
@@ -804,27 +846,17 @@ final class HomePages {
                     Home.send("home:update:" + a.optInt("n"));
                 });
             }
-            row(acts, Ui.SHARE, Ui.accent(), "Share this app", "Sends the app itself, so it opens without the internet",
-                    null, false, x -> Home.send("home:share:" + a.optInt("n")));
+            final String link = link(a);
+            if (link != null) {
+                row(acts, Ui.SHARE, Ui.accent(), "Share link", "Opens in Krate, or in any browser", null, false,
+                        x -> StorePages.shareLink(home.activity, a.optString("name"), link));
+            }
+            row(acts, Ui.DOC, Ui.accent(), link != null ? "Send the file" : "Share this app",
+                    "The app itself, so it opens in Krate without the internet", null, false,
+                    x -> Home.send("home:share:" + a.optInt("n")));
             row(acts, Ui.ERASER, Ui.danger(), "Clear its data", null, null, false, x -> clear(home, a));
             row(acts, Ui.TRASH, Ui.danger(), "Remove from Library", null, null, false, x -> remove(home, a));
         }
 
-        /** The store's card for this app, if the store lists its bytes. */
-        private JSONObject storeCard(JSONObject a) {
-            JSONObject front = StorePages.store;
-            JSONArray sections = front == null ? null : front.optJSONArray("sections");
-            String sha = a.optString("sha");
-            for (int i = 0; sections != null && i < sections.length(); i++) {
-                JSONArray apps = sections.optJSONObject(i).optJSONArray("apps");
-                for (int k = 0; apps != null && k < apps.length(); k++) {
-                    JSONObject o = apps.optJSONObject(k);
-                    if (o != null && sha.equals(StorePages.hash(o))) {
-                        return o;
-                    }
-                }
-            }
-            return null;
-        }
     }
 }
