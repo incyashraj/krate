@@ -11972,6 +11972,21 @@ fn request_to_judge(request: &str) -> String {
     person[..cut].trim_end().to_string()
 }
 
+/// The plan Studio agreed with the person, from "(The agreed plan: ...)",
+/// up to the next note Studio adds or the end.
+fn agreed_plan(request: &str) -> Option<String> {
+    let start = request.find("(The agreed plan: ")? + "(The agreed plan: ".len();
+    let rest = &request[start..];
+    let end = STUDIO_NOTES
+        .iter()
+        .filter_map(|note| rest.find(&format!("\n\n{note}")))
+        .min()
+        .unwrap_or(rest.len());
+    let plan = rest[..end].trim();
+    let plan = plan.strip_suffix(')').unwrap_or(plan).trim();
+    (!plan.is_empty()).then(|| plan.to_string())
+}
+
 /// Whether Krate will build a request: the ONE verdict `plan` and `create`
 /// both give, so the door that starts the conversation can never offer what
 /// the door that builds refuses (K-764).
@@ -13521,7 +13536,15 @@ fn create_krate(req: CreateRequest) -> Result<u8> {
     // does not do this" with those questions read back as the request
     // (K-1500). The same cut `plan` and the refusal screen use.
     let judged_request = request_to_judge(&judged_request);
-    let mut acceptance = krate_author::acceptance::judge(&judged_request, &name, &app_source);
+    // The plan the person agreed to, when Studio sent one: what the app is
+    // judged against when the person's own words miss it (K-1367).
+    let plan = agreed_plan(&req.request);
+    let mut acceptance = krate_author::acceptance::judge_agreed(
+        &judged_request,
+        plan.as_deref(),
+        &name,
+        &app_source,
+    );
     // A CHANGE is judged by whether it happened, not by its words (K-915).
     //
     // The word check asks "is this the app that was described?", which is
@@ -31625,8 +31648,23 @@ mod failure_kind_tests {
 
 #[cfg(test)]
 mod plan_agrees_with_create_tests {
-    use super::{build_verdict, plan_held_to_create, plan_need_is_buildable, request_to_judge};
+    use super::{
+        agreed_plan, build_verdict, plan_held_to_create, plan_need_is_buildable, request_to_judge,
+    };
     use krate_author::feasibility::Verdict;
+
+    /// K-1367: the agreed plan is read whole, up to the next note.
+    #[test]
+    fn the_agreed_plan_is_read_up_to_the_next_note() {
+        let request = "track my cycle\n\n(The agreed plan: a calendar (by month), mark period \
+                       start and end.)\n\n(The app is called \"Cycle Log\".)";
+        assert_eq!(
+            agreed_plan(request).as_deref(),
+            Some("a calendar (by month), mark period start and end.")
+        );
+        assert_eq!(agreed_plan("track my cycle"), None);
+        assert_eq!(agreed_plan("x\n\n(The agreed plan: )"), None);
+    }
 
     /// Studio's notes are not the request: the agreed plan, an unanswered
     /// question and the app's name are dropped; the person's answer stays.

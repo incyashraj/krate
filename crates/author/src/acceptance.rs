@@ -120,6 +120,12 @@ const NOISE: &[&str] = &[
     "simply", "tell", "tells", "telling", "told", "write", "writes", "writing", "written",
     "say", "says", "saying", "put", "puts", "really", "basically", "actually", "way",
     "kind", "able", "allow", "allows", "something", "know",
+    // What the app does with a thing, not the thing: "track my menstruation
+    // cycle" is a period tracker whose code says period, flow and cycle, and
+    // it was judged "off-request" for never spelling "track" (K-1367). The
+    // thing tracked or kept stays in the clause and carries it.
+    "track", "tracks", "tracking", "keep", "keeps", "keeping", "manage", "manages",
+    "managing", "help", "helps", "helping", "handle", "handles",
 ];
 
 /// Words that point at a file the person attached rather than at anything the
@@ -505,6 +511,45 @@ pub fn judge(request: &str, _name: &str, source: &str) -> Acceptance {
     }
 }
 
+/// Judge an app against the person's words, and, when those miss, against
+/// the plan they agreed to before the build (K-1367).
+///
+/// The person's sentence comes first: it is what they asked for. But people
+/// ask in their own words and the plan says the same thing in the app's:
+/// "track my menstruation cycle" was agreed as "a calendar of logged days,
+/// mark period start and end, flow and symptoms", and the app built from it
+/// spells the plan, never "menstruation". A working app was recorded as not
+/// what was asked. So an app the person's words cannot vouch for is accepted
+/// when it serves the plan they agreed to; it is never refused by the plan.
+/// A plan's own sentences are never read back to the person as missing
+/// (K-833): when both miss, the verdict is the person's.
+pub fn judge_agreed(request: &str, plan: Option<&str>, name: &str, source: &str) -> Acceptance {
+    let first = judge(request, name, source);
+    if first.accepted {
+        return first;
+    }
+    let Some(plan) = plan.map(str::trim).filter(|p| !p.is_empty()) else {
+        return first;
+    };
+    let agreed = judge(plan, name, source);
+    let judged = agreed
+        .requirements
+        .iter()
+        .filter(|v| v.outcome != Outcome::Skip)
+        .count();
+    // A plan of one or two vague lines vouches for nothing: it must name at
+    // least three things, and the app must serve them.
+    if agreed.accepted && judged >= 3 {
+        return Acceptance {
+            requirements: first.requirements,
+            accepted: true,
+            summary: "the app serves the plan agreed before the build, in its own words"
+                .to_string(),
+        };
+    }
+    first
+}
+
 /// Is this clause about how something is shown rather than what the app does?
 /// It leads with a presentation verb: "show the countdown big", "display the
 /// total in large type".
@@ -774,6 +819,47 @@ mod tests {
             "struct Checklist { items: Vec<String> }",
         );
         assert!(!wrong.accepted);
+    }
+
+    /// K-1367: a period tracker is what "track my menstruation cycle" asked
+    /// for, though its code says period and cycle; and an app the person's
+    /// words miss passes on the plan they agreed to, never the other way.
+    #[test]
+    fn the_agreed_plan_vouches_for_an_app_the_persons_words_miss() {
+        let source = "struct Day { date: Date, flow: Flow, symptoms: Vec<Symptom> }\n\
+                      fn mark_period_start(day: &mut Day) {}\nfn mark_period_end(day: &mut Day) {}\n\
+                      fn draw_calendar(days: &[Day]) {}\nfn predict_next_cycle(days: &[Day]) {}";
+        let request = "track my menstruation cycle";
+        assert!(
+            judge(request, "cycle-log", source).accepted,
+            "track is not a thing to spell"
+        );
+
+        let request = "an app for my monthly menstruation";
+        let plan = "calendar view of logged days. mark period start and end, \
+                    log flow and symptoms, predict the next cycle";
+        assert!(
+            !judge(request, "cycle-log", source).accepted,
+            "the words alone miss"
+        );
+        let verdict = judge_agreed(request, Some(plan), "cycle-log", source);
+        assert!(verdict.accepted, "{}", verdict.summary);
+        assert!(verdict.summary.contains("plan"), "{}", verdict.summary);
+
+        // The plan never rescues the wrong app, and never fails a right one.
+        let checklist = "struct Checklist { items: Vec<String> }\nfn add_item() {}";
+        let wrong = judge_agreed(request, Some(plan), "cycle-log", checklist);
+        assert!(!wrong.accepted, "{}", wrong.summary);
+        assert!(
+            !wrong.summary.contains("calendar"),
+            "the plan is not read back: {}",
+            wrong.summary
+        );
+        let chess = "a chess game that enforces legal moves and detects checkmate";
+        let right = "fn legal_moves() {}\nfn is_checkmate() -> bool { false }\nfn enforce() {}";
+        assert!(judge_agreed(chess, Some("a vague plan"), "chess", right).accepted);
+        // A plan of one line vouches for nothing.
+        assert!(!judge_agreed(request, Some("a period calendar"), "cycle-log", source).accepted);
     }
 
     /// K-1320: Studio's "Fix with AI" sends the compiler's own words; a
