@@ -535,7 +535,9 @@ final class HomePages {
                     if (k < shown) {
                         row.addView(gridCell(apps.get(k)), Ui.weight());
                     } else {
-                        row.addView(new View(c), Ui.weight());
+                        // An empty place: a bare View told to wrap takes all
+                        // the height it is offered, so it is given none.
+                        row.addView(new View(c), new LinearLayout.LayoutParams(0, 0, 1f));
                     }
                 }
                 grid.addView(row, Ui.margins(Ui.fill(), 0, i == 0 ? 0 : Ui.dp(14), 0, 0));
