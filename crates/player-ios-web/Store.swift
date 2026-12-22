@@ -463,6 +463,7 @@ final class HeroCell: UICollectionViewCell {
     let name = label("", .headline, .semibold, lines: 1)
     let line = label("", .subheadline, color: .kInk2, lines: 2)
     var open: UIButton!
+    var row: UIStackView!
     var app: StoreApp?
     var pictureWidth: NSLayoutConstraint!
     /// A phone's picture stands tall and runs past the stage's foot; a
@@ -485,14 +486,18 @@ final class HeroCell: UICollectionViewCell {
         lift.layer.shadowOffset = CGSize(width: 0, height: 10)
         open = openPill("") { [weak self] in if let a = self?.app { Router.run(a.info) } }
         let words = stack([name, line], spacing: 1)
-        let row = stack([icon, words, open], axis: .horizontal, spacing: 12, align: .center)
+        row = stack([icon, words, open], axis: .horizontal, spacing: 12, align: .center)
+        // The words give way before Open does, never run under it.
+        words.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        open.setContentCompressionResistancePriority(.required, for: .horizontal)
+        open.setContentHuggingPriority(.required, for: .horizontal)
         contentView.addSubview(card)
         card.addSubview(art)
         art.addSubview(stage)
         art.addSubview(lift)
         art.addSubview(picture)
         card.addSubview(row)
-        for v in [card, art, stage, lift, picture, row] { v.translatesAutoresizingMaskIntoConstraints = false }
+        for v in [card, art, stage, lift, picture, row] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false }
         pictureWidth = picture.widthAnchor.constraint(equalTo: picture.heightAnchor, multiplier: 0.46)
         NSLayoutConstraint.activate([
             card.topAnchor.constraint(equalTo: contentView.topAnchor),
@@ -529,6 +534,8 @@ final class HeroCell: UICollectionViewCell {
         NSLayoutConstraint.activate(standing)
         paint()
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (c: HeroCell, _: UITraitCollection) in c.paint() }
+        arrange()
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (c: HeroCell, _: UITraitCollection) in c.arrange() }
         isAccessibilityElement = false
         card.accessibilityIdentifier = "hero"
     }
@@ -537,6 +544,14 @@ final class HeroCell: UICollectionViewCell {
     override func layoutSubviews() {
         super.layoutSubviews()
         lift.layer.shadowPath = UIBezierPath(roundedRect: lift.bounds, cornerRadius: picture.layer.cornerRadius).cgPath
+    }
+
+    /// At the accessibility text sizes the icon, the words and Open stand
+    /// one under another, so nothing sits on the words.
+    func arrange() {
+        let big = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        row.axis = big ? .vertical : .horizontal
+        row.alignment = big ? .leading : .center
     }
 
     func paint() {

@@ -1302,6 +1302,12 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
     var recent: [Opened] = []
     var picks: [StoreApp] = []
     var picksTitle = "Start here"
+    /// Your apps' columns: four on a phone, six on a wide screen, two at
+    /// the accessibility text sizes so a name never breaks inside a word.
+    static func columns(_ width: CGFloat, _ t: UITraitCollection) -> Int {
+        if t.preferredContentSizeCategory.isAccessibilityCategory { return width >= 560 ? 3 : 2 }
+        return width >= 560 ? 6 : 4
+    }
     var picksSub = "Picked by Krate"
     var pasteShown = false
     /// A few of the index's apps, for the first card's fan of icons.
@@ -1448,7 +1454,7 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
             case .recent:
                 // The person's apps, as a home screen sets them out: four
                 // across on a phone, six on a wide screen, two rows at most.
-                let cols = width - 2 * m >= 560 ? 6 : 4
+                let cols = HomeVC.columns(width - 2 * m, env.traitCollection)
                 let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1 / CGFloat(cols)), heightDimension: .estimated(104)))
                 let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(104)), repeatingSubitem: item, count: cols)
                 let s = NSCollectionLayoutSection(group: group)
@@ -1521,7 +1527,7 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
             snap.appendItems([.welcome])
             snap.reconfigureItems([.welcome])
         } else {
-            let cols = cv.bounds.width - 2 * sideMargin(cv.bounds.width) >= 560 ? 6 : 4
+            let cols = HomeVC.columns(cv.bounds.width - 2 * sideMargin(cv.bounds.width), traitCollection)
             snap.appendSections([.recent])
             snap.appendItems(recent.prefix(2 * cols).map { .recent($0.app.hash) })
         }
@@ -1809,7 +1815,7 @@ final class WelcomeCell: UICollectionViewCell {
 
 final class RecentCell: UICollectionViewCell {
     let icon = IconView(side: 64)
-    let name = label("", .caption1, .medium, lines: 2, align: .center)
+    let name = label("", .caption1, .medium, lines: 1, align: .center)
     override init(frame: CGRect) {
         super.init(frame: frame)
         let s = stack([icon, name], spacing: 6, align: .center)
@@ -2569,7 +2575,8 @@ final class AppVC: UIViewController, WKUIDelegate, WKNavigationDelegate, UIGestu
             hint.text = "Touch and hold the top for Krate's menu"
             hint.font = .systemFont(ofSize: 13)
             hint.textColor = .white
-            hint.backgroundColor = UIColor(white: 0, alpha: 0.72)
+            // Dark enough that the app's own title under it never shows through.
+            hint.backgroundColor = UIColor(white: 0.08, alpha: 0.9)
             hint.layer.cornerRadius = 15
             hint.clipsToBounds = true
             box.addArrangedSubview(hint)
