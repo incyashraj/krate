@@ -87,7 +87,7 @@ final class Tour {
         {"This is Home", "Home shows mini apps and games made with Krate, and once you open some, they wait for you here. A Krate link you tap opens here too."},
         {"Find apps in Discover", "Every app has a page with its pictures, what it does and what it can use. Tap Open and it runs right here in Krate."},
         {"Your apps stay here", "Every app you open is kept in Library, one tap away next time. Touch and hold one to share it or remove it."},
-        {"Sign in, if you like", "An account lets you publish apps and keep your library on every device. Opening apps never needs one."},
+        {"Sign in, if you like", "With an account you see the apps you publish, and hear when one is listed. Opening apps never needs one."},
         {"Touch and hold under the camera", "While an app runs, Krate's menu is right here: close the app, restart it, share it or see what it can use. Try it now: hold the dot."},
     };
 

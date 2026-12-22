@@ -113,7 +113,7 @@ final class AccountPages {
                 t.setGravity(Gravity.CENTER);
                 t.setPadding(0, Ui.dp(14), 0, Ui.dp(6));
                 card.addView(t);
-                TextView w = Ui.sub(c, "Publish apps and keep your library on every device.");
+                TextView w = Ui.sub(c, "See the apps you publish and hear when one is listed. Opening apps never needs an account.");
                 w.setGravity(Gravity.CENTER);
                 card.addView(w);
                 TextView go = Ui.darkPill(c, "Sign in", v -> signIn(home, null));
@@ -244,7 +244,7 @@ final class AccountPages {
             LinearLayout h = group();
             row(h, Ui.TOUR, Ui.accent(), "Show the tour again", null, null, false, v -> Tour.start(home));
             row(h, Ui.QUESTION, Ui.accent(), "Help and support", null, null, true,
-                    v -> StorePages.open(c, "https://krate.tech/faq/"));
+                    v -> StorePages.open(c, "https://krate.tech/help/"));
             row(h, Ui.MAIL, Ui.accent(), "Report a problem", null, null, true,
                     v -> StorePages.open(c, "https://krate.tech/contact/"));
             groupHeading("About");
@@ -326,7 +326,7 @@ final class AccountPages {
         t.setGravity(Gravity.CENTER);
         t.setPadding(0, Ui.dp(14), 0, Ui.dp(6));
         col.addView(t);
-        TextView w = Ui.sub(c, "Publish your apps and keep your library on every device.");
+        TextView w = Ui.sub(c, "See the apps you publish, with every version, on any device, and hear when one is listed.");
         w.setGravity(Gravity.CENTER);
         col.addView(w);
         Ui.rise(t, 8, 500, 120);
@@ -919,7 +919,7 @@ final class AccountPages {
             TextView t = Ui.title2(c, "Apps and permissions");
             t.setPadding(0, Ui.dp(4), 0, 0);
             body.addView(t);
-            TextView w = Ui.sub(c, "Krate asks before an app uses anything, every time it opens. Nothing is allowed for good.");
+            TextView w = Ui.sub(c, "Krate asks every time an app opens, and it gets only what you allow then. Nothing is allowed for good.");
             w.setLineSpacing(0, 1.35f);
             w.setPadding(0, Ui.dp(8), 0, 0);
             body.addView(w);

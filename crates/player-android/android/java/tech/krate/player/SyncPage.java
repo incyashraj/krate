@@ -202,7 +202,7 @@ final class SyncPage extends Page {
             t.setPadding(0, Ui.dp(14), 0, Ui.dp(6));
             card.addView(t, Ui.fill());
             TextView w = Ui.sub(c, s.words.isEmpty()
-                    ? "Sign in to keep your apps the same on every device you use." : s.words);
+                    ? "Sign in to keep your apps' data the same on every device you use." : s.words);
             w.setGravity(Gravity.CENTER);
             card.addView(w, Ui.fill());
             card.addView(Ui.darkPill(c, "Sign in", v -> AccountPages.signIn(home, null)),
