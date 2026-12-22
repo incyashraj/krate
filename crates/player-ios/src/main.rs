@@ -910,7 +910,7 @@ mod player {
                         }
                         Err(why) => notice(
                             data_root,
-                            "Could not download this app",
+                            "Could not open this app",
                             &format!("{why}. Check the connection and try again."),
                         ),
                     }
