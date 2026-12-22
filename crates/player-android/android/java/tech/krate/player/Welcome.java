@@ -67,6 +67,9 @@ final class Welcome {
         h.setLetterSpacing(-0.03f);
         h.setLineSpacing(0, 1.0f);
         h.setAccessibilityHeading(true);
+        // Display type is already large: it grows with the font size only a
+        // little, so the buttons stay on the screen.
+        Ui.capScale(h, 1.3f);
         card.addView(h);
         TextView s = Ui.text(c, "Each one is checked before it is listed, and runs right here. Take the quick tour, or skip it and start.",
                 15, 400, Ui.ink3());
@@ -74,9 +77,10 @@ final class Welcome {
         s.setLineSpacing(0, 1.4f);
         s.setMaxWidth(Ui.dp(380));
         s.setPadding(0, Ui.dp(10), 0, 0);
+        Ui.capScale(s, 1.5f);
         card.addView(s);
 
-        int previewH = Ui.dp(home.height() / Ui.density < 700 ? 208 : 236);
+        int previewH = Ui.dp(Ui.fontScale > 1.3f ? 172 : home.height() / Ui.density < 700 ? 208 : 236);
         final Preview preview = new Preview(c, home);
         LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, previewH);
         pp.topMargin = Ui.dp(22);

@@ -236,7 +236,8 @@ final class Tour {
         top.addView(n, Ui.weight());
         ImageView x = Ui.iconButton(c, new Ui.Glyph(Ui.CLOSE, 16, Ui.ink2()), "End the tour", v -> end());
         x.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(48), Ui.dp(48)));
-        ((LinearLayout.LayoutParams) x.getLayoutParams()).setMargins(0, -Ui.dp(10), -Ui.dp(10), -Ui.dp(8));
+        // Inside the row, never hanging over its edge: a parent clips the
+        // touch of what it does not hold.
         top.addView(x);
         card.addView(top, Ui.fill());
         final String[] said = i == STEPS - 1 && practised ? DONE : WORDS[i];

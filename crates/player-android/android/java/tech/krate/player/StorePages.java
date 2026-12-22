@@ -913,6 +913,14 @@ final class StorePages {
                 if (page) {
                     m.setOnClickListener(v -> home.push(new MakerPage(maker)));
                     m.setBackground(Ui.rowPress());
+                    // Drawn one line tall, touched at 48 dp: the column
+                    // hands the space around it to the link.
+                    words.addOnLayoutChangeListener((w, l, t, r, b, ol, ot, or, ob) -> {
+                        android.graphics.Rect hit = new android.graphics.Rect(m.getLeft(), m.getTop(), m.getRight(), m.getBottom());
+                        int more = Math.max(0, (Ui.dp(48) - hit.height()) / 2);
+                        hit.inset(0, -more);
+                        w.setTouchDelegate(new android.view.TouchDelegate(hit, m));
+                    });
                 }
                 words.addView(m);
             }
@@ -1651,9 +1659,9 @@ final class StorePages {
         mark.at(start);
         ImageView x = Ui.iconButton(c, new Ui.Glyph(Ui.CLOSE, 24, 0xffffffff), "Close", null);
         x.setBackground(Ui.round(0x33ffffff, 24));
-        FrameLayout.LayoutParams xp = new FrameLayout.LayoutParams(Ui.dp(44), Ui.dp(44), Gravity.TOP | Gravity.END);
-        xp.topMargin = home.insetTop + Ui.dp(10);
-        xp.rightMargin = Ui.dp(14);
+        FrameLayout.LayoutParams xp = new FrameLayout.LayoutParams(Ui.dp(48), Ui.dp(48), Gravity.TOP | Gravity.END);
+        xp.topMargin = home.insetTop + Ui.dp(8);
+        xp.rightMargin = Ui.dp(12);
         wrap.addView(x, xp);
         final Home.Layer layer = home.add(wrap);
         final Runnable leave = () -> {
