@@ -1554,7 +1554,14 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
             if let (sections, _) = try? await Hub.front() {
                 // The store's own picks; before there are any, what is new.
                 let first = sections.first { $0.kind == "hero" } ?? sections.first
-                picks = Array((first?.apps ?? []).prefix(5))
+                // Never an app the person already has: those lead Home above.
+                // With all the picks opened, other apps from Discover; with
+                // every app opened, no section at all.
+                let have = Set(Settings.library.map(\.app.hash))
+                picks = Array((first?.apps ?? []).filter { !have.contains($0.info.hash) }.prefix(5))
+                var others = Set<String>()
+                let more = picks.isEmpty ? Array(sections.flatMap(\.apps).filter { !have.contains($0.info.hash) && others.insert($0.id).inserted }.prefix(5)) : []
+                if !more.isEmpty { picks = more }
                 var seen = Set<String>()
                 fan = Array(sections.flatMap(\.apps).filter { seen.insert($0.id).inserted }.prefix(4))
                 // The proof pictures (`-heroall`): every app in the Store on
@@ -1575,8 +1582,13 @@ final class HomeVC: UIViewController, UICollectionViewDelegate {
                     }
                     print("heroall: \(picks.map(\.name).joined(separator: ", "))")
                 }
-                picksTitle = first?.kind == "hero" ? first?.title ?? "Start here" : "From Discover"
-                picksSub = first?.kind == "hero" ? first?.subtitle ?? "" : first?.title ?? ""
+                if !more.isEmpty {
+                    picksTitle = "More to try"
+                    picksSub = "From Discover"
+                } else {
+                    picksTitle = first?.kind == "hero" ? first?.title ?? "Start here" : "From Discover"
+                    picksSub = first?.kind == "hero" ? first?.subtitle ?? "" : first?.title ?? ""
+                }
             }
             cv.refreshControl?.endRefreshing()
             apply()
