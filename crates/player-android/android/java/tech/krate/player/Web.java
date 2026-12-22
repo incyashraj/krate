@@ -164,6 +164,9 @@ final class Web {
         s.setJavaScriptCanOpenWindowsAutomatically(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setSaveFormData(false);
+        // As the iPhone's pages say it: a krate.tech page shown in an app
+        // knows it is inside Krate's Player and offers no Get Krate.
+        s.setUserAgentString(s.getUserAgentString() + " KratePlayer/1");
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(view, false);
         view.setWebViewClient(new WebViewClient() {
@@ -178,6 +181,15 @@ final class Web {
                         say(id, "");
                     }
                     return false;
+                }
+                // A link the person tapped to a site the app may not show
+                // opens in the phone's browser, outside the app.
+                String scheme = request.getUrl().getScheme();
+                if (request.isForMainFrame() && request.hasGesture() && !request.isRedirect()
+                        && ("https".equals(scheme) || "http".equals(scheme))) {
+                    Log.i(KrateActivity.TAG, "web page: to the browser " + to);
+                    StorePages.open(activity, to);
+                    return true;
                 }
                 Log.i(KrateActivity.TAG, "web page: refused " + to + " -- " + why);
                 say(id, why);

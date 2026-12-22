@@ -190,6 +190,39 @@ final class Ui {
     static TextView sub(Context c, String words) { return text(c, words, 14.5f, 400, ink2()); }
     static TextView foot(Context c, String words) { return text(c, words, 13, 400, ink3()); }
 
+    /**
+     * "By continuing you agree to Krate's Terms of Use and Privacy Policy.",
+     * each name a link that opens in the phone's browser: the welcome and
+     * the sign-in sheet say it before anyone meets what others made.
+     */
+    static TextView legal(final Context c) {
+        String words = "By continuing you agree to Krate's Terms of Use and Privacy Policy.";
+        android.text.SpannableString s = new android.text.SpannableString(words);
+        String[][] links = {{"Terms of Use", "https://krate.tech/terms/"}, {"Privacy Policy", "https://krate.tech/privacy/"}};
+        for (final String[] l : links) {
+            int at = words.indexOf(l[0]);
+            s.setSpan(new android.text.style.ClickableSpan() {
+                @Override
+                public void onClick(View v) {
+                    StorePages.open(c, l[1]);
+                }
+
+                @Override
+                public void updateDrawState(android.text.TextPaint p) {
+                    p.setColor(ink2());
+                    p.setUnderlineText(true);
+                }
+            }, at, at + l[0].length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        TextView t = foot(c, "");
+        t.setText(s);
+        t.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+        t.setHighlightColor(0);
+        t.setGravity(Gravity.CENTER);
+        t.setLineSpacing(0, 1.25f);
+        return t;
+    }
+
     // ---- shapes ---------------------------------------------------------
 
     static GradientDrawable round(int fill, float radius) {

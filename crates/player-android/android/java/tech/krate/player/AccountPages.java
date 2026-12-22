@@ -387,10 +387,8 @@ final class AccountPages {
         }
         col.addView(buttons, Ui.fill());
         Ui.rise(buttons, 10, 500, 240);
-        TextView fine = Ui.foot(c, "By continuing you agree to Krate's Terms of Use and Privacy Policy.");
-        fine.setGravity(Gravity.CENTER);
+        TextView fine = Ui.legal(c);
         fine.setPadding(Ui.dp(8), Ui.dp(18), Ui.dp(8), 0);
-        fine.setOnClickListener(v -> StorePages.open(c, "https://krate.tech/terms/"));
         col.addView(fine, Ui.fill());
     }
 

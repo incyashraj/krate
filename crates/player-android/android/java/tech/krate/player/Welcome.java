@@ -110,6 +110,10 @@ final class Welcome {
         go.setPadding(Ui.dp(18), 0, Ui.dp(18), 0);
         foot.addView(go);
         card.addView(foot, Ui.fill());
+        TextView fine = Ui.legal(c);
+        fine.setTextSize(12);
+        fine.setPadding(Ui.dp(8), Ui.dp(14), Ui.dp(8), 0);
+        card.addView(fine, Ui.fill());
         preview.dots = dots;
 
         ImageView x = Ui.iconButton(c, new Ui.Glyph(Ui.CLOSE, 20, Ui.ink2()), "Close", null);

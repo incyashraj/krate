@@ -192,7 +192,7 @@ mod player {
                         "{}. Check the connection and open the link again.",
                         capitalised(&why.to_string())
                     );
-                    notice(data_root, "Could not download this app", &why);
+                    notice(data_root, "Could not open this app", &why);
                     return None;
                 }
             }
@@ -602,7 +602,7 @@ mod player {
             Err(why) => {
                 notice(
                     data_root,
-                    "Could not download this app",
+                    "Could not open this app",
                     &format!("{why}. Check the connection and try again."),
                 );
                 None
