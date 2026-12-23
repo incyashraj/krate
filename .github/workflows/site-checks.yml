@@ -27,6 +27,9 @@ on:
       - "scripts/ensure-touch-targets.py"
       - "scripts/check-security-txt.py"
       - "scripts/build-policy-templates.py"
+      - "scripts/check-privacy-page.py"
+      - "crates/cli/src/usage.rs"
+      - "cloud/worker/src/index.js"
   push:
     branches: [main]
     paths:
@@ -54,6 +57,9 @@ on:
       - "scripts/ensure-touch-targets.py"
       - "scripts/check-security-txt.py"
       - "scripts/build-policy-templates.py"
+      - "scripts/check-privacy-page.py"
+      - "crates/cli/src/usage.rs"
+      - "cloud/worker/src/index.js"
   workflow_dispatch:
 
 permissions:
@@ -96,3 +102,5 @@ jobs:
         run: python3 scripts/check-security-txt.py --self-test && python3 scripts/check-security-txt.py
       - name: Organisation policy templates match their generator
         run: python3 scripts/build-policy-templates.py --self-test && python3 scripts/build-policy-templates.py --check
+      - name: The privacy page names everything the usage counter sends
+        run: python3 scripts/check-privacy-page.py --self-test && python3 scripts/check-privacy-page.py
