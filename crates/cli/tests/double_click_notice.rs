@@ -15,14 +15,17 @@ fn krate() -> Command {
     command
 }
 
-/// A person's machine: its own home, nothing of this one's.
+/// A person's machine: its own home, nothing of this one's. Its stderr goes
+/// nowhere, as a double-click's does: a dialog is only for when nobody can
+/// read stderr, and a test reading it would rightly get none (K-240).
 fn isolated(mut command: Command, home: &Path, notice: &Path) -> Command {
     command
         .env("HOME", home)
         .env("USERPROFILE", home)
         .env("APPDATA", home.join("AppData"))
         .env("KRATE_TEST_NOTICE", notice)
-        .env_remove("KRATE_OPENED_BY");
+        .env_remove("KRATE_OPENED_BY")
+        .stderr(std::process::Stdio::null());
     command
 }
 
@@ -93,12 +96,22 @@ fn a_launcher_whose_app_is_too_large_says_update_krate() {
         !body.chars().any(|c| c.is_ascii_digit()),
         "no byte counts in front of a person: {body}"
     );
-    // The terminal still gets the exact reason.
+    // Run from a terminal, the same launcher gives the exact reason on
+    // stderr, and no dialog.
+    std::fs::remove_file(&shown).expect("the first notice");
+    let mut watched = Command::new(&engine);
+    watched.env("KRATE_TEST_WATCHDOG_SECS", "120");
+    let out = isolated(watched, &home, &shown)
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .expect("launch");
+    exited_with(&out, 1);
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("byte limit"),
         "{}",
         said(&out)
     );
+    assert!(!shown.exists(), "a read stderr got a dialog");
 }
 
 /// A damaged file double-clicked in Finder (`open-app`) says so, with no
@@ -174,6 +187,7 @@ fn a_terminal_run_never_shows_a_dialog() {
     let bundle = damaged(dir.path(), "Notes");
     let shown = dir.path().join("notice.json");
     let out = isolated(krate(), dir.path(), &shown)
+        .stderr(std::process::Stdio::piped())
         .arg("run")
         .arg(&bundle)
         .output()
@@ -214,5 +228,33 @@ fn a_panic_on_a_double_click_is_shown_before_the_process_ends() {
             .unwrap()
             .contains("a test asked this open to stop here"),
         "{notice}"
+    );
+}
+
+/// A double-click's own door with somebody reading stderr -- Studio, a test
+/// harness, CI -- says it on stderr and puts up no dialog: a modal there
+/// waits for a click nobody can give (K-240).
+#[cfg(not(windows))]
+#[test]
+fn a_watched_stderr_never_gets_a_dialog_even_at_a_double_click() {
+    let dir = tempfile::tempdir().expect("temp");
+    let bundle = damaged(dir.path(), "Notes");
+    let shown = dir.path().join("notice.json");
+    let out = isolated(krate(), dir.path(), &shown)
+        .stderr(std::process::Stdio::piped())
+        .arg("open-app")
+        .arg(&bundle)
+        .output()
+        .expect("run");
+    assert!(!out.status.success(), "{}", said(&out));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("damaged"),
+        "{}",
+        said(&out)
+    );
+    assert!(
+        notice(&shown).is_none(),
+        "a run whose stderr is read showed a dialog: {:?}",
+        notice(&shown)
     );
 }

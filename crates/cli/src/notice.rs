@@ -288,14 +288,17 @@ fn stand_in() -> Option<PathBuf> {
 }
 
 /// Nobody can read stderr, so a dialog is the only way the words are seen.
-/// The stand-in counts as nobody: the test that sets it reads stderr too.
+///
+/// Off Windows the stand-in stands in for the screen only, never for the
+/// stderr rule: a test that wants a dialog runs the binary with stderr on
+/// nothing, as a double-click does, and one with stderr piped -- Studio, a
+/// test, CI -- must get none, or a modal waits for a click nobody can give
+/// (K-240). On Windows "no console" cannot be staged from a test, so there
+/// the stand-in counts as nobody reading.
 fn nobody_reading() -> bool {
-    if stand_in().is_some() {
-        return true;
-    }
     #[cfg(windows)]
     {
-        windowless_windows()
+        stand_in().is_some() || windowless_windows()
     }
     #[cfg(not(windows))]
     {
@@ -303,7 +306,8 @@ fn nobody_reading() -> bool {
             return false;
         }
         // Linux with no display has nowhere to put a dialog.
-        cfg!(target_os = "macos")
+        stand_in().is_some()
+            || cfg!(target_os = "macos")
             || std::env::var_os("DISPLAY").is_some()
             || std::env::var_os("WAYLAND_DISPLAY").is_some()
     }
