@@ -4212,22 +4212,23 @@ fn unpack_into<R: Read + io::Seek>(mut archive: ZipArchive<R>, dir: TempDir) -> 
     // placed before it counts as source the record never covered and every
     // such bundle is refused as damaged. Written first, this was caught by
     // the test below rather than by a user whose app would not open.
+    //
+    // Each copy is made from the asset already unpacked above, not from the
+    // archive a second time, and it is NOT counted against the source
+    // ceiling (K-1394). Counted, an app with more than 256 MiB of assets --
+    // Private AI with its model, a game with its levels -- was refused on
+    // open as "source and SDK expand to more than 268435456 bytes" with
+    // 0.1 MB of source, while the same assets without source opened. The
+    // bound is still real: a placed file is one of the files the asset loop
+    // wrote and judged against `total_asset_bytes`, so placing adds at most
+    // that much again, and nothing at all where the file is linked rather
+    // than copied (the same volume, which the one unpack folder always is).
     if !source_names.is_empty() {
-        let asset_names: Vec<String> = {
-            let mut names = Vec::new();
-            for index in 0..archive.len() {
-                let name = archive.by_index(index)?.name()?.to_string();
-                if name.starts_with(ASSETS_PREFIX) && !name.ends_with('/') {
-                    names.push(name);
-                }
-            }
-            names
-        };
         for name in &asset_names {
-            let relative = safe_prefixed_relative_path(name, ASSETS_PREFIX)?;
+            let relative = safe_asset_relative_path(name)?;
             // `assets/icon.png` belongs at `<source>/assets/icon.png`, which
             // is where the manifest and the code name it.
-            let destination = source_path.join(ASSETS_PREFIX).join(relative);
+            let destination = source_path.join(ASSETS_PREFIX).join(&relative);
             // Never overwrite what source itself shipped: if both exist the
             // source copy is the one the rebuild compiled against.
             if destination.exists() {
@@ -4236,16 +4237,7 @@ fn unpack_into<R: Read + io::Seek>(mut archive: ZipArchive<R>, dir: TempDir) -> 
             if let Some(parent) = destination.parent() {
                 fs::create_dir_all(parent).map_err(|err| io_err(parent, err))?;
             }
-            total_source_bytes = total_source_bytes
-                .checked_add(extract_asset_entry(&mut archive, name, &destination)?)
-                .ok_or(BundleError::SourceTooLarge {
-                    limit: lim().total_source_bytes,
-                })?;
-            if total_source_bytes > lim().total_source_bytes {
-                return Err(BundleError::SourceTooLarge {
-                    limit: lim().total_source_bytes,
-                });
-            }
+            place_beside(&assets_path.join(&relative), &destination)?;
         }
     }
 
@@ -5081,6 +5073,30 @@ fn asset_entry_names<R: Read + io::Seek>(archive: &mut ZipArchive<R>) -> Result<
     Ok(names.into_iter().collect())
 }
 
+/// Put an unpacked asset at a second path inside the same unpack folder
+/// (K-1394): a hard link, so the bytes are on disk once, or a copy where the
+/// filesystem has no hard links (FAT, exFAT, some network shares). Both
+/// paths are in the one folder `open` made, so linking is the usual case on
+/// macOS, Linux and NTFS alike.
+fn place_beside(from: &Path, to: &Path) -> Result<()> {
+    place_beside_with(from, to, |from, to| fs::hard_link(from, to))
+}
+
+/// [`place_beside`] with the linker given, so the copy it falls back to can
+/// be proved on a machine where linking always works.
+fn place_beside_with(
+    from: &Path,
+    to: &Path,
+    link: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> Result<()> {
+    if link(from, to).is_ok() {
+        return Ok(());
+    }
+    fs::copy(from, to)
+        .map(|_| ())
+        .map_err(|err| io_err(to, err))
+}
+
 fn extract_asset_entry<R: Read + io::Seek>(
     archive: &mut ZipArchive<R>,
     name: &str,
@@ -5775,6 +5791,194 @@ mod tests {
             b"PNG-BYTES-HERE",
             "and it is the bytes the app loads",
         );
+    }
+
+    /// Pack an app with `count` assets of `each` bytes and a few bytes of
+    /// source, the shape of Private AI with its model: the assets live in
+    /// `src/assets`, so they ship once, under `assets/`.
+    fn big_asset_app(dir: &Path, each: usize, count: usize) -> PathBuf {
+        let manifest = write_temp(dir, "manifest.toml", MANIFEST.as_bytes());
+        let component = write_temp(dir, "code.wasm", MINIMAL_COMPONENT);
+        let src = dir.join("src");
+        let assets = src.join("assets");
+        fs::create_dir_all(assets.join("model")).expect("assets dir");
+        fs::write(src.join("lib.rs"), b"// loads assets/model/part-*.bin").expect("lib");
+        for part in 0..count {
+            // Not all zeros, so a copy that dropped or reordered bytes shows.
+            let mut bytes = vec![0u8; each];
+            bytes[0] = part as u8;
+            bytes[each - 1] = 0xA5;
+            fs::write(assets.join(format!("model/part-{part}.bin")), &bytes).expect("part");
+        }
+        let bundle = dir.join("big.krate");
+        pack_with_source(&manifest, &component, Some(&assets), Some(&src), &bundle).expect("pack");
+        bundle
+    }
+
+    /// Assets bigger than the source ceiling open with their source (K-1394).
+    ///
+    /// The copies K-851 places beside the source were counted as source, so
+    /// a 600 MB Private AI with 0.1 MB of code was refused on open as
+    /// "bundle source and SDK expand to more than 268435456 bytes". Judged
+    /// here by the real local limits with the source ceiling lowered to
+    /// 4 KiB, so 12 KiB of assets carries the same hazard without writing
+    /// hundreds of megabytes; `a_270_mib_model_with_its_source_opens` is the
+    /// same at the real ceiling.
+    #[test]
+    fn assets_past_the_source_ceiling_open_with_their_source() {
+        let dir = TempDir::new().expect("tempdir");
+        let bundle = big_asset_app(dir.path(), 4096, 3);
+        let limits = Limits {
+            total_source_bytes: 4096,
+            ..LOCAL_LIMITS
+        };
+
+        // The hazard is really in the fixture: the assets alone are over
+        // the source ceiling, the source alone is far inside it, and none
+        // of the asset bytes were stored inside source.
+        let file = File::open(&bundle).expect("open zip");
+        let mut archive = ZipArchive::new(file).expect("zip");
+        let (mut assets, mut source) = (0u64, 0u64);
+        for i in 0..archive.len() {
+            let entry = archive.by_index(i).expect("entry");
+            let name = entry.name().expect("name").to_string();
+            if name.starts_with(ASSETS_PREFIX) {
+                assets += entry.size();
+            } else if name.starts_with(SOURCE_PREFIX) {
+                assert!(!name.contains("part-"), "{name} was stored inside source");
+                source += entry.size();
+            }
+        }
+        assert!(assets > limits.total_source_bytes, "assets {assets}");
+        assert!(source > 0 && source < 1024, "source {source}");
+
+        let opened = open_with_limits(&bundle, limits)
+            .unwrap_or_else(|err| panic!("an app with big assets must open: {err}"));
+        let source = opened.source_path().expect("source path");
+        let unpacked = opened.assets_path().expect("assets path");
+        for part in 0..3 {
+            let relative = format!("model/part-{part}.bin");
+            let placed = source.join("assets").join(&relative);
+            assert_eq!(
+                fs::read(&placed).expect("read placed"),
+                fs::read(unpacked.join(&relative)).expect("read asset"),
+                "{relative} reaches the edit tree with the asset's bytes",
+            );
+        }
+    }
+
+    /// The copy beside the source is the asset's own file, not its bytes
+    /// written a second time (K-1394): a 600 MB model wrote 1.2 GB on every
+    /// open before.
+    #[cfg(unix)]
+    #[test]
+    fn a_placed_asset_is_linked_not_written_again() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = TempDir::new().expect("tempdir");
+        let bundle = big_asset_app(dir.path(), 4096, 2);
+        let opened = open(&bundle).expect("open");
+        let placed = opened
+            .source_path()
+            .expect("source")
+            .join("assets/model/part-1.bin");
+        let asset = opened
+            .assets_path()
+            .expect("assets")
+            .join("model/part-1.bin");
+        let (placed, asset) = (
+            fs::metadata(&placed).expect("placed"),
+            fs::metadata(&asset).expect("asset"),
+        );
+        assert_eq!(
+            (placed.dev(), placed.ino()),
+            (asset.dev(), asset.ino()),
+            "the placed copy is a second file on disk ({} links)",
+            asset.nlink(),
+        );
+    }
+
+    /// The unpacked cache keeps a linked copy and reuses it (K-1394, IC-944):
+    /// its marker lists every file with its size and time, and a link shares
+    /// both with the asset, so the second open is a hit with the placed
+    /// copy still there, not an entry thrown away and unpacked again.
+    #[test]
+    fn the_unpacked_cache_reuses_an_app_with_placed_assets() {
+        let dir = TempDir::new().expect("tempdir");
+        let bundle = big_asset_app(dir.path(), 4096, 2);
+        let root = dir.path().join("opened");
+        fs::create_dir_all(&root).expect("cache root");
+        let first = open_cached(&bundle, &root).expect("first open");
+        let entry = first._dir.path().to_path_buf();
+        assert!(entry.starts_with(&root), "kept in the cache: {entry:?}");
+        drop(first);
+        let again = open_cached(&bundle, &root).expect("second open");
+        assert_eq!(again._dir.path(), entry, "the same entry is reused");
+        let placed = again
+            .source_path()
+            .expect("source")
+            .join("assets/model/part-1.bin");
+        assert_eq!(fs::metadata(&placed).expect("placed").len(), 4096);
+    }
+
+    /// Where the filesystem has no hard links (FAT, exFAT, some shares) the
+    /// asset is copied instead, and the app still opens (K-1394).
+    #[test]
+    fn a_placed_asset_is_copied_where_links_fail() {
+        let dir = TempDir::new().expect("tempdir");
+        let from = write_temp(dir.path(), "from.bin", b"MODEL-PART");
+        let to = dir.path().join("to.bin");
+        place_beside_with(&from, &to, |_, _| {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "no hard links here",
+            ))
+        })
+        .expect("a filesystem without links still gets the file");
+        assert_eq!(fs::read(&to).expect("read"), b"MODEL-PART");
+        // A real copy: changing it leaves the asset alone.
+        fs::write(&to, b"EDITED").expect("edit copy");
+        assert_eq!(fs::read(&from).expect("read"), b"MODEL-PART");
+    }
+
+    /// K-1394 at the real ceiling: 270 MiB of model parts, each under the
+    /// per-asset limit, beside a few bytes of source, opened by `open` as a
+    /// double-click does. Zeros deflate to almost nothing, so the file is
+    /// small; what open writes is the 270 MiB once, the placed copies being
+    /// links (the same cost as the K-255 test of the source ceiling).
+    #[test]
+    fn a_270_mib_model_with_its_source_opens() {
+        const EACH: usize = 90 * 1024 * 1024;
+        const PARTS: usize = 3;
+        assert!((EACH * PARTS) as u64 > MAX_TOTAL_SOURCE_BYTES);
+        let dir = TempDir::new().expect("tempdir");
+        let bundle = dir.path().join("private-ai.krate");
+        {
+            let file = File::create(&bundle).expect("create");
+            let mut writer = ZipWriter::new(file);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            writer.start_file(MANIFEST_ENTRY, opts).expect("manifest");
+            writer.write_all(MANIFEST.as_bytes()).expect("write");
+            writer.start_file(COMPONENT_ENTRY, opts).expect("component");
+            writer.write_all(MINIMAL_COMPONENT).expect("write");
+            writer.start_file("source/src/lib.rs", opts).expect("lib");
+            writer
+                .write_all(b"// loads assets/model/part-*.bin")
+                .expect("write");
+            let blob = vec![0u8; EACH];
+            for part in 0..PARTS {
+                writer
+                    .start_file(format!("assets/model/part-{part}.bin"), opts)
+                    .expect("part");
+                writer.write_all(&blob).expect("write");
+            }
+            writer.finish().expect("finish");
+        }
+        let opened = open(&bundle).unwrap_or_else(|err| panic!("{err}"));
+        let placed = opened
+            .source_path()
+            .expect("source")
+            .join("assets/model/part-2.bin");
+        assert_eq!(fs::metadata(&placed).expect("placed").len(), EACH as u64);
     }
 
     /// A signature names only what the file holds (K-1528).
