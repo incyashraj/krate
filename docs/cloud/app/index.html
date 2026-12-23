@@ -296,6 +296,13 @@
         const { apps } = await fetch(HUB + "/apps").then((r) => r.json());
         app = apps.find((a) => a.id === id);
       } catch (_) {}
+      // /apps answers its shelves, at most 12 apps each, so a listed app on
+      // none of them read "not in the gallery" (K-1469). Its own record has
+      // the same fields; an app its maker unlisted stays out.
+      if (!app) {
+        const record = await pictures;
+        if (record && record.id === id && record.url && record.meta && !record.meta.unlisted) app = record;
+      }
       if (!app) {
         root.innerHTML = '<p class="missing">That app is not in the gallery.<br /><a href="/cloud/">Browse all apps</a>.</p>';
         return;
