@@ -151,6 +151,10 @@ fn store(identity: &Identity) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    // The sign-in this one replaces, read before it is written over.
+    let replaced = current()
+        .map(|old| old.token)
+        .filter(|old| !old.trim().is_empty() && *old != identity.token);
     std::fs::write(&path, serde_json::to_string_pretty(identity)?)?;
 
     // A token is a credential: keep it readable only by its owner. Without
@@ -159,6 +163,14 @@ fn store(identity: &Identity) -> Result<()> {
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+
+    // Signing in over an existing sign-in used to leave the old token
+    // working on the hub for good (K-1560): nothing here holds it any more,
+    // so nobody could ever sign it out. The hub ends it now, after the new
+    // sign-in is safely on disk, the same best-effort way sign-out does.
+    if let Some(old) = replaced {
+        end_on_hub(&old);
     }
     Ok(())
 }

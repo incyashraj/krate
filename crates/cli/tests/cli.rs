@@ -29845,3 +29845,80 @@ fn signing_out_is_done_here_whatever_the_hub_says() {
         "a silent hub held signing out for {took:?}"
     );
 }
+
+fn adopt_with_hub(home: &std::path::Path, hub: &str, token: &str) -> std::process::Output {
+    use std::io::Write as _;
+    let mut child = krate()
+        .args(["account", "adopt"])
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("KRATE_HUB_URL", hub)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("krate account adopt");
+    let identity = serde_json::json!({
+        "login": "grace", "name": "Grace", "avatar_url": null, "token": token
+    });
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(identity.to_string().as_bytes())
+        .unwrap();
+    child.wait_with_output().expect("adopt output")
+}
+
+/// Signing in over an existing sign-in ends the old one on the hub
+/// (K-1560). Before, `krate account login` or Studio's browser sign-in
+/// (which runs `krate account adopt`) wrote the new token over the old one,
+/// and the old token kept working for good -- nothing on this computer held
+/// it any more, so it could never be signed out. The new sign-in is never
+/// ended, and signing in again with the same token asks nothing.
+#[test]
+fn signing_in_over_a_sign_in_ends_the_old_one_on_the_hub() {
+    let id_of = |token: &str| -> String {
+        Sha256::digest(token.as_bytes())
+            .iter()
+            .take(8)
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+    let (home, file) = signed_in_home("gho_k1560_old");
+    let (hub, seen) = end_session_hub(Some(200), file.clone());
+    let out = adopt_with_hub(home.path(), &hub, "krs_k1560_new");
+    assert!(out.status.success(), "{out:?}");
+    let kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(
+        kept["token"], "krs_k1560_new",
+        "the new sign-in was not kept"
+    );
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1, "one request to the hub: {seen:?}");
+    assert!(
+        seen[0].line.starts_with(&format!(
+            "DELETE /account/sessions/{} ",
+            id_of("gho_k1560_old")
+        )),
+        "the old sign-in was not ended: {seen:?}"
+    );
+    assert_eq!(seen[0].authorization, "Bearer gho_k1560_old");
+
+    // The same token again: nothing to end.
+    let (hub, seen) = end_session_hub(Some(200), file.clone());
+    let out = adopt_with_hub(home.path(), &hub, "krs_k1560_new");
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "signing in again with the same token ended it"
+    );
+
+    // A hub that is not there never stops the new sign-in.
+    let out = adopt_with_hub(home.path(), "http://127.0.0.1:9", "krs_k1560_third");
+    assert!(out.status.success(), "{out:?}");
+    let kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(kept["token"], "krs_k1560_third");
+}
