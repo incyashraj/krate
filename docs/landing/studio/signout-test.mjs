@@ -323,4 +323,44 @@ const browsers = {
   console.log("ok  the account page's Sign out ends the sign-in on the hub first, and signs out here even offline");
 }
 
+/* ---- the publish page's Sign out ends the sign-in on the hub too ---- */
+{
+  const html = readFileSync("docs/landing/publish/index.html", "utf8");
+  const take = (from, to) => {
+    const at = html.indexOf(from);
+    assert.ok(at > 0, `the publish page has: ${from}`);
+    return html.slice(at, html.indexOf(to, at) + to.length);
+  };
+  const code = take("async function endOnHub(tok)", "\n    });\n");
+  async function press({ down = false } = {}) {
+    const local = storage({ krate_tok: "krs_alice" });
+    const fetched = [];
+    let clicked = null;
+    const el = { hidden: false, disabled: false, addEventListener: (_, fn) => { clicked = fn; } };
+    const ctx = vm.createContext({
+      localStorage: local, window: { crypto: webcrypto }, crypto: webcrypto, TextEncoder, AbortController,
+      setTimeout, clearTimeout, HUB: "https://hub.krate.tech", identity: {}, refresh: () => {}, $: () => el,
+      fetch: async (url, opts = {}) => {
+        fetched.push({ url, method: opts.method, auth: opts.headers && opts.headers.authorization, stored: local.getItem("krate_tok"), keepalive: Boolean(opts.keepalive) });
+        if (down) throw new TypeError("Failed to fetch");
+        return new Response("{}", { status: 200 });
+      },
+    });
+    vm.runInContext(code, ctx);
+    assert.ok(clicked, "the publish page's Sign out has its handler");
+    await clicked();
+    return { local, fetched };
+  }
+  const id = (await sha("krs_alice")).slice(0, 16);
+  const ok = await press();
+  assert.deepEqual(ok.fetched.map((f) => [f.method, f.url, f.auth]), [["DELETE", `https://hub.krate.tech/account/sessions/${id}`, "Bearer krs_alice"]],
+    "the publish page's Sign out asks the hub to end this sign-in");
+  assert.equal(ok.fetched[0].stored, "krs_alice", "before forgetting it");
+  assert.ok(ok.fetched[0].keepalive);
+  assert.equal(ok.local.getItem("krate_tok"), null, "then forgets it here");
+  const down = await press({ down: true });
+  assert.equal(down.local.getItem("krate_tok"), null, "offline, it signs out all the same");
+  console.log("ok  the publish page's Sign out ends the sign-in on the hub first");
+}
+
 console.log("OK -- a pasted key stays out of localStorage, and signing out takes the person's things with it");

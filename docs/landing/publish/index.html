@@ -280,7 +280,31 @@
     })();
 
     // Signing out here signs out of the site, because there is one sign-in.
-    $("signout").addEventListener("click", () => {
+    // The hub ends it first (K-1552), as the account page and Studio do:
+    // forgetting it here alone left a copied token signing in for the rest
+    // of its life. At most 4 seconds, and signed out here whatever it says.
+    async function endOnHub(tok) {
+      if (!tok || !window.crypto || !crypto.subtle) return;
+      const stop = typeof AbortController === "function" ? new AbortController() : null;
+      const timer = stop ? setTimeout(() => stop.abort(), 4000) : null;
+      try {
+        const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(tok));
+        const id = Array.from(new Uint8Array(d).slice(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
+        await fetch(HUB + "/account/sessions/" + id, {
+          method: "DELETE",
+          headers: { authorization: "Bearer " + tok },
+          keepalive: true,
+          signal: stop ? stop.signal : undefined,
+        });
+      } catch (_) {}
+      if (timer) clearTimeout(timer);
+    }
+    $("signout").addEventListener("click", async () => {
+      let tok = null;
+      try { tok = localStorage.getItem("krate_tok"); } catch (_) {}
+      $("signout").disabled = true;
+      await endOnHub(tok);
+      $("signout").disabled = false;
       identity = null;
       try { localStorage.removeItem("krate_tok"); } catch (_) {}
       $("auth-done").hidden = true;
