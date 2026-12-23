@@ -410,27 +410,62 @@ const API_VENDOR_LABEL = { anthropic: "Anthropic (Claude)", openai: "OpenAI" };
  * The pane's field must work whether or not there is an account yet, or
  * the one-app wall's own advice ("add your own API key in Settings") is a
  * door with nothing behind it (K-781). The hub holds keys for an account,
- * so a key pasted signed out waits in this browser until the sign-in that
- * every build needs anyway, then moves to the hub and leaves storage. It
- * is never sent anywhere but the hub, and never while signed in. */
+ * so a key pasted signed out waits until the sign-in that every build
+ * needs anyway, then moves to the hub. It is never sent anywhere but the
+ * hub, and never while signed in.
+ *
+ * It waits in this tab only, and not for long (K-1542). It sat in
+ * localStorage as plain text, on disk for anyone who used the browser
+ * next, for as long as nobody signed in. Now it is in sessionStorage,
+ * which survives the sign-in's trip to GitHub or Google and back in the
+ * same tab and goes when the tab is closed; it is gone the moment it
+ * reaches the account, when the person removes it or signs out, and after
+ * KEY_STASH_MS whatever happens. A key an older page left in localStorage
+ * is moved into this tab on load, so it leaves the disk without being
+ * lost. */
 const KEY_STASH = "krate_key_pending";
+const KEY_STASH_MS = 30 * 60 * 1000;
+function tabStore() {
+  try { return window.sessionStorage || null; } catch (e) { return null; }
+}
+try {
+  const old = localStorage.getItem(KEY_STASH);
+  if (old !== null) {
+    localStorage.removeItem(KEY_STASH);
+    const rec = JSON.parse(old);
+    const tab = tabStore();
+    if (tab && rec && typeof rec.vendor === "string" && typeof rec.key === "string" && rec.key) {
+      tab.setItem(KEY_STASH, JSON.stringify({ vendor: rec.vendor, key: rec.key, at: Date.now() }));
+    }
+  }
+} catch (e) {}
 function stashedKey() {
+  const tab = tabStore();
+  if (!tab) return null;
   try {
-    const rec = JSON.parse(localStorage.getItem(KEY_STASH) || "null");
-    return rec && typeof rec.vendor === "string" && typeof rec.key === "string" && rec.key ? rec : null;
+    const rec = JSON.parse(tab.getItem(KEY_STASH) || "null");
+    if (!rec || typeof rec.vendor !== "string" || typeof rec.key !== "string" || !rec.key) return null;
+    if (!(Date.now() - Number(rec.at || 0) < KEY_STASH_MS)) {
+      tab.removeItem(KEY_STASH);
+      return null;
+    }
+    return rec;
   } catch (e) {
     return null;
   }
 }
 function stashKey(vendor, key) {
-  try { localStorage.setItem(KEY_STASH, JSON.stringify({ vendor, key })); } catch (e) {}
+  const tab = tabStore();
+  try { if (tab) tab.setItem(KEY_STASH, JSON.stringify({ vendor, key, at: Date.now() })); } catch (e) {}
 }
 function clearStash() {
+  const tab = tabStore();
+  try { if (tab) tab.removeItem(KEY_STASH); } catch (e) {}
   try { localStorage.removeItem(KEY_STASH); } catch (e) {}
 }
 /* Move a waiting key to the account it now belongs to. Called once the hub
  * has confirmed the sign-in; a failure leaves the key where it was so the
- * next visit tries again. */
+ * next look in this tab tries again. */
 async function flushStash() {
   const rec = stashedKey();
   if (!rec || !bridge.token) return;
@@ -439,6 +474,57 @@ async function flushStash() {
     clearStash();
     bridge.ownKey = true;
   } catch (e) {}
+}
+
+/* What belongs to the person signed in, kept in this browser (K-1542).
+ *
+ * Signing out used to leave all of it behind for whoever used the browser
+ * next: a copy of their conversations (which Studio paints before the hub
+ * answers, signed in or not), the links to their running apps, their
+ * support threads, the name and email they typed, a key they pasted. Now
+ * signing out clears it. And when a different account signs in over it
+ * -- a sign-in on the login page without signing out first -- the first
+ * person's part is cleared before it can be shown as the second's.
+ *
+ * Kept on purpose: krate_device and krateMakes count the one free app for
+ * this browser. Clearing them would make every sign-out a fresh free app
+ * (the device id exists so a second email address cannot), and they say
+ * nothing about who the person is. The theme and other looks are the
+ * browser's, not the person's. */
+const OWNER_KEY = "krate-owner";
+// Theirs: cleared on sign-out and when another account signs in.
+const PERSON_KEPT = ["krate-sessions", "krate.run.urls.v1", "krate.web.running.v1", "krateSupKeys", "krateMakeitEmail", "krate-name", OWNER_KEY];
+const PERSON_TAB = ["krate_return"];
+// In flight from a sign-in: words typed and a key pasted while signed out,
+// waiting for the account they are about to be. Cleared on sign-out, kept
+// when an account signs in, since they are that account's.
+const IN_FLIGHT_KEPT = [KEY_STASH, "krate_pending_request", "krate_start_request"];
+const IN_FLIGHT_TAB = [KEY_STASH, "krate_org_pick", "krate_start_words", "krate_start_sheet"];
+function forgetThePerson({ inFlight = true } = {}) {
+  const tab = tabStore();
+  for (const k of [...PERSON_KEPT, ...(inFlight ? IN_FLIGHT_KEPT : [])]) {
+    try { localStorage.removeItem(k); } catch (e) {}
+  }
+  for (const k of [...PERSON_TAB, ...(inFlight ? IN_FLIGHT_TAB : [])]) {
+    try { if (tab) tab.removeItem(k); } catch (e) {}
+  }
+}
+/* Whose the browser's copy is: a SHA-256 of the account's login, never the
+ * login itself. A different account clears what the first one left. */
+async function claimForThisAccount(user) {
+  const who = String((user && (user.login || user.email)) || "");
+  if (!who) return;
+  let mark = "";
+  try {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(who));
+    mark = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  } catch (e) {
+    return;
+  }
+  let was = null;
+  try { was = localStorage.getItem(OWNER_KEY); } catch (e) {}
+  if (was && was !== mark) forgetThePerson({ inFlight: false });
+  try { localStorage.setItem(OWNER_KEY, mark); } catch (e) {}
 }
 
 /* The browser's half of the second key.
@@ -1863,6 +1949,7 @@ const COMMANDS = {
     // A key pasted before signing in now has an account to live in.
     await flushStash();
     const u = bridge.me.user || {};
+    await claimForThisAccount(u);
     // free_apps: one, unless the desk gave this person more (a counted grant).
     return { signed_in: true, login: u.login, name: u.name, avatar_url: u.avatar_url, email: u.email, free_apps: Number(bridge.me.free_apps) || 1 };
   },
@@ -1894,7 +1981,7 @@ const COMMANDS = {
         label: API_VENDOR_LABEL[vendor],
         set: kept,
         where_kept: kept
-          ? `kept in this browser until you sign in, ends ${stash.key.slice(-4)}`
+          ? `kept in this tab until you sign in, ends ${stash.key.slice(-4)}`
           : "",
         from_env: false,
       }];
@@ -1935,11 +2022,11 @@ const COMMANDS = {
     if (raw.length < 20) return refuse("That looks too short to be a key. Copy the whole thing.");
     key = raw;
     if (!bridge.token) {
-      // Held here until the sign-in every build needs; account_status
-      // moves it to the hub then. Never sent anywhere else.
+      // Held in this tab until the sign-in every build needs;
+      // account_status moves it to the hub then. Never sent anywhere else.
       stashKey(vendor, key);
       bridge.ownKey = true;
-      return "Kept in this browser. Sign in, and your builds here run on your key.";
+      return "Kept in this tab. Sign in, and your builds here run on your key.";
     }
     await hub("/keys", { method: "POST", body: JSON.stringify({ vendor, key }) });
     bridge.ownKey = true;
@@ -2003,6 +2090,9 @@ const COMMANDS = {
     bridge.token = null;
     bridge.me = null;
     try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
+    // Their conversations, a key they pasted and the rest go with them
+    // (K-1542); the free-app count for this browser stays.
+    forgetThePerson();
     return Promise.resolve();
   },
 

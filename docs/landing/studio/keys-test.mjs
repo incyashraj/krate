@@ -107,7 +107,7 @@ assert.equal(calls.length, before, "signed out asks the hub for nothing");
 assert.equal(out.length, 1, "signed out still shows the build service's vendor");
 assert.equal(out[0].vendor, "anthropic");
 assert.equal(out[0].set, false, "no key yet");
-// A key pasted signed out waits in this browser, is recognisable by its
+// A key pasted signed out waits in this tab, is recognisable by its
 // tail and never shown, and can be removed again -- all without the hub.
 await COMMANDS.api_key_set({ vendor: "anthropic", key: "sk-ant-later-9z8y-material-0002" });
 assert.deepEqual(stash, { vendor: "anthropic", key: "sk-ant-later-9z8y-material-0002" }, "held until sign-in");

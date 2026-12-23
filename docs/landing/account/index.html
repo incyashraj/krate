@@ -334,6 +334,17 @@
       return r.json();
     });
   }
+  // Signing out here clears what Studio on the web keeps for the person in
+  // this browser, as Studio's own sign-out does (K-1542). The same names as
+  // PERSON_KEPT, IN_FLIGHT_KEPT, PERSON_TAB and IN_FLIGHT_TAB in
+  // studio/bridge.js; account-signout-test.mjs holds the two lists equal.
+  // krate_device and krateMakes stay: they count this browser's free app.
+  var STUDIO_KEPT = ["krate-sessions", "krate.run.urls.v1", "krate.web.running.v1", "krateSupKeys", "krateMakeitEmail", "krate-name", "krate-owner", "krate_key_pending", "krate_pending_request", "krate_start_request"];
+  var STUDIO_TAB = ["krate_return", "krate_key_pending", "krate_org_pick", "krate_start_words", "krate_start_sheet"];
+  function forgetHere() {
+    STUDIO_KEPT.concat(["krate_tok"]).forEach(function (k) { try { localStorage.removeItem(k); } catch (x) {} });
+    STUDIO_TAB.forEach(function (k) { try { sessionStorage.removeItem(k); } catch (x) {} });
+  }
   function esc(s) { var d = document.createElement("i"); d.textContent = s == null ? "" : s; return d.innerHTML; }
   function when(t) { return new Date(t < 2e10 ? t * 1000 : t).toLocaleDateString(); }
   function showLogin() {
@@ -751,7 +762,7 @@
   }
 
   function done(result) {
-    try { localStorage.removeItem("krate_tok"); } catch (x) {}
+    forgetHere();
     tok = "";
     var c = result.counts || {}, lines = [];
     if (c.app_builds_removed) lines.push(c.apps_removed === 1 ? "Your published app and its versions" : (c.apps_removed || c.app_builds_removed) + " published apps and their versions");
@@ -768,7 +779,7 @@
 
   $("signout").addEventListener("click", function (e) {
     e.preventDefault();
-    try { localStorage.removeItem("krate_tok"); } catch (x) {}
+    forgetHere();
     showLogin();
   });
 })();
