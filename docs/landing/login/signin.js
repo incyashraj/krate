@@ -87,5 +87,46 @@
     return out.charAt(0) === "/" && out.charAt(1) !== "/" ? out : "";
   }
 
-  root.KrateSignIn = { begin: begin, accept: accept, safeNext: safeNext };
+  /// Keep a finished sign-in as this browser's session, ending the one it
+  /// replaces (K-1560). A sign-in over another one -- the login page used
+  /// without signing out, another account, or the same person again --
+  /// used to overwrite krate_tok and nothing else, so the token it
+  /// replaced kept working on the hub for the rest of its 90 days (a
+  /// GitHub token for good), and nothing left in this browser could end
+  /// it. It is ended the way signing out ends one (K-1552): DELETE
+  /// /account/sessions/<its id>, its own token as the proof, so it can
+  /// only ever end that one sign-in and never the new one.
+  ///
+  /// The new sign-in never waits on the hub: offline, refused or silent,
+  /// it is kept all the same. Returns a promise that settles once the hub
+  /// has been asked (not answered) -- keepalive carries the request past
+  /// the page leaving -- or null when nothing was replaced.
+  var TOKEN_KEY = "krate_tok";
+  var HUB = "https://hub.krate.tech";
+  function sessionIdOf(token) {
+    return root.crypto.subtle.digest("SHA-256", new root.TextEncoder().encode(String(token))).then(function (d) {
+      var b = new Uint8Array(d), out = "";
+      for (var i = 0; i < 8; i++) out += (b[i] + 256).toString(16).slice(1);
+      return out;
+    });
+  }
+  function keep(token) {
+    var was = null;
+    try { was = root.localStorage.getItem(TOKEN_KEY); } catch (e) {}
+    try { root.localStorage.setItem(TOKEN_KEY, token); } catch (e) {}
+    if (!was || was === token) return null;
+    try {
+      return sessionIdOf(was).then(function (id) {
+        root.fetch(HUB + "/account/sessions/" + id, {
+          method: "DELETE",
+          headers: { authorization: "Bearer " + was },
+          keepalive: true,
+        }).catch(function () {});
+      }).catch(function () {});
+    } catch (e) {
+      return null;
+    }
+  }
+
+  root.KrateSignIn = { begin: begin, accept: accept, safeNext: safeNext, keep: keep };
 })(typeof window !== "undefined" ? window : globalThis);

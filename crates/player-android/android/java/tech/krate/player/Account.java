@@ -87,6 +87,7 @@ final class Account {
 
     /** Signed in: the session kept, every screen told. */
     static void finish(String token, String login, String name, String avatar, String email) {
+        String was = token();
         JSONObject o = new JSONObject();
         try {
             o.put("token", token);
@@ -101,10 +102,33 @@ final class Account {
             return;
         }
         write(o);
+        endReplaced(was, token);
         Log.i(KrateActivity.TAG, "signin: signed in as " + login);
         if (onChange != null) {
             onChange.changed();
         }
+    }
+
+    /**
+     * A sign-in over another one ends the one it replaced on the hub
+     * (K-1560). Writing the new session over account.json left the old
+     * token working on the hub for the rest of its 90 days -- a GitHub
+     * token for good -- with nothing on the phone that could end it any
+     * more. It is ended as signing out ends one (K-1558): DELETE
+     * /account/sessions/<its id>, its own token as the proof, so only that
+     * sign-in can end and never the new one. The new sign-in is already
+     * kept and never waits on it: offline, refused or silent, nothing is
+     * said.
+     */
+    static void endReplaced(String was, String now) {
+        if (was == null || was.isEmpty() || was.equals(now)) {
+            return;
+        }
+        String id = sessionIdOf(was);
+        if (id == null) {
+            return;
+        }
+        Net.jsonAs("DELETE", "/account/sessions/" + id, was, END_SESSION_WAIT_MS, (code, o) -> { });
     }
 
     static void forget() {

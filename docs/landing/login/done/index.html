@@ -144,9 +144,20 @@
     try { localStorage.removeItem("krate_next"); } catch (e) {}
   }
   // The website keeps its own copy of the session, so the account page
-  // works without signing in again.
+  // works without signing in again. A sign-in it replaces is ended on the
+  // hub (K-1560), and the page goes on once that has been asked, never
+  // waiting for the answer and never more than a moment.
+  var asked = null;
   if (tok && !fromApp) {
-    try { localStorage.setItem("krate_tok", tok); } catch (e) {}
+    if (window.KrateSignIn && window.KrateSignIn.keep) asked = window.KrateSignIn.keep(tok);
+    else { try { localStorage.setItem("krate_tok", tok); } catch (e) {} }
+  }
+  function go(leave) {
+    if (!asked) return leave();
+    var gone = false;
+    var once = function () { if (!gone) { gone = true; leave(); } };
+    asked.then(once, once);
+    setTimeout(once, 400);
   }
   // A referral code picked up anywhere on the site is claimed on the first
   // sign-in it sees; the worker only counts genuinely new accounts.
@@ -169,7 +180,7 @@
   if (next && !fromApp) {
     if (next === "account") {
       doneWithNext();
-      location.href = "/account/";
+      go(function () { location.href = "/account/"; });
       return;
     }
     // Back to the studio, and back to what they were typing. Someone who
@@ -178,14 +189,14 @@
     // person decides the product is careless.
     if (next === "studio") {
       doneWithNext();
-      location.replace("/app/");
+      go(function () { location.replace("/app/"); });
       return;
     }
     // Make-in-the-browser. It reads the same krate_tok this page just
     // stored, so it is signed in the moment it loads (K-777).
     if (next === "make") {
       doneWithNext();
-      location.replace("/make/");
+      go(function () { location.replace("/make/"); });
       return;
     }
     // The publish page, which drives GitHub's device flow itself and so has
@@ -193,12 +204,12 @@
     // stored, the same one the gallery and the account page use.
     if (next === "publish") {
       doneWithNext();
-      location.href = "/publish/";
+      go(function () { location.href = "/publish/"; });
       return;
     }
     if (next === "admin") {
       doneWithNext();
-      location.href = "https://hub.krate.tech/admin#token=" + encodeURIComponent(tok);
+      go(function () { location.href = "https://hub.krate.tech/admin#token=" + encodeURIComponent(tok); });
       return;
     }
     // A page on this site that sent the person to sign in: an
@@ -208,7 +219,7 @@
     var path = window.KrateSignIn && window.KrateSignIn.safeNext ? window.KrateSignIn.safeNext(next, location.origin) : "";
     if (path) {
       doneWithNext();
-      location.replace(path);
+      go(function () { location.replace(path); });
       return;
     }
   }

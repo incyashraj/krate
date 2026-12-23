@@ -89,17 +89,33 @@ final class Net {
     /** One JSON answer, off the main thread, told on it. */
     static void json(final String method, final String path, final JSONObject send,
             final boolean signed, final Done done) {
-        json(method, path, send, signed, 15000, 20000, done);
+        json(method, path, send, signed, null, 15000, 20000, done);
     }
 
     /** The same, waiting at most `waitMs` to connect and as long to hear back. */
     static void json(final String method, final String path, final JSONObject send,
             final boolean signed, final int waitMs, final Done done) {
-        json(method, path, send, signed, waitMs, waitMs, done);
+        json(method, path, send, signed, null, waitMs, waitMs, done);
+    }
+
+    /**
+     * Signed with `bearer` rather than the sign-in kept now: for a sign-in
+     * this phone has just replaced, which only its own token can end
+     * (K-1560).
+     */
+    static void jsonAs(final String method, final String path, final String bearer,
+            final int waitMs, final Done done) {
+        json(method, path, null, false, bearer, waitMs, waitMs, done);
     }
 
     private static void json(final String method, final String path, final JSONObject send,
             final boolean signed, final int connectMs, final int readMs, final Done done) {
+        json(method, path, send, signed, null, connectMs, readMs, done);
+    }
+
+    private static void json(final String method, final String path, final JSONObject send,
+            final boolean signed, final String bearer, final int connectMs, final int readMs,
+            final Done done) {
         WORK.execute(() -> {
             int code = 0;
             JSONObject out = new JSONObject();
@@ -111,7 +127,7 @@ final class Net {
                 c.setRequestMethod(method);
                 c.setRequestProperty("user-agent", AGENT);
                 c.setRequestProperty("accept", "application/json");
-                String token = signed ? Account.token() : null;
+                String token = bearer != null ? bearer : signed ? Account.token() : null;
                 if (token != null) {
                     c.setRequestProperty("authorization", "Bearer " + token);
                 }
