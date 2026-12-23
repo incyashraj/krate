@@ -205,5 +205,83 @@ test("the nightly run carries the sweep on", async () => {
   store.map.set("case:acct:u-ana:old40", { value: JSON.stringify({ id: "old40", opened: new Date(Date.now() - 40 * DAY).toISOString(), made: true, request: "a recipe box for grandma", attempts: [] }) });
   await worker.scheduled({ cron: "17 3 * * *" }, { ...env, BUNDLES: r2Mock() });
   assert.ok(!store.map.get("case:acct:u-ana:old40").value.includes("grandma"));
-  assert.equal(JSON.parse(store.map.get("sweep:case-requests").value).done, true);
+  assert.equal(JSON.parse(store.map.get("sweep:case-words").value).done, true);
+});
+
+/* K-1551: an attempt's note -- the builder's verdict or failure reason, up
+ * to 200 characters -- can repeat the request ("does not serve the request:
+ * ..."), and it was kept on the record for good. It now lives apart, like
+ * the request, on the same 30-day clock. */
+const NOTE = `does not serve the request: ${WORDS}`;
+
+test("an attempt's note lives apart, under the account, and goes after 30 days; the count stays", async () => {
+  shift = 0;
+  const { env, store } = hub();
+  const opened = await call(env, "POST", "/case/open", { device: DEVICE, request: WORDS });
+  assert.equal(opened.status, 200, opened.text);
+  const id = opened.body.id;
+  assert.equal((await call(env, "POST", "/case/attempt", { device: DEVICE, id, outcome: "not-as-asked", note: NOTE })).status, 200);
+  assert.equal((await call(env, "POST", "/case/attempt", { device: DEVICE, id, outcome: "made" })).status, 200);
+
+  for (const [k, v] of store.values()) {
+    if (k.startsWith("case:")) assert.ok(!v.includes("does not serve"), `a case record holds the note: ${k}`);
+  }
+  const holders = store.values().filter(([, v]) => v.includes("does not serve")).map(([k]) => k);
+  assert.deepEqual(holders, [`casenote:acct:u-ana:${id}:0`], "only the account's expiring key holds it");
+  const record = JSON.parse(store.map.get(`case:acct:u-ana:${id}`).value);
+  assert.equal(store.puts.find((p) => p.k === holders[0]).opts.expiration, Math.floor(Date.parse(record.opened) / 1000) + 30 * 24 * 3600, "on the case's 30-day clock");
+  assert.deepEqual(record.attempts.map((a) => a.outcome), ["not-as-asked", "made"], "the record still says how each attempt went");
+
+  const early = await call(env, "GET", "/me/export");
+  assert.deepEqual(early.body.build_cases[0].attempts.map((a) => [a.outcome, a.note]), [["not-as-asked", NOTE], ["made", undefined]], "the person's own copy has it while it is kept");
+
+  shift = 31 * DAY;
+  for (const [k, v] of store.values()) assert.ok(!v.includes("does not serve"), `still kept after 30 days: ${k}`);
+  const late = await call(env, "GET", "/me/export");
+  assert.deepEqual(late.body.build_cases[0].attempts.map((a) => [a.outcome, a.note]), [["not-as-asked", undefined], ["made", undefined]]);
+  assert.equal((await call(env, "POST", "/case/open", { device: DEVICE, request: "another app" })).status, 402, "the count did not reset with the note");
+  assert.equal((await call(env, "POST", "/plan/get", { device: DEVICE })).body.n, 1);
+  shift = 0;
+
+  // A machine with nobody signed in keeps no note at all.
+  const { env: env2, store: store2 } = hub();
+  const dev = await call(env2, "POST", "/case/open", { device: DEVICE, request: WORDS }, null);
+  assert.equal((await call(env2, "POST", "/case/attempt", { device: DEVICE, id: dev.body.id, outcome: "krate-failed", note: NOTE }, null)).status, 200);
+  for (const [k, v] of store2.values()) assert.ok(!v.includes("does not serve"), `kept for a device: ${k}`);
+});
+
+test("records from before lose their attempts' notes: past 30 days at once, younger ones on their own clock; the hub's own notes stay", async () => {
+  shift = 0;
+  const { env, store } = hub();
+  const at = (days) => new Date(Date.now() - days * DAY).toISOString();
+  const legacy = {
+    "case:acct:u-ana:old40": { id: "old40", opened: at(40), state: "accepted", made: true, attempts: [{ at: at(40), outcome: "not-as-asked", note: "does not serve the request: a recipe box for grandma" }, { at: at(40), outcome: "made" }] },
+    "case:acct:u-ana:new5": { id: "new5", opened: at(5), state: "open", made: false, attempts: [{ at: at(5), outcome: "provider-failed", note: "the AI stopped halfway through the shift rota" }] },
+    "case:acct:u-ana:mig": { id: "mig", opened: at(60), state: "accepted", made: true, request: "", attempts: [{ at: at(60), outcome: "made", note: "migrated from the counter" }] },
+  };
+  for (const [k, v] of Object.entries(legacy)) store.map.set(k, { value: JSON.stringify(v) });
+  store.map.set("mkacct:u-ana", { value: "2" });
+
+  // Read before any sweep: a 40-day-old note is shown nowhere.
+  const listed = await call(env, "POST", "/case/list", { device: DEVICE });
+  assert.equal(listed.status, 200, listed.text);
+  assert.ok(!listed.text.includes("grandma"));
+  const countBefore = listed.body.n;
+  const early = await call(env, "GET", "/me/export");
+  assert.ok(!early.text.includes("grandma") && early.text.includes("shift rota"), "the export shows only the young note");
+
+  for (let runs = 0; !(await sweepCaseRequests(env, { page: 1 })).done; runs += 1) assert.ok(runs < 20, "it finishes");
+  for (const [k, v] of store.values()) {
+    if (k.startsWith("case:")) assert.ok(!v.includes("grandma") && !v.includes("shift rota"), `a record still carries a note: ${k}`);
+  }
+  assert.equal(JSON.parse(store.map.get("case:acct:u-ana:mig").value).attempts[0].note, "migrated from the counter", "the hub's own note stays");
+  const kept = store.values().filter(([k]) => k.startsWith("casenote:"));
+  assert.deepEqual(kept, [["casenote:acct:u-ana:new5:0", "the AI stopped halfway through the shift rota"]], "only the young case keeps its note, apart");
+  assert.equal(store.puts.find((p) => p.k === "casenote:acct:u-ana:new5:0").opts.expiration, Math.floor(Date.parse(legacy["case:acct:u-ana:new5"].opened) / 1000) + 30 * 24 * 3600);
+  const after = await call(env, "POST", "/case/list", { device: DEVICE });
+  assert.equal(after.body.n, countBefore, "the count is the same");
+  assert.deepEqual(after.body.cases.map((c) => c.id).sort(), ["mig", "new5", "old40"]);
+  shift = 26 * DAY;
+  assert.ok(!store.values().some(([, v]) => v.includes("shift rota")), "and the young note goes on its own clock");
+  shift = 0;
 });

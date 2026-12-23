@@ -144,6 +144,7 @@ async function livedIn(env, token, { email, seed, bundles, org }) {
   // An app asked for on Krate's AI: a build case under the account, and the
   // words it asked for (K-1537).
   const opened = ok(await hit(env, "POST", "/case/open", { token, json: { request: `a ${seed} habit app` } }), "case open").body;
+  ok(await hit(env, "POST", "/case/attempt", { token, json: { id: opened.id, outcome: "not-as-asked", note: `does not serve the request: a ${seed} habit app` } }), "case attempt with a note");
   ok(await hit(env, "POST", "/case/attempt", { token, json: { id: opened.id, outcome: "made" } }), "case made");
   // The founding-200 list is closed (F-322); a person who joined it before
   // still has the record, and deleting must still take it.
@@ -265,7 +266,7 @@ test("deleting an account removes every key that names it, and nothing of anyone
   // The world really holds ana everywhere this test looks.
   const was = snapshot(env);
   const anaKeys = [...was.kv].filter(([k, v]) => k.includes(ana.id) || String(v).includes(ana.id) || String(v).includes(ana.email)).map(([k]) => k.split(":")[0]);
-  for (const family of ["user", "session", "usess", "ident", "sess", "tick", "utick", "report", "makeit", "keys", "spend", "ent", "cust", "pay", "welcome-due", "announced", "mkacct", "rcode", "refby", "refs", "app", "owner", "line", "case", "casereq"]) {
+  for (const family of ["user", "session", "usess", "ident", "sess", "tick", "utick", "report", "makeit", "keys", "spend", "ent", "cust", "pay", "welcome-due", "announced", "mkacct", "rcode", "refby", "refs", "app", "owner", "line", "case", "casereq", "casenote"]) {
     assert.ok(anaKeys.includes(family), `the fixture has no ${family}: key for ana -- it would prove nothing`);
   }
   assert.ok(was.kv.has(`founding:${ana.email}`) && [...was.r2.keys()].some((k) => k.startsWith(`acsync/${ana.id}/`)));
@@ -604,7 +605,7 @@ test("the export holds everything about the person and no token, key or secret",
   assert.deepEqual(x.api_keys, [{ vendor: "anthropic", ends_with: "wxyz", added: 1 }]);
   // Her build case, with what she asked for while it is kept (K-1537).
   assert.equal(x.build_cases.length, 1);
-  assert.deepEqual([x.build_cases[0].request, x.build_cases[0].made, x.build_cases[0].attempts.map((a) => a.outcome)], ["a ana habit app", true, ["made"]]);
+  assert.deepEqual([x.build_cases[0].request, x.build_cases[0].made, x.build_cases[0].attempts.map((a) => [a.outcome, a.note])], ["a ana habit app", true, [["not-as-asked", "does not serve the request: a ana habit app"], ["made", undefined]]]);
   assert.equal(x.plan.plan, "monthly");
   assert.equal(x.payments[0].invoice, "in_ana");
   assert.equal(x.account_sync.devices[0].name, "ana's Mac");

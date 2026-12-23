@@ -38,6 +38,8 @@ import { endConnectorGrants } from "./mcp-oauth.js";
 import { eraseSync, syncSummary } from "./account-sync.js";
 import { webPackKey } from "./web-player.js";
 import { sealKey, openKey } from "./key-wrap.js";
+// How long a build case keeps the words typed for it (K-1537, K-1551).
+import { CASE_WORDS_DAYS, isWireNote } from "./case-words.js";
 import { deleteShots } from "./phone-store.js";
 import { indexHold } from "./phone-index.js";
 import { revokeAppleTokens } from "./apple-tokens.js";
@@ -47,8 +49,6 @@ export const CONFIRM_PHRASE = "delete my account";
 export const FRESH_SECONDS = 30 * 60;
 const DEFAULT_OPS = 800;
 const TOMBSTONE_SECONDS = 90 * 24 * 3600;
-/// How long a build case keeps the words it asked for (index.js, K-1537).
-const CASE_REQUEST_DAYS = 30;
 const JOB = (id) => `acctdel:${id}`;
 const ID = /^[A-Za-z0-9_.@-]{1,80}$/;
 
@@ -549,9 +549,10 @@ const STEP = {
     for (const key of [`keys:${id}`, `spend:${id}`, `mkacct:${id}`]) await env.APPS.delete(key);
   },
 
-  // The account's build cases (index.js, the funded-case ledger) and the
-  // words each one asked for (K-1537). A machine's own cases stay: they
-  // name a device, not the person, and hold no words.
+  // The account's build cases (index.js, the funded-case ledger), the
+  // words each one asked for (K-1537) and its attempts' notes (K-1551). A
+  // machine's own cases stay: they name a device, not the person, and hold
+  // no words.
   async cases(env, deps, job) {
     const id = job.who.id;
     await eachKey(env, `case:acct:${id}:`, async (key) => {
@@ -561,6 +562,9 @@ const STEP = {
     await eachKey(env, `casereq:acct:${id}:`, async (key) => {
       await env.APPS.delete(key);
     }, job, "casereq");
+    await eachKey(env, `casenote:acct:${id}:`, async (key) => {
+      await env.APPS.delete(key);
+    }, job, "casenote");
   },
 
   async referrals(env, deps, job) {
@@ -1022,7 +1026,14 @@ async function exportRoute(request, env, deps) {
     if (m && identity.emails.includes(lower(m.email))) requests.push({ at: m.at, email: m.email, request: m.request, answers: m.answers });
   });
   // Each app asked for on Krate's AI (the funded-case ledger): when, how it
-  // went, and the words asked while they are kept, 30 days (K-1537).
+  // went, and the words asked and each attempt's note while they are kept,
+  // 30 days (K-1537, K-1551).
+  const notes = new Map();
+  const notePrefix = `casenote:acct:${id}:`;
+  await eachKey(env, notePrefix, async (key) => {
+    const note = await env.APPS.get(key);
+    if (note) notes.set(key.slice(notePrefix.length), note);
+  });
   const cases = [];
   const casePrefix = `case:acct:${id}:`;
   await eachKey(env, casePrefix, async (key) => {
@@ -1030,7 +1041,7 @@ async function exportRoute(request, env, deps) {
     if (!c) return;
     const caseId = key.slice(casePrefix.length);
     const opened = Date.parse(c.opened || "");
-    const young = Number.isFinite(opened) && Date.now() - opened < CASE_REQUEST_DAYS * 24 * 3600 * 1000;
+    const young = Number.isFinite(opened) && Date.now() - opened < CASE_WORDS_DAYS * 24 * 3600 * 1000;
     let request = young && c.request ? String(c.request) : "";
     if (young && !request) request = (await env.APPS.get(`casereq:acct:${id}:${caseId}`)) || "";
     cases.push({
@@ -1041,7 +1052,12 @@ async function exportRoute(request, env, deps) {
       made: Boolean(c.made),
       change: Boolean(c.edit),
       ...(request ? { request } : {}),
-      attempts: (Array.isArray(c.attempts) ? c.attempts : []).map((a) => ({ at: a.at, outcome: a.outcome, ...(a.note ? { note: a.note } : {}) })),
+      attempts: (Array.isArray(c.attempts) ? c.attempts : []).map((a, n) => {
+        // Its own expiring key; a record from before may still carry it,
+        // shown only while young. The hub's own notes are always shown.
+        const note = (young && notes.get(`${caseId}:${n}`)) || (a.note && (young || !isWireNote(a.note)) ? a.note : "");
+        return { at: a.at, outcome: a.outcome, ...(note ? { note } : {}) };
+      }),
     });
   });
   cases.sort((a, b) => String(a.opened || "").localeCompare(String(b.opened || "")));

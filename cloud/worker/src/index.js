@@ -126,6 +126,8 @@ import { addWay, wayFor, waysOf, signInsRoute, removeWayFrom, addable, appleAuth
 import { keepAppleToken, sealAppleTokens } from "./apple-tokens.js";
 import { wrappingKey, sealKey, openKey } from "./key-wrap.js";
 import { sweepPage } from "./sweep.js";
+// What a build case keeps of the words typed for it, 30 days (K-1537, K-1551).
+import { caseWordsExpiry, isWireNote } from "./case-words.js";
 // Deleting an account, and its export (K-1245).
 import { accountDeleteRoute, deskDelete, resumeAccountDeletions } from "./account-delete.js";
 // A signed-in person's own app data on every device (IC-981), kept in one
@@ -7495,7 +7497,7 @@ async function loadCases(env, prefixes) {
     for (const key of listing.keys) {
       const id = key.name.slice(prefix.length);
       if (byId.has(id)) continue;
-      const record = withoutStaleRequest(JSON.parse((await env.APPS.get(key.name)) || "null"));
+      const record = withoutStaleWords(JSON.parse((await env.APPS.get(key.name)) || "null"));
       if (record) byId.set(id, record);
     }
   }
@@ -7583,43 +7585,67 @@ async function deviceOnlyCount(env, device) {
 // Only under the account, never the device: the words are read for the
 // "your app is ready" mail and the person's own export, and both need an
 // account. A device's case records carry outcomes and nothing typed.
-const CASE_REQUEST_DAYS = 30;
+//
+// An attempt's note (the builder's verdict or failure reason, which can
+// repeat the request) is kept the same way, one key per attempt that has
+// one, on the same clock (K-1551):
+//
+//   casenote:acct:<userId>:<caseId>:<n>
+//
+// The record keeps the attempt itself -- when, and how it went -- which is
+// all the count and the person's list need. The hub's own fixed notes
+// ("migrated from the counter") stay on the record: they hold nothing typed.
+const caseRequestExpiry = caseWordsExpiry;
 
 function caseRequestKey(prefix, id) {
   return `casereq:${prefix.slice("case:".length)}${id}`;
 }
 
-/// When a case's words go, in KV's seconds; null once that has passed (KV
-/// refuses an expiry less than a minute away).
-function caseRequestExpiry(record) {
-  const opened = Date.parse((record && record.opened) || "");
-  if (!Number.isFinite(opened)) return null;
-  const until = Math.floor(opened / 1000) + CASE_REQUEST_DAYS * 24 * 3600;
-  return until > Math.floor(Date.now() / 1000) + 60 ? until : null;
+function caseNoteKey(prefix, id, n) {
+  return `casenote:${prefix.slice("case:".length)}${id}:${n}`;
 }
 
-/// A record read back: a legacy one still holding its words past 30 days
-/// is shown without them (the nightly sweep strips them where they rest).
-function withoutStaleRequest(record) {
-  if (record && Object.prototype.hasOwnProperty.call(record, "request") && !caseRequestExpiry(record)) {
-    delete record.request;
+/// A record read back: a legacy one still holding its words or its
+/// attempts' notes past 30 days is shown without them (the nightly sweep
+/// strips them where they rest).
+function withoutStaleWords(record) {
+  if (record && !caseRequestExpiry(record)) {
+    if (Object.prototype.hasOwnProperty.call(record, "request")) delete record.request;
+    if (Array.isArray(record.attempts)) {
+      for (const a of record.attempts) if (a && isWireNote(a.note)) delete a.note;
+    }
   }
   return record;
 }
 
+/// Whether a record still carries anything typed for it.
+function holdsWords(record) {
+  return Boolean(record && (record.request || (Array.isArray(record.attempts) && record.attempts.some((a) => a && isWireNote(a.note)))));
+}
+
 async function writeCase(env, prefixes, record) {
-  // Never the words in the record: they go in their own expiring key. A
-  // legacy record that still carries them moves them there on its next
-  // write.
+  // Never the words in the record: they go in their own expiring keys,
+  // the request and each attempt's note. A legacy record that still
+  // carries them moves them there on its next write. A note arriving
+  // after the case's 30 days (or on a device's case) is not kept at all.
   const { request, ...kept } = record;
+  const notes = [];
+  if (Array.isArray(kept.attempts)) {
+    kept.attempts = kept.attempts.map((a, n) => {
+      if (!a || !isWireNote(a.note)) return a;
+      notes.push([n, String(a.note)]);
+      const { note, ...rest } = a;
+      return rest;
+    });
+  }
   const puts = prefixes.map((prefix) => env.APPS.put(`${prefix}${record.id}`, JSON.stringify(kept)));
   const words = String(request || "");
-  const until = words ? caseRequestExpiry(record) : null;
+  const until = words || notes.length ? caseRequestExpiry(record) : null;
   if (until) {
     for (const prefix of prefixes) {
-      if (prefix.startsWith("case:acct:")) {
-        puts.push(env.APPS.put(caseRequestKey(prefix, record.id), words, { expiration: until }));
-      }
+      if (!prefix.startsWith("case:acct:")) continue;
+      if (words) puts.push(env.APPS.put(caseRequestKey(prefix, record.id), words, { expiration: until }));
+      for (const [n, note] of notes) puts.push(env.APPS.put(caseNoteKey(prefix, record.id, n), note, { expiration: until }));
     }
   }
   await Promise.all(puts);
@@ -7638,14 +7664,16 @@ async function caseRequest(env, prefixes, record) {
 }
 
 /// Strip the words from case records written before they lived apart
-/// (K-1537): a young one moves them to its expiring key, an old one drops
-/// them. A page of keys per run, carried on from where the last run
-/// stopped, and one read a run once every record has been through it. Only
-/// a record that holds words is written, so a page costs at most one write
-/// per such record (two for a young one under an account).
+/// (K-1537) and their attempts' notes (K-1551): a young one moves them to
+/// its expiring keys, an old one drops them. A page of keys per run,
+/// carried on from where the last run stopped, and one read a run once
+/// every record has been through it. Only a record that holds words is
+/// written, so a page costs one write per such record, plus one per thing
+/// a young one under an account keeps apart. (`case-words`: one pass for
+/// both, whether or not K-1537's own `case-requests` pass ever ran.)
 export async function sweepCaseRequests(env, { page = Number(env.CASE_SWEEP_PAGE) || 200 } = {}) {
   let moved = 0;
-  const { done } = await sweepPage(env, "case-requests", "case:", page, async (key) => {
+  const { done } = await sweepPage(env, "case-words", "case:", page, async (key) => {
     const m = key.name.match(/^(case:(?:acct|dev):[^:]+:)([^:]+)$/);
     if (!m) return;
     let record = null;
@@ -7654,9 +7682,9 @@ export async function sweepCaseRequests(env, { page = Number(env.CASE_SWEEP_PAGE
     } catch (_) {
       record = null;
     }
-    // An empty `request` (a migrated or offline case) holds nothing: not
-    // worth a write.
-    if (!record || !record.request) return;
+    // An empty `request` and no note from outside (a migrated or offline
+    // case) holds nothing: not worth a write.
+    if (!holdsWords(record)) return;
     await writeCase(env, [m[1]], { ...record, id: m[2] });
     moved += 1;
   });
@@ -7847,7 +7875,7 @@ const CASE_OUTCOMES = new Set([
 async function loadOwnCase(env, prefixes, id) {
   if (!/^[a-z0-9-]{1,40}$/.test(id)) return null;
   for (const prefix of prefixes) {
-    const record = withoutStaleRequest(JSON.parse((await env.APPS.get(`${prefix}${id}`)) || "null"));
+    const record = withoutStaleWords(JSON.parse((await env.APPS.get(`${prefix}${id}`)) || "null"));
     if (record) return record;
   }
   return null;
