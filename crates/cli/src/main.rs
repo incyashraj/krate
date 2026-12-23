@@ -27497,7 +27497,7 @@ fn run_usability_stage(
 /// would notice failing, or the notes on what was and was not measured.
 fn judge_usability(
     report: &krate_runtime::usability::UsabilityReport,
-) -> std::result::Result<Vec<String>, CheckFailure> {
+) -> std::result::Result<(Vec<String>, bool), CheckFailure> {
     if !report.opened_window {
         return Ok((
             vec!["this app never opened a window, so there was nothing to drive".to_string()],
@@ -27660,7 +27660,7 @@ mod judge_usability_tests {
             wheel: Some(Observation::Held),
             ..Default::default()
         };
-        let Ok(notes) = judge_usability(&report) else {
+        let Ok((notes, true)) = judge_usability(&report) else {
             panic!("a list that scrolls passes");
         };
         assert!(!notes.iter().any(|n| n.contains("wheel")), "{notes:?}");
