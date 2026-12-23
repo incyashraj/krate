@@ -134,7 +134,76 @@ const NOISE: &[&str] = &[
     "gorgeous", "stunning", "pretty", "fancy", "great", "cool", "tiny", "large", "big",
     "huge", "careful", "carefully", "gentle", "realistic", "smooth", "minimal",
     "minimalist", "theme", "themed",
+    // How people ask, not what they ask for: "try making a chess game",
+    // "make something amazing", "hi lets make a simple tree" (K-1530).
+    "try", "trying", "making", "building", "creating", "amazing", "awesome", "fun",
+    "cute", "hi", "hello", "hey", "looks", "feels", "feel", "real",
 ];
+
+/// Words that name a kind of app and not which one: in "a chess game" the
+/// app is told apart by `chess`, and every other game also says `game`. A
+/// clause that names something more specific is judged on that (K-1530).
+const KIND_WORDS: &[&str] = &["game", "games", "tool", "tools", "utility", "gadget"];
+
+/// Words in the code of most Krate apps whatever they do, because the
+/// interface is built from them: a UI `tree` of `label`s and `box`es with
+/// `text`, `size` and `color`. Measured over the reference apps (each is in
+/// at least half of them; the test below holds that). A clause that names
+/// something more specific is judged on that: "text, icons" by the icons,
+/// and "a simple tree" still by the tree (K-1530).
+#[rustfmt::skip]
+const API_WORDS: &[&str] = &[
+    "text", "value", "label", "size", "width", "height", "box", "window", "style", "node",
+    "event", "events", "selected", "widget", "tree", "stack", "padding", "checked", "cursor",
+    "line", "canvas", "draw", "color", "fill", "point", "left", "right", "top", "bottom",
+    "rect", "round", "clear", "copy", "layout", "time", "name", "count", "corner", "row",
+    "key", "pressed", "error", "first", "empty",
+];
+
+fn is_weak_term(term: &str) -> bool {
+    KIND_WORDS.contains(&term) || API_WORDS.contains(&term)
+}
+
+/// The terms named after a "like" inside a clause: "a design tool like
+/// Figma", "looks like road fighter nes game", "with mario like sprites".
+/// What an app is compared with is evidence when the code names it and
+/// proves nothing when it does not; no code spells Figma (K-1530).
+///
+/// Only a "like" that compares: "like a chess game", "like Figma", "looks
+/// like road fighter". In "like I can input local SF time" it means "so
+/// that", and the input is asked for.
+fn compared_terms(text: &str) -> Vec<String> {
+    let raw: Vec<String> = text
+        .split_whitespace()
+        .map(|w| {
+            w.chars()
+                .filter(|c| c.is_alphanumeric() || *c == '-')
+                .collect::<String>()
+        })
+        .collect();
+    let lower = |i: usize| raw.get(i).map(|w| w.to_lowercase()).unwrap_or_default();
+    for at in 1..raw.len() {
+        if lower(at) != "like" {
+            continue;
+        }
+        let before = lower(at - 1);
+        let next = raw.get(at + 1).cloned().unwrap_or_default();
+        let article = matches!(lower(at + 1).as_str(), "a" | "an" | "the");
+        let pronoun = matches!(
+            lower(at + 1).as_str(),
+            "i" | "you" | "we" | "they" | "he" | "she" | "it" | "this" | "that"
+        );
+        let named = next.chars().next().is_some_and(char::is_uppercase) && !pronoun;
+        let looks = matches!(
+            before.as_str(),
+            "looks" | "look" | "feels" | "feel" | "sounds" | "plays" | "works"
+        );
+        if article || named || looks {
+            return content_terms(&raw[at + 1..].join(" "));
+        }
+    }
+    Vec::new()
+}
 
 /// How code spells a word people write out (K-955): a trading terminal's
 /// code says `pct`, `sma` and `pnl` where its request said percent, moving
@@ -341,7 +410,7 @@ pub fn judge(request: &str, _name: &str, source: &str) -> Acceptance {
     // `// an image editor with layers and undo` above an untouched starter
     // changes the bytes and mentions every term, and it must not pass. Only
     // code counts as evidence that the app does something.
-    let haystack = strip_comments(source).to_lowercase();
+    let haystack = code_words(&strip_comments(source));
 
     let mut verdicts = Vec::new();
     for req in &reqs {
@@ -372,20 +441,49 @@ pub fn judge(request: &str, _name: &str, source: &str) -> Acceptance {
         // with the person's own sentence read back (K-1500). Such a word is
         // set aside unless it was found, and a clause of nothing else is
         // judged by using the app.
-        let terms: Vec<&String> = req
+        let readable: Vec<&String> = req
             .terms
             .iter()
             .filter(|term| term.is_ascii() || found.contains(term))
             .collect();
+        // "a chess game" is told apart by chess: every game says `game`,
+        // and every Krate app says `text` and `tree`. Such words count only
+        // in a clause of nothing else (K-1530).
+        let specific: Vec<&String> = readable
+            .iter()
+            .copied()
+            .filter(|term| !is_weak_term(term))
+            .collect();
+        let named = if specific.is_empty() {
+            readable.clone()
+        } else {
+            specific
+        };
+        let compared = compared_terms(&req.text);
+        let terms: Vec<&String> = named
+            .iter()
+            .copied()
+            .filter(|term| !compared.contains(term) || found.contains(term))
+            .collect();
         if terms.is_empty() {
+            let detail = if readable.is_empty() {
+                UNREADABLE
+            } else {
+                "how it compares with other apps is checked by using it"
+            };
             verdicts.push(Verdict {
                 id: req.id.clone(),
                 text: req.text.clone(),
                 outcome: Outcome::Skip,
-                detail: UNREADABLE.to_string(),
+                detail: detail.to_string(),
             });
             continue;
         }
+        let found: Vec<&String> = found
+            .iter()
+            .copied()
+            .filter(|term| terms.contains(term))
+            .collect();
         let needed = required_hits(terms.len());
         let outcome = if found.len() >= needed {
             Outcome::Pass
@@ -500,10 +598,20 @@ pub fn judge(request: &str, _name: &str, source: &str) -> Acceptance {
     // Nothing the word check can read: a request in another script. That is
     // not evidence against the app, and the person is not told it failed.
     let unreadable = judged.is_empty() && verdicts.iter().any(|v| v.detail == UNREADABLE);
-    let accepted = accepted || unreadable;
+    // "make a amazing app" names nothing an app could be held to, so no
+    // app is wrong for it; using it is the check (K-1530). An app judged
+    // empty because every clause compared it with others ("something like
+    // a chess game", no chess in it) is not let through by this.
+    let vague = reqs.is_empty();
+    let accepted = accepted || unreadable || vague;
 
     let summary = if all_pass {
         "the app serves everything the request asked for".to_string()
+    } else if unreadable || vague {
+        // Before "serves most": nothing was judged, so there is no part to
+        // name, and that branch printed "check this part by using it: "
+        // with nothing after it.
+        "the request is checked by using the app".to_string()
     } else if accepted {
         let unsure: Vec<&str> = verdicts
             .iter()
@@ -514,8 +622,6 @@ pub fn judge(request: &str, _name: &str, source: &str) -> Acceptance {
             "the app serves most of the request; check this part by using it: {}",
             unsure.join("; ")
         )
-    } else if unreadable {
-        "the request is checked by using the app".to_string()
     } else if judged.is_empty() {
         "the request named nothing specific enough to check".to_string()
     } else {
@@ -836,25 +942,66 @@ const UNREADABLE: &str = "written in words the code does not spell; checked by u
 /// `checkmate` matches `checkmate`, `is_checkmate` and `CHECKMATE`; `moves`
 /// matches `move` and `apply_move`. Matching the stem rather than the exact
 /// word is what keeps ordinary code from failing a requirement it serves.
+/// The code as words: `CartoonFace`, `cartoon_face` and `CARTOON_FACE` all
+/// read "cartoon face", lowercased. Names are split where a programmer
+/// splits them, so a term is found as a word and not as the middle of
+/// another one (K-1530).
+fn code_words(code: &str) -> String {
+    let chars: Vec<char> = code.chars().collect();
+    let mut out = String::with_capacity(code.len() + code.len() / 8);
+    for (i, &c) in chars.iter().enumerate() {
+        if i > 0 && c.is_alphanumeric() {
+            let prev = chars[i - 1];
+            let next = chars.get(i + 1).copied().unwrap_or(' ');
+            let camel = c.is_uppercase()
+                && (prev.is_lowercase() || (prev.is_uppercase() && next.is_lowercase()));
+            let digits = c.is_ascii_digit() != prev.is_ascii_digit() && prev.is_alphanumeric();
+            if camel || digits {
+                out.push(' ');
+            }
+        }
+        if c == '_' {
+            out.push(' ');
+        } else {
+            out.extend(c.to_lowercase());
+        }
+    }
+    out
+}
+
+/// Whether `word` begins a word of the code: "face" in `face_x` and
+/// `faces`, never in `interface`; "tree" never in `street`.
+fn starts_a_word(haystack: &str, word: &str) -> bool {
+    if word.is_empty() {
+        return false;
+    }
+    haystack.match_indices(word).any(|(at, _)| {
+        haystack[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric())
+    })
+}
+
 fn mentions(haystack: &str, term: &str) -> bool {
-    if haystack.contains(term) {
+    if starts_a_word(haystack, term) {
         return true;
     }
     // Try the singular: "moves" -> "move", "boxes" -> "box".
     if let Some(stem) = term.strip_suffix("es") {
-        if stem.len() >= 3 && haystack.contains(stem) {
+        if stem.len() >= 3 && starts_a_word(haystack, stem) {
             return true;
         }
     }
     if let Some(stem) = term.strip_suffix('s') {
-        if stem.len() >= 3 && haystack.contains(stem) {
+        if stem.len() >= 3 && starts_a_word(haystack, stem) {
             return true;
         }
     }
     // And the verb endings: "enforces"/"enforcing"/"enforced" -> "enforc".
     for suffix in ["ing", "ed", "er", "ion"] {
         if let Some(stem) = term.strip_suffix(suffix) {
-            if stem.len() >= 4 && haystack.contains(stem) {
+            if stem.len() >= 4 && starts_a_word(haystack, stem) {
                 return true;
             }
         }
@@ -1444,9 +1591,93 @@ mod tests {
     }
 
     #[test]
-    fn a_contentless_request_is_not_accepted() {
+    fn a_kind_of_app_is_told_apart_by_what_kind() {
+        // Measured on the founder's own Studio builds: "make something like
+        // a chess game" accepted 13 other apps, every game among them on
+        // `game` alone (K-1530).
+        let request = "make something like a chess game";
+        let platformer = "struct GameState { player_x: f32 } fn draw_interface() {}";
+        let chess = "struct Board { squares: [Piece; 64] } fn chess_move() {}";
+        assert!(!judge(request, "x", platformer).accepted);
+        assert!(judge(request, "x", chess).accepted);
+        // A game request of nothing else is still served by a game.
+        assert!(judge("make a game", "x", platformer).accepted);
+    }
+
+    #[test]
+    fn a_term_is_found_as_a_word_not_inside_another() {
+        // `face` was found inside `interface`, `tree` inside `street`.
+        let request = "make a cartoon face";
+        assert!(!judge(request, "x", "fn draw_interface() { let street = 1; }").accepted);
+        assert!(judge(request, "x", "fn draw_cartoon(face: Face) {}").accepted);
+        // CamelCase and SHOUTING names are split the way they are written.
+        assert!(judge(request, "x", "struct CartoonFace; const FACE_W: u32 = 3;").accepted);
+    }
+
+    #[test]
+    fn what_an_app_is_compared_with_proves_nothing_when_absent() {
+        // No code spells Figma or road fighter; the code it was compared
+        // with counts when present and is never read back as missing.
+        let request = "make an app which looks like road fighter nes game, which I can play";
+        let racer = "fn draw_road() {} fn play() {}";
+        assert!(judge(request, "x", racer).accepted);
+        // "like I can input" asks for the input; it compares with nothing.
+        assert!(compared_terms("like I can input local SF time").is_empty());
+        assert_eq!(
+            compared_terms("A design tool like Figma"),
+            vec!["figma".to_string()]
+        );
+    }
+
+    #[test]
+    fn every_interface_word_is_in_most_reference_apps() {
+        // API_WORDS is a measurement, not a guess: each is in the code of
+        // at least half the reference apps. Skipped where apps/ is absent.
+        let apps = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
+        let Ok(entries) = std::fs::read_dir(&apps) else {
+            return;
+        };
+        let mut codes = Vec::new();
+        for app in entries.flatten() {
+            let mut code = String::new();
+            let mut pending = vec![app.path().join("src")];
+            while let Some(dir) = pending.pop() {
+                for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        pending.push(path);
+                    } else if path.extension().is_some_and(|e| e == "rs")
+                        && path.file_name().is_some_and(|n| n != "bindings.rs")
+                    {
+                        code.push_str(&std::fs::read_to_string(&path).unwrap_or_default());
+                    }
+                }
+            }
+            if !code.is_empty() {
+                codes.push(code_words(&strip_comments(&code)));
+            }
+        }
+        assert!(codes.len() >= 40, "only {} reference apps", codes.len());
+        for word in API_WORDS {
+            let with = codes.iter().filter(|c| mentions(c, word)).count();
+            assert!(
+                with * 2 >= codes.len(),
+                "{word} is in {with} of {} reference apps",
+                codes.len()
+            );
+        }
+    }
+
+    #[test]
+    fn a_contentless_request_is_checked_by_using_the_app() {
+        // "make a amazing app" names nothing an app could be held to, so
+        // no app is wrong for it; refusing one told a real person their
+        // app was not what they asked for (K-1530).
         let verdict = judge("make me an app", "thing", "fn main() {}");
-        assert!(!verdict.accepted, "{verdict:?}");
+        assert!(verdict.accepted, "{verdict:?}");
+        assert_eq!(verdict.summary, "the request is checked by using the app");
+        // A request that names something is still held to it.
+        assert!(!judge("make me a chess game", "thing", "fn main() {}").accepted);
     }
 
     /// A manifest that makes the request impossible is not a finished build.
