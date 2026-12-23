@@ -16762,6 +16762,53 @@ fn check_app_verdict_kind(app_dir: &str) -> std::result::Result<(), (FailureKind
     }
 }
 
+/// An embedded example's manifest, renamed for the app being made: its id,
+/// name and entry become this app's, everything else (world, capabilities)
+/// stays the example's. Both the model starter's manifest.toml and the
+/// reference EXAMPLE.manifest.toml go through here, so whichever one the
+/// author keeps names the wasm this crate actually builds.
+fn seeded_manifest(example_manifest: &str, name: &str) -> String {
+    let snake = name.replace('-', "_");
+    example_manifest
+        .lines()
+        .map(|line| {
+            let t = line.trim_start();
+            if t.starts_with("id =") || t.starts_with("id=") {
+                format!("id = \"dev.krate.{snake}\"")
+            } else if t.starts_with("name =") || t.starts_with("name=") {
+                format!("name = \"{name}\"")
+            } else if t.starts_with("entry =") || t.starts_with("entry=") {
+                // The file THIS crate builds. Kept as the example's, every
+                // seeded app's first full check was refused at the door
+                // (exit 5) and its build paid a repair round to change one
+                // line (K-1241).
+                format!("entry = \"target/wasm32-wasip1/release/{snake}.wasm\"")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The reference files beside a blank skeleton: the closest example's code
+/// as EXAMPLE.rs and its manifest as EXAMPLE.manifest.toml. Written fresh
+/// each run -- reference material, never the author's work in progress.
+fn seed_reference_example(
+    app_dir: &Path,
+    name: &str,
+    example: &authoring_context::EmbeddedExample,
+) {
+    let _ = fs::write(app_dir.join("EXAMPLE.rs"), example.lib);
+    // Named for THIS app, as the starter's is: an author that takes the
+    // example's manifest whole (the prompt invites it) otherwise ships the
+    // example's entry and fails the run stage (exit 5, K-1532).
+    let _ = fs::write(
+        app_dir.join("EXAMPLE.manifest.toml"),
+        seeded_manifest(example.manifest, name),
+    );
+}
+
 fn run_author_command(ctx: AuthorContext<'_>) -> Result<()> {
     use krate_author::skeleton;
 
@@ -16821,29 +16868,10 @@ fn run_author_command(ctx: AuthorContext<'_>) -> Result<()> {
         let lib_dest = ctx.app_dir.join("src/lib.rs");
         if !lib_dest.exists() {
             let _ = fs::write(&lib_dest, example.lib);
-            let snake = ctx.name.replace('-', "_");
-            let manifest: String = example
-                .manifest
-                .lines()
-                .map(|line| {
-                    let t = line.trim_start();
-                    if t.starts_with("id =") || t.starts_with("id=") {
-                        format!("id = \"dev.krate.{snake}\"")
-                    } else if t.starts_with("name =") || t.starts_with("name=") {
-                        format!("name = \"{}\"", ctx.name)
-                    } else if t.starts_with("entry =") || t.starts_with("entry=") {
-                        // The file THIS crate builds. Kept as the example's,
-                        // every seeded app's first full check was refused at
-                        // the door (exit 5) and its build paid a repair
-                        // round to change one line (K-1241).
-                        format!("entry = \"target/wasm32-wasip1/release/{snake}.wasm\"")
-                    } else {
-                        line.to_string()
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            let _ = fs::write(ctx.app_dir.join("manifest.toml"), manifest);
+            let _ = fs::write(
+                ctx.app_dir.join("manifest.toml"),
+                seeded_manifest(example.manifest, ctx.name),
+            );
         }
         let _ = fs::write(
             ctx.app_dir.join(".starter-mode"),
@@ -16899,9 +16927,11 @@ fn run_author_command(ctx: AuthorContext<'_>) -> Result<()> {
     // Skipped in model-starter mode: the starter IS the example, and a
     // duplicate EXAMPLE.rs would cost the agent a 30KB read for nothing.
     if model_starter.is_none() {
-        let example = authoring_context::closest_example(shape_request);
-        let _ = fs::write(ctx.app_dir.join("EXAMPLE.rs"), example.lib);
-        let _ = fs::write(ctx.app_dir.join("EXAMPLE.manifest.toml"), example.manifest);
+        seed_reference_example(
+            ctx.app_dir,
+            ctx.name,
+            authoring_context::closest_example(shape_request),
+        );
     }
 
     // Warm the dependency cache while the model thinks. The skeleton
@@ -31038,6 +31068,65 @@ mod starter_cargo_tests {
                 seeded_std, shipped_std,
                 "the {} starter is seeded with std={} but its shipped app builds with std={}",
                 example.name, seeded_std, shipped_std
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod example_seed_tests {
+    use super::*;
+
+    fn app_table(path: &Path) -> toml::Table {
+        let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let doc: toml::Table = text
+            .parse()
+            .unwrap_or_else(|e| panic!("{} is not toml: {e}", path.display()));
+        doc["app"].as_table().expect("an [app] table").clone()
+    }
+
+    /// The example's manifest beside a blank skeleton names THIS app: an
+    /// author that copies EXAMPLE.manifest.toml as its manifest.toml builds
+    /// the wasm the manifest's entry points at. Written verbatim, the entry
+    /// named krate_checklist.wasm and check-app's run stage refused the app
+    /// (exit 5, K-1532).
+    #[test]
+    fn the_reference_manifest_names_the_app_being_built() {
+        let skeleton = krate_author::skeleton("probe-app", "/sdk", krate_author::Skeleton::Gui)
+            .expect("gui skeleton");
+        let blank = tempfile::tempdir().expect("dir");
+        for file in &skeleton.files {
+            let dest = blank.path().join(&file.path);
+            fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            fs::write(dest, &file.contents).unwrap();
+        }
+        let wanted = app_table(&blank.path().join("manifest.toml"));
+        for example in crate::authoring_context::EMBEDDED_EXAMPLES {
+            let dir = tempfile::tempdir().expect("dir");
+            seed_reference_example(dir.path(), "probe-app", example);
+            let seeded = app_table(&dir.path().join("EXAMPLE.manifest.toml"));
+            assert_eq!(seeded["entry"], wanted["entry"], "{}", example.name);
+            assert_eq!(seeded["id"], wanted["id"], "{}", example.name);
+            assert_eq!(
+                seeded["name"].as_str(),
+                Some("probe-app"),
+                "{}",
+                example.name
+            );
+            // Only the naming changes: the world and capabilities are the
+            // example's, which is what makes it worth copying.
+            let original: toml::Table = example.manifest.parse().expect("example manifest");
+            let text = fs::read_to_string(dir.path().join("EXAMPLE.manifest.toml")).unwrap();
+            let seeded_doc: toml::Table = text.parse().unwrap();
+            assert_eq!(seeded_doc.get("capabilities"), original.get("capabilities"));
+            assert_eq!(
+                seeded["world"], original["app"]["world"],
+                "{}",
+                example.name
+            );
+            assert_eq!(
+                fs::read_to_string(dir.path().join("EXAMPLE.rs")).unwrap(),
+                example.lib
             );
         }
     }
