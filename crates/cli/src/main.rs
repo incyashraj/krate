@@ -1453,6 +1453,10 @@ enum Command {
 
     /// Turn the anonymous usage count on or off, or see what it sends.
     Telemetry {
+        /// Machine-readable, for Studio: the answer on record, whether this
+        /// run counts, and whether the organisation turned it off.
+        #[arg(long)]
+        json: bool,
         /// `off` stops it, `on` resumes it, `status` shows what is sent.
         #[arg(value_parser = ["on", "off", "status"], default_value = "status")]
         state: String,
@@ -2549,7 +2553,7 @@ fn run() -> Result<u8> {
             ApkAction::Check { apk, json } => apk_proof::check_command(&apk, json),
             ApkAction::Prove { apk, answer } => apk_proof::prove_command(&apk, answer.as_deref()),
         },
-        Command::Telemetry { state } => usage::telemetry_command(&state),
+        Command::Telemetry { state, json } => usage::telemetry_command(&state, json),
         Command::Policy { json, action } => match action {
             None => fleet::show(json),
             Some(PolicyAction::Check {

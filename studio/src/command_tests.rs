@@ -2339,6 +2339,8 @@ mod with_engine {
         let app = app.display().to_string();
         let proj = make_project(&t.root(), "proj").display().to_string();
         assert_eq!(block(account_status()).unwrap_err(), missing);
+        assert_eq!(block(usage_get()).unwrap_err(), missing);
+        assert_eq!(block(usage_set(true)).unwrap_err(), missing);
         assert_eq!(block(account_logout()).unwrap_err(), missing);
         assert_eq!(block(agents()).err(), Some(missing.clone()));
         assert_eq!(block(refresh_agents()).err(), Some(missing.clone()));
@@ -2384,6 +2386,38 @@ mod with_engine {
             serde_json::json!({ "signed_in": true, "login": "ada" })
         );
         assert_eq!(t.args(), vec!["account", "--json"]);
+    }
+
+    /* usage counting (K-1540) */
+
+    #[test]
+    fn usage_get_reads_the_engines_answer() {
+        let t = TestHome::new();
+        t.engine(r#"echo '{"answer":"unasked","counting":false,"org_off":false}'"#);
+        assert_eq!(block(usage_get()).unwrap()["answer"], "unasked");
+        assert_eq!(t.args(), vec!["telemetry", "--json", "status"]);
+    }
+
+    /// The switch runs the same command a terminal person runs, so the
+    /// answer is kept where every engine run reads it.
+    #[test]
+    fn usage_set_records_the_answer_through_the_engine() {
+        let t = TestHome::new();
+        t.engine(r#"echo "{\"answer\":\"$3\"}""#);
+        assert_eq!(block(usage_set(true)).unwrap()["answer"], "on");
+        assert_eq!(t.args(), vec!["telemetry", "--json", "on"]);
+        assert_eq!(block(usage_set(false)).unwrap()["answer"], "off");
+        assert_eq!(t.args(), vec!["telemetry", "--json", "off"]);
+    }
+
+    #[test]
+    fn usage_without_json_is_the_engines_reason() {
+        let t = TestHome::new();
+        t.engine("echo 'error: unexpected argument --json' >&2; exit 2");
+        assert_eq!(
+            block(usage_get()).unwrap_err(),
+            "error: unexpected argument --json"
+        );
     }
 
     #[test]

@@ -1048,6 +1048,43 @@ fn session_delete(id: String) -> Result<(), String> {
     Ok(())
 }
 
+/* ---- usage counting: the person's answer (K-1540) ---------------------
+ *
+ * Studio runs the engine with pipes, so the engine's first-run question
+ * can never be asked here, and a run that was never asked counts nothing.
+ * This is how a Studio person answers: the switch in Settings runs the
+ * same `krate telemetry on|off` a terminal person runs, so the answer lands
+ * in the one place every run reads it. */
+
+/// `krate telemetry --json`: the answer on record ("yes", "no" or
+/// "unasked"), whether this run counts, and whether the organisation turned
+/// counting off.
+#[tauri::command]
+async fn usage_get() -> Result<serde_json::Value, String> {
+    telemetry_json(None)
+}
+
+/// Record the person's answer, and hand back what is now on record.
+#[tauri::command]
+async fn usage_set(on: bool) -> Result<serde_json::Value, String> {
+    telemetry_json(Some(on))
+}
+
+fn telemetry_json(answer: Option<bool>) -> Result<serde_json::Value, String> {
+    let engine = engine()?;
+    let state = match answer {
+        Some(true) => "on",
+        Some(false) => "off",
+        None => "status",
+    };
+    let out = silent_cmd(&engine)
+        .args(["telemetry", "--json", state])
+        .output()
+        .map_err(|err| format!("could not run the Krate engine: {err}"))?;
+    serde_json::from_slice(&out.stdout)
+        .map_err(|_| String::from_utf8_lossy(&out.stderr).trim().to_string())
+}
+
 /* ---- account ---------------------------------------------------------- */
 
 #[tauri::command]
@@ -7182,6 +7219,8 @@ fn main() {
             session_shot,
             session_delete,
             account_status,
+            usage_get,
+            usage_set,
             account_login,
             account_logout,
             app_info,

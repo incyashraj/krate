@@ -10271,6 +10271,7 @@ if (tauri) {
 
 /// First-run state for the no-backend mock, kept for the life of the page.
 let mockOnboarded = false;
+let mockUsage = "unasked";
 
 async function mockInvoke(cmd, args) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -10301,6 +10302,11 @@ async function mockInvoke(cmd, args) {
     // With no backend there is nowhere to keep this, so the mock holds it
     // in memory: the interface can be worked on without the welcome
     // reappearing on every reload, and replaying it still works.
+    case "usage_get":
+      return { answer: mockUsage, counting: false, org_off: false };
+    case "usage_set":
+      mockUsage = args && args.on ? "yes" : "no";
+      return { answer: mockUsage, counting: false, org_off: false };
     case "onboarded_get":
       return mockOnboarded;
     case "onboarded_set":
@@ -11059,6 +11065,7 @@ async function loadSettingsPage() {
     paintKeepPrompt(settings.keep_prompt === true);
     paintAiIcon(settings.ai_icon !== false);
   } catch (e) { /* the page still renders without them */ }
+  loadUsage();
   paintTerminalSetting();
   checkForUpdate();
 }
@@ -11103,6 +11110,50 @@ $("setAiIcon")?.addEventListener("click", async () => {
   } catch (e) {
     paintAiIcon(!want);
     const hint = $("setAiIconHint");
+    if (hint) hint.textContent = `Could not save that: ${String(e && e.message ? e.message : e).replace(/^error:\s*/i, "")}. Press it again.`;
+  }
+});
+
+/* "Anonymous usage counting" (K-1540). On a computer the engine counts
+ * installs, makes, opens and publishes, and only after a yes. It asks in a
+ * terminal; Studio runs it with no terminal, so the answer is given here,
+ * through the same `krate telemetry on|off`. The switch shows the answer on
+ * record, and never answered reads as off, because nothing is counted
+ * until it is turned on. In a browser there is no engine, and the row
+ * keeps the words in the page. */
+const USAGE_HINT = "Counts installs, makes, opens and publishes: a random id, the version, your operating system, whether an AI wrote the app, whether it worked, and if not, one word for why. No names, prompts or files.";
+const usageHere = () => Boolean(tauri) || !window.__KRATE_BRIDGE__;
+function paintUsage(info) {
+  const sw = $("swUsage");
+  if (!sw || !info) return;
+  const orgOff = info.org_off === true;
+  const on = !orgOff && info.answer === "yes";
+  sw.removeAttribute("data-soon");
+  sw.removeAttribute("title");
+  sw.disabled = orgOff;
+  sw.setAttribute("role", "switch");
+  sw.setAttribute("aria-label", "Anonymous usage counting");
+  sw.classList.toggle("on", on);
+  sw.setAttribute("aria-checked", String(on));
+  const hint = $("swUsageHint");
+  if (hint) {
+    hint.textContent = orgOff
+      ? "Off on this computer: your organisation turned it off."
+      : info.answer === "unasked" ? `${USAGE_HINT} Off until you turn it on.` : USAGE_HINT;
+  }
+}
+async function loadUsage() {
+  if (!usageHere()) return;
+  try { paintUsage(await invoke("usage_get")); } catch (e) { /* the row keeps its words */ }
+}
+$("swUsage")?.addEventListener("click", async () => {
+  const sw = $("swUsage");
+  if (!sw || sw.hasAttribute("data-soon") || sw.disabled) return;
+  const want = sw.getAttribute("aria-checked") !== "true";
+  try {
+    paintUsage(await invoke("usage_set", { on: want }));
+  } catch (e) {
+    const hint = $("swUsageHint");
     if (hint) hint.textContent = `Could not save that: ${String(e && e.message ? e.message : e).replace(/^error:\s*/i, "")}. Press it again.`;
   }
 });

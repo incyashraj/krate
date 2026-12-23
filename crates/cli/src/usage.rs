@@ -5,8 +5,10 @@
 //! sends nothing else.
 //!
 //! **What is sent:** a random id generated on this machine, the Krate version,
-//! the operating system name, and which of a fixed set of actions happened
-//! (`make`, `open`, `publish`). That is the whole payload.
+//! the operating system name, which of a fixed set of actions happened
+//! (`install`, `make`, `open`, `publish`), and where they apply whether an AI
+//! wrote the app, whether it worked, and one word from a fixed list for why
+//! not. That is the whole payload.
 //!
 //! **What is never sent:** no app names, no prompts, no file paths, no
 //! usernames, no email, no IP-derived location, no machine identifiers of any
@@ -15,14 +17,17 @@
 //! a person or correlated with anything outside Krate. Deleting the file makes
 //! this install a new anonymous one.
 //!
-//! **It is opt-out and says so.** The first run prints one line explaining what
-//! is counted and how to turn it off, and `KRATE_NO_USAGE=1` or a `no-usage`
-//! file stops it permanently. It is fire-and-forget on a background thread with
-//! a short timeout, so it can never slow down or break a command -- a metric
+//! **It asks first, and counts only a yes.** The first run in a terminal asks
+//! the question below, naming everything sent; `krate telemetry on|off`
+//! records an answer too, and so does Studio's switch, which runs it. Nobody
+//! who was never asked is counted: a run with no terminal and no answer on
+//! record (Studio, a script, CI) sends nothing (K-1540). `KRATE_NO_USAGE=1`,
+//! `DO_NOT_TRACK=1` or a `no-usage` file stops it permanently. Sending is a
+//! detached helper, so it can never slow down or break a command -- a metric
 //! that costs the user something is not worth having.
 
 use std::io::IsTerminal;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Actions worth counting. A closed set, deliberately: a free-form string
@@ -41,6 +46,11 @@ pub enum Action {
 }
 
 impl Action {
+    /// Every action, for the test that holds the first-run question to
+    /// naming each one.
+    #[cfg(test)]
+    const ALL: [Action; 4] = [Action::Install, Action::Make, Action::Open, Action::Publish];
+
     fn as_str(self) -> &'static str {
         match self {
             Action::Install => "install",
@@ -260,54 +270,126 @@ fn random_hex() -> String {
         .collect()
 }
 
-/// Tell the person, once, before anything is ever sent.
+/// The first-run question. Every field `event_body` sends is named here, in
+/// the privacy page's words, and a test fails the day one is not (K-1539).
+const QUESTION: &str = concat!(
+    "  Krate counts installs, makes, opens and publishes. Each sends a random id,\n",
+    "  the version, your operating system, whether an AI wrote the app, whether\n",
+    "  it worked, and if not, one word for why. No names, prompts or files.\n",
+    "  Turn it off any time with `krate telemetry off`. Is that ok? [Y/n]  ",
+);
+
+/// Written once the person has answered, yes or no. The name is from when
+/// this was a notice; a yes given then is still a yes.
+const ANSWERED: &str = "usage-notice-shown";
+
+/// What the person has said about counting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    Yes,
+    No,
+    /// Never asked. Nothing is counted (K-1540).
+    NotAsked,
+}
+
+impl Answer {
+    fn as_str(self) -> &'static str {
+        match self {
+            Answer::Yes => "yes",
+            Answer::No => "no",
+            Answer::NotAsked => "unasked",
+        }
+    }
+}
+
+/// The answer on record in `dir` (~/.krate). A no wins over a yes.
+fn answer_in(dir: &Path) -> Answer {
+    if dir.join("no-usage").exists() {
+        Answer::No
+    } else if dir.join(ANSWERED).exists() {
+        Answer::Yes
+    } else {
+        Answer::NotAsked
+    }
+}
+
+/// Keep the person's answer where every later run reads it: the question,
+/// `krate telemetry on|off` and Studio's switch all come through here.
+fn record_answer(dir: &Path, yes: bool) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    if yes {
+        match std::fs::remove_file(dir.join("no-usage")) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
+            _ => {}
+        }
+    } else {
+        std::fs::write(dir.join("no-usage"), "1")?;
+    }
+    std::fs::write(dir.join(ANSWERED), "1")
+}
+
+/// May this run count? Only with a yes on record, or a yes given now.
 ///
-/// Printed on first use rather than buried in documentation: someone who would
-/// object should find out at the moment it starts, not later.
+/// `can_ask` is whether a person is at a terminal to answer. Without one
+/// (Studio runs the engine with pipes, and so do scripts and CI) and with no
+/// answer on record, nothing is counted: being counted without ever having
+/// been asked is the one thing this must never do (K-1540). The answer is
+/// written after it is given, so a question left with Ctrl-C is asked again.
+fn consent(dir: &Path, can_ask: bool, ask: impl FnOnce() -> bool) -> bool {
+    match answer_in(dir) {
+        Answer::Yes => true,
+        Answer::No => false,
+        Answer::NotAsked if !can_ask => false,
+        Answer::NotAsked => {
+            let yes = ask();
+            let _ = record_answer(dir, yes);
+            yes
+        }
+    }
+}
+
+/// Ask, once, before the first count -- not announce after it. A reviewer
+/// put it exactly: for a tool whose whole argument is asking before taking,
+/// taking first and explaining matches nothing else in the product (K-081).
+/// Enter is a yes; `n` writes the same no-usage marker `krate telemetry off`
+/// writes.
+fn ask_on_terminal() -> bool {
+    eprintln!();
+    eprint!("{QUESTION}");
+    let mut answer = String::new();
+    let said_no = std::io::stdin()
+        .read_line(&mut answer)
+        .map(|_| is_no(&answer))
+        .unwrap_or(false);
+    if said_no {
+        eprintln!("  Off, and staying off. Everything else works the same.");
+    } else {
+        eprintln!("  Ok, thank you.");
+    }
+    eprintln!();
+    !said_no
+}
+
+/// `[Y/n]`: only `n` (either case) is a no. Enter, and anything else, is
+/// the yes the capital Y offers.
+fn is_no(line: &str) -> bool {
+    line.trim().eq_ignore_ascii_case("n")
+}
+
+/// Whether this run may count, asking first when a person can answer.
 fn announce_once() -> bool {
     let Some(dir) = krate_dir() else {
         return false;
     };
     // Never speak into a pipe. A script reading krate's output has no way to
-    // tell a one-time notice from the answer it asked for -- this broke the
+    // tell a one-time question from the answer it asked for -- this broke the
     // website build, where a helper merged stderr into stdout and then tried
-    // to parse it as JSON. The counting still happens; only the notice waits
-    // for a terminal to print to.
-    if !std::io::stderr().is_terminal() || !std::io::stdout().is_terminal() {
-        return true;
-    }
-    let marker = dir.join("usage-notice-shown");
-    if marker.exists() {
-        return true;
-    }
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(&marker, "1");
-    // Ask, once, before the first count -- not announce after it. A reviewer
-    // put it exactly: for a tool whose whole argument is asking before
-    // taking, taking first and explaining matches nothing else in the
-    // product (K-081). Enter keeps it on; `n` writes the same no-usage
-    // marker `krate telemetry off` writes. Non-interactive runs never reach
-    // here (the terminal check above), so scripts and CI are never prompted
-    // and stay counted unless KRATE_NO_USAGE says otherwise.
-    eprintln!();
-    eprintln!("  Krate counts how many people use it: a random id, the version,");
-    eprintln!("  and which of make/open/publish happened. No names, no prompts,");
-    eprintln!("  no file paths, nothing about you or your apps.");
-    eprint!("  Is that ok? [Y/n]  ");
-    let mut answer = String::new();
-    let said_no = std::io::stdin()
-        .read_line(&mut answer)
-        .map(|_| answer.trim().eq_ignore_ascii_case("n"))
-        .unwrap_or(false);
-    if said_no {
-        let _ = std::fs::write(dir.join("no-usage"), "1");
-        eprintln!("  Off, and staying off. Everything else works the same.");
-        eprintln!();
-        return false;
-    }
-    eprintln!("  Ok. Turn it off any time with `krate telemetry off`.");
-    eprintln!();
-    true
+    // to parse it as JSON. And a pipe cannot answer, so the run is not
+    // counted either.
+    let can_ask = std::io::stderr().is_terminal()
+        && std::io::stdout().is_terminal()
+        && std::io::stdin().is_terminal();
+    consent(&dir, can_ask, ask_on_terminal)
 }
 
 /// Record that something happened, with nothing else known about it.
@@ -352,6 +434,26 @@ pub fn record_with(action: Action, facts: Facts) {
         return;
     };
 
+    let body = event_body(&id, action, facts);
+
+    // Spool to disk, then try to drain in the background. Nothing on this
+    // path waits for the network.
+    //
+    // The previous shape joined the sending thread against a 600 ms
+    // deadline, because a detached thread loses the race with process exit
+    // and the last event of a command -- which is most of them -- was
+    // never sent. That reasoning was right and the location was wrong: it
+    // put a network round-trip on the path a person waits behind, and it
+    // measured 68 ms of a 74 ms `krate run` (K-091). Writing the event
+    // down first means nothing is lost even if the process dies one
+    // instruction later, so the send no longer has to be waited on.
+    append_to_spool(&body);
+    drain_spool_in_background();
+}
+
+/// One event, as the JSON line that is sent. Everything that leaves this
+/// computer is written here, and the first-run question names each field.
+fn event_body(id: &str, action: Action, facts: Facts) -> String {
     let mut body = format!(
         r#"{{"id":"{id}","version":"{version}","os":"{os}","action":"{action}""#,
         // The bare number, never the debug suffix: this goes into a JSON
@@ -370,20 +472,7 @@ pub fn record_with(action: Action, facts: Facts) {
         body.push_str(&format!(r#","why":"{}""#, why.as_str()));
     }
     body.push('}');
-
-    // Spool to disk, then try to drain in the background. Nothing on this
-    // path waits for the network.
-    //
-    // The previous shape joined the sending thread against a 600 ms
-    // deadline, because a detached thread loses the race with process exit
-    // and the last event of a command -- which is most of them -- was
-    // never sent. That reasoning was right and the location was wrong: it
-    // put a network round-trip on the path a person waits behind, and it
-    // measured 68 ms of a 74 ms `krate run` (K-091). Writing the event
-    // down first means nothing is lost even if the process dies one
-    // instruction later, so the send no longer has to be waited on.
-    append_to_spool(&body);
-    drain_spool_in_background();
+    body
 }
 
 /// The file events wait in until a send succeeds. One JSON object per
@@ -512,29 +601,52 @@ pub fn flush_spool_now() {
     }
 }
 
-/// `krate telemetry [on|off|status]`.
-pub fn telemetry_command(state: &str) -> anyhow::Result<u8> {
+/// What `krate telemetry --json` prints, for Studio's switch: the answer on
+/// record, whether this run would count, and whether the organisation turned
+/// counting off (then the switch is not the person's to flip).
+fn status_json(dir: &Path) -> serde_json::Value {
+    let answer = answer_in(dir);
+    serde_json::json!({
+        "answer": answer.as_str(),
+        "counting": answer == Answer::Yes
+            && !opted_out()
+            && reports_from_this_build(option_env!("KRATE_RELEASE_VERSION"), false),
+        "org_off": !crate::fleet::counting_allowed(),
+    })
+}
+
+/// `krate telemetry [--json] [on|off|status]`.
+pub fn telemetry_command(state: &str, json: bool) -> anyhow::Result<u8> {
     let Some(dir) = krate_dir() else {
-        println!("No home directory, so there is nothing to configure.");
+        if json {
+            println!(r#"{{"answer":"unasked","counting":false,"org_off":false}}"#);
+        } else {
+            println!("No home directory, so there is nothing to configure.");
+        }
         return Ok(0);
     };
-    let marker = dir.join("no-usage");
 
     if !crate::fleet::counting_allowed() {
+        if json {
+            println!("{}", status_json(&dir));
+            return Ok(0);
+        }
         println!("Usage counting is off on this computer: your organisation turned it off.");
         println!("Nothing is counted and nothing is sent.");
         return Ok(0);
     }
     match state {
-        "off" => {
-            std::fs::create_dir_all(&dir)?;
-            std::fs::write(&marker, "1")?;
-            println!("Usage counting is off. Nothing further will be sent.");
-        }
-        "on" => {
-            let _ = std::fs::remove_file(&marker);
-            println!("Usage counting is on.");
-        }
+        "off" => record_answer(&dir, false)?,
+        "on" => record_answer(&dir, true)?,
+        _ => {}
+    }
+    if json {
+        println!("{}", status_json(&dir));
+        return Ok(0);
+    }
+    match state {
+        "off" => println!("Usage counting is off. Nothing further will be sent."),
+        "on" => println!("Usage counting is on."),
         _ => {
             println!("Krate counts how many people use it, and nothing about them.");
             println!();
@@ -551,6 +663,10 @@ pub fn telemetry_command(state: &str) -> anyhow::Result<u8> {
                 println!("           a released Krate ever sends.");
             } else if opted_out() {
                 println!("Right now: off.");
+                println!("Turn it on with: krate telemetry on");
+            } else if answer_in(&dir) == Answer::NotAsked {
+                println!("Right now: off -- you have not been asked yet, and nothing is");
+                println!("           counted until you say yes.");
                 println!("Turn it on with: krate telemetry on");
             } else {
                 println!("Right now: on.");
@@ -801,5 +917,140 @@ mod tests {
         assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
         // Two installs sharing an id would make the count meaningless.
         assert_ne!(a, random_hex());
+    }
+
+    /// K-1540: Studio runs the engine with pipes, so it can never ask. A
+    /// person who was never asked is not counted, and nothing is written
+    /// that would count them later.
+    #[test]
+    fn nobody_is_counted_without_being_asked() {
+        let dir = tempfile::tempdir().expect("dir");
+        let asked = std::cell::Cell::new(false);
+        assert!(
+            !consent(dir.path(), false, || {
+                asked.set(true);
+                true
+            }),
+            "no terminal and no answer on record must not count"
+        );
+        assert!(!asked.get(), "a pipe is never asked");
+        assert_eq!(answer_in(dir.path()), Answer::NotAsked);
+        assert!(!dir.path().join(ANSWERED).exists());
+        assert!(!dir.path().join("no-usage").exists());
+    }
+
+    /// A yes at the terminal is kept, so the later runs with no terminal
+    /// (Studio, scripts) count without asking again.
+    #[test]
+    fn a_yes_is_asked_once_and_kept() {
+        let dir = tempfile::tempdir().expect("dir");
+        assert!(consent(dir.path(), true, || true));
+        assert_eq!(answer_in(dir.path()), Answer::Yes);
+        assert!(
+            consent(dir.path(), false, || panic!("asked twice")),
+            "a recorded yes counts from Studio too"
+        );
+        assert!(consent(dir.path(), true, || panic!("asked twice")));
+    }
+
+    #[test]
+    fn a_no_is_kept_and_never_asked_again() {
+        let dir = tempfile::tempdir().expect("dir");
+        assert!(!consent(dir.path(), true, || false));
+        assert_eq!(answer_in(dir.path()), Answer::No);
+        assert!(
+            dir.path().join("no-usage").exists(),
+            "the marker opted_out reads"
+        );
+        assert!(!consent(dir.path(), true, || panic!("asked twice")));
+        assert!(!consent(dir.path(), false, || panic!("asked twice")));
+    }
+
+    /// `krate telemetry on|off` (and Studio's switch, which runs it) is an
+    /// answer, and the last one given wins.
+    #[test]
+    fn telemetry_on_and_off_are_answers() {
+        let dir = tempfile::tempdir().expect("dir");
+        record_answer(dir.path(), false).unwrap();
+        assert_eq!(answer_in(dir.path()), Answer::No);
+        record_answer(dir.path(), true).unwrap();
+        assert_eq!(answer_in(dir.path()), Answer::Yes);
+        assert!(!dir.path().join("no-usage").exists());
+        record_answer(dir.path(), false).unwrap();
+        assert_eq!(answer_in(dir.path()), Answer::No);
+        assert_eq!(status_json(dir.path())["answer"], "no");
+        assert_eq!(status_json(dir.path())["counting"], false);
+    }
+
+    /// `[Y/n]` as it always was: only n is a no.
+    #[test]
+    fn only_n_is_a_no() {
+        assert!(is_no("n\n"));
+        assert!(is_no("N\n"));
+        assert!(is_no("  n  \n"));
+        assert!(!is_no("\n"), "Enter is the Y");
+        assert!(!is_no(""), "end of input is the Y, as before");
+        assert!(!is_no("y\n"));
+        assert!(!is_no("no\n"), "only the letter the prompt offers");
+    }
+
+    /// K-1539: the question names every action and every field that is
+    /// sent, in the privacy page's words. A new field fails here until the
+    /// question says what it is.
+    #[test]
+    fn the_question_names_everything_that_is_sent() {
+        // As one line of words: the terminal's line breaks are not the
+        // question's.
+        let question = QUESTION
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        for action in Action::ALL {
+            // Fails to compile when an action is added, so ALL keeps up.
+            match action {
+                Action::Install | Action::Make | Action::Open | Action::Publish => {}
+            }
+            assert!(
+                question.contains(action.as_str()),
+                "the question does not name `{}`: {QUESTION}",
+                action.as_str()
+            );
+        }
+        let words: &[(&str, &str)] = &[
+            ("id", "random id"),
+            ("version", "the version"),
+            ("os", "operating system"),
+            ("action", "installs, makes, opens and publishes"),
+            ("ai", "whether an ai wrote the app"),
+            ("ok", "whether it worked"),
+            ("why", "one word for why"),
+        ];
+        let every_fact = Facts {
+            ai: Some(true),
+            ok: Some(false),
+            why: Some(OpenFailure::Other),
+        };
+        let body: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&event_body("0", Action::Open, every_fact)).expect("json");
+        assert!(body.len() >= 7, "every field is in the fixture: {body:?}");
+        for field in body.keys() {
+            let Some((_, phrase)) = words.iter().find(|(name, _)| name == field) else {
+                panic!("`{field}` is sent and has no words in the question: name it there first");
+            };
+            assert!(
+                question.contains(phrase),
+                "`{field}` is sent; the question should say \"{phrase}\": {QUESTION}"
+            );
+        }
+        assert!(QUESTION.contains("[Y/n]"));
+        assert!(
+            QUESTION.contains("krate telemetry off"),
+            "the way to turn it off"
+        );
+        assert!(!QUESTION.contains('\u{2014}') && !QUESTION.contains('\u{2013}'));
+        for line in QUESTION.lines() {
+            assert!(line.chars().count() <= 80, "fits a terminal: {line:?}");
+        }
     }
 }

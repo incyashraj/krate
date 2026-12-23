@@ -23317,8 +23317,17 @@ fn counting_off_sends_no_usage_at_all() {
     let (url, count) = counting_listener();
     let endpoint = format!("{url}/usage");
 
-    // No policy: the open is counted and sent.
+    // No policy and a yes on record: the open is counted and sent. A test
+    // has no terminal, and a run that was never asked counts nothing
+    // (K-1540), so the yes is given the way Studio's switch gives it.
     let baseline = Fleet::new();
+    let said_yes = baseline
+        .krate()
+        .env("KRATE_TEST_POLICY", "none")
+        .args(["telemetry", "on"])
+        .output()
+        .expect("telemetry on");
+    assert!(said_yes.status.success());
     let out = baseline
         .krate()
         .env("KRATE_TEST_POLICY", "none")
@@ -23343,6 +23352,15 @@ fn counting_off_sends_no_usage_at_all() {
     thread::sleep(Duration::from_secs(2));
     let before = count.load(std::sync::atomic::Ordering::SeqCst);
 
+    // The same yes here, so it is the policy, not a missing answer, that
+    // keeps everything below from being sent.
+    let said_yes = fleet
+        .krate()
+        .env("KRATE_TEST_POLICY", "none")
+        .args(["telemetry", "on"])
+        .output()
+        .expect("telemetry on");
+    assert!(said_yes.status.success());
     fleet.policy("[usage]\ncounting = false\n");
     let app_arg = app.display().to_string();
     for args in [
