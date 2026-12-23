@@ -33,6 +33,86 @@ export class AppStopped extends Error {}
 const camel = (name) => name.replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase());
 const bare = (iface) => iface.replace(/@[^@/]*$/, '');
 
+/// K-1408: the imports whose bytes this file copies before it returns and
+/// keeps nothing of. jco hands every list<u8> to a host as a copy of the
+/// app's memory (`memory.buffer.slice`, a new ArrayBuffer per call); a game
+/// that draws its whole 1366x748 frame with draw-pixels made 4 MB of garbage
+/// a frame, and WebKit collected it late enough to hold 2 GB. For these
+/// functions the copy is pointless: the Player module (wasm-bindgen's
+/// Vec<u8> / &[u8], passArray8ToWasm0) or the code here copies the bytes the
+/// moment they arrive, so they are handed over as a view of the app's memory
+/// instead.
+///
+/// A view is only safe while the app's memory cannot grow (growing detaches
+/// the buffer under it) and only if the host keeps nothing of it. The app is
+/// stopped inside the import while the host runs; its memory grows only by
+/// the app's own code or the glue's realloc, which liftCopiedListsAsViews
+/// checks the glue does not reach before the host returns. Keeping is what
+/// this list is for: a host that queues the bytes or transfers their buffer
+/// (krate:gpu write-buffer, which posts `data.buffer` to the page) must
+/// never be here, or the app's own memory would be the thing sent away.
+/// Add a function only after reading its host down to the copy.
+const COPIED_AT_ONCE = new Map([
+  // ui.c_pixels / c_sprite: Vec<u8> into the Player module.
+  ['krate:gfx/canvas2d', ['draw-pixels', 'draw-pixels-round', 'draw-sprite']],
+  // ui.c_keep: Vec<u8>.
+  ['krate:gfx/canvas-images', ['keep']],
+  // ui.s_upload: &[u8], copied in before the texture is taken out.
+  ['krate:gfx/scene3d', ['upload-texture']],
+  // ui.set_image: Vec<u8>.
+  ['krate:ui/image', ['set-pixels']],
+  // File.write: this.buf.set(bytes) or bytes.slice() before anything else.
+  ['krate:fs/files', ['[method]file.write']],
+  // send: message.val.slice() before it is transferred to the page.
+  ['krate:net/ws', ['send']],
+]);
+
+const SLICE_LIFT = /var (\w+) = new Uint8Array\((memory\d+)\.buffer\.slice\((\w+), \3 \+ (\w+) \* 1\)\);/g;
+
+/// The glue with each list<u8> an import in COPIED_AT_ONCE is handed lifted
+/// as a view of the app's memory rather than a copy of it, and the imports
+/// that were changed. Anything that does not read exactly as checked below
+/// is left as jco made it, so a glue from another jco only costs the copy.
+export function liftCopiedListsAsViews(glue) {
+  const views = [];
+  let out = '';
+  let at = 0;
+  for (const m of glue.matchAll(/const (_trampoline\d+) = (async )?function\s*\(/g)) {
+    const end = glue.indexOf(`${m[1]}.fnName = `, m.index);
+    if (end < 0 || m[2]) continue;
+    const changed = viewsIn(glue.slice(m.index, end));
+    if (!changed) continue;
+    out += glue.slice(at, m.index) + changed.text;
+    at = end;
+    views.push(changed.name);
+  }
+  return { glue: out + glue.slice(at), views };
+}
+
+/// One trampoline with its lists lifted as views, or null to leave it as
+/// it is.
+function viewsIn(block) {
+  const call = /\[iface="([^"]+)", function="([^"]+)"\] \[Instruction::CallInterface\]/.exec(block);
+  if (!call) return null;
+  const iface = bare(call[1]);
+  if (!(COPIED_AT_ONCE.get(iface) || []).includes(call[2])) return null;
+  // From the lift to the host's answer: synchronous, and never into the app
+  // (its realloc, its exports) nor growing its memory.
+  const host = block.indexOf('_trackHostOperation(');
+  const answered = block.indexOf('ret = hostRet', host);
+  if (host < 0 || answered < 0) return null;
+  if (/\bawait\b|realloc|\bexports\d*\b|\.grow\(/.test(block.slice(0, answered))) return null;
+  const names = [];
+  const lifted = block.slice(0, host).replace(SLICE_LIFT, (_, name, memory, ptr, len) => {
+    names.push(name);
+    return `var ${name} = new Uint8Array(${memory}.buffer, ${ptr}, ${len} * 1);`;
+  });
+  // The view is the host's alone: nothing after its answer reads it again.
+  const after = block.slice(answered);
+  if (!names.length || names.some((name) => new RegExp(`\\b${name}\\b`).test(after))) return null;
+  return { text: lifted + block.slice(host), name: `${iface}#${call[2]}` };
+}
+
 /// u64 fields cross into the Player module as strings.
 export const toJson = (value) =>
   JSON.stringify(value, (_, v) => (typeof v === 'bigint' ? v.toString() : v));

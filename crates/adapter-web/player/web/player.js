@@ -2320,7 +2320,7 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
         break;
       case 'text-entry': typing(data.on); break;
       case 'pointer-lock': onLockWanted(data.on); break;
-      case 'marks': report.workerMarks = data.marks; break;
+      case 'marks': report.workerMarks = data.marks; report.views = data.views; break;
       case 'closed': windows.delete(data.id); break;
       case 'exit':
         report.exit = data.code;

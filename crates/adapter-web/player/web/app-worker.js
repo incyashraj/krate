@@ -8,7 +8,7 @@
 // call on the page's answer -- exactly as a desktop app blocks.
 
 import init, { Ui, Grants, Kv } from './krate_web.js';
-import { buildImports, AppStopped } from './hosts.js';
+import { buildImports, AppStopped, liftCopiedListsAsViews } from './hosts.js';
 import { workerBridge } from './bridge.js';
 import { workerRing } from './ring.js';
 import { openSqlDatabase } from './sqldb.js';
@@ -79,7 +79,22 @@ self.onmessage = async ({ data }) => {
       windows.set(id, { ...(windows.get(id) || {}), frame, pw, ph, rows: new Int32Array(rows) });
       post({ t: 'window', id, frame, pw, ph, lw, lh, rows });
     };
+    // What keeps WebKit collecting (K-1408). The app never gives this
+    // worker back to its event loop, so JavaScriptCore collects only once
+    // enough has been allocated, and it sizes "enough" by all the worker
+    // holds, the app's memory included. With the 4 MB copy of every frame
+    // gone, the few KB each frame still leaves (the glue's bookkeeping) piled
+    // up: with an app holding 200 MB, the tab's footprint went from 330 MB
+    // to 930 MB in eleven minutes, never collected. A 4 MB buffer made and
+    // dropped every tenth present -- never written, so it costs no real
+    // memory -- counts toward that threshold: the same app stayed under
+    // 400 MB for five minutes (pixels-memory-proof.mjs). Chromium collects
+    // either way.
+    let presents = 0;
+    let nudge = null;
     const present = () => {
+      presents += 1;
+      if (presents % 10 === 0) nudge = new ArrayBuffer(4 << 20);
       for (const [id, w] of windows) {
         if (!ui.render(id)) continue;
         const [top = 0, bottom = w.ph] = ui.frame_rows(id);
@@ -207,8 +222,11 @@ self.onmessage = async ({ data }) => {
     const imports = buildImports(host);
 
     // The glue the hub made at publish, and the core modules the page
-    // checked against the judgement; nothing else is compiled.
-    const glueUrl = URL.createObjectURL(new Blob([data.glue], { type: 'text/javascript' }));
+    // checked against the judgement; nothing else is compiled. A frame an
+    // app hands draw-pixels reaches the Player as a view of the app's
+    // memory, not a new 4 MB copy every frame (K-1408, hosts.js).
+    const { glue: glueText, views } = liftCopiedListsAsViews(data.glue);
+    const glueUrl = URL.createObjectURL(new Blob([glueText], { type: 'text/javascript' }));
     const glue = await import(glueUrl);
     marks.glueLoaded = now();
     const compiled = new Map();
@@ -220,7 +238,7 @@ self.onmessage = async ({ data }) => {
     };
     const app = await glue.instantiate(getCoreModule, imports);
     marks.instantiated = now();
-    post({ t: 'marks', marks });
+    post({ t: 'marks', marks, views });
     const run = app.run || (app['krate:app/run'] && app['krate:app/run'].run);
     const code = run();
     // A file the app wrote and still held is let go of with the app.
