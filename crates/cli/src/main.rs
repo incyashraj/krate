@@ -34,6 +34,7 @@ mod lineedit;
 mod machine_key;
 mod maker_key;
 mod mcp;
+mod notice;
 mod org;
 mod player;
 mod port_oracle;
@@ -2109,6 +2110,10 @@ fn main() -> ExitCode {
         .without_time()
         .init();
 
+    // A panic on a double-click says so on screen before the process ends,
+    // instead of leaving only a crash report (K-1116).
+    notice::install_crash_notice();
+
     // The organisation's proxy, before any connection is made (IC-949 N).
     fleet::install_proxy();
 
@@ -2121,41 +2126,12 @@ fn main() -> ExitCode {
         Err(err) => {
             let message = friendly_error(&err);
             eprintln!("error: {message}");
-            // A double-clicked run has no console -- detach_owned_console
-            // freed it at startup -- so the line above went nowhere and the
-            // person saw an app that "never opens" (K-178): consent shown,
-            // Allow clicked, then silence, with the real error dying in a
-            // window that no longer exists. Windowless is detectable, so
-            // put the same words where they can be read. A terminal run
-            // still has a console and never gets a dialog.
-            //
-            // "Windowless" is NOT the right test on its own, and getting that
-            // wrong is what K-240 was. `GetConsoleWindow()` is null for a
-            // double-clicked app -- and equally null for a child that a test
-            // harness, Studio, or CI spawned with stderr piped. So on the
-            // Windows runner every refusal popped this modal dialog and
-            // waited for a click that could never come: each hung child
-            // held its test until the watchdog shot it at exactly the
-            // ceiling, thirteen of them ate 46 of the step's 50 minutes, and
-            // three investigations blamed three different tests because
-            // EVERY error-path test hung and the one that exhausted the
-            // budget got the blame. The refusal line was on stderr the
-            // whole time; the process just never exited.
-            //
-            // The condition the comment above actually describes is "the
-            // line went nowhere". A pipe or a file on stderr means somebody
-            // is reading it, so that is what is checked.
-            #[cfg(windows)]
-            unsafe {
-                use windows_sys::Win32::System::Console::GetConsoleWindow;
-                if GetConsoleWindow().is_null() && !stderr_has_a_reader() {
-                    let _ = rfd::MessageDialog::new()
-                        .set_title("Krate could not open this app")
-                        .set_description(&message)
-                        .set_buttons(rfd::MessageButtons::Ok)
-                        .show();
-                }
-            }
+            // A double-clicked run has no terminal, so the line above went
+            // nowhere and the person saw an app that "never opens" (K-178,
+            // K-1116). Put the words, and the click that fixes them, in a
+            // dialog -- only when nobody is reading stderr, which a test
+            // harness, Studio or CI always is (K-240).
+            notice::after_failure(&err);
             ExitCode::from(1)
         }
     }
@@ -2788,7 +2764,12 @@ fn run() -> Result<u8> {
                 ask_ai_once(agent, prompt, "draw")
             })
         }
-        Command::Launch { bundle } => launch_app(&bundle),
+        Command::Launch { bundle } => {
+            // Studio's way to open a double-clicked file or a krate:// link:
+            // nobody is at a terminal, so a refusal is shown (K-1116).
+            notice::window_open(Some(&bundle));
+            launch_app(&bundle)
+        }
         Command::Install {
             bundle,
             prefix,
@@ -19317,6 +19298,16 @@ fn run_component(request: RunRequest) -> Result<u8> {
     // wasm keeps looping, and the window stays open -- which is what three
     // unanswered presses looked like.
     krate_runtime::phase3_gui_host::install_interrupt_handler();
+    // A double-click door (Finder, a launcher, the Windows opener, a Linux
+    // menu entry): a refusal or a panic from here on is shown in a dialog
+    // when nobody reads stderr (K-1116).
+    if request.consent || audit::run_door(false) == audit::RecordDoor::Player {
+        notice::window_open(Some(Path::new(&request.target)));
+        // How the tests reach the crash dialog without a real defect.
+        if std::env::var_os("KRATE_TEST_PANIC_ON_OPEN").is_some() {
+            panic!("a test asked this open to stop here");
+        }
+    }
     // Check the X11 keyboard library before anything opens a window, so a
     // machine without it gets one sentence instead of a Rust panic.
     check_window_libraries()?;
@@ -19662,6 +19653,15 @@ fn run_component_inner(request: RunRequest) -> Result<u8> {
             eprintln!();
             eprintln!("Krate will not run an app the hub has removed. If the list is stale,");
             eprintln!("`krate blocklist --update` fetches the current one.");
+            notice::refused(
+                door.access(),
+                &target_file,
+                |app| format!("{app} was taken down"),
+                &format!(
+                    "Krate's hub removed this app, so it will not open here.\n\n{}",
+                    block.reason
+                ),
+            );
             return Ok(5);
         }
     }
@@ -19702,6 +19702,13 @@ fn run_component_inner(request: RunRequest) -> Result<u8> {
         eprintln!();
         eprintln!("The publisher signed a different file than the one you have.");
         eprintln!("Ask them for a fresh copy.");
+        notice::refused(
+            door.access(),
+            &target_file,
+            |app| format!("{app} was changed after it was signed"),
+            "The file you have is not the one its publisher signed, so Krate \
+             will not open it. Ask them for a fresh copy.",
+        );
         // 5, the same code the permission wall uses: the product refusing on
         // purpose, not a defect and not a crash.
         return Ok(5);
@@ -19734,6 +19741,13 @@ fn run_component_inner(request: RunRequest) -> Result<u8> {
         eprintln!();
         eprintln!("A release signed after the publisher withdrew the key is not theirs.");
         eprintln!("Ask them for a copy signed with a current key.");
+        notice::refused(
+            door.access(),
+            &target_file,
+            |app| format!("{app} was signed with a withdrawn key"),
+            "Its publisher withdrew the key that signed this copy, so Krate \
+             will not open it. Ask them for a copy signed with a current key.",
+        );
         return Ok(5);
     }
 
@@ -20077,6 +20091,24 @@ fn run_component_inner(request: RunRequest) -> Result<u8> {
                         .collect::<Vec<_>>();
                     let app_name = manifest.app.name.as_str();
                     krate_adapter_macos::present_denied_alert(app_name, &denied);
+                }
+                // The same on Windows and Linux, where the opener no longer
+                // adds a box of its own (K-1116).
+                if !cfg!(target_os = "macos") {
+                    let list = missing
+                        .iter()
+                        .map(|cap| format!("  - {}", human_label(cap)))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    notice::refused(
+                        door.access(),
+                        &target_file,
+                        |_| format!("{} needs a permission", manifest.app.name),
+                        &format!(
+                            "It will not run because it was not allowed to:\n\n{list}\n\n\
+                             Open it again and allow it to continue."
+                        ),
+                    );
                 }
                 // Someone running a shared app for the first time hits this
                 // without knowing the vocabulary yet. Saying what is missing
@@ -23210,6 +23242,10 @@ fn macos_launcher_bundle(dir: &Path, name: &str, engine: &Path) -> std::io::Resu
 fn open_app(direct: Option<PathBuf>) -> Result<u8> {
     // The Player's own door, for the open record (IC-949 A).
     audit::OPENED_BY_PLAYER.store(true, std::sync::atomic::Ordering::Relaxed);
+    // Nobody is at a terminal: a refusal from here on goes in a dialog.
+    if let Some(file) = &direct {
+        notice::window_open(Some(file));
+    }
     // A document that arrives while this instance is already running an app
     // (double-click in Finder mid-session) gets its own process, so every
     // opened .krate behaves like its own application.

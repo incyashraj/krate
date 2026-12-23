@@ -58,6 +58,11 @@ fn main() {
         .status()
     {
         Ok(status) if status.success() => {}
+        // krate.exe has already said why in its own dialog: a failure (1)
+        // and a refusal it decided on (5) are shown there, in the app's
+        // name and with the click that fixes it (K-178, K-1116). A second
+        // box saying "exit code 1" was one too many.
+        Ok(status) if matches!(status.code(), Some(1 | 5)) => {}
         Ok(status) => {
             // A non-zero exit is the app refusing to run -- a missing
             // capability, a bad bundle. Without a console this is the only

@@ -86,6 +86,20 @@ pub fn present_message(title: &str, body: &str) {
 #[cfg(not(target_os = "macos"))]
 pub fn present_message(_title: &str, _body: &str) {}
 
+/// [`present_message`] with a button that fixes what it says ("Update
+/// Krate") before a "Not Now". True when the person clicked the fix; the
+/// caller does it. With no `action` this is [`present_message`]. Off the
+/// main thread nothing can be shown and the answer is false (K-1116).
+#[cfg(target_os = "macos")]
+pub fn present_message_with_action(title: &str, body: &str, action: Option<&str>) -> bool {
+    platform::message_alert_with_action(title, body, action)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn present_message_with_action(_title: &str, _body: &str, _action: Option<&str>) -> bool {
+    false
+}
+
 #[cfg(target_os = "macos")]
 mod platform {
     use super::{ConsentChoice, ConsentItem};
@@ -131,6 +145,32 @@ mod platform {
         // out and orders it front; it only needs the level and the ask.
         raise(&app, &alert.window());
         alert.runModal();
+    }
+
+    /// A native alert with the caller's own title and words, and the fix
+    /// first when there is one. True when the fix was clicked.
+    pub(super) fn message_alert_with_action(title: &str, body: &str, action: Option<&str>) -> bool {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return false;
+        };
+        let alert = NSAlert::new(mtm);
+        alert.setAlertStyle(NSAlertStyle::Warning);
+        alert.setMessageText(&NSString::from_str(title));
+        alert.setInformativeText(&NSString::from_str(body));
+        match action {
+            Some(action) => {
+                alert.addButtonWithTitle(&NSString::from_str(action));
+                alert.addButtonWithTitle(&NSString::from_str("Not Now"));
+            }
+            None => {
+                alert.addButtonWithTitle(&NSString::from_str("OK"));
+            }
+        }
+        let app = NSApplication::sharedApplication(mtm);
+        #[allow(deprecated)]
+        app.activateIgnoringOtherApps(true);
+        let answer = alert.runModal();
+        action.is_some() && answer == objc2_app_kit::NSAlertFirstButtonReturn
     }
 
     /// A native alert with the caller's own title and words.

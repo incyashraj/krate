@@ -51,7 +51,8 @@ use std::path::Path;
 use std::time::Duration;
 
 pub use consent::{
-    present_consent_window, present_denied_alert, present_message, ConsentChoice, ConsentItem,
+    present_consent_window, present_denied_alert, present_message, present_message_with_action,
+    ConsentChoice, ConsentItem,
 };
 pub use open_document::{choose_document, wait_for_opened_documents};
 

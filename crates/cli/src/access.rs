@@ -179,8 +179,8 @@ fn alert_where(door: Door, title: &str, words: &str, on_windows: bool) {
 /// Is somebody reading stderr -- a terminal, a pipe, a file? Then a modal
 /// alert would only block a process nobody can see (K-240). A double-click
 /// sends stderr to /dev/null, which is none of them.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn stderr_is_watched() -> bool {
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) fn stderr_is_watched() -> bool {
     use std::io::IsTerminal;
     if std::io::stderr().is_terminal() {
         return true;
