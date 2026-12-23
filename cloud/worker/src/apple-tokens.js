@@ -160,7 +160,7 @@ async function sealOne(env, sub, kept) {
 /// Every Apple refresh token kept in the clear (before K-1543), sealed a
 /// page a night by the nightly run. Nothing at all without KEY_WRAP_SECRET.
 /// Answers {done, sealed}.
-export async function sealAppleTokens(env, { page = 200 } = {}) {
+export async function sealAppleTokens(env, { page = 50 } = {}) {
   if (!(await wrappingKey(env))) return { done: false, sealed: 0 };
   let sealed = 0;
   const { done } = await sweepPage(env, "apple-tokens", "appletok:", page, async (k) => {

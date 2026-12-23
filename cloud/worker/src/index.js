@@ -7671,7 +7671,7 @@ async function caseRequest(env, prefixes, record) {
 /// written, so a page costs one write per such record, plus one per thing
 /// a young one under an account keeps apart. (`case-words`: one pass for
 /// both, whether or not K-1537's own `case-requests` pass ever ran.)
-export async function sweepCaseRequests(env, { page = Number(env.CASE_SWEEP_PAGE) || 200 } = {}) {
+export async function sweepCaseRequests(env, { page = Number(env.CASE_SWEEP_PAGE) || 50 } = {}) {
   let moved = 0;
   const { done } = await sweepPage(env, "case-words", "case:", page, async (key) => {
     const m = key.name.match(/^(case:(?:acct|dev):[^:]+:)([^:]+)$/);

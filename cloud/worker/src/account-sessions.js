@@ -176,7 +176,7 @@ export async function sessionUser(env, token) {
 /// ones whose session lives and drops the ones whose session has ended. A
 /// page is at most two writes and two deletes a session; once both are
 /// done, two KV reads a night and no listing. Answers {done, moved, dropped}.
-export async function moveLegacyKrateSessions(env, { page = Number(env && env.SESSION_SWEEP_PAGE) || 100 } = {}) {
+export async function moveLegacyKrateSessions(env, { page = Number(env && env.SESSION_SWEEP_PAGE) || 50 } = {}) {
   let moved = 0;
   let dropped = 0;
   const sessions = await sweepPage(env, "krate-sessions", "session:", page, async (k) => {
@@ -259,7 +259,9 @@ export async function sessionMeta(env, userId, token) {
 /// Every GitHub index entry of the old shape, moved to its hashed name a
 /// page a night (the nightly run), so tokens nobody's list ever read again
 /// stop naming keys too. Answers {done, moved}.
-export async function moveLegacyGithubIndex(env, { page = 200 } = {}) {
+// 50 a night, like the other one-time moves: together they share the free
+// plan's 1,000 KV writes a day with publishes and sign-ins.
+export async function moveLegacyGithubIndex(env, { page = 50 } = {}) {
   let moved = 0;
   const { done } = await sweepPage(env, "github-index", "usess:", page, async (k) => {
     const m = k.name.match(/^usess:([^:]+):(.+)$/);
@@ -593,7 +595,13 @@ export async function accountSessionsRoute(request, url, env, deps) {
         const raw = await env.APPS.get(k.name);
         if (raw === null || raw === undefined) continue;
         if (!meta) meta = parsedMeta(raw);
-        entry = await moveLegacy(env, userId, entry, raw, k.expiration);
+        // Listed either way, like a Krate entry above: a move KV refuses
+        // (its daily writes used up) must not turn the list into a 500.
+        try {
+          entry = await moveLegacy(env, userId, entry, raw, k.expiration);
+        } catch (e) {
+          console.error(`session move: ${e && e.message ? e.message : e}`);
+        }
       }
       if (!meta) meta = parsedMeta(await env.APPS.get(entry.key));
       entries.push({
