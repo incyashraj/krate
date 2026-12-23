@@ -82,6 +82,11 @@ pub struct UsabilityPlan {
     /// frames across it (IC-743, test 1548). A control that answers the
     /// pointer and not the keyboard is unreachable to anyone without a mouse.
     pub check_keyboard: bool,
+    /// Whether to turn the mouse wheel once over the app and compare frames
+    /// across it (K-1513). It fails only an app that shows rows below the
+    /// bottom of its window and moves nothing when the wheel turns: a list
+    /// whose end nobody can reach.
+    pub check_wheel: bool,
     /// Whether to watch for the app closing itself.
     pub check_stay_open: bool,
     /// The app's primary task, scripted, to be completed after the other
@@ -117,8 +122,9 @@ pub struct UsabilityPlan {
 /// whatever has focus, the way a person's would; an expectation looks at
 /// the labels on screen after the steps before it have settled. An app that
 /// draws its own interface (a game) is driven by `click_at` a point of the
-/// window and `hold` a key for a time, and `shoot` keeps a picture of what
-/// a step did.
+/// window and `hold` a key for a time, a list longer than its window by
+/// `scroll` (the mouse wheel), and `shoot` keeps a picture of what a step
+/// did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Task {
@@ -163,6 +169,13 @@ pub struct TaskStep {
     /// in a game, scrolling with an arrow key. Released when the time is up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold: Option<String>,
+    /// Turn the mouse wheel, "dx dy" in pixels ("0 400" scrolls down 400,
+    /// "0 -400" back up), at the middle of the window or at a point given
+    /// after it as `click_at` takes one ("0 400 0.5,0.8"). It arrives as a
+    /// real wheel does: a scroll container under it moves, and the app gets
+    /// `Event::Wheel` (K-1513). Rows below the fold are reached this way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scroll: Option<String>,
     /// Hold a gamepad button for a while, "button milliseconds" ("south
     /// 500"), on a stand-in controller the run plugs in (IC-936).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -231,6 +244,10 @@ pub struct TaskStep {
 /// Where a `drag` starts and where it lets go, as fractions of the window.
 pub type DragPoints = ((f32, f32), (f32, f32));
 
+/// How far a `scroll` turns the wheel, "dx dy" in pixels, and where, as
+/// fractions of the window.
+pub type WheelTurn = (f32, f32, (f32, f32));
+
 /// "x,y" as two fractions of a window, each between 0 and 1.
 fn fraction_point(text: &str) -> Option<(f32, f32)> {
     let mut parts = text.split(',').map(|p| p.trim().parse::<f32>());
@@ -270,6 +287,7 @@ impl TaskStep {
             self.double_click_at.is_some(),
             self.drag.is_some(),
             self.hold.is_some(),
+            self.scroll.is_some(),
             self.pad.is_some(),
             self.stick.is_some(),
             self.look.is_some(),
@@ -312,6 +330,9 @@ impl TaskStep {
         if let Some(Err(why)) = self.held_key() {
             return Err(why);
         }
+        if let Some(Err(why)) = self.wheel_turn() {
+            return Err(why);
+        }
         if let Some(Err(why)) = self.pad_press() {
             return Err(why);
         }
@@ -331,7 +352,7 @@ impl TaskStep {
         }
         match set {
             1 => Ok(()),
-            0 => Err("a step must do one thing: click, click_at, double_click_at, drag, hold, pad, stick, look, key, paste, pick, type, wait_ms, shoot, expect_text, expect_no_text, expect_stored, expect_notified or expect_requested".to_string()),
+            0 => Err("a step must do one thing: click, click_at, double_click_at, drag, hold, scroll, pad, stick, look, key, paste, pick, type, wait_ms, shoot, expect_text, expect_no_text, expect_stored, expect_notified or expect_requested".to_string()),
             _ => Err(format!("a step does one thing, this one does {set}: {}", self.describe())),
         }
     }
@@ -351,6 +372,9 @@ impl TaskStep {
         }
         if let Some(h) = &self.hold {
             return format!("hold {h:?}");
+        }
+        if let Some(w) = &self.scroll {
+            return format!("scroll {w:?}");
         }
         if let Some(p) = &self.shoot {
             return format!("shoot {p:?}");
@@ -500,6 +524,35 @@ impl TaskStep {
                 }
                 _ => Err(format!(
                     "hold {text:?} is not \"key milliseconds\" (\"w 3000\"), at most ten minutes"
+                )),
+            },
+        )
+    }
+
+    /// How far a `scroll` step turns the wheel, "dx dy", and where, as
+    /// fractions of the window (the middle unless a point follows).
+    pub fn wheel_turn(&self) -> Option<Result<WheelTurn, String>> {
+        let text = self.scroll.as_ref()?;
+        let mut parts = text.split_whitespace();
+        let delta = |p: Option<&str>| {
+            p.and_then(|p| p.parse::<f32>().ok())
+                .filter(|d| d.is_finite() && d.abs() <= 100_000.0)
+        };
+        Some(
+            match (
+                delta(parts.next()),
+                delta(parts.next()),
+                parts.next().map(fraction_point),
+                parts.next(),
+            ) {
+                (Some(dx), Some(dy), None, None) if dx != 0.0 || dy != 0.0 => {
+                    Ok((dx, dy, (0.5, 0.5)))
+                }
+                (Some(dx), Some(dy), Some(Some(at)), None) if dx != 0.0 || dy != 0.0 => {
+                    Ok((dx, dy, at))
+                }
+                _ => Err(format!(
+                    "scroll {text:?} is not \"dx dy\" in pixels (\"0 400\" scrolls down, \"0 -400\" up), optionally followed by where, \"x,y\" as fractions between 0 and 1 (\"0 400 0.5,0.8\")"
                 )),
             },
         )
@@ -674,6 +727,12 @@ pub struct UsabilityReport {
     /// Enter was pressed. Absent in reports written before this existed.
     #[serde(default)]
     pub keyboard: Option<Observation>,
+    /// Did anything move when the mouse wheel was turned over the app
+    /// (K-1513). Absent when nothing was asked, and when the app showed
+    /// nothing below its window and the wheel moved nothing: then there is
+    /// nothing to scroll and nothing is claimed.
+    #[serde(default)]
+    pub wheel: Option<Observation>,
     /// The primary task, when one was given (IC-743, test 1506).
     #[serde(default)]
     pub task: Option<Observation>,
@@ -1188,6 +1247,7 @@ mod tests {
         assert!(report.stay_open.is_none());
         assert!(report.resize.is_none());
         assert!(report.click.is_none());
+        assert!(report.wheel.is_none());
         assert!(
             !report.opened_window,
             "nothing may claim a window until one was seen"
@@ -1203,6 +1263,7 @@ mod tests {
             stay_open: Some(Observation::Held),
             resize: Some(Observation::broke("the frame did not change")),
             keyboard: None,
+            wheel: Some(Observation::Held),
             task: None,
             task_name: None,
             task_steps_done: 0,
@@ -1216,6 +1277,7 @@ mod tests {
         report.write(&path).expect("write");
         let back = UsabilityReport::read(&path).expect("read");
         assert_eq!(back.stay_open, Some(Observation::Held));
+        assert_eq!(back.wheel, Some(Observation::Held));
         assert_eq!(back.fit, report.fit);
         assert_eq!(
             back.resize,
@@ -1334,5 +1396,44 @@ mod window_step_tests {
         assert!(step(None).validate().is_ok());
         assert!(step(Some(2)).validate().is_ok());
         assert!(step(Some(0)).validate().is_err());
+    }
+}
+
+#[cfg(test)]
+mod scroll_step_tests {
+    use super::*;
+
+    fn scroll(text: &str) -> TaskStep {
+        TaskStep {
+            scroll: Some(text.into()),
+            ..Default::default()
+        }
+    }
+
+    /// K-1513: `scroll = "dx dy"` turns the wheel at the window's middle,
+    /// or at the point after it; anything else is refused with the shape.
+    #[test]
+    fn a_scroll_step_reads_how_far_and_where() {
+        assert_eq!(
+            scroll("0 400").wheel_turn(),
+            Some(Ok((0.0, 400.0, (0.5, 0.5))))
+        );
+        assert_eq!(
+            scroll("0 -120 0.25,0.75").wheel_turn(),
+            Some(Ok((0.0, -120.0, (0.25, 0.75))))
+        );
+        assert!(scroll("0 400").validate().is_ok());
+        for bad in [
+            "",
+            "400",
+            "0 0",
+            "down 400",
+            "0 400 1.5,0",
+            "0 400 0.5,0.5 x",
+        ] {
+            let why = scroll(bad).validate().unwrap_err();
+            assert!(why.contains("dx dy"), "{bad:?}: {why}");
+        }
+        assert_eq!(scroll("0 400").describe(), "scroll \"0 400\"");
     }
 }

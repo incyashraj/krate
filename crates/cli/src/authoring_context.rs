@@ -206,7 +206,7 @@ key = \"Enter\"\n\
 expect_text = \"milk\"   # a label containing this must now be on screen\n\
 ```\n\
 \n\
-Steps: `click`, `type`, `key`, `paste`, `pick`, `wait_ms`, `expect_text`,\n\
+Steps: `click`, `type`, `key`, `paste`, `pick`, `scroll`, `wait_ms`, `expect_text`,\n\
 `expect_no_text`, `expect_stored`, `expect_notified`, `expect_requested`,\n\
 one per step; `expect_stored = \"milk\"` is checked against the app's own\n\
 store on disk (its key-value store and database), `expect_notified =\n\
@@ -223,7 +223,12 @@ window the app opened (a pop-out).\n\
 `paste = \"text\"` pastes it as a person would, and `pick = \"notes.txt\"`\n\
 (before the click that opens a picker) answers the app's next file or\n\
 folder picker with an empty file or folder of that name, made for the\n\
-check. A task with no expectation is refused: completing it has to\n\
+check. `scroll = \"0 400\"` turns the mouse wheel down 400 pixels over the\n\
+middle of the window (`\"0 -400\"` back up, `\"0 400 0.5,0.8\"` at a point):\n\
+an app whose list runs past the bottom proves its last rows can be reached\n\
+with a `scroll` and then an `expect_text` of the last row. check-app turns\n\
+the wheel once by itself and fails an app that shows rows below its window\n\
+and moves nothing. A task with no expectation is refused: completing it has to\n\
 mean something. In an app drawn on a canvas, `click` and `expect_text`\n\
 find what the app tells the screen reader (`krate::layout::Said`), at the\n\
 place it said. `krate run <app> --task steps.toml` does the steps alone\n\

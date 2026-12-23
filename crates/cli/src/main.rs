@@ -20245,6 +20245,7 @@ fn run_component_inner(request: RunRequest) -> Result<u8> {
                 check_resize: true,
                 check_click: true,
                 check_keyboard: true,
+                check_wheel: true,
                 check_stay_open: true,
                 task: task.map(load_task).transpose()?,
                 stores: Vec::new(),
@@ -20257,6 +20258,7 @@ fn run_component_inner(request: RunRequest) -> Result<u8> {
                 check_resize: false,
                 check_click: false,
                 check_keyboard: false,
+                check_wheel: false,
                 check_stay_open: false,
                 task: Some(load_task(task)?),
                 stores: Vec::new(),
@@ -27484,7 +27486,14 @@ fn run_usability_stage(
             ));
         }
     };
+    judge_usability(&report)
+}
 
+/// What check-app makes of a driven run's report: the first thing a person
+/// would notice failing, or the notes on what was and was not measured.
+fn judge_usability(
+    report: &krate_runtime::usability::UsabilityReport,
+) -> std::result::Result<Vec<String>, CheckFailure> {
     if !report.opened_window {
         return Ok((
             vec!["this app never opened a window, so there was nothing to drive".to_string()],
@@ -27570,6 +27579,19 @@ fn run_usability_stage(
         });
     }
 
+    if let Some(Observation::Broke { detail }) = &report.wheel {
+        return Err(CheckFailure {
+            stage: CheckStage::Usability,
+            detail: detail.clone(),
+            fix: "Content that runs past the bottom of the window must scroll: put the rows in \
+                  a `scroll` container, which scrolls itself, or in an app that draws its own \
+                  list handle `Event::Wheel` -- move the list by `dy`, keep it between the top \
+                  and the last row, and redraw. Prove it with a `scroll = \"0 400\"` step in \
+                  krate-check.toml followed by an expect_text of a row from the end (K-1513)."
+                .to_string(),
+        });
+    }
+
     // Everything else becomes a note, so a person can see what was and was not
     // actually measured rather than reading a green line as more than it is.
     let mut notes = Vec::new();
@@ -27578,6 +27600,7 @@ fn run_usability_stage(
         ("survives a resize", &report.resize),
         ("responds to a press", &report.click),
         ("answers the keyboard", &report.keyboard),
+        ("scrolls with the wheel", &report.wheel),
         ("completes its task", &report.task),
     ] {
         if let Some(Observation::Unobserved { reason }) = observation {
@@ -27598,6 +27621,46 @@ fn run_usability_stage(
         ));
     }
     Ok((notes, true))
+}
+
+#[cfg(test)]
+mod judge_usability_tests {
+    use super::*;
+    use krate_runtime::usability::{Observation, UsabilityReport};
+
+    /// K-1513: rows below the window that the wheel cannot move fail
+    /// check-app, with the fix; a wheel that moved is no note at all.
+    #[test]
+    fn a_list_whose_end_the_wheel_cannot_reach_fails_check_app() {
+        let report = UsabilityReport {
+            opened_window: true,
+            stay_open: Some(Observation::Held),
+            wheel: Some(Observation::broke(
+                "\"Row 8\" and 22 more sit below the bottom of the window",
+            )),
+            ..Default::default()
+        };
+        let Err(failure) = judge_usability(&report) else {
+            panic!("a list nobody can scroll fails");
+        };
+        assert!(failure.detail.contains("Row 8"), "{}", failure.detail);
+        assert!(failure.fix.contains("Event::Wheel"), "{}", failure.fix);
+        assert!(
+            failure.fix.contains("scroll = \"0 400\""),
+            "{}",
+            failure.fix
+        );
+
+        let report = UsabilityReport {
+            opened_window: true,
+            wheel: Some(Observation::Held),
+            ..Default::default()
+        };
+        let Ok(notes) = judge_usability(&report) else {
+            panic!("a list that scrolls passes");
+        };
+        assert!(!notes.iter().any(|n| n.contains("wheel")), "{notes:?}");
+    }
 }
 
 /// `krate inspect`: the same report the MCP `inspect_bundle` tool gives,

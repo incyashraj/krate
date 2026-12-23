@@ -423,6 +423,10 @@ pub struct Phase3GuiHost {
     /// into the queue so it takes the path a real keyboard does: held for
     /// `key-held` while down, let go after (K-1248).
     task_keys: std::cell::RefCell<Vec<krate_adapter_common::ui::RawKeySample>>,
+    /// Wheel turns a task's `scroll` (or the driver's wheel probe) gives, on
+    /// the same drain as a real wheel: a scroll container under it moves
+    /// host-side and the app gets its `Wheel` (K-1513).
+    task_wheels: std::cell::RefCell<Vec<krate_adapter_common::ui::RawWheelSample>>,
     /// When the person last pressed their own copy or cut keystroke: for a
     /// moment after it the app may put text on the clipboard once without
     /// `ui.clipboard:write`, as a browser allows during a keystroke (K-1190).
@@ -628,7 +632,19 @@ struct UsabilityDriver {
     /// genuinely dead button passed (K-140). Measuring the idle churn first
     /// gives the press something honest to beat.
     idle_churn: Option<f32>,
+    /// The wheel probe (K-1513): when the turn was given and where, how
+    /// many labelled things sat below the window then and the first of
+    /// them, and whether the probe is over.
+    wheel_sent_at: Option<std::time::Instant>,
+    wheel_at: (f32, f32),
+    wheel_below: (usize, String),
+    wheel_done: bool,
 }
+
+/// How far the wheel probe scrolls, in logical pixels: a few rows of any
+/// list, and turned back the same amount once judged so the task and the
+/// watch start from where the app left them.
+const WHEEL_PROBE: f32 = 400.0;
 
 /// How long the app gets to redraw at the new size before the resize is
 /// judged, and when to judge anyway.
@@ -868,6 +884,7 @@ impl Phase3GuiHost {
             gamepads: std::cell::RefCell::new(crate::gamepad::Gamepads::new()),
             held_keys: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             task_keys: std::cell::RefCell::new(Vec::new()),
+            task_wheels: std::cell::RefCell::new(Vec::new()),
             copy_keystroke: std::cell::Cell::new(None),
             scenes: std::cell::RefCell::new(std::collections::BTreeMap::new()),
             gpu: Default::default(),
@@ -1047,6 +1064,10 @@ impl Phase3GuiHost {
             look_given: (0.0, 0.0),
             clicked_widget: None,
             idle_churn: None,
+            wheel_sent_at: None,
+            wheel_at: (0.0, 0.0),
+            wheel_below: (0, String::new()),
+            wheel_done: false,
         });
         self
     }
@@ -2270,6 +2291,16 @@ impl Phase3GuiHost {
                 // The primary task first, once, when the plan has one
                 // (IC-743, test 1506): the other checks proved the app
                 // answers; this proves it does its job.
+                // One turn of the wheel before the task, so a list whose
+                // end only the wheel reaches is proved to reach it (K-1513).
+                let wheel_pending = self
+                    .usability
+                    .as_ref()
+                    .is_some_and(|d| d.plan.check_wheel && !d.wheel_done);
+                if wheel_pending {
+                    self.drive_wheel(window, from_wait);
+                    return None;
+                }
                 let task_pending = self
                     .usability
                     .as_ref()
@@ -2816,6 +2847,134 @@ impl Phase3GuiHost {
         driver.step = DriveStep::Watch;
     }
 
+    /// Turn the mouse wheel once over the app and compare frames across it
+    /// (K-1513), on the drain a real wheel's sample takes.
+    ///
+    /// The press and key checks cannot tell a list that scrolls from one
+    /// that forgot `Event::Wheel`: both pass, and the rows past the bottom
+    /// stay out of reach. So the driver looks for labelled things the app
+    /// placed below its window (rows of a widget tree, or what a canvas app
+    /// told the screen reader), turns the wheel down over them, and judges
+    /// the frame. Something moved: held. Rows below and nothing moved: broke,
+    /// a person cannot reach them. Nothing below and nothing moved: nothing
+    /// to scroll, so nothing is claimed. Then the wheel turns back.
+    fn drive_wheel(&mut self, window: WindowId, from_wait: bool) {
+        let sent_at = self.usability.as_ref().and_then(|d| d.wheel_sent_at);
+        let Some(sent_at) = sent_at else {
+            let size = self
+                .dispatcher()
+                .window(window)
+                .ok()
+                .flatten()
+                .map(|record| (record.size.width as f32, record.size.height as f32));
+            let Some((w, h)) = size.filter(|(w, h)| *w > 1.0 && *h > 1.0) else {
+                if let Some(driver) = self.usability.as_mut() {
+                    driver.wheel_done = true;
+                }
+                return;
+            };
+            let below: Vec<(f32, String)> = self
+                .on_screen(window)
+                .into_iter()
+                .filter(|n| !n.label.trim().is_empty())
+                .filter_map(|n| {
+                    let (x, y, rw, rh) = n.rect?;
+                    (rh > 0.0 && y + rh / 2.0 > h).then(|| (x + rw / 2.0, n.label))
+                })
+                .collect();
+            // Over the first row out of sight, at the window's middle height:
+            // where a list that runs past the bottom is.
+            let x = below
+                .first()
+                .map(|(x, _)| x.clamp(1.0, w - 1.0))
+                .unwrap_or(w / 2.0);
+            let y = h / 2.0;
+            let before = self.capture_frame(window);
+            self.task_wheels
+                .borrow_mut()
+                .push(krate_adapter_common::ui::RawWheelSample {
+                    window,
+                    x,
+                    y,
+                    dx: 0.0,
+                    dy: WHEEL_PROBE,
+                    modifiers: Default::default(),
+                });
+            if let Some(driver) = self.usability.as_mut() {
+                driver.before = before;
+                driver.wheel_sent_at = Some(std::time::Instant::now());
+                driver.wheel_at = (x, y);
+                driver.wheel_below = (
+                    below.len(),
+                    below.first().map(|(_, l)| l.clone()).unwrap_or_default(),
+                );
+            }
+            return;
+        };
+        let since = sent_at.elapsed();
+        let ready = (since >= PRESS_SETTLE && from_wait) || since >= PRESS_GIVE_UP;
+        if !ready {
+            return;
+        }
+        let after = self.capture_frame(window);
+        let Some(driver) = self.usability.as_mut() else {
+            return;
+        };
+        let idle_churn = driver.idle_churn.unwrap_or(0.0);
+        let (below, first) = driver.wheel_below.clone();
+        let (x, y) = driver.wheel_at;
+        let observed = match (driver.before.take(), after.clone()) {
+            (Some(before), Some(after)) => {
+                let difference = crate::usability::frame_difference(&before, &after);
+                let answered = crate::usability::press_answered(difference, idle_churn);
+                if std::env::var_os("KRATE_EVENT_TRACE").is_some() {
+                    eprintln!(
+                        "krate-check: wheel difference={difference:.6} idle_churn={idle_churn:.6} \
+                         below={below} answered={answered}"
+                    );
+                }
+                if answered {
+                    Some(crate::usability::Observation::Held)
+                } else if below == 0 {
+                    None
+                } else if idle_churn > 0.0 {
+                    Some(crate::usability::Observation::unobserved(
+                        "the app animates on its own, and the wheel changed no more of the \
+                         screen than that animation does, so whether the list moved could not \
+                         be told apart",
+                    ))
+                } else {
+                    let more = if below > 1 {
+                        format!(" and {} more", below - 1)
+                    } else {
+                        String::new()
+                    };
+                    Some(crate::usability::Observation::broke(format!(
+                        "{first:?}{more} sit below the bottom of the window, and turning the \
+                         mouse wheel over the app moved nothing, so a person cannot reach them"
+                    )))
+                }
+            }
+            _ => Some(crate::usability::Observation::unobserved(
+                "no frame could be painted around the wheel turn",
+            )),
+        };
+        driver.report.wheel = observed;
+        driver.before = after;
+        driver.wheel_done = true;
+        // Turned back, so the task starts from the top as the app opened.
+        self.task_wheels
+            .borrow_mut()
+            .push(krate_adapter_common::ui::RawWheelSample {
+                window,
+                x,
+                y,
+                dx: 0.0,
+                dy: -WHEEL_PROBE,
+                modifiers: Default::default(),
+            });
+    }
+
     /// Hand the finished report back so the run can write it out.
     ///
     /// This is where the stay-open verdict is really decided. The driver only
@@ -3344,6 +3503,31 @@ impl Phase3GuiHost {
                     pressed: true,
                     modifiers: Default::default(),
                     text: None,
+                });
+            true
+        } else if let Some(Ok((dx, dy, (fx, fy)))) = step.wheel_turn() {
+            // A wheel turn, on the drain a real wheel's sample takes: a
+            // scroll container under the point moves, and the app gets
+            // `Event::Wheel` to scroll what it draws itself (K-1513).
+            let Ok(Some(record)) = dispatcher.window(window) else {
+                return;
+            };
+            let (x, y) = (
+                fx * record.size.width as f32,
+                fy * record.size.height as f32,
+            );
+            if trace {
+                eprintln!("krate-check: task {name:?} step {number}: turning the wheel {dx},{dy} at {x:.1},{y:.1}");
+            }
+            self.task_wheels
+                .borrow_mut()
+                .push(krate_adapter_common::ui::RawWheelSample {
+                    window,
+                    x,
+                    y,
+                    dx,
+                    dy,
+                    modifiers: Default::default(),
                 });
             true
         } else if let Some((key, chord)) = step.key_chord() {
@@ -4332,7 +4516,12 @@ impl Phase3GuiHost {
         // handling every canvas app would silently swallow every scroll -- and
         // that is exactly the bug: a list of 32 items showing 6, with the rest
         // permanently out of reach.
-        for sample in dispatcher.drain_raw_wheel_input() {
+        let task_wheels = std::mem::take(&mut *self.task_wheels.borrow_mut());
+        for sample in dispatcher
+            .drain_raw_wheel_input()
+            .into_iter()
+            .chain(task_wheels)
+        {
             let Ok(Some(record)) = dispatcher.window(sample.window) else {
                 continue;
             };
@@ -9854,6 +10043,7 @@ mod tests {
             check_resize: false,
             check_click: false,
             check_keyboard: false,
+            check_wheel: false,
             check_stay_open: false,
             task: Some(task),
             stores: Vec::new(),
@@ -9869,6 +10059,7 @@ mod tests {
             "drag" => s.drag = Some(value.to_string()),
             "paste" => s.paste = Some(value.to_string()),
             "hold" => s.hold = Some(value.to_string()),
+            "scroll" => s.scroll = Some(value.to_string()),
             "pad" => s.pad = Some(value.to_string()),
             "stick" => s.stick = Some(value.to_string()),
             "look" => s.look = Some(value.to_string()),
@@ -10318,6 +10509,139 @@ mod tests {
             !held_after_release,
             "Space is let go when the hold step ends"
         );
+    }
+
+    /// K-1513: a task's `scroll` turns the wheel at the window's middle, or
+    /// at the point it names, and the app gets `Event::Wheel` with the
+    /// turn. Before, a task had no way to scroll at all.
+    #[test]
+    fn a_task_scrolls_the_wheel_at_the_middle_or_a_point() {
+        let task = crate::usability::Task {
+            name: "see the end of the list".to_string(),
+            steps: vec![
+                step("scroll", "0 400"),
+                step("scroll", "0 -120 0.25,0.75"),
+                step("expect_no_text", "a crash dialog"),
+            ],
+        };
+        let mut host = host_with_labelled_button("Play", task_plan(task));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut wheels = Vec::new();
+        let report = loop {
+            if let Some(ui::types::Event::Wheel(w)) =
+                ui::events::Host::wait(&mut host, Some(50)).expect("wait call")
+            {
+                wheels.push((w.x, w.y, w.dx, w.dy));
+            }
+            let report = host.usability_report().expect("a plan");
+            if report.task.is_some() || std::time::Instant::now() > deadline {
+                break report;
+            }
+        };
+        assert_eq!(
+            report.task,
+            Some(crate::usability::Observation::Held),
+            "{report:?}"
+        );
+        // The window is 300 by 200 (host_with_labelled_button).
+        assert_eq!(
+            wheels,
+            vec![(150.0, 100.0, 0.0, 400.0), (75.0, 150.0, 0.0, -120.0)],
+            "one wheel event per scroll step, where and how far it says"
+        );
+    }
+
+    /// A window 300 by 200 holding `rows` text rows of 28 pixels, inside a
+    /// scroll container when `scrolls`, straight in a stack when not.
+    fn host_with_rows(rows: u64, scrolls: bool) -> Phase3GuiHost {
+        let plan = crate::usability::UsabilityPlan {
+            report_path: std::env::temp_dir()
+                .join(format!("krate-wheel-test-{}.json", std::process::id())),
+            check_resize: false,
+            check_click: false,
+            check_keyboard: false,
+            check_wheel: true,
+            check_stay_open: false,
+            task: None,
+            stores: Vec::new(),
+        };
+        let mut host = headless_host().with_usability(Some(plan));
+        ui::window::Host::create(
+            &mut host,
+            "rows".to_string(),
+            ui::types::WindowSize {
+                width: 300,
+                height: 200,
+            },
+        )
+        .expect("create call")
+        .expect("a window");
+        let window = host.windows.first().expect("window id").get();
+        let id = |raw: u64| WidgetId::new(raw).expect("widget id");
+        host.set_root_widget(window, WidgetNode::new(id(1), WidgetKind::Stack))
+            .expect("root");
+        let holder = if scrolls {
+            let mut scroll = WidgetNode::new(id(2), WidgetKind::Scroll);
+            scroll.parent = Some(id(1));
+            scroll.style.grow = 1.0;
+            host.upsert_widget(window, scroll).expect("scroll");
+            id(2)
+        } else {
+            id(1)
+        };
+        for row in 0..rows {
+            let mut text = WidgetNode::new(id(100 + row), WidgetKind::Text);
+            text.parent = Some(holder);
+            text.label = Some(format!("Row {}", row + 1));
+            text.style.height = Some(28.0);
+            host.upsert_widget(window, text).expect("row");
+        }
+        host
+    }
+
+    fn drive_until_done(host: &mut Phase3GuiHost) -> crate::usability::UsabilityReport {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let _ = ui::events::Host::wait(host, Some(50));
+            let done = host
+                .usability
+                .as_ref()
+                .is_some_and(|d| d.step == DriveStep::Done);
+            if done || std::time::Instant::now() > deadline {
+                return host.usability_report().expect("a plan");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(60));
+        }
+    }
+
+    /// K-1513: check-app turns the wheel once. A list past the bottom of the
+    /// window that moves passes; one that moves nothing fails, naming the
+    /// rows out of reach; an app with nothing below its window claims
+    /// nothing either way.
+    #[test]
+    fn the_wheel_probe_fails_only_a_list_whose_end_cannot_be_reached() {
+        let mut host = host_with_rows(30, true);
+        let report = drive_until_done(&mut host);
+        assert_eq!(
+            report.wheel,
+            Some(crate::usability::Observation::Held),
+            "a scroll container moves under the wheel: {report:?}"
+        );
+
+        let mut host = host_with_rows(30, false);
+        let report = drive_until_done(&mut host);
+        assert!(
+            matches!(
+                report.wheel,
+                Some(crate::usability::Observation::Broke { ref detail })
+                    if detail.contains("Row ") && detail.contains("below the bottom")
+            ),
+            "rows past the bottom that the wheel cannot move: {report:?}"
+        );
+
+        let mut host = host_with_rows(2, false);
+        let report = drive_until_done(&mut host);
+        assert_eq!(report.wheel, None, "nothing to scroll: {report:?}");
     }
 
     /// IC-937: a driven headless run holds the pointer when the app asks, and
