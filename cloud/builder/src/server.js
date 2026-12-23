@@ -1002,9 +1002,11 @@ async function startBuild({ request, token, account, device, revise = null, shap
       // build that ends badly still spent what it spent.
       const spent = spendFromLines([line]);
       if (spent) job.spend = spent;
-      // The engine's own sentence, when it is one a person can read.
-      if (personLine(line)) {
-        job.line = line;
+      // The engine's own sentence, when it is one a person can read and
+      // nothing of ours (the same rule as the failed tail, K-1535).
+      const shown = cleanLine(raw);
+      if (shownLine(shown)) {
+        job.line = shown;
       }
     }
   };
@@ -1920,25 +1922,41 @@ function failureReason(tail) {
 }
 
 /* A line of the engine's a person can read: a sentence that starts in lower
- * case, under 90 characters, not a "==>" stage marker. job.line is one. */
+ * case, under 90 characters, not a "==>" stage marker. */
 function personLine(line) {
   return /^[a-z]/.test(line) && line.length < 90 && !line.startsWith("==>");
 }
 
-/* A failed build's last lines for the person's Details (K-1535): the lines
- * that pass personLine, newest last, and none that are ours. What
+/* What never reaches a person's page from the engine's output (K-1535): what
  * plainFailure turns into "on our side" (keys, sign-in, the AI vendor, its
  * limits and outages), what the engine prices a run at, any path on this
- * machine and anything shaped like a key stays in the kept log for us. */
+ * machine and anything shaped like a key. It stays in the kept log for us. */
+const OURS_LINE = /api[ _-]?key|oauth|token|secret|password|bearer|credential|credit balance|billing|payment|rate limit|quota|could not reach|returned [45]\d\d|overloaded|unauthor|not signed in|session expired|usage counts|anthropic|openai|krate-spend|builder|sandbox|uid \d|\bpid\b/i;
+const PATH_LINE = /(^|[\s"'(=:,])(\/|~[\/\\]|[A-Za-z]:\\|\.\.?\/)[^\s]/;
+const KEYISH_LINE = /\b(sk|pk|rk|ghp|gho|ghs|xox[abp])[-_][A-Za-z0-9_-]{6,}|[A-Za-z0-9+\/_=-]{32,}/;
+
+/* One raw line of engine output as a page would show it: colour codes and
+ * carriage-return redraws taken out, then trimmed. */
+function cleanLine(raw) {
+  return String(raw || "").replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, "").split("\r").pop().trim();
+}
+
+/* Whether a cleaned line may be shown to the person: job.line while a build
+ * runs and the failed tail after. One rule for both, so the line the tab
+ * appends to its build log cannot show what the Details tail leaves out
+ * ("krate-spend: {...}", "could not reach the AI: ..." did, live). */
+function shownLine(line) {
+  return personLine(line) && !OURS_LINE.test(line) && !PATH_LINE.test(line) && !KEYISH_LINE.test(line);
+}
+
+/* A failed build's last lines for the person's Details (K-1535): the lines
+ * that pass shownLine, newest last. */
 const FAIL_TAIL_LINES = 12;
 function failedLines(log, max = FAIL_TAIL_LINES) {
-  const OURS = /api[ _-]?key|oauth|token|secret|password|bearer|credential|credit balance|billing|payment|rate limit|quota|could not reach|returned [45]\d\d|overloaded|unauthor|not signed in|session expired|usage counts|anthropic|openai|krate-spend|builder|sandbox|uid \d|\bpid\b/i;
-  const PATH = /(^|[\s"'(=:,])(\/|~[\/\\]|[A-Za-z]:\\|\.\.?\/)[^\s]/;
-  const KEYISH = /\b(sk|pk|rk|ghp|gho|ghs|xox[abp])[-_][A-Za-z0-9_-]{6,}|[A-Za-z0-9+\/_=-]{32,}/;
   const out = [];
   for (const raw of String(log || "").split("\n")) {
-    const line = raw.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, "").split("\r").pop().trim();
-    if (!personLine(line) || OURS.test(line) || PATH.test(line) || KEYISH.test(line)) continue;
+    const line = cleanLine(raw);
+    if (!shownLine(line)) continue;
     if (out[out.length - 1] !== line) out.push(line);
   }
   return out.slice(-max);
