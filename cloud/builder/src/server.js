@@ -357,6 +357,20 @@ let stateWritable = false;
 // app" -- made, counted and gone (K-887). A finished app is tens of KB.
 const RESULT_TTL_MS = Number(process.env.KRATE_RESULT_TTL_MS || 30 * 24 * 60 * 60 * 1000);
 
+/* When a job ended, for the 30-day rule. Every way a job ends sets
+ * `finished`; a record without one -- written before that was true, or by
+ * a process that died mid-job -- ended no later than its start plus the
+ * longest any job may run (each has a wall clock), and never later than
+ * now. Stopped builds, builds cut off by a restart and stopped compiles
+ * used to have no end time at all, so the cleanup skipped them and what
+ * the person asked for stayed on the volume forever (K-1538). */
+const LONGEST_RUN_MS = Math.max(BUILD_TIMEOUT_MS, COMPILE_TIMEOUT_MS);
+function endedAt(job, now = Date.now()) {
+  if (job.state === "working") return null;
+  if (job.finished) return job.finished;
+  return Math.min(now, (job.started || now) + LONGEST_RUN_MS);
+}
+
 async function initState() {
   try {
     await mkdir(JOBS_DIR, { recursive: true });
@@ -384,6 +398,12 @@ async function initState() {
       if (job.state === "working") {
         job.state = "failed";
         job.error = "The build machine restarted while this was being made. Start it again -- a failed build never costs a free one.";
+      }
+      // However it ended -- cut off by this restart, stopped, or an older
+      // record that never said -- it now carries when, so the 30 days
+      // apply to it like every other job (K-1538).
+      if (!job.finished) {
+        job.finished = endedAt(job);
         await persistJob(job);
       }
       jobs.set(job.id, job);
@@ -477,13 +497,15 @@ async function resultBytes(job) {
 }
 
 /* Results expire; expired jobs say so rather than vanish. After the same
- * 30 days every finished build, failed ones too, forgets what the person
+ * 30 days every build, however it ended (done, failed, stopped, cut off
+ * by a restart) and every compile, forgets what the person
  * asked for and its engine log: the record keeps only that a build
  * happened, whose, and when (the privacy page says 30 days). */
 async function expireOldResults() {
   const now = Date.now();
   for (const job of jobs.values()) {
-    if (!job.finished || now - job.finished < RESULT_TTL_MS) continue;
+    const ended = endedAt(job, now);
+    if (!ended || now - ended < RESULT_TTL_MS) continue;
     if (job.forgotten) continue;
     const done = job.state === "done";
     if (done) {
@@ -1003,6 +1025,7 @@ async function startBuild({ request, token, account, device, revise = null, shap
     if (job.state === "failed" && job.finished) return; // settled by "error"
 
     if (job.state === "stopped") {
+      job.finished = job.finished || Date.now();
       await persistJob(job);
       await audit({ action: "stopped", account, job: job.id, ...(job.spend ? { usd: job.spend.usd, rounds: job.spend.rounds } : {}) });
       await caseAttempt(token, device, job.caseId, "stopped");
@@ -1249,7 +1272,9 @@ async function compileSettle(job, fields) {
   compilesRunning = Math.max(0, compilesRunning - 1);
   job.proc = null;
   if (job.state !== "working") {
-    // Stopped: the stop route has recorded it already.
+    // Stopped: the stop route has recorded it, and when (K-1538).
+    job.finished = job.finished || Date.now();
+    await persistJob(job);
     return cleanup(job);
   }
   Object.assign(job, fields, { finished: Date.now() });
@@ -2686,6 +2711,7 @@ const server = createServer(async (req, res) => {
       // build already finished, changes nothing and says what is true.
       if (job.state === "working" && job.proc) {
         job.state = "stopped";
+        job.finished = Date.now();
         killTree(job.proc, "SIGTERM");
         activeByAccount.delete(job.account);
         await persistJob(job);
@@ -2790,6 +2816,7 @@ for (const signal of ["SIGTERM", "SIGINT"]) {
     for (const job of jobs.values()) {
       if (job.proc && job.state === "working") {
         job.state = "stopped";
+        job.finished = Date.now();
         killTree(job.proc, "SIGTERM");
       }
     }

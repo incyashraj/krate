@@ -346,6 +346,27 @@ test("a check-app failure answers with its own stage, words and fix", async () =
   assert.equal(job.result, null);
 });
 
+test("a stopped compile records when it ended, so the 30-day cleanup reaches it (K-1538)", async () => {
+  const checks = async () => (await engineCalls()).filter((c) => c.startsWith("check-app")).length;
+  const before = await checks();
+  const res = await compile({ name: "Stopped one", files: app("// SLOW\n") }, { who: "erin" });
+  assert.equal(res.status, 202);
+  const { id } = await res.json();
+  // Past the SDK step, so the stop lands on its running check-app.
+  for (let i = 0; i < 100 && (await checks()) === before; i += 1) await new Promise((r) => setTimeout(r, 50));
+  assert.ok((await checks()) > before, "its check-app started");
+  const stop = await fetch(`${BUILDER}/build/${id}/stop`, { method: "POST", headers: asHub("erin") });
+  assert.equal(stop.status, 200);
+  let saved;
+  for (let i = 0; i < 100; i += 1) {
+    saved = JSON.parse(await readFile(join(stateDir, "jobs", `${id}.json`), "utf8"));
+    if (saved.state === "stopped" && !(await compileDirs()).length) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.equal(saved.state, "stopped");
+  assert.equal(typeof saved.finished, "number", `a stopped compile says when it ended: ${JSON.stringify(saved)}`);
+});
+
 test("limits: one at a time, so many an hour and a day, and a wall clock", async () => {
   // One at a time, and a compile past the clock is stopped and said so.
   const slow = await compile({ files: app("// SLOW\n") }, { who: "carol" });
