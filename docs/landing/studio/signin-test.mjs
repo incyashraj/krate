@@ -192,7 +192,9 @@ const fragment = (fields) => "#" + new URLSearchParams(fields).toString();
     "an old publish-page sign-in moves to the site's one key, once");
   check(asked.some(([u, a]) => String(u).endsWith("/me") && a === "Bearer krs_old"), "and is checked with the hub, not trusted");
   check((els.whoami || {}).textContent === "Me", "and the person is shown as signed in");
+  // Sign out asks the hub first (K-1552), so it finishes a moment later.
   els.signout.click();
+  await new Promise((r) => setTimeout(r, 50));
   check(localStorage.getItem("krate_tok") === null, "signing out here signs out of the site");
 }
 

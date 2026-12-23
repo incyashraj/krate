@@ -332,13 +332,19 @@ const browsers = {
     return html.slice(at, html.indexOf(to, at) + to.length);
   };
   const code = take("async function endOnHub(tok)", "\n    });\n");
+  const t = tab();
+  const fromBridge = (names) => names.flatMap((n) => vm.runInContext(n, t.ctx)).filter((v, i, a) => a.indexOf(v) === i).sort();
+  const named = (name) => JSON.parse(new RegExp(`const ${name} = (\\[[^\\]]*\\]);`).exec(code)[1]).sort();
+  assert.deepEqual(named("STUDIO_KEPT"), fromBridge(["PERSON_KEPT", "IN_FLIGHT_KEPT"]), "the publish page clears what Studio's sign-out clears");
+  assert.deepEqual(named("STUDIO_TAB"), fromBridge(["PERSON_TAB", "IN_FLIGHT_TAB"]));
   async function press({ down = false } = {}) {
-    const local = storage({ krate_tok: "krs_alice" });
+    const local = storage({ ...theirs, ...browsers });
+    const session = storage({ krate_return: "{}" });
     const fetched = [];
     let clicked = null;
     const el = { hidden: false, disabled: false, addEventListener: (_, fn) => { clicked = fn; } };
     const ctx = vm.createContext({
-      localStorage: local, window: { crypto: webcrypto }, crypto: webcrypto, TextEncoder, AbortController,
+      localStorage: local, sessionStorage: session, window: { crypto: webcrypto }, crypto: webcrypto, TextEncoder, AbortController,
       setTimeout, clearTimeout, HUB: "https://hub.krate.tech", identity: {}, refresh: () => {}, $: () => el,
       fetch: async (url, opts = {}) => {
         fetched.push({ url, method: opts.method, auth: opts.headers && opts.headers.authorization, stored: local.getItem("krate_tok"), keepalive: Boolean(opts.keepalive) });
@@ -349,10 +355,12 @@ const browsers = {
     vm.runInContext(code, ctx);
     assert.ok(clicked, "the publish page's Sign out has its handler");
     await clicked();
-    return { local, fetched };
+    return { local, session, fetched };
   }
   const id = (await sha("krs_alice")).slice(0, 16);
   const ok = await press();
+  assert.deepEqual(ok.local.keys(), Object.keys(browsers).sort(), "the publish page's Sign out leaves only the browser's things");
+  assert.deepEqual(ok.session.keys(), []);
   assert.deepEqual(ok.fetched.map((f) => [f.method, f.url, f.auth]), [["DELETE", `https://hub.krate.tech/account/sessions/${id}`, "Bearer krs_alice"]],
     "the publish page's Sign out asks the hub to end this sign-in");
   assert.equal(ok.fetched[0].stored, "krs_alice", "before forgetting it");

@@ -306,7 +306,12 @@
       await endOnHub(tok);
       $("signout").disabled = false;
       identity = null;
-      try { localStorage.removeItem("krate_tok"); } catch (_) {}
+      // And what Studio's own Sign out clears (K-1561): the person's
+      // conversations, app links and drafts are theirs, not the browser's.
+      const STUDIO_KEPT = ["krate-sessions", "krate.run.urls.v1", "krate.web.running.v1", "krateSupKeys", "krateMakeitEmail", "krate-name", "krate-owner", "krate-owner-tok", "krate_key_pending", "krate_pending_request", "krate_start_request"];
+      const STUDIO_TAB = ["krate_return", "krate_key_pending", "krate_org_pick", "krate_start_words", "krate_start_sheet"];
+      for (const k of STUDIO_KEPT.concat(["krate_tok"])) { try { localStorage.removeItem(k); } catch (_) {} }
+      for (const k of STUDIO_TAB) { try { sessionStorage.removeItem(k); } catch (_) {} }
       $("auth-done").hidden = true;
       $("auth-idle").hidden = false;
       refresh();
