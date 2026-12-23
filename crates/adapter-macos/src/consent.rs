@@ -271,7 +271,9 @@ mod platform {
             let label = match (&item.blocked, item.required) {
                 (Some(blocked), _) => format!("{}  ({blocked})", item.display),
                 (None, true) => format!("{}  (required)", item.display),
-                (None, false) => item.display.clone(),
+                // Marked, so a person sees a no is a choice and the app
+                // still opens without it (K-948).
+                (None, false) => format!("{}  (optional)", item.display),
             };
             // SAFETY: checkbox construction needs the main thread; held above.
             let checkbox = unsafe {

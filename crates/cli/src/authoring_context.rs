@@ -1273,12 +1273,12 @@ pub(crate) fn capability_catalog_section() -> String {
          recorder's microphone, **a webcam app's camera**: required. A capability the \
          app only uses for a nice-to-have corner is genuinely optional; the app's whole \
          reason for existing is not.\n\n\
-         This has real consequences, not just tidiness. The person is only asked about \
-         capabilities marked required -- an optional one is never mentioned and never \
-         granted, so the app opens without it and without a question. A generated \
-         webcam viewer marked `camera.capture` optional and opened to a permanently \
-         empty viewfinder: no camera, no prompt, nothing on screen explaining why. It \
-         looked broken, and from the person's side it was.\n",
+         The person is asked about both kinds when the app first opens. An optional \
+         one is marked optional and can be said no to: the app then opens without it \
+         and the no is kept, so the app must still work, and the control that needs \
+         it must say plainly what it cannot do instead of failing silently. A notes \
+         app with a voice-memo button marks `audio.capture` optional; a recorder marks \
+         it required. A required one said no to means the app does not open.\n",
     );
     out
 }

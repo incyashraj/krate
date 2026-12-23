@@ -1677,7 +1677,7 @@ fn inspect_content(path: &str, text: &str, analysis: &mut Analysis) {
         text,
         Severity::Change,
         "Camera capture",
-        "Route camera frames through Krate camera.capture: open, start, then poll read each time round the event loop. Frames arrive as straight-alpha RGBA carrying their own width and height, which is what canvas2d::draw_pixels takes -- draw at the frame's size, never the size you asked for. Mark camera.capture required: the person is only asked about required capabilities, so an optional one is never granted.",
+        "Route camera frames through Krate camera.capture: open, start, then poll read each time round the event loop. Frames arrive as straight-alpha RGBA carrying their own width and height, which is what canvas2d::draw_pixels takes -- draw at the frame's size, never the size you asked for. Mark camera.capture required: the app is a camera app, and a required ask is the one the app cannot open without.",
         Some("camera.capture"),
     );
     detect_pattern(

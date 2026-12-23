@@ -7500,6 +7500,11 @@ fn permissions_command(forget: Option<&str>, forget_all: bool) -> Result<u8> {
         for cap in &record.granted {
             println!("  - {cap}");
         }
+        // What the person said no to (K-948): it is not asked again, so
+        // say where it went and how to be asked again.
+        for cap in &record.declined {
+            println!("  - not allowed: {cap} (you said no; --forget {app_id} asks again)");
+        }
         let printer = path
             .file_name()
             .map(|file| dir.join(PRINTERS_DIR).join(file))
@@ -19962,31 +19967,59 @@ fn run_component_inner(request: RunRequest) -> Result<u8> {
                 );
             }
         }
+        // The optional asks this person already said no to stay a no (K-948).
+        let declined = remembering
+            .map(|principal| load_remembered_declines(&store_home, principal))
+            .unwrap_or_default();
         let missing = policy.missing_required_for_manifest(manifest)?;
-        if !missing.is_empty() && can_prompt && !request.auto_grant {
+        // An optional capability nobody has decided about asks too (K-948).
+        // Asking only when something REQUIRED was missing meant an app whose
+        // only ask was optional -- a folder picker, a microphone in a notes
+        // app -- never asked at all, so the feature behind it could never
+        // work. Now the same one question offers it, marked optional.
+        let undecided = undecided_optional(manifest, &policy, &declined)?;
+        if (!missing.is_empty() || !undecided.is_empty()) && can_prompt && !request.auto_grant {
             // A double-clicked bundle asks in a native window; a terminal run
             // asks in the terminal. The two paths fold the same grant set into
             // the same SessionPolicy, so enforcement downstream is identical.
             let before = policy.grants().clone();
-            policy = fleet::narrow(
-                if request.consent {
-                    consent_for_session_grants(manifest, &policy)?
-                } else {
-                    prompt_for_session_grants(manifest, &policy)?
-                },
-                &rules_app,
-            );
-            // Only what the person just said yes to, and only for an app
-            // whose lineage can be checked again next time.
-            if let Some(principal) = remembering {
-                let fresh: Vec<Capability> = policy
-                    .grants()
-                    .iter()
-                    .filter(|cap| !before.contains(*cap))
-                    .cloned()
-                    .collect();
-                if !fresh.is_empty() {
-                    remember_grants(&store_home, principal, &fresh);
+            let asked = if request.consent {
+                consent_for_session_grants(manifest, &policy, &declined)?
+            } else {
+                prompt_for_session_grants(manifest, &policy, &declined)?
+            };
+            match asked {
+                Asked::Answered(answered) => {
+                    policy = fleet::narrow(answered, &rules_app);
+                    // Only what the person just said yes to, and the optional
+                    // asks they were offered and said no to, and only for an
+                    // app whose lineage can be checked again next time.
+                    if let Some(principal) = remembering {
+                        let fresh: Vec<Capability> = policy
+                            .grants()
+                            .iter()
+                            .filter(|cap| !before.contains(*cap))
+                            .cloned()
+                            .collect();
+                        let noes: Vec<Capability> = undecided
+                            .iter()
+                            .filter(|cap| !policy.allows(cap))
+                            .cloned()
+                            .collect();
+                        if !fresh.is_empty() || !noes.is_empty() {
+                            remember_answer(&store_home, principal, &fresh, &noes);
+                        }
+                    }
+                }
+                Asked::Unanswered(unchanged) => policy = fleet::narrow(unchanged, &rules_app),
+                Asked::Cancelled => {
+                    // A missing required capability is refused just below with
+                    // the standard denial. With none missing, the person still
+                    // pressed Cancel, and Cancel opens nothing.
+                    if policy.missing_required_for_manifest(manifest)?.is_empty() {
+                        eprintln!("{} did not open: Cancel was pressed.", manifest.app.name);
+                        return Ok(5);
+                    }
                 }
             }
         }
@@ -23988,17 +24021,97 @@ fn human_label(cap: &Capability) -> String {
     cap.plain()
 }
 
-fn prompt_for_session_grants(manifest: &Manifest, policy: &SessionPolicy) -> Result<SessionPolicy> {
-    // What the organisation blocks is shown, and is never one of the
-    // choices: nobody here can grant it (IC-949 P4).
-    let (blocked, prompt_caps): (Vec<_>, Vec<_>) = manifest
+/// What came back from asking the person on first open (K-948).
+enum Asked {
+    /// They answered. The policy holds what they allowed; every optional
+    /// ask they were offered and left off is a no to keep.
+    Answered(SessionPolicy),
+    /// Nobody could answer -- no input, or a dialog that did not really
+    /// ask. The run goes on with what was already granted and nothing is
+    /// remembered, so the next open asks again.
+    Unanswered(SessionPolicy),
+    /// They pressed Cancel: the app does not open.
+    Cancelled,
+}
+
+/// Whether the manifest marks this declared capability optional.
+fn is_optional_ask(manifest: &Manifest, cap: &Capability) -> bool {
+    manifest.capabilities.iter().any(|request| {
+        !request.required
+            && request
+                .cap
+                .parse::<Capability>()
+                .ok()
+                .as_ref()
+                .is_some_and(|parsed| parsed == cap)
+    })
+}
+
+/// What the first-open question puts to the person: every declared
+/// capability that is not granted yet and not granted to everyone anyway,
+/// required and optional alike (K-948) -- less an optional one they already
+/// said no to, which stays a no.
+fn capabilities_to_offer(
+    manifest: &Manifest,
+    policy: &SessionPolicy,
+    declined: &[Capability],
+) -> Result<Vec<Capability>> {
+    Ok(manifest
         .declared_capabilities()?
         .into_iter()
         .filter(|cap| !policy.allows(cap) && !cap.is_default_granted())
-        .partition(|cap| policy.organisation_blocks(cap).is_some());
+        .filter(|cap| !(declined.contains(cap) && is_optional_ask(manifest, cap)))
+        .collect())
+}
+
+/// The optional capabilities nobody has decided about yet: declared
+/// optional, not granted, not granted to everyone, not blocked by the
+/// organisation, and not already said no to. Any one of these opens the
+/// first-open question even when nothing required is missing -- the hole
+/// K-948 was: an app whose only ask was an optional folder picker never
+/// asked, so its Open Folder could never work.
+fn undecided_optional(
+    manifest: &Manifest,
+    policy: &SessionPolicy,
+    declined: &[Capability],
+) -> Result<Vec<Capability>> {
+    Ok(capabilities_to_offer(manifest, policy, declined)?
+        .into_iter()
+        .filter(|cap| is_optional_ask(manifest, cap) && policy.organisation_blocks(cap).is_none())
+        .collect())
+}
+
+/// Every capability asked for is optional, so saying no still opens the
+/// app: the yes/no dialogs say "Open without" instead of "Cancel".
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
+fn all_optional(manifest: &Manifest, caps: &[Capability]) -> bool {
+    caps.iter().all(|cap| is_optional_ask(manifest, cap))
+}
+
+/// " (optional)" after a capability the app can open without, so a no is
+/// plainly a choice and not a way to break the app.
+fn optional_mark(manifest: &Manifest, cap: &Capability) -> &'static str {
+    if is_optional_ask(manifest, cap) {
+        ", optional"
+    } else {
+        ""
+    }
+}
+
+fn prompt_for_session_grants(
+    manifest: &Manifest,
+    policy: &SessionPolicy,
+    declined: &[Capability],
+) -> Result<Asked> {
+    // What the organisation blocks is shown, and is never one of the
+    // choices: nobody here can grant it (IC-949 P4).
+    let (blocked, prompt_caps): (Vec<_>, Vec<_>) =
+        capabilities_to_offer(manifest, policy, declined)?
+            .into_iter()
+            .partition(|cap| policy.organisation_blocks(cap).is_some());
 
     if blocked.is_empty() && prompt_caps.is_empty() {
-        return Ok(policy.clone());
+        return Ok(Asked::Unanswered(policy.clone()));
     }
 
     eprintln!("App: {} ({})", manifest.app.name, manifest.app.id);
@@ -24012,14 +24125,19 @@ fn prompt_for_session_grants(manifest: &Manifest, policy: &SessionPolicy) -> Res
         }
     }
     if prompt_caps.is_empty() {
-        return Ok(policy.clone());
+        return Ok(Asked::Unanswered(policy.clone()));
     }
 
     eprintln!("This app is asking to:");
     for (index, cap) in prompt_caps.iter().enumerate() {
         // Lead with the plain phrase; show the exact capability in parentheses
         // so a careful reader still sees precisely what is granted.
-        eprintln!("  [{}] {} ({cap})", index + 1, human_label(cap));
+        eprintln!(
+            "  [{}] {} ({cap}{})",
+            index + 1,
+            human_label(cap),
+            optional_mark(manifest, cap)
+        );
         if let Some(request) = manifest.capabilities.iter().find(|request| {
             request
                 .cap
@@ -24031,6 +24149,9 @@ fn prompt_for_session_grants(manifest: &Manifest, policy: &SessionPolicy) -> Res
             eprintln!("      {}", request.rationale);
         }
     }
+    if prompt_caps.iter().any(|cap| is_optional_ask(manifest, cap)) {
+        eprintln!("The app opens without an optional one; a no is kept and not asked again.");
+    }
     eprint!("Grant [A]ll / [N]one / numbers (for example 1,2): ");
     io::stderr().flush()?;
 
@@ -24039,17 +24160,22 @@ fn prompt_for_session_grants(manifest: &Manifest, policy: &SessionPolicy) -> Res
 
     // read == 0 is EOF with nothing typed or piped: there was no terminal and
     // no answer to read — the double-click-with-no-terminal case. On Linux try
-    // a graphical dialog before giving up; elsewhere fall through to "none".
+    // a graphical dialog before giving up; elsewhere nobody answered, which
+    // is not a no: nothing is kept, and the next open asks again.
     if read == 0 && input.is_empty() {
         #[cfg(target_os = "linux")]
         {
-            if let Some(selected) = linux_graphical_consent(manifest, &prompt_caps)? {
-                let grants = policy.grants().iter().cloned().chain(selected);
-                return Ok(SessionPolicy::from_grants(grants));
-            }
-            // A dialog ran and was declined, or none was available (a message
-            // was printed): grant nothing, and the run is refused downstream.
-            return Ok(policy.clone());
+            return Ok(match linux_graphical_consent(manifest, &prompt_caps)? {
+                Some(selected) => {
+                    let grants = policy.grants().iter().cloned().chain(selected);
+                    Asked::Answered(SessionPolicy::from_grants(grants))
+                }
+                // A dialog ran and was declined, or none was available (a
+                // message was printed): grant nothing. A missing required
+                // capability refuses the run downstream; an optional ask is
+                // simply asked again next time.
+                None => Asked::Unanswered(policy.clone()),
+            });
         }
         #[cfg(target_os = "windows")]
         {
@@ -24058,32 +24184,54 @@ fn prompt_for_session_grants(manifest: &Manifest, policy: &SessionPolicy) -> Res
             // the console hidden, hanging on a read that could never finish).
             // A native dialog is the honest equivalent of [A]ll / [N]one; the
             // per-capability numbers stay a terminal feature.
+            let optional_only = all_optional(manifest, &prompt_caps);
             let mut body = format!("{} wants to:\n\n", manifest.app.name);
             for cap in &prompt_caps {
-                body.push_str(&format!("  \u{2022} {} ({cap})\n", human_label(cap)));
+                body.push_str(&format!(
+                    "  \u{2022} {} ({cap}{})\n",
+                    human_label(cap),
+                    optional_mark(manifest, cap)
+                ));
             }
-            body.push_str("\nAllow this? Krate enforces exactly this list.");
+            body.push_str(if optional_only {
+                "\nAllow this? The app opens either way. Krate enforces exactly this list."
+            } else {
+                "\nAllow this? Krate enforces exactly this list."
+            });
+            let without = if optional_only {
+                "Open without"
+            } else {
+                "Cancel"
+            };
             let allow = rfd::MessageDialog::new()
                 .set_title(format!("Open {}?", manifest.app.name))
                 .set_description(&body)
                 .set_buttons(rfd::MessageButtons::OkCancelCustom(
                     "Allow and open".to_string(),
-                    "Cancel".to_string(),
+                    without.to_string(),
                 ))
                 .show();
-            if matches!(allow, rfd::MessageDialogResult::Custom(label) if label == "Allow and open")
-            {
-                let grants = policy.grants().iter().cloned().chain(prompt_caps);
-                return Ok(SessionPolicy::from_grants(grants));
-            }
-            return Ok(policy.clone());
+            return Ok(match allow {
+                rfd::MessageDialogResult::Custom(label) if label == "Allow and open" => {
+                    let grants = policy.grants().iter().cloned().chain(prompt_caps);
+                    Asked::Answered(SessionPolicy::from_grants(grants))
+                }
+                // "Open without" was pressed: a real no to every optional
+                // ask, kept like a terminal [N]one.
+                rfd::MessageDialogResult::Custom(label) if label == "Open without" => {
+                    Asked::Answered(policy.clone())
+                }
+                _ => Asked::Unanswered(policy.clone()),
+            });
         }
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        return Ok(Asked::Unanswered(policy.clone()));
     }
 
     let selected = parse_grant_response(input.trim(), &prompt_caps)?;
     let grants = policy.grants().iter().cloned().chain(selected);
 
-    Ok(SessionPolicy::from_grants(grants))
+    Ok(Asked::Answered(SessionPolicy::from_grants(grants)))
 }
 
 /// Grants a person has already given this app, kept between runs (IC-017).
@@ -24109,6 +24257,13 @@ struct RememberedGrants {
     principal: String,
     /// Each capability exactly as the person granted it.
     granted: Vec<String>,
+    /// Each optional capability the person said no to, exactly as it was
+    /// offered (K-948). A no is an answer: the app runs without it and the
+    /// next open does not ask again. Only that exact ask is kept -- a new
+    /// release asking for something wider or different is a new question.
+    /// Absent in files written before K-948, which read as no noes at all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    declined: Vec<String>,
 }
 
 const REMEMBERED_GRANTS_SCHEMA: &str = "krate.grants.v1";
@@ -24156,43 +24311,72 @@ const FOLDERS_DIR: &str = "folders";
 /// ignored rather than trusted: the safe reading of "I cannot tell what
 /// was granted" is "nothing was", which asks again.
 fn load_remembered_grants(home: &Path, principal: &StoragePrincipal) -> Vec<Capability> {
-    let Some(path) = remembered_grants_path(home, principal) else {
-        return Vec::new();
-    };
-    let Ok(text) = fs::read_to_string(&path) else {
-        return Vec::new();
-    };
-    let Ok(record) = serde_json::from_str::<RememberedGrants>(&text) else {
-        return Vec::new();
-    };
-    if record.schema != REMEMBERED_GRANTS_SCHEMA || record.principal != principal.storage_key() {
-        return Vec::new();
-    }
-    record
-        .granted
-        .iter()
+    load_remembered_record(home, principal)
+        .map(|record| parse_capabilities(&record.granted))
+        .unwrap_or_default()
+}
+
+/// The optional capabilities this person said no to for this app (K-948),
+/// on the same terms as its grants: nothing for an unverified id, nothing
+/// from a file that names someone else.
+fn load_remembered_declines(home: &Path, principal: &StoragePrincipal) -> Vec<Capability> {
+    load_remembered_record(home, principal)
+        .map(|record| parse_capabilities(&record.declined))
+        .unwrap_or_default()
+}
+
+fn load_remembered_record(home: &Path, principal: &StoragePrincipal) -> Option<RememberedGrants> {
+    let path = remembered_grants_path(home, principal)?;
+    let text = fs::read_to_string(&path).ok()?;
+    let record = serde_json::from_str::<RememberedGrants>(&text).ok()?;
+    (record.schema == REMEMBERED_GRANTS_SCHEMA && record.principal == principal.storage_key())
+        .then_some(record)
+}
+
+fn parse_capabilities(caps: &[String]) -> Vec<Capability> {
+    caps.iter()
         .filter_map(|cap| cap.parse::<Capability>().ok())
         .collect()
 }
 
 /// Remember what was granted, adding to what was already there.
+#[cfg(test)]
+fn remember_grants(home: &Path, principal: &StoragePrincipal, granted: &[Capability]) {
+    remember_answer(home, principal, granted, &[]);
+}
+
+/// Remember an answer: what was granted and which optional asks were said
+/// no to (K-948), each added to what was already kept. A capability granted
+/// now is no longer kept as a no.
 ///
 /// Best effort: a machine that cannot write here still ran the app, and
 /// refusing the run because a convenience could not be saved would be the
 /// wrong trade. The next run simply asks again.
-fn remember_grants(home: &Path, principal: &StoragePrincipal, granted: &[Capability]) {
+fn remember_answer(
+    home: &Path,
+    principal: &StoragePrincipal,
+    granted: &[Capability],
+    declined: &[Capability],
+) {
     let Some(path) = remembered_grants_path(home, principal) else {
         return;
     };
-    let mut all: std::collections::BTreeSet<String> = load_remembered_grants(home, principal)
-        .iter()
-        .map(ToString::to_string)
-        .collect();
+    let kept = load_remembered_record(home, principal);
+    let mut all: std::collections::BTreeSet<String> = kept
+        .as_ref()
+        .map(|record| record.granted.iter().cloned().collect())
+        .unwrap_or_default();
     all.extend(granted.iter().map(ToString::to_string));
+    let mut noes: std::collections::BTreeSet<String> = kept
+        .map(|record| record.declined.into_iter().collect())
+        .unwrap_or_default();
+    noes.extend(declined.iter().map(ToString::to_string));
+    noes.retain(|cap| !all.contains(cap));
     let record = RememberedGrants {
         schema: REMEMBERED_GRANTS_SCHEMA.to_string(),
         principal: principal.storage_key(),
         granted: all.into_iter().collect(),
+        declined: noes.into_iter().collect(),
     };
     if let Some(parent) = path.parent() {
         if fs::create_dir_all(parent).is_err() {
@@ -24226,15 +24410,12 @@ fn sentence_case(words: &str) -> String {
 fn consent_for_session_grants(
     manifest: &Manifest,
     policy: &SessionPolicy,
-) -> Result<SessionPolicy> {
-    let consent_caps = manifest
-        .declared_capabilities()?
-        .into_iter()
-        .filter(|cap| !policy.allows(cap) && !cap.is_default_granted())
-        .collect::<Vec<_>>();
+    declined: &[Capability],
+) -> Result<Asked> {
+    let consent_caps = capabilities_to_offer(manifest, policy, declined)?;
 
     if consent_caps.is_empty() {
-        return Ok(policy.clone());
+        return Ok(Asked::Unanswered(policy.clone()));
     }
 
     let requests = consent_caps
@@ -24269,17 +24450,19 @@ fn consent_for_session_grants(
     match show_consent_window(&manifest.app.name, &manifest.app.id, &requests)? {
         ConsentOutcome::Allowed(selected) => {
             let grants = policy.grants().iter().cloned().chain(selected);
-            Ok(SessionPolicy::from_grants(grants))
+            Ok(Asked::Answered(SessionPolicy::from_grants(grants)))
         }
-        // Cancel leaves the policy unchanged; the missing-required check that
-        // follows this call then refuses the run with the standard denial.
-        ConsentOutcome::Cancelled => Ok(policy.clone()),
+        // Cancel opens nothing: a missing required capability refuses the
+        // run with the standard denial, and an app that asked only optional
+        // ones does not open either (K-948) -- Cancel never means "open it
+        // without them", and nothing is kept, so the next open asks again.
+        ConsentOutcome::Cancelled => Ok(Asked::Cancelled),
         // No native window on this platform: fall back to the terminal prompt.
         // The prompt reads stdin, so an interactive tty and a piped answer
         // (`printf 'A\n' | krate run ... --consent`, and CI) both work. Only
         // when the prompt gets no input at all — a double-clicked bundle with
         // no terminal — does it try a graphical dialog on Linux.
-        ConsentOutcome::Unsupported => prompt_for_session_grants(manifest, policy),
+        ConsentOutcome::Unsupported => prompt_for_session_grants(manifest, policy, declined),
     }
 }
 
@@ -24299,17 +24482,47 @@ fn linux_graphical_consent(
     manifest: &Manifest,
     consent_caps: &[Capability],
 ) -> Result<Option<Vec<Capability>>> {
+    // Only optional asks: a no still opens the app, and the buttons say so
+    // (K-948). With a required one among them it stays all-or-nothing.
+    let optional_only = all_optional(manifest, consent_caps);
+    let (allow_label, without_label) = if optional_only {
+        ("Allow and open", "Open without")
+    } else {
+        ("Allow and open", "Cancel")
+    };
     let mut lines = vec![format!("{} wants permission to:", manifest.app.name)];
     for cap in consent_caps {
-        lines.push(format!("  • {}", human_label(cap)));
+        lines.push(format!(
+            "  • {}{}",
+            human_label(cap),
+            if is_optional_ask(manifest, cap) {
+                " (optional)"
+            } else {
+                ""
+            }
+        ));
     }
     lines.push(String::new());
-    lines.push("Allow this app to run?".to_string());
+    lines.push(if optional_only {
+        "Allow these? The app opens either way.".to_string()
+    } else {
+        "Allow this app to run?".to_string()
+    });
     let message = lines.join("\n");
 
     if has_tool("zenity", &["--version"]) {
         let status = ProcessCommand::new("zenity")
-            .args(["--question", "--title", "Krate", "--text", &message])
+            .args([
+                "--question",
+                "--title",
+                "Krate",
+                "--text",
+                &message,
+                "--ok-label",
+                allow_label,
+                "--cancel-label",
+                without_label,
+            ])
             .status();
         if let Ok(status) = status {
             // zenity --question exits 0 for Yes, non-zero for No/close.
@@ -24319,7 +24532,16 @@ fn linux_graphical_consent(
 
     if has_tool("kdialog", &["--version"]) {
         let status = ProcessCommand::new("kdialog")
-            .args(["--title", "Krate", "--yesno", &message])
+            .args([
+                "--title",
+                "Krate",
+                "--yes-label",
+                allow_label,
+                "--no-label",
+                without_label,
+                "--yesno",
+                &message,
+            ])
             .status();
         if let Ok(status) = status {
             return Ok(status.success().then(|| consent_caps.to_vec()));
@@ -24333,19 +24555,27 @@ fn linux_graphical_consent(
     {
         let mut body = format!("{} wants permission to:\n\n", manifest.app.name);
         for cap in consent_caps {
-            body.push_str(&format!("  \u{2022} {}\n", human_label(cap)));
+            body.push_str(&format!(
+                "  \u{2022} {}{}\n",
+                human_label(cap),
+                if is_optional_ask(manifest, cap) {
+                    " (optional)"
+                } else {
+                    ""
+                }
+            ));
         }
         body.push_str("\nKrate enforces exactly this list.");
         let answer = rfd::MessageDialog::new()
             .set_title(format!("Open {}?", manifest.app.name))
             .set_description(&body)
             .set_buttons(rfd::MessageButtons::OkCancelCustom(
-                "Allow and open".to_string(),
-                "Cancel".to_string(),
+                allow_label.to_string(),
+                without_label.to_string(),
             ))
             .show();
         match answer {
-            rfd::MessageDialogResult::Custom(ref label) if label == "Allow and open" => {
+            rfd::MessageDialogResult::Custom(ref label) if label == allow_label => {
                 return Ok(Some(consent_caps.to_vec()));
             }
             // The person saw the dialog and pressed Cancel: a real refusal,
@@ -25693,34 +25923,14 @@ fn manifest_overreach(manifest: &krate_manifest::Manifest, imports: &[String]) -
             }
         }
 
-        // Rule 3: a capability the app cannot work without, marked optional.
-        //
-        // The person is only asked about REQUIRED capabilities. An optional one
-        // is never mentioned and never granted, so an app whose whole purpose
-        // sits behind it opens without it and without a question -- and looks
-        // broken, because from the person's side it is. A generated webcam
-        // viewer marked `camera.capture` optional and opened to a permanently
-        // empty viewfinder with no prompt and no explanation (K-146).
-        //
-        // Deliberately narrow: only capabilities that ARE an app's reason for
-        // existing whenever they appear at all. A file dialog or the clipboard
-        // is genuinely a nice-to-have in most apps; a camera is not something
-        // an app reaches for in passing.
-        let defining = matches!(
-            family,
-            "camera.capture"
-                | "audio.capture"
-                | "location.read"
-                | "bluetooth.connect"
-                | "device.serial"
-                | "device.printer"
-                | "device.usb"
-        );
-        if defining && !request.required {
-            return Some(format!(
-                "the manifest asks for {cap} but marks it optional. The person is only asked about required capabilities, so this one is never granted and never even mentioned -- the app opens without it, with nothing on screen to say why. If the app still makes sense without {cap}, do not declare it; if it does not, mark it required"
-            ));
-        }
+        // There was a Rule 3 here: a camera, microphone, location,
+        // Bluetooth or device ask marked optional was refused, because only
+        // required capabilities were ever put to the person (K-146). The
+        // first-open question now offers optional ones too, marked optional
+        // (K-948), so an optional microphone in a notes app is asked about
+        // and works once allowed -- and the person can still open the app
+        // without it. check-app runs with it granted, which is what the
+        // person sees when they leave it ticked, as the question starts.
     }
     None
 }
@@ -26715,16 +26925,8 @@ fn run_check_app(
     //    asking for fs while importing no krate:fs interface means the
     //    manifest asks for something the component cannot even attempt.
     if let Some(problem) = manifest_overreach(&manifest, &imports) {
-        // The fix has to match the rule that fired. One combined paragraph
-        // told an app whose real mistake was an optional camera to go and
-        // rescope its fs globs, which is advice for a different app.
-        let fix = if problem.contains("marks it optional") {
-            "Set `required = true` on that capability, or remove it from the manifest \
-             entirely if the app genuinely works without it. Only required capabilities \
-             are put to the person, so an optional one is never granted."
-        } else {
-            "Scope every fs capability to the narrowest folder the app actually uses (fs.write:./exports/**), or -- for an app that works on a folder the PERSON chooses -- drop the fs capability and use `ui.dialog:open-folder`: the pick is the grant, and files are reached through picked/<token>/... on the ordinary fs calls. Remove any capability whose interface the code never imports."
-        };
+        // Both rules left are about the ask's reach, so one fix covers them.
+        let fix = "Scope every fs capability to the narrowest folder the app actually uses (fs.write:./exports/**), or -- for an app that works on a folder the PERSON chooses -- drop the fs capability and use `ui.dialog:open-folder`: the pick is the grant, and files are reached through picked/<token>/... on the ordinary fs calls. Remove any capability whose interface the code never imports.";
         return Err(CheckFailure {
             stage: CheckStage::Manifest,
             detail: problem,
@@ -33275,8 +33477,8 @@ again: {} -> {}",
         assert!(manifest_overreach(&picker, &dialog_imports).is_none());
 
         // A serial device (IC-985): asked for with the import, clean; asked
-        // for without it, refused; and never optional, because it is the
-        // app's reason to exist and an optional ask is never put to anyone.
+        // for without it, refused. Optional is clean too since K-948: the
+        // first open offers an optional ask, so it is no longer dead.
         let serial = |required: bool| {
             manifest(&format!(
                 "[[capabilities]]\ncap = \"device.serial\"\nrationale = \"r\"\nrequired = {required}\n"
@@ -33287,13 +33489,10 @@ again: {} -> {}",
         let problem = manifest_overreach(&serial(true), &fs_imports)
             .expect("must refuse a serial ask with no serial import");
         assert!(problem.contains(":serial/"), "{problem}");
-        let problem = manifest_overreach(&serial(false), &serial_imports)
-            .expect("must refuse an optional serial ask");
-        assert!(problem.contains("marks it optional"), "{problem}");
+        assert!(manifest_overreach(&serial(false), &serial_imports).is_none());
 
-        // A printer (IC-986): asked for with the import, clean; without it,
-        // refused; and never optional -- an optional ask is never put to
-        // anyone, so the app would never print.
+        // A printer (IC-986): asked for with the import, clean, optional or
+        // not (K-948); without it, refused.
         let printer = |required: bool| {
             manifest(&format!(
                 "[[capabilities]]\ncap = \"device.printer\"\nrationale = \"r\"\nrequired = {required}\n"
@@ -33304,9 +33503,7 @@ again: {} -> {}",
         let problem = manifest_overreach(&printer(true), &dialog_imports)
             .expect("must refuse a printer ask with no print import");
         assert!(problem.contains(":print/"), "{problem}");
-        let problem = manifest_overreach(&printer(false), &print_imports)
-            .expect("must refuse an optional printer ask");
-        assert!(problem.contains("marks it optional"), "{problem}");
+        assert!(manifest_overreach(&printer(false), &print_imports).is_none());
 
         // A listening port (IC-987): with the sockets import, clean, and
         // optional too (this computer only, no question); with only the
@@ -33324,9 +33521,8 @@ again: {} -> {}",
             .expect("must refuse a listen ask with no sockets import");
         assert!(problem.contains(":net/sockets"), "{problem}");
 
-        // A USB device (IC-988): asked for with the import, clean; asked for
-        // without it, refused; and never optional, because the device is
-        // the app's reason to exist.
+        // A USB device (IC-988): asked for with the import, clean, optional
+        // or not (K-948); asked for without it, refused.
         let usb = |required: bool| {
             manifest(&format!(
                 "[[capabilities]]\ncap = \"device.usb:1915:7777\"\nrationale = \"r\"\nrequired = {required}\n"
@@ -33337,9 +33533,7 @@ again: {} -> {}",
         let problem = manifest_overreach(&usb(true), &serial_imports)
             .expect("must refuse a USB ask with no USB import");
         assert!(problem.contains(":usb/"), "{problem}");
-        let problem =
-            manifest_overreach(&usb(false), &usb_imports).expect("must refuse an optional USB ask");
-        assert!(problem.contains("marks it optional"), "{problem}");
+        assert!(manifest_overreach(&usb(false), &usb_imports).is_none());
     }
 
     /// The install loop must stop when a pass changes nothing.
@@ -36066,6 +36260,110 @@ mod storage_identity_tests {
             format!("dev.krate.notes@{}", &root[..16]),
             "a third input would have to show up here",
         );
+    }
+
+    /// Which optional asks open the first-open question (K-948): one that is
+    /// not granted, not granted to everyone, and not already said no to.
+    /// The folder viewer that found the hole: its only non-default ask was
+    /// an optional folder picker, and nothing ever offered it.
+    #[test]
+    fn an_undecided_optional_ask_opens_the_question_and_a_no_does_not() {
+        let manifest = krate_manifest::Manifest::parse(
+            "[app]\nid = \"dev.krate.folders\"\nname = \"Folders\"\nversion = \"0.1.0\"\n\
+             entry = \"code.wasm\"\nworld = \"krate:app/gui@0.2.0\"\n\
+             [[capabilities]]\ncap = \"ui.window:create\"\nrationale = \"r\"\nrequired = true\n\
+             [[capabilities]]\ncap = \"ui.dialog:open-folder\"\nrationale = \"r\"\nrequired = false\n\
+             [[capabilities]]\ncap = \"fs.write:out/**\"\nrationale = \"r\"\nrequired = true\n",
+        )
+        .expect("manifest parses");
+        let cap = |text: &str| text.parse::<Capability>().expect(text);
+        let nobody = SessionPolicy::from_grants(Vec::new());
+        assert!(
+            nobody.missing_required_for_manifest(&manifest).unwrap()
+                == vec![cap("fs.write:out/**")],
+            "only the save is required and missing"
+        );
+        assert_eq!(
+            undecided_optional(&manifest, &nobody, &[]).unwrap(),
+            vec![cap("ui.dialog:open-folder")],
+            "the optional picker is undecided, so it asks"
+        );
+        // Offered alongside the required one, in one question.
+        assert_eq!(
+            capabilities_to_offer(&manifest, &nobody, &[]).unwrap(),
+            vec![cap("ui.dialog:open-folder"), cap("fs.write:out/**")]
+        );
+        // Said no to: no longer undecided, and not offered again, even
+        // when a required ask opens the question.
+        let declined = [cap("ui.dialog:open-folder")];
+        assert!(undecided_optional(&manifest, &nobody, &declined)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            capabilities_to_offer(&manifest, &nobody, &declined).unwrap(),
+            vec![cap("fs.write:out/**")]
+        );
+        // Granted: decided too.
+        let granted = SessionPolicy::from_grants(vec![cap("ui.dialog:open-folder")]);
+        assert!(undecided_optional(&manifest, &granted, &[])
+            .unwrap()
+            .is_empty());
+    }
+
+    /// A no to an optional ask is kept beside the yeses, exactly as offered
+    /// (K-948): a wider or different ask is a new question, a later yes
+    /// replaces the no, and a grants file written before K-948 (no
+    /// `declined` at all) still reads, with nothing said no to.
+    #[test]
+    fn a_no_to_an_optional_ask_is_kept_exactly_and_a_later_yes_replaces_it() {
+        let home = tempfile::tempdir().expect("home");
+        let home = home.path();
+        let principal = StoragePrincipal::Verified {
+            publisher: "bb".repeat(32),
+            app_id: "dev.krate.memo".into(),
+        };
+        let cap = |text: &str| text.parse::<Capability>().expect(text);
+
+        // A file from before K-948.
+        let path = remembered_grants_path(home, &principal).expect("a verified app has a file");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            serde_json::json!({
+                "schema": REMEMBERED_GRANTS_SCHEMA,
+                "principal": principal.storage_key(),
+                "granted": ["store.kv"],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            load_remembered_grants(home, &principal),
+            vec![cap("store.kv")]
+        );
+        assert!(load_remembered_declines(home, &principal).is_empty());
+
+        remember_answer(home, &principal, &[], &[cap("audio.capture")]);
+        assert_eq!(
+            load_remembered_declines(home, &principal),
+            vec![cap("audio.capture")]
+        );
+        assert_eq!(
+            load_remembered_grants(home, &principal),
+            vec![cap("store.kv")],
+            "a no leaves the yeses alone"
+        );
+
+        // A later yes (the ask became required, say) takes the no away.
+        remember_answer(home, &principal, &[cap("audio.capture")], &[]);
+        assert!(load_remembered_declines(home, &principal).is_empty());
+
+        // An unverified id keeps nothing, noes included.
+        let unverified = StoragePrincipal::Unverified {
+            app_id: "dev.krate.memo".into(),
+        };
+        remember_answer(home, &unverified, &[], &[cap("audio.capture")]);
+        assert!(load_remembered_declines(home, &unverified).is_empty());
     }
 
     /// A grant follows the app's lineage, and only as far as the person's

@@ -5858,6 +5858,174 @@ fn a_grant_survives_an_update_and_a_widened_one_is_asked_again() {
     );
 }
 
+/// An optional permission is offered on the first open, and the answer is
+/// kept either way (K-948).
+///
+/// The app asks for nothing it cannot start without: its only non-default
+/// capability is marked optional. A generated folder viewer declared
+/// `ui.dialog:open-folder` that way, and the first open asked nothing at
+/// all, because only a missing REQUIRED capability opened the question --
+/// so the picker was never granted and every click on Open Folder said
+/// "Could not open the folder picker". The fixture is a command-line
+/// component, which may not declare a window's dialog, so the optional ask
+/// here is the network; the question is the same one. Now the first open
+/// offers it; a yes is granted and remembered, a no lets the app run
+/// without it and is not asked again, and a run nobody could answer
+/// remembers nothing.
+#[test]
+fn an_optional_permission_is_offered_on_first_open_and_the_answer_is_kept() {
+    const OPTIONAL: &str = "net.connect:rates.example.com:443";
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = tempfile::tempdir().expect("home");
+    let minimal = include_bytes!("../../bundle/tests/fixtures/minimal-run.wasm");
+    let wasm = dir.path().join("code.wasm");
+    std::fs::write(&wasm, minimal).expect("component");
+    let key = dir.path().join("key.pkcs8");
+    let mut generated = false;
+    let mut runs = 0;
+
+    // Pack, sign and open one release with `answer` piped to the prompt.
+    // Returns the exit code, what it printed, and what the run was granted.
+    let mut open = |app_id: &str, version: &str, answer: &str| -> (Option<i32>, String, String) {
+        let manifest = dir.path().join("manifest.toml");
+        std::fs::write(
+            &manifest,
+            format!(
+                "[app]\nid = \"{app_id}\"\nname = \"Folder viewer\"\nversion = \"{version}\"\n\
+                 entry = \"code.wasm\"\nworld = \"krate:app/cli@0.1.0\"\n\
+                 \n[[capabilities]]\ncap = \"{OPTIONAL}\"\n\
+                 rationale = \"Fetch today's exchange rates; it works offline without\"\n\
+                 required = false\n"
+            ),
+        )
+        .expect("manifest");
+        let bundle = dir.path().join(format!("{app_id}-v{version}.krate"));
+        assert!(krate()
+            .args(["pack"])
+            .arg(&wasm)
+            .arg("--manifest")
+            .arg(&manifest)
+            .arg("-o")
+            .arg(&bundle)
+            .status()
+            .expect("pack")
+            .success());
+        let mut sign = krate();
+        sign.arg("sign").arg(&bundle).arg("--key").arg(&key);
+        if !generated {
+            sign.arg("--generate-key");
+            generated = true;
+        }
+        assert!(
+            sign.args(["--namespace", "grants/app"])
+                .output()
+                .expect("sign")
+                .status
+                .success(),
+            "sign must succeed"
+        );
+
+        runs += 1;
+        let log = dir.path().join(format!("grants-{runs}.log"));
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_krate"))
+            .arg("run")
+            .arg(&bundle)
+            .args(["--headless", "--prompt", "--log-grants"])
+            .arg(&log)
+            .env("HOME", home.path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn");
+        use std::io::Write;
+        child
+            .stdin
+            .as_mut()
+            .expect("stdin")
+            .write_all(answer.as_bytes())
+            .expect("answer");
+        let out = child.wait_with_output().expect("wait");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr).to_string()
+                + &String::from_utf8_lossy(&out.stdout),
+            std::fs::read_to_string(&log).unwrap_or_default(),
+        )
+    };
+
+    // Yes: offered on the very first open, marked optional, and granted.
+    let (code, said, granted) = open("dev.krate.optional-yes", "1.0.0", "A\n");
+    assert_eq!(code, Some(0), "the app runs: {said}");
+    assert!(
+        said.contains(OPTIONAL),
+        "the first open must offer the optional permission: {said}"
+    );
+    assert!(
+        said.contains("optional"),
+        "and say it is optional, so a no is a real choice: {said}"
+    );
+    assert!(
+        granted.contains(OPTIONAL),
+        "a yes is granted for the run: {granted}"
+    );
+    // The next release asks nothing and still has it.
+    let (code, said, granted) = open("dev.krate.optional-yes", "2.0.0", "");
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        !said.contains("This app is asking to"),
+        "a yes is not asked again: {said}"
+    );
+    assert!(granted.contains(OPTIONAL), "and stays granted: {granted}");
+
+    // No: the app runs without it, and the no is kept.
+    let (code, said, granted) = open("dev.krate.optional-no", "1.0.0", "N\n");
+    assert_eq!(
+        code,
+        Some(0),
+        "a no to an optional ask still opens the app: {said}"
+    );
+    assert!(said.contains(OPTIONAL), "it was offered: {said}");
+    assert!(
+        !granted.contains(OPTIONAL),
+        "a no is not granted: {granted}"
+    );
+    let (code, said, granted) = open("dev.krate.optional-no", "2.0.0", "A\n");
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        !said.contains("This app is asking to"),
+        "a no is not asked again on the next open: {said}"
+    );
+    assert!(
+        !granted.contains(OPTIONAL),
+        "and stays declined, whatever is typed later: {granted}"
+    );
+
+    // Nobody answered (no input at all): it runs without, and nothing is
+    // remembered, so the next open still asks.
+    let (code, said, granted) = open("dev.krate.optional-unasked", "1.0.0", "");
+    assert_eq!(code, Some(0), "{said}");
+    assert!(!granted.contains(OPTIONAL), "{granted}");
+    let (code, said, granted) = open("dev.krate.optional-unasked", "2.0.0", "A\n");
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        said.contains(OPTIONAL) && granted.contains(OPTIONAL),
+        "a prompt with no answer is not a no, so the next open asks again: {said} / {granted}"
+    );
+
+    // `krate permissions` names the no beside the yes.
+    let listed = krate()
+        .arg("permissions")
+        .env("HOME", home.path())
+        .output()
+        .expect("permissions");
+    let listed = String::from_utf8_lossy(&listed.stdout).to_string();
+    assert!(
+        listed.contains("dev.krate.optional-no") && listed.contains("not allowed"),
+        "the person can see what they said no to: {listed}"
+    );
+}
+
 /// A run asked to paint a frame does not report success when it painted
 /// nothing (IC-743, tests 1504 and 1505).
 ///
