@@ -2108,6 +2108,11 @@ jobs:
             echo "== $test"
             node --experimental-wasm-modules "$test"
           done
+      # Studio's inbox runs against the real hub worker, so it needs the
+      # validator and transpiler built above and the hub's npm packages:
+      # it runs here, not in the pages deploy (K-1372).
+      - name: Studio inbox against the hub
+        run: node --experimental-wasm-modules docs/landing/studio/inbox-test.mjs
       # The build service, driven as a real process with a stub hub and a
       # fake engine: ownership on every job operation, restart honesty,
       # download expiry, and the audit trail (IC-416). free-app-rule runs it

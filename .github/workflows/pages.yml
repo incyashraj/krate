@@ -222,8 +222,14 @@ jobs:
           # sign-in the hub confirmed as theirs, and a second tab does not
           # write them back after a sign-out (K-1553).
           node docs/landing/studio/owner-paint-test.mjs
+          # inbox-test.mjs runs the real hub worker, which needs the
+          # validator and transpiler wasm and the hub's npm packages, so it
+          # runs in ci.yml's hub job ("Studio inbox against the hub", K-1372).
           # /make's free-app wall offers ways on that work from it (K-1251).
           node docs/landing/studio/make-wall-test.mjs
+          # The phone declaration a build wrote comes back for the publish
+          # sheet, and Publish sends what the sheet holds (IC-1015).
+          node docs/landing/studio/declaration-test.mjs
           # And that no Studio tab writes the person's app links, running
           # build, support threads, name or email back after a sign-out,
           # even before it hears of it (K-1559).
