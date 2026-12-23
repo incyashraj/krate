@@ -50,6 +50,11 @@ const DESKTOP_ONLY = {
   // Runs the .krate through the local engine to see what it does. A tab
   // has no engine and no file to run.
   diagnose_app: "runs the app through the local engine",
+  // The krate command's own usage answer (K-1540). A tab runs no engine
+  // and counts nothing, and the Settings row asks only on the desktop
+  // (usageHere()).
+  usage_get: "reads the local engine's usage answer",
+  usage_set: "records the local engine's usage answer",
   // The AI is ours on the web and always ready, so there is no per-agent
   // sign-in and no installed-tool state to report.
   sign_in_agent: "signs into a locally installed AI; the web AI is ours",
