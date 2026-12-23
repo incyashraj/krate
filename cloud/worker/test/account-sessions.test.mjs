@@ -25,7 +25,7 @@ const EDGE_WIN = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (
  * exchanged for the next token in `issue`; /user answers zed for those
  * tokens and 401 once one is revoked; the OAuth app's revocation endpoint
  * records what it was asked to revoke. Anything else goes on. */
-const gh = { issue: [], tokens: new Set(), revoked: new Set(), revokeCalls: [] };
+const gh = { issue: [], tokens: new Set(), revoked: new Set(), revokeCalls: [], grantCalls: [] };
 const before = globalThis.fetch;
 globalThis.fetch = async (input, init = {}) => {
   const url = String((input && input.url) || input);
@@ -48,6 +48,12 @@ globalThis.fetch = async (input, init = {}) => {
     gh.revokeCalls.push({ client: revoke[1], auth: headers.get("authorization"), token: access_token });
     if (!gh.tokens.has(access_token) || gh.revoked.has(access_token)) return new Response(null, { status: 404 });
     gh.revoked.add(access_token);
+    return new Response(null, { status: 204 });
+  }
+  // The whole grant (every token Krate's OAuth app gave the person): only
+  // an account deletion asks for that. Recorded so a test can say so.
+  if (/^https:\/\/api\.github\.com\/applications\/[^/]+\/grant$/.test(url) && (init.method || "GET") === "DELETE") {
+    gh.grantCalls.push(JSON.parse(init.body).access_token);
     return new Response(null, { status: 204 });
   }
   return before(input, init);
@@ -154,6 +160,43 @@ test("signing one session out ends it: the hub refuses its token from then on", 
   const aId = (await list(env, a)).body.sessions[0].id;
   assert.strictEqual((await hit(env, "DELETE", `/account/sessions/${aId}`, { token: a })).status, 200);
   assert.strictEqual((await list(env, a)).status, 401);
+});
+
+/* K-1552: Sign out on the web (Studio's account_logout, the account page's
+ * button) ends the session it signs out, on the hub, by the id it works
+ * out from its own token: the first 16 hex of its SHA-256, the id the list
+ * shows. It must work for a sign-in the index does not list yet (KV's list
+ * lags a minute), and a GitHub one ends that one token at GitHub, never
+ * Krate's whole grant: the person's other GitHub sign-ins, the desktop
+ * app's among them, stay. */
+test("signing out on the web ends this session on the hub: its token is refused after, the others stay", async () => {
+  const webId = (token) => tokenHash(token).slice(0, 16);
+  const env = orgEnv({ GITHUB_CLIENT_SECRET: "gh-secret", KEY_WRAP_SECRET: "wrap-secret" });
+
+  // An email sign-in, so fresh the index does not list it yet.
+  const tab = await emailSignIn(env, "ana@corp.example", CHROME_MAC);
+  const phone = await emailSignIn(env, "ana@corp.example", SAFARI_IPHONE);
+  const userId = sessionUserOf(env, tab);
+  env._kv.delete(indexKeyOf(userId, tab));
+  assert.strictEqual((await hit(env, "GET", "/me", { token: tab })).status, 200, "signed in before");
+  const out = await hit(env, "DELETE", `/account/sessions/${webId(tab)}`, { token: tab });
+  assert.deepStrictEqual([out.status, out.body], [200, { ok: true }]);
+  assert.strictEqual((await hit(env, "GET", "/me", { token: tab })).status, 401, "a copied token stops working");
+  assert.strictEqual((await hit(env, "GET", "/orgs", { token: tab })).status, 401);
+  assert.ok(!env._kv.has(sessionKeyOf(tab)), "the session is gone from the hub");
+  assert.strictEqual((await hit(env, "GET", "/me", { token: phone })).status, 200, "the phone stays signed in");
+
+  // A GitHub sign-in: that one token is revoked at GitHub; the grant is not.
+  const web = await githubSignIn(env, "gho_web_signout", CHROME_MAC);
+  const desktop = await githubSignIn(env, "gho_desktop_stays", FIREFOX_WIN);
+  assert.strictEqual((await hit(env, "GET", "/me", { token: web })).status, 200);
+  const grants = gh.grantCalls.length;
+  const gone = await hit(env, "DELETE", `/account/sessions/${webId(web)}`, { token: web });
+  assert.deepStrictEqual([gone.status, gone.body], [200, { ok: true }]);
+  assert.strictEqual(gh.revokeCalls.at(-1).token, web, "GitHub was asked to end this token");
+  assert.strictEqual(gh.grantCalls.length, grants, "and not Krate's whole grant");
+  assert.strictEqual((await hit(env, "GET", "/me", { token: web })).status, 401, "a copied GitHub token stops working on the hub");
+  assert.strictEqual((await hit(env, "GET", "/me", { token: desktop })).status, 200, "the desktop's GitHub sign-in stays");
 });
 
 test("signing out everywhere else keeps this session and ends the rest", async () => {

@@ -509,6 +509,42 @@ function forgetThePerson({ inFlight = true } = {}) {
     try { if (tab) tab.removeItem(k); } catch (e) {}
   }
 }
+/* The id the hub shows a sign-in by (account-sessions.js sessionId): the
+ * first 16 hex of its token's SHA-256. It names the session and cannot be
+ * turned back into the token. */
+async function sessionIdOf(token) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(token)));
+  return [...new Uint8Array(digest)].slice(0, 8).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+/* Signing out ends the sign-in on the hub, not only in this browser
+ * (K-1552). Forgetting the token here left it working everywhere else: a
+ * copy of it (a shared computer, an extension, a synced profile) still
+ * signed in for the rest of its 90 days, though the privacy page says a
+ * sign-in lasts until you sign out. This asks the hub to end the session
+ * this token is, by its id, with the token itself as the proof. A GitHub
+ * sign-in ends that one token at GitHub; the person's other GitHub
+ * sign-ins, and Krate's place under their GitHub applications, stay.
+ *
+ * It never stands between the person and signing out: offline, a hub that
+ * does not answer within END_SESSION_WAIT_MS, a session already ended, or
+ * GitHub busy, and they are signed out here all the same, with nothing
+ * said; the session then ends at its own expiry. */
+const END_SESSION_WAIT_MS = 4000;
+async function endThisSignIn() {
+  if (!bridge.token) return;
+  let timer = null;
+  try {
+    const id = await sessionIdOf(bridge.token);
+    const stop = typeof AbortController === "function" ? new AbortController() : null;
+    if (stop) timer = setTimeout(() => stop.abort(), END_SESSION_WAIT_MS);
+    // keepalive: the page leaves for the front page right after.
+    await hub(`/account/sessions/${id}`, { method: "DELETE", keepalive: true, ...(stop ? { signal: stop.signal } : {}) });
+  } catch (e) {
+    // Signed out here regardless.
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 /* Whose the browser's copy is: a SHA-256 of the account's login, never the
  * login itself. A different account clears what the first one left. */
 async function claimForThisAccount(user) {
@@ -2086,14 +2122,15 @@ const COMMANDS = {
     return COMMANDS.login_browser();
   },
 
-  account_logout() {
+  async account_logout() {
+    // The hub first, while the token is still known (K-1552).
+    await endThisSignIn();
     bridge.token = null;
     bridge.me = null;
     try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
     // Their conversations, a key they pasted and the rest go with them
     // (K-1542); the free-app count for this browser stays.
     forgetThePerson();
-    return Promise.resolve();
   },
 
   /* ---- the free app ----------------------------------------------------- */

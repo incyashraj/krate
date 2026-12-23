@@ -345,6 +345,19 @@
     STUDIO_KEPT.concat(["krate_tok"]).forEach(function (k) { try { localStorage.removeItem(k); } catch (x) {} });
     STUDIO_TAB.forEach(function (k) { try { sessionStorage.removeItem(k); } catch (x) {} });
   }
+  // Signing out ends this sign-in on the hub too, as Studio's does
+  // (K-1552): a copy of the token stops working. Its id is what the
+  // sessions list shows, the first 16 hex of the token's SHA-256. Offline
+  // or slow (4 s), signed out here all the same; it ends at its expiry.
+  function endHere() {
+    if (!tok || !window.crypto || !crypto.subtle) return Promise.resolve();
+    var stop = typeof AbortController === "function" ? new AbortController() : null;
+    var timer = stop ? setTimeout(function () { stop.abort(); }, 4000) : null;
+    return crypto.subtle.digest("SHA-256", new TextEncoder().encode(tok)).then(function (d) {
+      var id = Array.prototype.map.call(new Uint8Array(d).slice(0, 8), function (b) { return ("0" + b.toString(16)).slice(-2); }).join("");
+      return fetch(HUB + "/account/sessions/" + id, { method: "DELETE", headers: { authorization: "Bearer " + tok }, keepalive: true, signal: stop ? stop.signal : undefined });
+    }).catch(function () {}).then(function () { if (timer) clearTimeout(timer); });
+  }
   function esc(s) { var d = document.createElement("i"); d.textContent = s == null ? "" : s; return d.innerHTML; }
   function when(t) { return new Date(t < 2e10 ? t * 1000 : t).toLocaleDateString(); }
   function showLogin() {
@@ -779,8 +792,10 @@
 
   $("signout").addEventListener("click", function (e) {
     e.preventDefault();
-    forgetHere();
-    showLogin();
+    endHere().then(function () {
+      forgetHere();
+      showLogin();
+    });
   });
 })();
 </script>

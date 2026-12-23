@@ -45,7 +45,7 @@ function grab(name) {
 const commands = ["account_status", "account_logout", "api_keys", "api_key_set", "api_key_forget"].map(grab).join(",\n");
 
 /// One tab: a page load runs the region once, as bridge.js does.
-function tab({ local = {}, session = {}, token = null, me = { user: { login: "alice" } } } = {}) {
+function tab({ local = {}, session = {}, token = null, me = { user: { login: "alice" } }, hubDown = false, hubHangs = false, waits = null } = {}) {
   const localStorage = local.getItem ? local : storage(local);
   const sessionStorage = session.getItem ? session : storage(session);
   const calls = [];
@@ -59,8 +59,26 @@ function tab({ local = {}, session = {}, token = null, me = { user: { login: "al
     TOKEN_KEY: "krate_tok",
     builderHealth: async () => ({ ok: true, agent: "anthropic" }),
     refuse: (m) => Promise.reject(new Error(m)),
+    AbortController,
+    // A hub that never answers: the give-up timer, run at once and noted.
+    setTimeout: waits ? (fn, ms) => { waits.push(ms); return setImmediate(fn); } : setTimeout,
+    clearTimeout: waits ? clearImmediate : clearTimeout,
     hub: async (path, opts = {}) => {
-      calls.push({ path, method: opts.method || "GET", body: opts.body ? JSON.parse(opts.body) : null });
+      // What the call carried, and what this browser still held when it went.
+      calls.push({
+        path,
+        method: opts.method || "GET",
+        body: opts.body ? JSON.parse(opts.body) : null,
+        bearer: ctx.bridge.token,
+        stored: localStorage.getItem("krate_tok"),
+        conversations: localStorage.getItem("krate-sessions"),
+        keepalive: Boolean(opts.keepalive),
+        signal: Boolean(opts.signal),
+      });
+      if (hubDown) throw Object.assign(new Error("Failed to fetch"), { status: 0 });
+      if (hubHangs) {
+        return new Promise((_, reject) => opts.signal && opts.signal.addEventListener("abort", () => reject(new Error("aborted"))));
+      }
       if (path === "/me") return ctx.me;
       if (path === "/keys" && !opts.method) return { keys: [] };
       return { ok: true };
@@ -154,6 +172,46 @@ const browsers = {
   console.log("ok  signing out clears the person's conversations, links, threads, name, email and key; the free-app count stays");
 }
 
+/* ---- signing out ends the sign-in on the hub (K-1552) --------------------- */
+{
+  // Forgetting the token here left it working everywhere else: a copy of
+  // it signed in for the rest of its 90 days.
+  const t = tab({ local: { ...theirs, ...browsers, "krate-owner": await sha("alice") }, token: "krs_alice" });
+  await t.COMMANDS.account_logout();
+  const ended = t.calls.filter((c) => c.method === "DELETE");
+  assert.deepEqual(ended.map((c) => c.path), [`/account/sessions/${(await sha("krs_alice")).slice(0, 16)}`],
+    "Sign out asks the hub to end this sign-in, by the id the sessions list shows");
+  assert.equal(ended[0].bearer, "krs_alice", "with the token itself as the proof");
+  assert.equal(ended[0].stored, "krs_alice", "before the token is forgotten here");
+  assert.ok(ended[0].conversations, "and before the person's things are cleared");
+  assert.ok(ended[0].keepalive, "the call outlives the page leaving for the front page");
+  assert.equal(t.localStorage.getItem("krate_tok"), null, "then the token is forgotten");
+  assert.equal(t.localStorage.getItem("krate-sessions"), null, "and their conversations with it");
+  console.log("ok  signing out asks the hub to end this sign-in, then forgets it here");
+}
+{
+  // Offline, or the hub refuses: signed out here all the same, nothing thrown.
+  const t = tab({ local: { ...theirs, ...browsers }, token: "krs_alice", hubDown: true });
+  await t.COMMANDS.account_logout();
+  assert.equal(t.calls.filter((c) => c.method === "DELETE").length, 1, "it tried");
+  assert.equal(t.ctx.bridge.token, null);
+  assert.deepEqual(t.localStorage.keys(), Object.keys(browsers).sort(), "and signed out here regardless");
+
+  // A hub that never answers: given up on after a few seconds.
+  const waits = [];
+  const slow = tab({ local: { ...theirs, ...browsers }, token: "krs_alice", hubHangs: true, waits });
+  await slow.COMMANDS.account_logout();
+  assert.equal(waits.length, 1);
+  assert.ok(waits[0] > 0 && waits[0] <= 5000, `gives up within five seconds (${waits[0]} ms)`);
+  assert.equal(slow.localStorage.getItem("krate_tok"), null, "then signs out here");
+
+  // Signed out already: nothing to end.
+  const none = tab({ local: { ...browsers } });
+  await none.COMMANDS.account_logout();
+  assert.equal(none.calls.length, 0, "no token, no call");
+  console.log("ok  offline, refused or slow, signing out still signs out here, quietly");
+}
+
 /* ---- another account signing in over the first --------------------------- */
 {
   // alice left without signing out (a new sign-in on the login page); bob
@@ -203,10 +261,66 @@ const browsers = {
     vm.createContext({ localStorage: local, sessionStorage: session }));
   assert.deepEqual(local.keys(), Object.keys(browsers).sort(), "the account page's sign-out leaves only the browser's things");
   assert.deepEqual(session.keys(), []);
-  for (const door of ['$("signout").addEventListener("click", function (e) {\n    e.preventDefault();\n    forgetHere();', "function done(result) {\n    forgetHere();"]) {
+  for (const door of ["function done(result) {\n    forgetHere();"]) {
     assert.ok(accountHtml.includes(door), `the account page calls forgetHere on: ${door.split("\n")[0]}`);
   }
   console.log("ok  the account page's sign-out and account deletion clear the same things");
+}
+
+/* ---- the account page's Sign out ends the sign-in on the hub (K-1552) ---- */
+{
+  const slice = (from, to) => {
+    const at = accountHtml.indexOf(from);
+    assert.ok(at > 0, `the account page has: ${from}`);
+    return accountHtml.slice(at, accountHtml.indexOf(to, at) + to.length);
+  };
+  const forgetFn = slice("function forgetHere()", "\n  }\n");
+  const endFn = slice("function endHere()", "\n  }\n");
+  const button = slice('$("signout").addEventListener("click"', "\n  });\n");
+  const STUDIO = `var STUDIO_KEPT = ${JSON.stringify(vm.runInContext("[...PERSON_KEPT, ...IN_FLIGHT_KEPT]", tab().ctx))}; var STUDIO_TAB = ${JSON.stringify(vm.runInContext("[...PERSON_TAB, ...IN_FLIGHT_TAB]", tab().ctx))};`;
+  async function press({ down = false } = {}) {
+    const local = storage({ ...theirs, ...browsers });
+    const session = storage({ krate_return: "{}" });
+    const fetched = [];
+    let clicked = null;
+    let shown = 0;
+    const ctx = vm.createContext({
+      localStorage: local,
+      sessionStorage: session,
+      window: { crypto: webcrypto },
+      crypto: webcrypto,
+      TextEncoder,
+      AbortController,
+      setTimeout,
+      clearTimeout,
+      HUB: "https://hub.krate.tech",
+      tok: local.getItem("krate_tok"),
+      $: () => ({ addEventListener: (_, fn) => { clicked = fn; } }),
+      showLogin: () => { shown += 1; },
+      fetch: async (url, opts = {}) => {
+        fetched.push({ url, method: opts.method, auth: opts.headers && opts.headers.authorization, stored: local.getItem("krate_tok"), keepalive: Boolean(opts.keepalive) });
+        if (down) throw new TypeError("Failed to fetch");
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+    });
+    vm.runInContext(`${STUDIO}\n${forgetFn}\n${endFn}\n${button}`, ctx);
+    assert.ok(clicked, "Sign out has its handler");
+    clicked({ preventDefault() {} });
+    for (let i = 0; i < 50 && !shown; i += 1) await new Promise((r) => setImmediate(r));
+    return { local, session, fetched, shown };
+  }
+  const id = (await sha("krs_alice")).slice(0, 16);
+  const ok = await press();
+  assert.deepEqual(ok.fetched.map((f) => [f.method, f.url, f.auth]), [["DELETE", `https://hub.krate.tech/account/sessions/${id}`, "Bearer krs_alice"]],
+    "the account page's Sign out asks the hub to end this sign-in");
+  assert.equal(ok.fetched[0].stored, "krs_alice", "before forgetting it");
+  assert.ok(ok.fetched[0].keepalive);
+  assert.equal(ok.shown, 1, "then shows the sign-in");
+  assert.deepEqual(ok.local.keys(), Object.keys(browsers).sort(), "and clears what Studio's sign-out clears");
+  const down = await press({ down: true });
+  assert.equal(down.shown, 1, "offline, it signs out all the same");
+  assert.deepEqual(down.local.keys(), Object.keys(browsers).sort());
+  console.log("ok  the account page's Sign out ends the sign-in on the hub first, and signs out here even offline");
 }
 
 console.log("OK -- a pasted key stays out of localStorage, and signing out takes the person's things with it");
