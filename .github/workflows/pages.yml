@@ -55,6 +55,8 @@ on:
       - "scripts/build-policy-templates.py"
       - "scripts/test-inline-scripts.mjs"
       - "scripts/test-studio-redesign.mjs"
+      - "scripts/check-studio-hooks.mjs"
+      - "scripts/studio-ui-hooks.json"
       - "scripts/install.sh"
       - "scripts/install.ps1"
       # Studio's own interface IS the web Studio: the build copies
@@ -554,6 +556,10 @@ jobs:
           node cloud/site/site-test.mjs
           node scripts/test-studio-redesign.mjs --self-test
           node scripts/test-studio-redesign.mjs
+          # Every id, command, event and class Studio's scripts rely on is
+          # still in the page. It ran only in site-gate.sh, so it sat red on
+          # main for four lost hooks with nothing to say so (K-1534).
+          node scripts/check-studio-hooks.mjs
           python3 scripts/site_kit.py --self-test
           python3 scripts/site_kit.py --check
           python3 scripts/ensure-touch-targets.py --self-test
