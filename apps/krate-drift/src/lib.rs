@@ -463,6 +463,12 @@ struct Game {
     /// Finishing order, filled as cars cross the line for the last time.
     order: Vec<usize>,
     best_lap: f32,
+    /// The fastest lap this person has ever driven, on any of their devices,
+    /// kept in `store.kv` (K-1250). A best kept only in memory was gone the
+    /// moment the window closed, and every game made from Drift learned it.
+    record_lap: f32,
+    /// Whether this race set `record_lap`.
+    new_record: bool,
     last_lap_at: f32,
     /// Camera state, smoothed rather than snapped to the car.
     cam: [f32; 3],
@@ -493,6 +499,8 @@ impl Game {
             cars,
             order: Vec::with_capacity(FIELD),
             best_lap: 0.0,
+            record_lap: 0.0,
+            new_record: false,
             last_lap_at: 0.0,
             cam: [0.0, 40.0, 0.0],
             cam_look: [0.0, 0.0, 0.0],
@@ -523,6 +531,7 @@ impl Game {
         self.order.clear();
         self.race_t = 0.0;
         self.best_lap = 0.0;
+        self.new_record = false;
         self.last_lap_at = 0.0;
         self.shake = 0.0;
         self.countdown_step = -1;
@@ -1241,6 +1250,14 @@ fn build_text(g: &Game, win: u64, ui: &mut Ui) {
                 best.push_str("BEST LAP  ");
                 text_hud::push_time(g.best_lap, &mut best);
             }
+            // And the fastest lap ever driven, kept between races.
+            let mut record = String::new();
+            if g.new_record {
+                record.push_str("NEW RECORD");
+            } else if g.record_lap > 0.0 {
+                record.push_str("RECORD  ");
+                text_hud::push_time(g.record_lap, &mut record);
+            }
 
             let mut lines: Vec<(&str, bool)> = Vec::with_capacity(rows.len() + 3);
             lines.push((&a, true));
@@ -1251,6 +1268,9 @@ fn build_text(g: &Game, win: u64, ui: &mut Ui) {
             if !best.is_empty() {
                 lines.push(("", false));
                 lines.push((&best, true));
+            }
+            if !record.is_empty() {
+                lines.push((&record, false));
             }
             ui.centre(win, &lines);
             if sin_approx(g.phase_t * 3.0) > -0.1 {
@@ -1823,6 +1843,11 @@ impl krate::Guest for Component {
         };
 
         let mut g = Game::new(&track);
+        // The automated runs neither read nor write the record: their laps
+        // are staged, and their picture must not depend on who ran them.
+        if !quick && !auto {
+            g.record_lap = load_record();
+        }
         let mut hud = Hud::new();
 
         // Frame timing, measured from the clock rather than assumed, and with
@@ -2218,6 +2243,11 @@ impl krate::Guest for Component {
                     if g.best_lap == 0.0 || lap_time < g.best_lap {
                         g.best_lap = lap_time;
                     }
+                    // Only a lap the person drove is a record: never the
+                    // attract demo, nor a run that drives itself.
+                    if !g.demo && !auto && !quick {
+                        bank_record(&mut g, lap_time);
+                    }
                 }
                 if g.phase == Phase::Racing && g.cars[0].finished {
                     g.phase = Phase::Finished;
@@ -2428,3 +2458,45 @@ impl krate::Guest for Component {
 }
 
 krate::export!(Component);
+
+// ------------------------------------------------------------------
+// The record lap, kept in store.kv
+// ------------------------------------------------------------------
+
+/// Where the record lap is kept: whole milliseconds as decimal text, so a
+/// sync conflict card shows a number a person can read.
+const RECORD_KEY: &str = "best-lap-ms";
+
+/// The record lap saved on this or any of the person's devices, in seconds;
+/// 0 when nothing is saved yet or the store is not granted.
+fn load_record() -> f32 {
+    let Ok(Some(bytes)) = krate::store::get(RECORD_KEY) else {
+        return 0.0;
+    };
+    let mut ms = 0u32;
+    for b in bytes.iter() {
+        if !b.is_ascii_digit() {
+            return 0.0;
+        }
+        ms = ms.saturating_mul(10).saturating_add((b - b'0') as u32);
+    }
+    ms as f32 / 1000.0
+}
+
+/// Keep `lap` if it beats the record. Re-reads the store first, so a faster
+/// lap another device synced in meanwhile is never overwritten, and writes
+/// nothing when the record stands.
+fn bank_record(g: &mut Game, lap: f32) {
+    if !(lap.is_finite() && lap > 0.0) {
+        return;
+    }
+    let stored = load_record();
+    if stored > 0.0 && (g.record_lap == 0.0 || stored < g.record_lap) {
+        g.record_lap = stored;
+    }
+    if g.record_lap == 0.0 || lap < g.record_lap {
+        g.record_lap = lap;
+        g.new_record = true;
+        let _ = krate::store::set(RECORD_KEY, u64_str((lap * 1000.0) as u64).as_bytes());
+    }
+}

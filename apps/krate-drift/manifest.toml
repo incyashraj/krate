@@ -19,3 +19,8 @@ required = true
 cap = "io.args"
 rationale = "Read the quick-run and bench flags"
 required = true
+
+[[capabilities]]
+cap = "store.kv"
+rationale = "Remember your fastest lap, on every device you sign in on"
+required = false

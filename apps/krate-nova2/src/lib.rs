@@ -8,6 +8,10 @@
 //!
 //! no_std, fixed-capacity entity pools, assets read as raw RGBA (no in-guest
 //! decoder), so the whole thing imports only krate:*.
+//!
+//! The best score is kept in `store.kv` (`best-score`), read at start and
+//! written once when the run ends with a new best, so it outlives the window
+//! and follows the person to every device they sign in on (K-1250).
 
 #![no_std]
 
@@ -107,6 +111,8 @@ struct World {
     py: f32,
     p_angle: f32,
     score: u32,
+    /// The best score on any of this person's devices, from `store.kv`.
+    best: u32,
     lives: i32,
     enemies: [Enemy; MAX_ENEMIES],
     bullets: [Bullet; MAX_BULLETS],
@@ -125,6 +131,7 @@ impl World {
             py: HEIGHT - 90.0,
             p_angle: 0.0,
             score: 0,
+            best: 0,
             lives: 3,
             enemies: [Enemy {
                 x: 0.0,
@@ -257,6 +264,11 @@ impl krate::Guest for Component {
         let frame_cap = if quick { QUICK_FRAMES } else { u32::MAX };
 
         let mut w = World::new();
+        // The quick run neither reads nor writes the best: its score is
+        // staged, and its picture must not depend on who ran it.
+        if !quick {
+            w.best = load_best();
+        }
 
         // Quick mode: stage a lively frame -- some enemies already descending,
         // a few bullets in flight -- so the first captured shot shows action.
@@ -300,6 +312,10 @@ impl krate::Guest for Component {
             }
         }
 
+        // Kept once, as the run ends: the ship is gone or the window closed.
+        if !quick {
+            bank_best(&mut w);
+        }
         let _ = out.write(b"nova2:ok\n");
         let _ = out.write(b"score:");
         let _ = out.write(u32_bytes(w.score, &mut [0u8; 12]));
@@ -486,6 +502,26 @@ fn draw_hud(canvas: u64, w: &World) -> Result<(), gfx::GfxError> {
         12.0,
         color(0.55, 0.7, 0.9, 1.0),
     )?;
+    // The best so far, under the score, once one has been kept.
+    if w.best > 0 {
+        let mut line = [0u8; 20];
+        let mut n = 0;
+        for b in b"BEST  ".iter().chain(u32_bytes(w.best.max(w.score), &mut [0u8; 12]).iter()) {
+            if let Some(slot) = line.get_mut(n) {
+                *slot = *b;
+                n += 1;
+            }
+        }
+        if let Some(txt) = line.get(..n).and_then(|t| core::str::from_utf8(t).ok()) {
+            canvas2d::draw_text(
+                canvas,
+                txt,
+                gfx::Point { x: 18.0, y: 76.0 },
+                12.0,
+                color(1.0, 0.8, 0.35, 1.0),
+            )?;
+        }
+    }
     // Lives as small cyan bars top-right.
     let mut i = 0i32;
     while i < w.lives {
@@ -572,3 +608,34 @@ fn u32_bytes(value: u32, buf: &mut [u8; 12]) -> &[u8] {
 }
 
 krate::export!(Component);
+
+/// Where the best score is kept, as decimal text so a sync conflict card
+/// shows a number a person can read.
+const BEST_KEY: &str = "best-score";
+
+/// The best score saved on this or any of the person's devices; 0 when
+/// nothing is saved yet or the store is not granted.
+fn load_best() -> u32 {
+    let Ok(Some(bytes)) = krate::store::get(BEST_KEY) else {
+        return 0;
+    };
+    let mut n = 0u32;
+    for b in bytes.iter() {
+        if !b.is_ascii_digit() {
+            return 0;
+        }
+        n = n.saturating_mul(10).saturating_add((b - b'0') as u32);
+    }
+    n
+}
+
+/// Keep this run's score if it beats the best. Re-reads the store first, so
+/// a better score another device synced in meanwhile is never overwritten,
+/// and writes nothing when the best stands.
+fn bank_best(w: &mut World) {
+    w.best = w.best.max(load_best());
+    if w.score > w.best {
+        w.best = w.score;
+        let _ = krate::store::set(BEST_KEY, u32_bytes(w.score, &mut [0u8; 12]));
+    }
+}
