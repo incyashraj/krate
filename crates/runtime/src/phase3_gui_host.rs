@@ -418,6 +418,11 @@ pub struct Phase3GuiHost {
     /// keeps running forever when someone alt-tabs mid-stride: the release
     /// went to another window and never arrives.
     held_keys: std::cell::RefCell<std::collections::BTreeSet<String>>,
+    /// Keys a task step gives, handed to the next drain beside the native
+    /// backend's own samples. A task's `hold` goes here rather than straight
+    /// into the queue so it takes the path a real keyboard does: held for
+    /// `key-held` while down, let go after (K-1248).
+    task_keys: std::cell::RefCell<Vec<krate_adapter_common::ui::RawKeySample>>,
     /// When the person last pressed their own copy or cut keystroke: for a
     /// moment after it the app may put text on the clipboard once without
     /// `ui.clipboard:write`, as a browser allows during a keystroke (K-1190).
@@ -862,6 +867,7 @@ impl Phase3GuiHost {
             next_kept_image: std::cell::Cell::new(1),
             gamepads: std::cell::RefCell::new(crate::gamepad::Gamepads::new()),
             held_keys: std::cell::RefCell::new(std::collections::BTreeSet::new()),
+            task_keys: std::cell::RefCell::new(Vec::new()),
             copy_keystroke: std::cell::Cell::new(None),
             scenes: std::cell::RefCell::new(std::collections::BTreeMap::new()),
             gpu: Default::default(),
@@ -2994,15 +3000,17 @@ impl Phase3GuiHost {
             if let Some((axis, _, _)) = stick {
                 self.gamepads.borrow_mut().stand_in_tilt(&axis, 0.0);
             }
-            // A held key is let go when its time is up, before the next step.
+            // A held key is let go when its time is up, before the next step,
+            // as a real keyboard's release: `key-held` answers false from here.
             if let Some((key, _)) = held {
-                let _ = self
-                    .dispatcher()
-                    .route_key_event(crate::phase3_ui::KeyRouteRequest {
+                self.task_keys
+                    .borrow_mut()
+                    .push(krate_adapter_common::ui::RawKeySample {
                         window,
                         key,
                         pressed: false,
                         modifiers: Default::default(),
+                        text: None,
                     });
             }
             if let Some(driver) = self.usability.as_mut() {
@@ -3324,15 +3332,20 @@ impl Phase3GuiHost {
                 })
                 && route(x1, y1, Some(press_button), false)
         } else if let Some(Ok((key, _))) = step.held_key() {
-            // Pressed now; released when the step has settled (above).
-            dispatcher
-                .route_key_event(crate::phase3_ui::KeyRouteRequest {
+            // Pressed now, as a real keyboard's sample: the next drain marks
+            // it held for `key-held` and queues its key event (K-1248). Before,
+            // only the event was queued, so a game polling held keys never saw
+            // it. Released when the step has settled (above).
+            self.task_keys
+                .borrow_mut()
+                .push(krate_adapter_common::ui::RawKeySample {
                     window,
                     key,
                     pressed: true,
                     modifiers: Default::default(),
-                })
-                .is_ok()
+                    text: None,
+                });
+            true
         } else if let Some((key, chord)) = step.key_chord() {
             let modifiers = chord_modifiers(chord.shift, chord.primary, chord.alt);
             [true, false].iter().all(|&pressed| {
@@ -4254,7 +4267,12 @@ impl Phase3GuiHost {
 
         // Attach keyboard focus to raw key samples and queue portable
         // key/text events. Raw samples never enter the queue directly.
-        for sample in dispatcher.drain_raw_key_input() {
+        let task_keys = std::mem::take(&mut *self.task_keys.borrow_mut());
+        for sample in dispatcher
+            .drain_raw_key_input()
+            .into_iter()
+            .chain(task_keys)
+        {
             // Held-key state updates from the raw sample rather than the
             // queued event, so a key is held the moment it goes down even if
             // the app never drains the queue -- a game polling `key-held` in a
@@ -10241,6 +10259,65 @@ mod tests {
             steps: vec![step("hold", "w"), step("expect_text", "x")],
         };
         assert!(bad.validate().unwrap_err().contains("key milliseconds"));
+    }
+
+    /// K-1248: a game that never waits and only polls `key-held` sees a
+    /// task's `hold` as held for the step's time and let go after it. Before,
+    /// the hold only queued a key event, `key-held` answered false all
+    /// through it, and Nova scored 0 under `hold = "Space 5000"`.
+    #[test]
+    fn a_game_polling_key_held_sees_a_task_hold_for_its_time() {
+        let task = crate::usability::Task {
+            name: "fire".to_string(),
+            steps: vec![
+                step("hold", "Space 600"),
+                step("wait_ms", "300"),
+                step("expect_no_text", "a crash dialog"),
+            ],
+        };
+        let mut host = host_with_labelled_button("Play", task_plan(task));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut first_held = None;
+        let mut last_held = None;
+        let mut held_after_release = false;
+        let report = loop {
+            // A frame: poll once, then read the held keys, as Nova does.
+            let _ = ui::events::Host::poll(&mut host).expect("poll call");
+            let held =
+                ui::events::Host::key_held(&mut host, "Space".to_string()).expect("key-held call");
+            let now = std::time::Instant::now();
+            let done = host.usability_report().expect("a plan").task_steps_done;
+            if held {
+                first_held.get_or_insert(now);
+                last_held = Some(now);
+                if done >= 1 {
+                    held_after_release = true;
+                }
+            }
+            let report = host.usability_report().expect("a plan");
+            if report.task.is_some() || now > deadline {
+                break report;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        };
+        assert_eq!(
+            report.task,
+            Some(crate::usability::Observation::Held),
+            "{report:?}"
+        );
+        let (first, last) = (
+            first_held.expect("key-held saw Space held during the hold step"),
+            last_held.expect("held"),
+        );
+        assert!(
+            last.duration_since(first) >= std::time::Duration::from_millis(500),
+            "Space stays held for the step's time: {:?}",
+            last.duration_since(first)
+        );
+        assert!(
+            !held_after_release,
+            "Space is let go when the hold step ends"
+        );
     }
 
     /// IC-937: a driven headless run holds the pointer when the app asks, and
