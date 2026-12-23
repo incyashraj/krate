@@ -731,10 +731,15 @@ export default {
       if (request.method === "PUT" && pathname.startsWith("/share/")) {
         return cors(await sharePut(request, pathname.slice(7), env));
       }
-      // One pixel-free page view. No cookie, no id, no query string, no
-      // referrer: the page name and the day, and nothing else. That is
-      // enough to answer "how many people visited krate.tech", which is the
-      // number that matters before a launch, and it cannot identify anyone.
+      // One pixel-free page view (noteView): the page path, the name of the
+      // site the visitor came from (never its full address), the day, the
+      // country Cloudflare reports, whether it looks like a crawler, for a
+      // download the system picked, and a daily visitor code -- a one-way
+      // scramble of the connection, the browser and the day with a secret
+      // only this worker holds, so people count once a day and visits
+      // cannot be linked across days. No cookie, no query string, and the
+      // address itself is never kept. The privacy page says the same
+      // (docs/landing/privacy/index.html, "The website"); keep them in step.
       if (request.method === "POST" && pathname === "/view") {
         try {
           const body = await request.json();
