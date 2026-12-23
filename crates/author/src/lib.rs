@@ -397,6 +397,13 @@ pub fn skeleton(name: &str, sdk_prefix: &str, world: Skeleton) -> Result<Generat
 /// waiting `if quick { 20 } else { 600 }` rounds: every generated app started
 /// as a desktop-only layout that closed itself after thirty seconds -- the
 /// exact shape `bounded_interactive_loop` refuses.
+///
+/// Then it drew fixed light colours, fixed 13-point text and told the screen
+/// reader nothing, so every app that started from it failed check-app's
+/// screens stage before the AI had written a line: "a screen reader hears
+/// nothing" and "the screen stays 98% bright when the phone is in dark mode"
+/// (K-1106). It now takes its colours and sizes from `screen.look`, redraws
+/// on `ThemeChanged`, and says each frame with `Said`.
 fn gui_skeleton_source() -> String {
     // Kept deliberately small and heavily commented: the comments are the
     // agent's in-file guide to the shape it must keep (the SDK's `krate::ui`,
@@ -405,11 +412,14 @@ fn gui_skeleton_source() -> String {
     r####"//! A minimal Krate GUI skeleton. Replace the content with the real app.
 //!
 //! The same app opens on a phone held upright, a phone turned sideways, a
-//! tablet and a desktop window, and `krate check-app` runs it on each. So the
-//! layout comes from the screen in front of it (`Screen::of`), never from
-//! one device's numbers: keep that shape, the `quick` check and
-//! `krate::export!`, and build the requested app inside it. Read
-//! KRATE_AUTHORING.md first, then run `krate check-app .` until it prints OK.
+//! tablet and a desktop window, in light and dark mode, at whatever text size
+//! the person chose, and with a screen reader on. `krate check-app` runs it on
+//! each. So the layout comes from the screen in front of it (`Screen::of`),
+//! the colours and text sizes from how the person asked things to look
+//! (`screen.look`), and every frame tells the screen reader what it shows
+//! (`Said`). Keep that shape, the `quick` check and `krate::export!`, and build
+//! the requested app inside it. Read KRATE_AUTHORING.md first, then run
+//! `krate check-app .` until it prints OK.
 
 // A Krate guest is no_std: the SDK owns the allocator, the panic handler, and
 // the mem intrinsics, so nothing here can pull std's latent `wasi:*` imports.
@@ -421,16 +431,11 @@ use alloc::format;
 use alloc::vec::Vec;
 use krate::bindings::krate::io::args;
 use krate::gfx::{canvas2d, types as gfx};
-use krate::layout::{Rect, Screen};
+use krate::layout::{Rect, Said, Screen};
 use krate::ui::{events, tree, types, window};
 
 const ROOT_ID: u64 = 1;
 const CANVAS_ID: u64 = 2;
-
-const BG: gfx::Color = gfx::Color { r: 0.98, g: 0.98, b: 0.99, a: 1.0 };
-const INK: gfx::Color = gfx::Color { r: 0.07, g: 0.07, b: 0.08, a: 1.0 };
-const MUTED: gfx::Color = gfx::Color { r: 0.50, g: 0.50, b: 0.54, a: 1.0 };
-const CARD: gfx::Color = gfx::Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
 
 fn node(id: u64, parent: Option<u64>, kind: types::WidgetKind) -> types::WidgetNode {
     types::WidgetNode {
@@ -465,6 +470,7 @@ fn style(weight: u16) -> gfx::TextStyle {
 
 /// Everything the app shows, and where its tappable things were drawn.
 struct App {
+    win: u64,
     canvas: u64,
     screen: Screen,
     scroll: f32,
@@ -479,34 +485,54 @@ impl App {
     fn draw(&mut self) {
         let c = self.canvas;
         let s = self.screen;
+        // Colours follow dark mode and more contrast; every size goes through
+        // `look.text` (or `s.body()`, which already does), so larger text
+        // really is larger.
+        let look = s.look;
+        let colors = look.palette();
+        let mut said = Said::new();
         self.hits.clear();
         // The background fills the whole window; text and controls stay
         // inside the safe area (clear of a phone's notch, home bar and the
         // close button Krate draws).
-        let _ = canvas2d::clear(c, BG);
+        let _ = canvas2d::clear(c, colors.background);
         let mut area = s.safe_area().inset(0.0, 20.0, 0.0, 20.0);
-        let title = area.take_top(if s.short() { 48.0 } else { 72.0 });
-        let size = if s.compact() { 32.0 } else { 28.0 };
-        let _ = canvas2d::draw_text_styled(c, "Replace me", gfx::Point { x: title.x, y: title.bottom() - 14.0 }, size, INK, style(800));
+        let size = look.text(if s.compact() { 32.0 } else { 28.0 });
+        let hint_size = look.text(13.0);
+        let title = area.take_top(if s.short() { 20.0 } else { 36.0 } + size * 1.3);
+        let header = area.take_top(hint_size * 1.6 + 12.0);
+        let heading = "Replace me";
+        let _ = canvas2d::draw_text_styled(c, heading, gfx::Point { x: title.x, y: title.bottom() - size * 0.3 }, size, colors.ink, style(800));
+        said.heading(Rect::new(title.x, title.bottom() - size * 1.3, title.w, size * 1.3), heading);
+        let hint = "Tap a row";
+        let _ = canvas2d::draw_text_styled(c, hint, gfx::Point { x: header.x, y: header.y + hint_size * 1.2 }, hint_size, colors.muted, style(500));
+        said.text(Rect::new(header.x, header.y, header.w, hint_size * 1.6), hint);
 
-        // A list that scrolls: rows at least `s.tap()` tall, laid out in as
-        // many columns as the width takes (one on a phone held upright).
+        // A list that scrolls: rows at least `s.tap()` tall and tall enough
+        // for the text in them, laid out in as many columns as the width
+        // takes (one on a phone held upright).
         self.view_h = area.h;
         let _ = canvas2d::set_clip(c, area.x, area.y, area.w, area.h);
         let page = Rect { y: area.y - self.scroll, ..area };
-        let cells = page.grid(12, 280.0, s.tap() + 20.0, 12.0);
+        let row_h = s.tap().max(s.body() * 1.5) + 20.0;
+        let cells = page.grid(12, 280.0, row_h, 12.0);
         for (i, cell) in cells.iter().enumerate() {
-            let card = if self.chosen == Some(i) { gfx::Color { r: 0.90, g: 0.93, b: 1.0, a: 1.0 } } else { CARD };
+            let chosen = self.chosen == Some(i);
+            let (card, ink) = if chosen { (colors.accent, colors.on_accent) } else { (colors.surface, colors.ink) };
             let _ = canvas2d::fill_round_rect(c, r(*cell), gfx::CornerRadii { top_left: 12.0, top_right: 12.0, bottom_right: 12.0, bottom_left: 12.0 }, card);
             let line = format!("Row {}", i + 1);
-            let _ = canvas2d::draw_text_styled(c, &line, gfx::Point { x: cell.x + 16.0, y: cell.y + cell.h / 2.0 + 6.0 }, s.body(), INK, style(500));
+            let _ = canvas2d::draw_text_styled(c, &line, gfx::Point { x: cell.x + 16.0, y: cell.y + cell.h / 2.0 + s.body() * 0.35 }, s.body(), ink, style(500));
             self.hits.push((*cell, i));
+            // Only what is on screen is said: a row scrolled out of view
+            // cannot be double-tapped.
+            if cell.bottom() > area.y && cell.y < area.bottom() {
+                said.button(*cell, &line);
+            }
         }
         let _ = canvas2d::clear_clip(c);
         let bottom = cells.last().map(|cell| cell.bottom() + self.scroll).unwrap_or(area.y);
         self.content_h = bottom - area.y + 20.0;
-        let hint = "Tap a row";
-        let _ = canvas2d::draw_text_styled(c, hint, gfx::Point { x: title.x, y: title.bottom() + 2.0 }, 13.0, MUTED, style(500));
+        said.send(self.win);
     }
 }
 
@@ -524,6 +550,7 @@ impl krate::Guest for Component {
         let _ = tree::upsert_node(win, &node(CANVAS_ID, Some(ROOT_ID), types::WidgetKind::Canvas));
         let Ok(canvas) = canvas2d::bind(win, CANVAS_ID) else { return 33; };
         let mut app = App {
+            win,
             canvas,
             screen: Screen::of(win),
             scroll: 0.0,
@@ -552,8 +579,9 @@ impl krate::Guest for Component {
             }
             match events::wait(None) {
                 Some(types::Event::CloseRequested(_)) => return 0,
-                // A phone turned, a window resized: ask the screen again.
-                Some(types::Event::Resized(_)) => {
+                // A phone turned, a window resized, dark mode or the text
+                // size changed: ask the screen again.
+                Some(types::Event::Resized(_)) | Some(types::Event::ThemeChanged(_)) => {
                     app.screen = Screen::of(win);
                     dirty = true;
                 }
@@ -1534,6 +1562,31 @@ mod tests {
         // agent starts from a shape that passes the import check rather than
         // one that fails it the moment it does anything real.
         assert!(gui_lib.contains("#![no_std]"), "no_std GUI");
+        // check-app's screens stage runs every GUI app in dark mode at the
+        // largest text size with a screen reader on. A starter that ignores
+        // any of the three fails there before the AI writes a line, and
+        // every app built from it inherits the fault (K-1106). The proof is
+        // check-app itself, in the CLI test that creates from this
+        // skeleton; these name the three pieces so a quick test catches one
+        // being dropped.
+        for (piece, why) in [
+            ("look.palette()", "colours that follow dark mode"),
+            ("look.text(", "text at the person's size"),
+            ("Said::new()", "a screen reader hears the frame"),
+            ("said.send(", "the frame is told to the screen reader"),
+            ("Event::ThemeChanged", "a theme change redraws"),
+        ] {
+            assert!(
+                gui_lib.contains(piece),
+                "the GUI skeleton needs {why}: `{piece}`"
+            );
+        }
+        for fixed in ["const BG", "const INK", ", 13.0, "] {
+            assert!(
+                !gui_lib.contains(fixed),
+                "the GUI skeleton draws with a fixed `{fixed}` again, which check-app refuses in dark mode or at large text"
+            );
+        }
         assert!(
             !gui_lib.contains("std::alloc::"),
             "a no_std guest must allocate through `alloc`, not `std`"

@@ -4572,6 +4572,22 @@ fn create_with_an_agent_seam_builds_the_skeleton_and_refuses_to_call_it_authored
         lib.contains("Replace"),
         "the skeleton is a blank to fill in"
     );
+    // The blank must pass every stage of the check the AI is told to run
+    // until it prints OK -- screens and phone included. It passed create's
+    // own build/pack/verify while failing check-app's screens stage (no
+    // screen reader, no dark mode, fixed 13-point text), so every app that
+    // started from it began one repair round behind (K-1106).
+    let check = krate()
+        .arg("check-app")
+        .arg(&app_dir)
+        .output()
+        .expect("run check-app");
+    let check_out = String::from_utf8_lossy(&check.stdout);
+    let check_err = String::from_utf8_lossy(&check.stderr);
+    assert!(
+        check.status.success() && check_out.starts_with("OK"),
+        "the untouched starter must pass check-app: {check_out}{check_err}"
+    );
 }
 
 #[test]
