@@ -602,14 +602,30 @@ function paused(message) {
   wrap.querySelector("[data-close]").onclick = () => wrap.remove();
 }
 
+/* The page that adds Krate to Claude: any Claude chat, phones included, on
+ * the person's own Claude plan. Studio's wall offers it first too. */
+const CLAUDE_CONNECTOR_URL = "https://krate.tech/docs/pages/make-an-app-with-claude.html";
+
+/* The hub's words end "-- or add your own API key in Settings and keep going
+ * here", which is Studio's way on: this page has no Settings, so the clause
+ * sent people looking for a screen that is not here (K-1251). It is left out,
+ * and the ways that work from a phone are offered instead. */
+function wallWords(message) {
+  return String(message || "").replace(/\s*(--|\u2014)\s*or add your own API key in Settings[^.]*\./i, ".").trim();
+}
+
 function hitTheWall(message) {
   show("viewAsk");
+  const words = wallWords(message) || "Every app you have made is yours to keep, whatever happens next.";
   const wrap = sheet(`
     <h3>Your first app was on us</h3>
-    <p>${escapeHtml(message || "Every app you have made is yours to keep, whatever happens next.")}</p>
+    <p>${escapeHtml(words)}</p>
     <div class="rows">
+      <button class="row" id="goClaude">
+        <span><b>Keep going in Claude</b><small>Any Claude chat makes the next one, on your phone too, on your own Claude plan.</small></span>
+      </button>
       <button class="row" id="goStudio">
-        <span><b>Keep making in Studio</b><small>Free. Your own Claude or Codex does the writing, on your machine.</small></span>
+        <span><b>Keep making in Studio</b><small>Free. Your own Claude or Codex does the writing, on your computer.</small></span>
       </button>
     </div>
     <p class="note">Changes to your app and builds that fail never counted against you.</p>
@@ -617,6 +633,7 @@ function hitTheWall(message) {
   // "/studio/" with the slash: the Studio DOWNLOAD page. /app/ used to send
   // people to /open, which is the receive-an-app page and not where somebody
   // who wants to keep making should land.
+  wrap.querySelector("#goClaude").onclick = () => { location.href = CLAUDE_CONNECTOR_URL; };
   wrap.querySelector("#goStudio").onclick = () => { location.href = "/studio/"; };
   wrap.querySelector("[data-close]").onclick = () => wrap.remove();
 }

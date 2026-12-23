@@ -222,6 +222,8 @@ jobs:
           # sign-in the hub confirmed as theirs, and a second tab does not
           # write them back after a sign-out (K-1553).
           node docs/landing/studio/owner-paint-test.mjs
+          # /make's free-app wall offers ways on that work from it (K-1251).
+          node docs/landing/studio/make-wall-test.mjs
           # And that no Studio tab writes the person's app links, running
           # build, support threads, name or email back after a sign-out,
           # even before it hears of it (K-1559).
