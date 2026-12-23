@@ -18,6 +18,8 @@
 //     failed_log;
 //   - a tab gets the build service's own last readable lines through the
 //     bridge's watchJob, not only the ones its polls caught (K-1535);
+//   - the conversation's failure line never points at Details, which a
+//     phone's Chat screen does not have, and offers Try again (K-1536);
 //   - a build that then works clears the reason.
 //
 //   node docs/landing/studio/failure-details-test.mjs
@@ -188,6 +190,15 @@ const STDERR = [
   assert.equal(f.log, "/Users/someone/.krate/studio/logs/1-2-failed.log", "and remembered");
   assert.ok(s.saved.at(-1).failure && s.saved.at(-1).failure.log, "and saved with the log path");
 
+  // The conversation says it without sending anyone to Details (K-1536): on
+  // a phone the Chat screen has no Details, and the line is read back on any
+  // screen. It offers the Try again on the receipt above it instead.
+  const line = session.messages.at(-1);
+  assert.equal(line.kind, "fail", "the chat line is the failure");
+  assert.equal(line.body, "That build didn't come together. The generated code did not compile. Press Try again for another go, or say it another way.",
+    `the chat line says what happened and offers the fix:\n${line.body}`);
+  assert.ok(!/details/i.test(line.body), "and does not point at Details");
+
   // The card's fold shows the same cleaned lines, not a raw 400 characters.
   assert.equal(s.ids.failRaw.textContent, tail, "the card's fold is the cleaned tail");
 
@@ -263,6 +274,8 @@ const STDERR = [
   assert.ok(texts(kids[0]).includes("It got to step 3 of 4: testing it."), "a timed-out change says how far it got");
   assert.ok(texts(kids[0]).includes("The agent ran out of time. A retry resumes from the code already written."), "in its own words, minus the pointer to Details");
   assert.ok(texts(kids[1]).includes("Details"), "and the app it changes is still described below");
+  assert.equal(session.messages.at(-1).body, "That build didn't come together. The agent ran out of time. A retry resumes from the code already written.",
+    "a sentence that already offers the retry keeps it, without the Details part");
   console.log("ok  a failed change shows the reason above the app it was changing");
 }
 

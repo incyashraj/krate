@@ -3002,6 +3002,18 @@ function whyInDetails(why) {
   return kept.join(" ") || String(why || "");
 }
 
+/// The card's sentence as the conversation says it (K-1536): without the
+/// pointer to Details, and with the fix in its place. A phone's Chat screen
+/// has no Details (it is an unlabelled tab on the App screen), and the line
+/// is kept in the transcript and read back on any screen; the Try again it
+/// names sits on the receipt just above it.
+function whyInChat(why) {
+  const text = String(why || "");
+  if (!/\bdetails\b/i.test(text)) return text;
+  const said = whyInDetails(text);
+  return /try again|trying again|retry/i.test(said) ? said : `${said} Press Try again for another go, or say it another way.`;
+}
+
 /// The failure Details should show for a session, or null: never for a
 /// session whose new build is running (that build's own card is the news).
 function sessionFailure(s) {
@@ -3074,7 +3086,7 @@ function failBuild(why, request, raw) {
     // the Chat side: "that build didn't come together", with the why only
     // on the App side, a tap away that nothing pointed at. The words start
     // the same, so older readers of the line still recognise a failure.
-    sayTo(built, "KRATE", why === "stopped" ? "stopped" : `That build didn't come together. ${why}`);
+    sayTo(built, "KRATE", why === "stopped" ? "stopped" : `That build didn't come together. ${whyInChat(why)}`);
     // The failure is a recorded FACT on the message too, so replay can see
     // it even in a session file saved before failedRequest survived disk.
     const last = built && built.messages[built.messages.length - 1];

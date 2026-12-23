@@ -3279,6 +3279,9 @@ body:not(.light) .kr-beta { color: #b8a6ff; background: color-mix(in srgb, #a891
 
   /* Chat: the conversation and its bar fill the screen. */
   #viewSession[data-mob="chat"] .panel { display: none; }
+  /* The card's Try again is on the App screen here, so the newest failed
+     receipt keeps its own: the chat line under it names it (K-1536). */
+  #viewSession[data-mob="chat"] #thread .msg.vlatest.vbad .vchip .vact { display: inline-block; }
   #viewSession[data-mob="chat"] .thread { flex: 1 1 auto; min-height: 0; padding: 14px 14px 10px; }
   #viewSession .composer { padding: 6px 10px calc(8px + env(safe-area-inset-bottom)); }
 
