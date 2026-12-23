@@ -57,6 +57,25 @@ pub fn sign_out(kept: &Path, token: Option<&str>, hub: &str, user_agent: &str) {
     let _ = std::fs::remove_file(kept);
 }
 
+/// A sign-in over another one ends the one it replaced (K-1560): writing
+/// the new token over account.json left the old one working on the hub for
+/// good, with nothing on the phone that could end it any more. `was` is
+/// ended with its own token as the proof, so the new sign-in never can be;
+/// the same token again, or no earlier sign-in, ends nothing. It runs on its
+/// own thread, so the new sign-in never waits on the hub.
+pub fn end_replaced(
+    hub: &str,
+    was: Option<&str>,
+    now: &str,
+    user_agent: &str,
+) -> Option<std::thread::JoinHandle<()>> {
+    let was = was.filter(|was| !was.trim().is_empty() && *was != now)?;
+    let (hub, was, user_agent) = (hub.to_string(), was.to_string(), user_agent.to_string());
+    Some(std::thread::spawn(move || {
+        end_on_hub(&hub, &was, &user_agent)
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,5 +217,29 @@ mod tests {
             took < Duration::from_secs(10),
             "a silent hub held signing out for {took:?}"
         );
+    }
+
+    #[test]
+    fn signing_in_over_a_sign_in_ends_the_one_it_replaced() {
+        let (_dir, file) = kept_with("krs_k1560_now");
+        let (url, seen) = hub(Some(200), file.clone());
+        end_replaced(&url, Some("gho_k1560_was"), "krs_k1560_now", "Krate/test")
+            .expect("the old sign-in is ended")
+            .join()
+            .unwrap();
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 1, "{seen:?}");
+        assert!(
+            seen[0].line.starts_with(&format!(
+                "DELETE /account/sessions/{} ",
+                session_id("gho_k1560_was")
+            )),
+            "the replaced sign-in was not ended: {seen:?}"
+        );
+        assert_eq!(seen[0].authorization, "Bearer gho_k1560_was");
+        // Nothing to end: the same token, or no earlier sign-in.
+        assert!(end_replaced(&url, Some("krs_k1560_now"), "krs_k1560_now", "t").is_none());
+        assert!(end_replaced(&url, None, "krs_k1560_now", "t").is_none());
+        assert!(end_replaced(&url, Some(" "), "krs_k1560_now", "t").is_none());
     }
 }

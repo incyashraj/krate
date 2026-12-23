@@ -40,7 +40,7 @@ mod hub;
 // The sign-in kept on this phone (account.json). The Android home signs in
 // itself (Account.java); the rest of this file is the iPhone native
 // Player's, which includes it (crates/player-ios).
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
 #[allow(dead_code)]
 mod account;
 
