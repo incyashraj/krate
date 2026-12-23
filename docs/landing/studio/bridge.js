@@ -1581,7 +1581,13 @@ function watchJob(jobId, request, sessionId) {
         forgetRunningJob();
         // A failed build carries the engine's log, which Studio reads. A
         // build the SERVICE ended says so in its own sentence, kept whole.
-        if (job.state === "failed") return reject(new Error(job.error || "that build stopped"));
+        if (job.state === "failed") {
+          const failed = new Error(job.error || "that build stopped");
+          // The service's last readable lines, for Details (K-1535): this
+          // tab heard only the ones its polls happened to catch.
+          if (Array.isArray(job.tail)) failed.tail = job.tail.filter((l) => typeof l === "string");
+          return reject(failed);
+        }
         const said = new Error(job.error || (job.state === "expired"
           ? "The build service ended this build before it finished. Press Try again to make it again."
           : "The build service stopped this build. Press Try again to make it again."));

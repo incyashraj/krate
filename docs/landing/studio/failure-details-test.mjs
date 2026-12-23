@@ -16,6 +16,8 @@
 //   - a tab (the web Studio, same code) shows the lines it heard and the
 //     build service's sentence, offers no file, and the bridge answers
 //     failed_log;
+//   - a tab gets the build service's own last readable lines through the
+//     bridge's watchJob, not only the ones its polls caught (K-1535);
 //   - a build that then works clears the reason.
 //
 //   node docs/landing/studio/failure-details-test.mjs
@@ -296,7 +298,77 @@ const STDERR = [
   console.log("ok  the web Studio's Details says why with the same code");
 }
 
-/* ---- 7. the cleaner on its own -------------------------------------- */
+/* ---- 7. the web Studio: the service's own last lines (K-1535) -------- */
+{
+  // The bridge's shipped watchJob, polling a build service whose build
+  // failed. The tab heard two of its lines; the service kept the rest.
+  const m = /\nfunction watchJob\(/.exec(bridge);
+  assert.ok(m, "watchJob is in bridge.js");
+  const src = bridge.slice(m.index, bridge.indexOf("\n}\n", m.index) + 3);
+  const KEPT = [
+    "reading what krate can do",
+    "writing src/main.rs",
+    "checking it builds",
+    "error[E0308]: mismatched types",
+    "fixing the type of total",
+    "the app did not pass check-app within 3 rounds",
+  ];
+  const SAID = "That one did not come together in the time we allow. A smaller first version usually does -- you can add to it afterwards.";
+  const polls = [
+    { state: "working", line: "reading what krate can do" },
+    { state: "working", line: "checking it builds" },
+    { state: "failed", line: "the app did not pass check-app within 3 rounds", error: SAID, tail: KEPT },
+  ];
+  const heard = [];
+  const timers = [];
+  const ctx = {
+    bridge: {}, console, Promise, Error, Array, Date,
+    rememberRunningJob: () => {}, forgetRunningJob: () => {},
+    builder: async () => polls.shift(),
+    isFinalPollError: () => false, withStatus: (e) => e, goSignIn: () => {},
+    POLL_GIVE_UP_MS: 60000, TOKEN_KEY: "k", localStorage: { removeItem() {} },
+    resultFromJob: () => null, saveResultToSession: () => {},
+    setInterval: (fn) => { timers.push(fn); return timers.length; },
+    clearInterval: () => { timers.length = 0; },
+    window: { onEngineLine: (l) => heard.push(l) },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(`${src}; globalThis.watchJob = watchJob;`, ctx);
+  const watching = ctx.watchJob("job-1", "a tip splitter", "w-2");
+  for (let i = 0; i < 5 && timers.length; i++) { await settle(); if (timers[0]) await timers[0](); }
+  const err = await watching.then(() => null, (e) => e);
+  assert.ok(err, "a failed build rejects");
+  assert.equal(err.message, SAID, "with the service's sentence");
+  assert.ok(Array.isArray(err.tail), "the rejected error carries the service's lines (err.tail)");
+  assert.deepEqual(plain(err.tail), KEPT, "and they are the lines the service kept");
+  assert.ok(heard.length < KEPT.length, `the tab heard only ${heard.length} of them`);
+
+  // The same error, through Studio's own failBuild: Details gets them all.
+  const s = studio({ tauri: false });
+  const session = { id: "w-2", title: "Tip splitter", messages: [] };
+  s.ctx.state.session = session;
+  s.ctx.state.buildingSession = session;
+  s.ctx.state.builds.set("w-2", { lines: heard.slice(), steps: ["checking it builds"], stageIndex: 2 });
+  s.failBuild(err.message, "a tip splitter", err);
+  s.ctx.state.buildingSession = null;
+  await settle();
+  assert.deepEqual(plain(session.failure.tail), [...KEPT, SAID], "Details has every line the service kept, then its sentence");
+  await s.fillDetails(null);
+  const words = texts(s.ids.detailsHost);
+  assert.ok(words.includes([...KEPT, SAID].join("\n")), `Details shows them:\n${words.join("\n")}`);
+
+  // An older service sends no tail: the lines the tab heard, as before.
+  const o = studio({ tauri: false });
+  const old = { id: "w-3", title: "Tip splitter", messages: [] };
+  o.ctx.state.session = old;
+  o.ctx.state.buildingSession = old;
+  o.ctx.state.builds.set("w-3", { lines: heard.slice(), steps: [], stageIndex: 2 });
+  o.failBuild(SAID, "a tip splitter", new Error(SAID));
+  assert.deepEqual(plain(old.failure.tail), [...heard, SAID], "without a tail it falls back to what the tab heard");
+  console.log("ok  the web Studio's Details has the build service's last lines, not only what the tab heard");
+}
+
+/* ---- 8. the cleaner on its own -------------------------------------- */
 {
   const { meaningfulTail } = studio();
   assert.deepEqual(plain(meaningfulTail("a\r50%\r100% done\n\n\nb\nb\n{\"type\":\"x\"}\nthread 'main' panicked at src/x.rs:1:1\n   0: 0xdeadbeef\nc")), ["100% done", "b", "c"],

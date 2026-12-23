@@ -2960,9 +2960,11 @@ function meaningfulTail(text, max) {
 
 /// What a failed build leaves on its session. `raw` is the error the shell
 /// gave (a desktop's stderr, a tab's one sentence from the build service);
-/// `rec` is the build's live record, gone once the build settles.
-function failureRecord(why, raw, rec) {
-  const heard = meaningfulTail(((rec && rec.lines) || []).join("\n"));
+/// `rec` is the build's live record, gone once the build settles; `kept` is
+/// the build service's own last readable lines, when it sent them (K-1535):
+/// a tab hears one line a poll, the service kept them all.
+function failureRecord(why, raw, rec, kept) {
+  const heard = meaningfulTail((kept && kept.length ? kept : (rec && rec.lines) || []).join("\n"));
   const said = meaningfulTail(raw);
   // A desktop's error IS the engine's output; a tab's is one sentence, so
   // the lines the tab heard come first and the sentence ends them.
@@ -3048,7 +3050,7 @@ function failBuild(why, request, raw) {
   // (K-962). A stop is the person's own choice and clears an older reason.
   if (built) {
     if (why === "stopped") delete built.failure;
-    else built.failure = failureRecord(why, raw == null ? "" : String(raw && raw.message ? raw.message : raw), buildRecord(built.id));
+    else built.failure = failureRecord(why, raw == null ? "" : String(raw && raw.message ? raw.message : raw), buildRecord(built.id), raw && Array.isArray(raw.tail) ? raw.tail.map(String) : null);
   }
   if (built && built.failure && tauri) {
     const failure = built.failure;

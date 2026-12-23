@@ -981,7 +981,7 @@ async function startBuild({ request, token, account, device, revise = null, shap
       const spent = spendFromLines([line]);
       if (spent) job.spend = spent;
       // The engine's own sentence, when it is one a person can read.
-      if (/^[a-z]/.test(line) && line.length < 90 && !line.startsWith("==>")) {
+      if (personLine(line)) {
         job.line = line;
       }
     }
@@ -1032,6 +1032,7 @@ async function startBuild({ request, token, account, device, revise = null, shap
       await releaseJob(job);
       job.state = "failed";
       job.error = job.error || plainFailure(tail);
+      job.tail = failedLines(log); // for the tab's Details (K-1535)
       job.finished = Date.now();
       await persistJob(job);
       await keepFailedLog(job.id, log);
@@ -1893,6 +1894,31 @@ function failureReason(tail) {
   return (lines.pop() || "").slice(0, 300);
 }
 
+/* A line of the engine's a person can read: a sentence that starts in lower
+ * case, under 90 characters, not a "==>" stage marker. job.line is one. */
+function personLine(line) {
+  return /^[a-z]/.test(line) && line.length < 90 && !line.startsWith("==>");
+}
+
+/* A failed build's last lines for the person's Details (K-1535): the lines
+ * that pass personLine, newest last, and none that are ours. What
+ * plainFailure turns into "on our side" (keys, sign-in, the AI vendor, its
+ * limits and outages), what the engine prices a run at, any path on this
+ * machine and anything shaped like a key stays in the kept log for us. */
+const FAIL_TAIL_LINES = 12;
+function failedLines(log, max = FAIL_TAIL_LINES) {
+  const OURS = /api[ _-]?key|oauth|token|secret|password|bearer|credential|credit balance|billing|payment|rate limit|quota|could not reach|returned [45]\d\d|overloaded|unauthor|not signed in|session expired|usage counts|anthropic|openai|krate-spend|builder|sandbox|uid \d|\bpid\b/i;
+  const PATH = /(^|[\s"'(=:,])(\/|~[\/\\]|[A-Za-z]:\\|\.\.?\/)[^\s]/;
+  const KEYISH = /\b(sk|pk|rk|ghp|gho|ghs|xox[abp])[-_][A-Za-z0-9_-]{6,}|[A-Za-z0-9+\/_=-]{32,}/;
+  const out = [];
+  for (const raw of String(log || "").split("\n")) {
+    const line = raw.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, "").split("\r").pop().trim();
+    if (!personLine(line) || OURS.test(line) || PATH.test(line) || KEYISH.test(line)) continue;
+    if (out[out.length - 1] !== line) out.push(line);
+  }
+  return out.slice(-max);
+}
+
 /* The engine's failures are for us; the person gets a sentence. The tail
  * is kept on the job for a report, never shown raw on a page. */
 function plainFailure(tail) {
@@ -2608,6 +2634,8 @@ const server = createServer(async (req, res) => {
         shot: job.shot,
         parent: job.parent || null,
         error: job.error,
+        // A failed build's last readable lines, for the tab's Details.
+        tail: job.state === "failed" && Array.isArray(job.tail) ? job.tail : null,
         // check-app's own verdict for a compile: on failure the stage, what
         // went wrong and the fix, so the model can correct its code.
         check: job.check || null,
