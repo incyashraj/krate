@@ -28629,8 +28629,11 @@ fn a_seeded_starter_passes_its_first_full_check() {
         .stdin(Stdio::null())
         .output()
         .expect("run create");
+    // Built either way. Since K-1557 the judge rightly says an unchanged
+    // checklist is not a tip calculator (exit 6, the app still made); what
+    // this test judges is the seed's entry and its first check.
     assert!(
-        created.status.success(),
+        matches!(created.status.code(), Some(0) | Some(6)) && out.is_file(),
         "create: {}{}",
         String::from_utf8_lossy(&created.stdout),
         String::from_utf8_lossy(&created.stderr)
