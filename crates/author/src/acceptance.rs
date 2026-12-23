@@ -413,6 +413,9 @@ pub fn judge(request: &str, _name: &str, source: &str) -> Acceptance {
     let haystack = code_words(&strip_comments(source));
 
     let mut verdicts = Vec::new();
+    // Per clause: whether every term it named was found. Only a behaviour
+    // found in full can vouch for a subject the code never names.
+    let mut whole = Vec::new();
     for req in &reqs {
         // A clause is served when the app shows evidence of what it named.
         // Requiring every term would fail on wording ("a game of chess" vs
@@ -513,6 +516,7 @@ pub fn judge(request: &str, _name: &str, source: &str) -> Acceptance {
             Outcome::Fail => format!("the app has nothing about {}", missing.join(", ")),
             Outcome::Skip => "not applicable".to_string(),
         };
+        whole.push(missing.is_empty() && !found.is_empty());
         verdicts.push(Verdict {
             id: req.id.clone(),
             text: req.text.clone(),
@@ -532,7 +536,10 @@ pub fn judge(request: &str, _name: &str, source: &str) -> Acceptance {
     let behaviours_all_pass = !behaviours.is_empty()
         && behaviours
             .iter()
-            .all(|&i| verdicts[i].outcome == Outcome::Pass);
+            .all(|&i| verdicts[i].outcome == Outcome::Pass && whole[i]);
+    // "splits the bill" half-found (a checklist calls Rust's `.split()`)
+    // vouched for "a tip calculator" the code never names, and an unchanged
+    // checklist starter passed as the tip calculator asked for.
     if behaviours_all_pass {
         for (i, req) in reqs.iter().enumerate() {
             if is_subject_clause(req) && verdicts[i].outcome == Outcome::Fail {
@@ -1112,6 +1119,19 @@ mod tests {
         assert!(judge_agreed(chess, Some("a vague plan"), "chess", right).accepted);
         // A plan of one line vouches for nothing.
         assert!(!judge_agreed(request, Some("a period calendar"), "cycle-log", source).accepted);
+    }
+
+    /// A behaviour found only in part never vouches for the subject: a
+    /// checklist that calls `.split()` is not "a tip calculator that splits
+    /// the bill".
+    #[test]
+    fn a_half_found_behaviour_never_vouches_for_the_subject() {
+        let request = "a tip calculator that splits the bill";
+        let checklist =
+            "fn draw_rows() {}\nfn add_item(text: &str) { for w in text.split(' ') {} }";
+        assert!(!judge(request, "x", checklist).accepted);
+        let right = "fn tip_percent() -> f64 { 0.15 }\nfn calculator() {}\nfn split_bill(bill: f64, people: u32) {}";
+        assert!(judge(request, "x", right).accepted);
     }
 
     /// K-955: a trading terminal that draws everything asked for, in code
