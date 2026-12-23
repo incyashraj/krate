@@ -56,25 +56,41 @@ impl AppKind {
     /// are visual. Only a clear command-line signal -- printing to stdout,
     /// reading a file to a report, a pipe -- picks CLI.
     pub fn wants_gui(request: &str) -> Skeleton {
-        let lower = request.to_lowercase();
+        // Whole words only: " cli" was found in "clients", "click" and
+        // "clinic", "terminal" in "a trading terminal" and "pipe" in
+        // "bagpipes", and each got a command-line app with no window.
+        let words: Vec<String> = request
+            .to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect();
+        let spaced = format!(" {} ", words.join(" "));
         let cli_signals = [
             "command line",
-            "command-line",
-            "cli ",
-            " cli",
+            "cli",
             "stdout",
-            "terminal",
+            "stdin",
+            "in the terminal",
+            "in a terminal",
+            "from the terminal",
+            "terminal app",
+            "terminal tool",
+            "terminal program",
             "print to the console",
             "prints to the console",
             "read a file",
             "reads a file",
             "from a file",
             "pipe",
-            "stdin",
+            "piped",
             "no window",
             "headless",
         ];
-        if cli_signals.iter().any(|s| lower.contains(s)) {
+        if cli_signals
+            .iter()
+            .any(|s| spaced.contains(&format!(" {s} ")))
+        {
             return Skeleton::Cli;
         }
         Skeleton::Gui
@@ -1266,6 +1282,29 @@ required = true
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_word_inside_another_never_picks_a_command_line_app() {
+        for windowed in [
+            "a contact book with a database for my clients' phone numbers",
+            "click the tiles to flip them",
+            "a booking app for my clinic",
+            "a professional trading terminal in a dark theme",
+            "an airport terminal departures board",
+            "a tuner for bagpipes",
+        ] {
+            assert_eq!(AppKind::wants_gui(windowed), Skeleton::Gui, "{windowed}");
+        }
+        for cli in [
+            "a CLI that counts words",
+            "a command-line tool to rename files",
+            "runs in the terminal and prints to stdout",
+            "pipe a log into it and get a summary",
+            "read a file of numbers and print the average",
+        ] {
+            assert_eq!(AppKind::wants_gui(cli), Skeleton::Cli, "{cli}");
+        }
+    }
+
     use super::*;
 
     fn req() -> AppRequest {
