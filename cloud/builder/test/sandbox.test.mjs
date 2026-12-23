@@ -388,6 +388,18 @@ test("a child that stays this service's user keeps its HOME and gets no key", ()
   assert.equal(env.ANTHROPIC_API_KEY, undefined);
 });
 
+test("no engine this box runs is counted as a person's install (K-1540)", async () => {
+  // SERVICE_ENV does not name KRATE_NO_USAGE: the child gets it anyway.
+  assert.equal(SERVICE_ENV.KRATE_NO_USAGE, undefined);
+  const { box, calls } = sandboxWith();
+  const l = await box.lease();
+  l.spawn("krate", ["create"], { key: { name: "ANTHROPIC_API_KEY", value: "sk-ant-theirs" } });
+  l.spawn("krate", ["check-app"]);
+  for (const { opts } of calls) assert.equal(opts.env.KRATE_NO_USAGE, "1", "a build child");
+  assert.equal(l.env().KRATE_NO_USAGE, "1", "the lease's own environment");
+  assert.equal(box.childEnv({ as: "service" }).KRATE_NO_USAGE, "1", "a child that stays the service's user");
+});
+
 test("on the real file system: homes and job folders are 0700, and a killed job's processes and files go with it", async () => {
   // Root cannot be had in a test, so every build user is this very user:
   // the same chown, chmod, rm and kill calls run, to an id the test may

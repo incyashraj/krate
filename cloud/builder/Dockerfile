@@ -261,6 +261,10 @@ RUN set -eu; \
 # itself: the hub signs each finished build as that person's account
 # (/sign/web-build, IC-983 option B), and the key never comes here.
 #
+# KRATE_NO_USAGE=1: every engine this box runs is ours, not a person's
+# install; counted, each hosted build read as a fresh install (K-1540).
+# src/sandbox.js sets it on every child as well.
+#
 # KRATE_BUILD_USER and KRATE_BUILD_SLOTS name the pool (kratebuild1..N,
 # src/sandbox.js); with FLY_APP_NAME set, a box without all of them, or with
 # a shared path a build user could write, refuses every build instead of
@@ -272,6 +276,7 @@ ENV HOME=/work \
     TMPDIR=/work/tmp \
     PORT=8080 \
     KRATE_MAKER_SIGNING=off \
+    KRATE_NO_USAGE=1 \
     KRATE_BUILD_USER=kratebuild \
     KRATE_BUILD_SLOTS=${BUILD_SLOTS} \
     KRATE_JUDGE_DIR=/work/judge

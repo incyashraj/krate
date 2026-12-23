@@ -267,6 +267,11 @@ export function createSandbox({
       if (env.TMPDIR) out.TMPDIR = env.TMPDIR;
       if (env.USER) out.USER = env.USER;
     }
+    // Every engine this box runs is ours, not a person's install: counted,
+    // each hosted build read as a fresh install on a new machine (K-1540).
+    // Set after the service's own environment is copied, so it never depends
+    // on fly.toml remembering it.
+    out.KRATE_NO_USAGE = "1";
     for (const [name, value] of Object.entries(extra || {})) {
       if (SERVICE_SECRETS.includes(name) || MODEL_KEYS.includes(name) || LOOKS_SECRET.test(name)) {
         throw new Error(`a build's extra settings may not carry ${name}`);
