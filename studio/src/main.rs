@@ -2507,9 +2507,13 @@ fn run_author(
     finished.store(true, std::sync::atomic::Ordering::SeqCst);
     let err_lines = err_thread.join().unwrap_or_default();
     let (tail, asks) = out_thread.join().unwrap_or_default();
-    let _ = std::fs::remove_file(&out_log);
-    let _ = std::fs::remove_file(&err_log);
-    let status = status?;
+    let status = match status {
+        Ok(status) => status,
+        Err(err) => {
+            drop_build_logs(&out_log, &err_log);
+            return Err(err);
+        }
+    };
     shots_stop.store(true, std::sync::atomic::Ordering::Relaxed);
     // Stop takes the pid out before killing; an empty slot on a failed exit
     // means the person asked for this outcome.
@@ -2523,8 +2527,14 @@ fn run_author(
     let port_unverified = is_port_unverified(status.code(), was_stopped, out_path.exists());
     if !status.success() && !off_request && !port_unverified {
         if was_stopped {
+            drop_build_logs(&out_log, &err_log);
             return Err("stopped".to_string());
         }
+        // A real failure keeps its log: Details points at it, and it is the
+        // only account of how far the build got. Both logs were deleted
+        // whatever the ending, so Details was empty under a card that sent
+        // the person there (K-962). A success still leaves nothing behind.
+        keep_failed_log(&logs, &out_log, &err_log);
         // The UI turns this into plain words; give it the most recent real
         // output to classify with, stderr preferred.
         let mut why = err_lines.join("\n");
@@ -2543,6 +2553,7 @@ fn run_author(
         }
         return Err(why);
     }
+    drop_build_logs(&out_log, &err_log);
     if !out_path.exists() {
         return Err("the build finished but no app file was written".to_string());
     }
@@ -2607,6 +2618,71 @@ fn run_author(
             worth_checking(&tail)
         },
     })
+}
+
+/// How many failed builds keep their log. Enough to look back over a bad
+/// afternoon; few enough that the folder never grows without end.
+const KEPT_FAILED_LOGS: usize = 10;
+
+/// A build that ended well, or was stopped on purpose, leaves no log behind.
+fn drop_build_logs(out_log: &Path, err_log: &Path) {
+    let _ = std::fs::remove_file(out_log);
+    let _ = std::fs::remove_file(err_log);
+}
+
+/// Keep a failed build's two logs as one file, `<stamp>-<pid>-failed.log`
+/// beside them, and prune the folder to the newest few (K-962). Details
+/// shows the last lines in words and this file is the whole story behind
+/// "Show the full log".
+fn keep_failed_log(logs: &Path, out_log: &Path, err_log: &Path) -> Option<PathBuf> {
+    let name = out_log.file_name()?.to_string_lossy().to_string();
+    let kept = logs.join(name.replace("-out.log", "-failed.log"));
+    let out = std::fs::read_to_string(out_log).unwrap_or_default();
+    let err = std::fs::read_to_string(err_log).unwrap_or_default();
+    let body = format!(
+        "What the build printed:\n\n{}\n\nIts errors:\n\n{}\n",
+        out.trim_end(),
+        err.trim_end()
+    );
+    let wrote = std::fs::write(&kept, body).is_ok();
+    drop_build_logs(out_log, err_log);
+    let mut failed = failed_logs(logs);
+    while failed.len() > KEPT_FAILED_LOGS {
+        let oldest = failed.remove(0);
+        let _ = std::fs::remove_file(oldest);
+    }
+    wrote.then_some(kept)
+}
+
+/// The kept failure logs in `logs`, oldest first by their millisecond stamp.
+fn failed_logs(logs: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<(u128, PathBuf)> = std::fs::read_dir(logs)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if !name.ends_with("-failed.log") {
+                        return None;
+                    }
+                    let stamp = name.split('-').next()?.parse::<u128>().ok()?;
+                    Some((stamp, e.path()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    found.sort();
+    found.into_iter().map(|(_, p)| p).collect()
+}
+
+/// Where the last failed build's log is, for the session to remember
+/// (K-962). Asked right after a build fails; one build runs at a time, so
+/// the newest kept log is that build's.
+#[tauri::command]
+fn failed_log() -> Option<String> {
+    failed_logs(&studio_dir().join("logs"))
+        .pop()
+        .map(|p| p.display().to_string())
 }
 
 /// The engine's note on an app it accepted that may still miss a word of
@@ -7078,6 +7154,7 @@ fn main() {
             make_wrap,
             share_file,
             reveal,
+            failed_log,
             settings_get,
             dbg_log,
             settings_set,
@@ -7325,6 +7402,49 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    /// A failed build keeps one log with both streams in it, the originals
+    /// go, and only the newest few are kept (K-962: both were deleted on
+    /// every ending, so Details had nothing to show).
+    #[test]
+    fn a_failed_build_keeps_its_log_and_the_folder_stays_small() {
+        let dir = tempfile::tempdir().expect("dir");
+        let logs = dir.path();
+        for i in 0..(super::KEPT_FAILED_LOGS as u128 + 3) {
+            let out = logs.join(format!("{}-7-out.log", 1_000 + i));
+            let err = logs.join(format!("{}-7-err.log", 1_000 + i));
+            std::fs::write(&out, format!("writing src/lib.rs {i}\n")).unwrap();
+            std::fs::write(&err, "error: the app could not be built\n").unwrap();
+            let kept = super::keep_failed_log(logs, &out, &err).expect("kept");
+            assert!(
+                !out.exists() && !err.exists(),
+                "the two stream logs are gone"
+            );
+            let text = std::fs::read_to_string(&kept).unwrap();
+            assert!(text.contains(&format!("writing src/lib.rs {i}")), "{text}");
+            assert!(text.contains("error: the app could not be built"), "{text}");
+        }
+        let kept = super::failed_logs(logs);
+        assert_eq!(kept.len(), super::KEPT_FAILED_LOGS);
+        let newest = kept
+            .last()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        assert_eq!(
+            newest,
+            format!("{}-7-failed.log", 1_000 + super::KEPT_FAILED_LOGS + 2)
+        );
+        // A success leaves nothing.
+        let out = logs.join("5000-7-out.log");
+        let err = logs.join("5000-7-err.log");
+        std::fs::write(&out, "ok").unwrap();
+        std::fs::write(&err, "").unwrap();
+        super::drop_build_logs(&out, &err);
+        assert!(!out.exists() && !err.exists());
+    }
+
     /// A stopped port's closing line reaches the failure card (K-1237): it is
     /// on stdout, and the card is given stderr.
     #[test]

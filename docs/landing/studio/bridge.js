@@ -2669,6 +2669,11 @@ const COMMANDS = {
   async session_source_dir() {
     return currentWebApp(null) ? "source" : "";
   },
+  // A desktop keeps a failed build's whole log on disk and Details offers
+  // it (K-962). The build service keeps its copy for us, not for the page:
+  // a tab's Details shows the lines this tab heard and the service's
+  // sentence, both on the session, and no file.
+  async failed_log() { return null; },
   async reveal({ path } = {}) {
     // Studio's Source button reveals the folder session_source_dir gave it.
     // In a tab that is the marker above, and revealing it means handing the

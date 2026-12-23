@@ -3013,6 +3013,15 @@ body.kr-lgopen #viewGate .gate-body { visibility: hidden; }
 .dt2-path, .dt2-hash { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
 .dt2-link { flex: none; padding: 0; border: 0; background: none; font: 500 12.5px var(--sans); color: var(--ink-2); cursor: pointer; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
 .dt2-link:hover { color: var(--ink); text-decoration-color: currentColor; }
+/* A failed build in Details (K-962): why, how far it got, the engine's last
+   lines, above the app (if there is one from before). */
+.dt2-fail .dt2-rows dd { align-items: flex-start; }
+.dt2-steps { display: flex; flex-direction: column; gap: 3px; min-width: 0; color: var(--ink-2); overflow-wrap: anywhere; }
+.dt2-said { margin: -10px 24px 24px; }
+.dt2-said-head { display: flex; align-items: center; gap: 14px; min-height: 36px; }
+.dt2-said-head p { margin: 0; font-size: 13.5px; color: var(--ink-3); }
+@media (max-width: 560px) { .dt2-said-head { flex-wrap: wrap; column-gap: 14px; row-gap: 0; } .dt2-said-head p { flex: 1 0 100%; padding-top: 6px; } .dt2-said-head .grow { display: none; } .dt2-said-head .dt2-link { min-height: 36px; } }
+.dt2-tail { margin: 4px 0 0; padding: 12px 14px; border-radius: 12px; background: var(--surface-2); box-shadow: 0 0 0 1px var(--hair); color: var(--ink); font: 400 12.5px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow-y: auto; }
 /* Port's one control is its card: the row under it repeated the card's
    own action twice (Choose a folder, and an arrow that also chose one). */
 #homePortPane .kr-cmprow { display: none; }

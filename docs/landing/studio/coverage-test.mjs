@@ -402,7 +402,7 @@ assert.match(app, /askMidBuild\(text\);/,
 assert.match(app, /state\.replacing = true;/, "a replacement says so");
 // The whole of failBuild, to its closing brace at the start of a line: a
 // fixed-length slice stopped covering it the day a comment was added.
-const failBuildAt = app.indexOf("function failBuild(why, request)");
+const failBuildAt = app.indexOf("function failBuild(why, request");
 assert.ok(failBuildAt >= 0, "failBuild is in app.js");
 const fail = app.slice(failBuildAt, app.indexOf("\n}\n", failBuildAt) + 3);
 assert.match(fail, /const redirecting = why === "stopped" && state\.replacing;/,
@@ -597,7 +597,7 @@ assert.ok(
   const from = app.indexOf("async function buildNow(");
   assert.ok(from > 0, "buildNow exists");
   const refusalAt = app.indexOf("} else if (err && err.refusal) {", from);
-  const failAt = app.indexOf("failBuild(plainWords(err), request);", from);
+  const failAt = app.indexOf("failBuild(plainWords(err), request", from);
   assert.ok(refusalAt > 0 && failAt > 0 && refusalAt < failAt,
     "the refusal branch comes before the build-failure card");
 }
@@ -970,7 +970,7 @@ assert.match(app, /async function resumeRunningBuild\(request, reattach\)/,
   assert.match(body, /if \(state\.buildingSession\) return;/,
     "it does not stack a second watcher on a build already being watched");
   assert.match(body, /finishBuild\(result\)/, "it ends on the ordinary done card");
-  assert.match(body, /failBuild\(plainWords\(err\), request\)/,
+  assert.match(body, /failBuild\(plainWords\(err\), request[,)]/,
     "and on the ordinary failure card");
 }
 

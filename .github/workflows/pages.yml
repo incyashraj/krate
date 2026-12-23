@@ -259,6 +259,9 @@ jobs:
           # And that a failed build tells the person what happened in
           # words about their app, from the engine's real output (K-892).
           node docs/landing/studio/failure-words-test.mjs
+          # And that the Details it points at says why and how far the build
+          # got, after a restart too, on a computer and in a tab (K-962).
+          node docs/landing/studio/failure-details-test.mjs
           # And that the plan step's refusal is said as one, with what Krate
           # can make instead, and never starts a build (K-1243).
           node docs/landing/studio/plan-cannot-test.mjs

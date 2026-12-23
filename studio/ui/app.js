@@ -1436,6 +1436,17 @@ function openSession(s) {
     const first = msgs.find((m) => m.who === "YOU");
     if (!s.failedRequest && first) s.failedRequest = first.body;
     state.lastFailed = s.failedRequest;
+    if (sessionFailure(s)) {
+      // A build that failed says why again, as it did when it failed, and
+      // Details carries how far it got (K-962). It read "interrupted" and
+      // "nothing was lost" over a real failure.
+      $("retryBtn").textContent = "Try again";
+      paintFailed(s.failure.why, s.failure);
+      showFailReporting(true);
+      $("switchAiBtn")?.classList.remove("hidden");
+      show("failed");
+      unlockComposer("Say it another way, or hit Try again");
+    } else {
     $("failTitle").textContent = s.buildStarted
       ? "This build was interrupted."
       : "This one never got going.";
@@ -1448,6 +1459,7 @@ function openSession(s) {
     $("switchAiBtn")?.classList.add("hidden");
     show("failed");
     unlockComposer("Hit Resume build, or say what to do differently…");
+    }
   } else {
     show("idle");
     unlockComposer("Describe the app you want…");
@@ -2790,6 +2802,8 @@ function finishBuild(result) {
       .catch(() => {});
   }
   built.result = result;
+  // A build that worked has nothing left to explain (K-962).
+  delete built.failure;
   settleResultIcon(built);
   const mins = Math.round((Date.now() - state.startedAt) / 60000);
   const version = state.buildVersion || (built.builds || 0) + 1;
@@ -2906,6 +2920,94 @@ function setRevisePlaceholders() {
   $("composerHint").textContent = "Changes edit this app in place.";
 }
 
+/* ---- why a build failed, kept on the session (K-962) --------------------
+ * The failure card says "Details shows how far it got", and Details was
+ * empty: the engine's logs were deleted on every ending and the session
+ * kept only the words to retry. Now a failed build leaves `failure` on its
+ * session -- the plain sentence, the step it reached, its last few steps,
+ * the last lines worth reading, and on a computer the kept log file -- so
+ * Details can say what happened, after a restart too. */
+const FAIL_TAIL_LINES = 12;
+
+/// The last lines of the engine's output a person can read: colour codes,
+/// timestamps and carriage-return progress off; blank lines, compiler
+/// progress, source excerpts, stack frames and raw JSON dropped; home
+/// folders shortened to ~; each line clipped. Newest last.
+function meaningfulTail(text, max) {
+  const NOISE = /^(compiling|downloaded|downloading|updating|locking|finished|blocking|fresh|adding|installing|running `|checking [\w-]+ v\d|stack backtrace|note: run with `?RUST_BACKTRACE|thread '.*' panicked at|-->|\d+: (0x|\w+::)|at \S+ \(|at \S+:\d+|==>tool )/i;
+  const out = [];
+  for (let line of String(text == null ? "" : text).split(/\n/)) {
+    line = line.split("\r").filter((part) => part.trim()).pop() || "";
+    line = line
+      .replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, "")
+      .replace(/\x1b\][^\x07]*(\x07|\x1b\\)/g, "")
+      .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")
+      .replace(/^\[?\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[+-]\d\d:?\d\d)?\]?\s*/, "")
+      .replace(/^\[?\d\d:\d\d:\d\d(?:[.,]\d+)?\]?\s*/, "")
+      .replace(/(?:\/Users|\/home)\/[^\/\s]+/g, "~")
+      .replace(/[A-Za-z]:\\Users\\[^\\\s]+/g, "~")
+      .replace(/^=+>\s*/, "")
+      .trim();
+    if (!line || NOISE.test(line)) continue;
+    // A source excerpt or its carets ("3 | fn x()", "  |  ^^^").
+    if (/^(\d+\s*)?\|/.test(line) || /^[\^~\s-]+$/.test(line)) continue;
+    if (/^[[{].*[\]}]$/.test(line)) continue;
+    line = line.length > 200 ? clip(line, 199) + "\u2026" : line;
+    if (out[out.length - 1] !== line) out.push(line);
+  }
+  return out.slice(-(max || FAIL_TAIL_LINES));
+}
+
+/// What a failed build leaves on its session. `raw` is the error the shell
+/// gave (a desktop's stderr, a tab's one sentence from the build service);
+/// `rec` is the build's live record, gone once the build settles.
+function failureRecord(why, raw, rec) {
+  const heard = meaningfulTail(((rec && rec.lines) || []).join("\n"));
+  const said = meaningfulTail(raw);
+  // A desktop's error IS the engine's output; a tab's is one sentence, so
+  // the lines the tab heard come first and the sentence ends them.
+  let tail = said.length > 1 ? said : heard.concat(said.filter((l) => l !== heard[heard.length - 1]));
+  tail = tail.slice(-FAIL_TAIL_LINES);
+  const steps = [];
+  for (const st of (rec && rec.steps) || []) if (steps[steps.length - 1] !== st) steps.push(clip(st, 160));
+  const idx = rec && typeof rec.stageIndex === "number" ? rec.stageIndex : state.stageIndex;
+  return {
+    why: String(why || ""),
+    stage: idx >= 0 && STAGES[idx] ? idx + 1 : 0,
+    steps: steps.slice(-5),
+    tail,
+    log: "",
+    at: Math.floor(Date.now() / 1000),
+  };
+}
+
+/// How far it got, in one sentence.
+function failureReached(f) {
+  const n = Number(f && f.stage) || 0;
+  if (n >= 1 && STAGES[n - 1])
+    return `It got to step ${n} of ${STAGES.length}: ${STAGES[n - 1].label.toLowerCase()}.`;
+  return "It stopped before the work began.";
+}
+
+/// The card's sentence as Details says it: without the part that sends
+/// the person to Details, which is where they are.
+function whyInDetails(why) {
+  const parts = String(why || "").split(/(?<=[.;])\s+/);
+  const kept = parts
+    .filter((p) => !/^(press )?details\b/i.test(p))
+    .map((p) => p.replace(/;$/, "."))
+    .map((p) => p.charAt(0).toUpperCase() + p.slice(1));
+  return kept.join(" ") || String(why || "");
+}
+
+/// The failure Details should show for a session, or null: never for a
+/// session whose new build is running (that build's own card is the news).
+function sessionFailure(s) {
+  if (!s || !s.failure || !s.failure.why) return null;
+  if (state.buildingSession && state.buildingSession.id === s.id) return null;
+  return s.failure;
+}
+
 /// The raw engine tail is evidence, not decoration: folded away, and the
 /// fold only exists when there is something inside it.
 function setFailRaw(text) {
@@ -2918,7 +3020,8 @@ function setFailRaw(text) {
   }
 }
 
-function failBuild(why, request) {
+/// `raw` is the error as the shell gave it, for Details (K-962).
+function failBuild(why, request, raw) {
   // Settle once. If the build already succeeded, ignore this later failure --
   // most importantly a watchdog tick that fires just after create resolved.
   if (state.buildSettled) return;
@@ -2940,6 +3043,23 @@ function failBuild(why, request) {
   if (!(why === "stopped" && state.replacing)) {
     state.lastFailed = request;
     if (built) built.failedRequest = request;
+  }
+  // Why, on the session, so Details can say it now and after a restart
+  // (K-962). A stop is the person's own choice and clears an older reason.
+  if (built) {
+    if (why === "stopped") delete built.failure;
+    else built.failure = failureRecord(why, raw == null ? "" : String(raw && raw.message ? raw.message : raw), buildRecord(built.id));
+  }
+  if (built && built.failure && tauri) {
+    const failure = built.failure;
+    invoke("failed_log")
+      .then((path) => {
+        if (!path || built.failure !== failure) return;
+        failure.log = String(path);
+        persistSession(built);
+        if (panel.pane === "details" && state.session && state.session.id === built.id) fillPane("details");
+      })
+      .catch(() => {});
   }
   // A stop that exists only to start a different build is a redirect, not an
   // ending. It has already said so in plainer words, so a second "stopped"
@@ -2981,15 +3101,23 @@ function failBuild(why, request) {
     unlockComposer("Say it another way, or hit Try again");
     showFailReporting(true);
     $("switchAiBtn")?.classList.remove("hidden");
-    $("failTitle").textContent = "That one didn't come together.";
-    $("failWhy").textContent = why;
-    // The raw engine tail rides under the plain-words line, folded. Two
-    // screenshots in a row said "needs signing in" for a PATH problem and
-    // a toolchain problem; a failure screen that hides its evidence costs
-    // a debugging round trip per bug.
-    setFailRaw(String(state.lastError || "").slice(-400));
+    paintFailed(why, built && built.failure);
   }
   show("failed");
+  // Details open while it failed: fill it with why, now.
+  if (panel.pane === "details") fillPane("details");
+}
+
+/// The failure card for a build that went wrong on our side, from a live
+/// failure or one read back from the session file.
+function paintFailed(why, failure) {
+  $("failTitle").textContent = "That one didn't come together.";
+  $("failWhy").textContent = why;
+  // The engine's last lines ride under the plain-words line, folded. Two
+  // screenshots in a row said "needs signing in" for a PATH problem and
+  // a toolchain problem; a failure screen that hides its evidence costs
+  // a debugging round trip per bug. Cleaned the way Details shows them.
+  setFailRaw(failure && failure.tail ? failure.tail.join("\n") : "");
 }
 
 /// Show or hide the failure card's reporting offers.
@@ -4106,7 +4234,7 @@ async function resumeRunningBuild(request, reattach) {
     const result = await reattach;
     finishBuild(result);
   } catch (err) {
-    failBuild(plainWords(err), request);
+    failBuild(plainWords(err), request, err);
   } finally {
     state.buildingSession = null;
     renderBuilding();
@@ -4369,7 +4497,7 @@ async function buildNow(request, files, revising, planSession, starterShape, por
       });
       show("idle");
     } else {
-      failBuild(plainWords(err), request);
+      failBuild(plainWords(err), request, err);
     }
   } finally {
     // A replaced build leaves the new one alone: its session, chip, queue.
@@ -8322,14 +8450,61 @@ function markHits(root, q) {
  * the version, the size, which AI wrote it, where it runs, what it may and
  * may not touch, and its fingerprint -- with the run command one click
  * away. Where the source lives and how to build it again stay as rows. */
+/// What a failed build tells Details (K-962): the sentence, how far it got,
+/// its last steps, the engine's last lines, and the doors out: Try again,
+/// Copy, and on a computer the whole log.
+function failureDetails(f, el, copyBtn) {
+  const wrap = el("div", "dt2 dt2-fail");
+  const head = el("div", "pane-head dt2-head");
+  head.appendChild(el("p", "pane-title", "What happened"));
+  head.appendChild(el("span", "grow"));
+  const again = el("button", "btn btn-sm btn-primary", "Try again");
+  again.type = "button";
+  again.addEventListener("click", () => {
+    setPane("preview");
+    retryFailed(state.lastFailed || (state.session && state.session.failedRequest));
+  });
+  head.appendChild(again);
+  wrap.appendChild(head);
+  const rows = el("dl", "dt2-rows");
+  const row = (k, v) => {
+    rows.appendChild(el("dt", "", k));
+    const d = el("dd", "");
+    if (v instanceof Node) d.appendChild(v); else d.textContent = v;
+    rows.appendChild(d);
+  };
+  row("Why", whyInDetails(f.why));
+  row("How far it got", failureReached(f));
+  if (f.steps && f.steps.length) {
+    const list = el("span", "dt2-steps");
+    for (const st of f.steps) list.appendChild(el("span", "", st));
+    row("Last steps", list);
+  }
+  if (f.at) row("When", new Date(f.at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }));
+  wrap.appendChild(rows);
+  if (f.tail && f.tail.length) {
+    const said = el("div", "dt2-said");
+    const top = el("div", "dt2-said-head");
+    top.appendChild(el("p", "", "The last thing the engine said"));
+    top.appendChild(el("span", "grow"));
+    top.appendChild(copyBtn("Copy", f.tail.join("\n"), "dt2-link"));
+    if (tauri && f.log) {
+      const full = el("button", "dt2-link", "Show the full log");
+      full.type = "button";
+      full.addEventListener("click", () => invoke("reveal", { path: f.log }).catch((e) => toastish(plainWords(e))));
+      top.appendChild(full);
+    }
+    said.appendChild(top);
+    said.appendChild(el("pre", "dt2-tail", f.tail.join("\n")));
+    wrap.appendChild(said);
+  }
+  return wrap;
+}
+
 async function fillDetails(app) {
   const host = $("detailsHost");
   host.replaceChildren();
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-  if (!app) {
-    host.appendChild(el("p", "pane-empty", "Details appear once the app is built: what it may use, its size, its version and where it runs."));
-    return;
-  }
   const copyBtn = (label, text, cls) => {
     const b = el("button", cls || "btn btn-sm", label);
     b.type = "button";
@@ -8339,6 +8514,14 @@ async function fillDetails(app) {
     });
     return b;
   };
+  // A build that failed: what happened first, then the app (a change that
+  // failed still has the app from before it).
+  const failure = sessionFailure(state.session);
+  if (failure) host.appendChild(failureDetails(failure, el, copyBtn));
+  if (!app) {
+    if (!failure) host.appendChild(el("p", "pane-empty", "Details appear once the app is built: what it may use, its size, its version and where it runs."));
+    return;
+  }
   const wrap = el("div", "dt2");
   const head = el("div", "pane-head dt2-head");
   head.appendChild(el("p", "pane-title", "Details"));
