@@ -52,11 +52,34 @@ const COMMANDS = eval(`({\n${body}\n})`);
 // A key that is set reads back as set, with something to recognise it by
 // and NEVER the key itself.
 const keys = await COMMANDS.api_keys();
-assert.equal(keys.length, 2);
+assert.equal(keys.length, 1, "only the vendor builds here run on is offered");
+assert.equal(keys[0].vendor, "anthropic");
 assert.equal(keys[0].set, true);
 assert.match(keys[0].where_kept, /ends f4a2/, "recognisable without being the key");
-assert.equal(keys[1].set, false);
 assert.ok(!JSON.stringify(keys).includes("sk-"), "no key material reaches the page");
+
+// Builds here run on one AI, and only its key is ever used (K-1544). An
+// OpenAI key could be pasted and was answered "Your builds here now run on
+// your key" while every build still ran on ours.
+{
+  const was = answers["/keys"];
+  answers["/keys"] = { keys: [
+    { vendor: "anthropic", label: "Anthropic (Claude)", set: false, tail: "" },
+    { vendor: "openai", label: "OpenAI", set: true, tail: "9c1d" },
+  ]};
+  const rows = await COMMANDS.api_keys();
+  assert.deepEqual(rows.map((r) => r.vendor), ["anthropic", "openai"], "a saved key of another vendor stays listed, to be removed");
+  assert.match(rows[1].where_kept, /not used here: builds on krate\.tech run on Anthropic \(Claude\)/, "and says it is not used");
+  assert.equal(bridge.ownKey, false, "an unused key does not count as the person's own");
+  answers["/keys"] = was;
+  const before = calls.length;
+  await assert.rejects(
+    () => COMMANDS.api_key_set({ vendor: "openai", key: "sk-proj-0123456789abcdefghij" }),
+    /Builds on krate\.tech run on Anthropic \(Claude\), so only that key is used here\. Krate Studio on your computer works with OpenAI keys\./,
+    "a key builds here would never use is refused, saying where it works",
+  );
+  assert.equal(calls.length, before, "and nothing is sent to the hub");
+}
 
 // Saving and forgetting go to the hub, not to the browser.
 await COMMANDS.api_key_set({ vendor: "anthropic", key: "sk-ant-secret-key-material-0001" });

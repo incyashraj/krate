@@ -2115,15 +2115,28 @@ const COMMANDS = {
       }];
     }
     const out = await hub("/keys");
-    const keys = (out.keys || []).map((k) => ({
-      vendor: k.vendor,
-      label: k.label,
-      set: Boolean(k.set),
-      // Studio shows this where the desktop shows "macOS keychain".
-      where_kept: k.set ? `saved to your account${k.tail ? `, ends ${k.tail}` : ""}` : "",
-      from_env: false,
-    }));
-    bridge.ownKey = keys.some((k) => k.set);
+    // Builds here run on the build service's one AI (its /health names it),
+    // and only that vendor's key is ever asked for. The hub lists every
+    // vendor it can keep, so an OpenAI key could be pasted here and was
+    // answered "Your builds here now run on your key" while every build
+    // still ran on ours, and counted against the free app (K-1544). Only
+    // the build service's vendor is offered; another vendor's key already
+    // saved stays listed, to be removed, saying it is not used here.
+    const h = await builderHealth();
+    const runsOn = API_VENDOR_LABEL[h && h.agent] ? h.agent : "anthropic";
+    const keys = (out.keys || [])
+      .filter((k) => k.vendor === runsOn || k.set)
+      .map((k) => ({
+        vendor: k.vendor,
+        label: k.label,
+        set: Boolean(k.set),
+        // Studio shows this where the desktop shows "macOS keychain".
+        where_kept: !k.set ? ""
+          : k.vendor === runsOn ? `saved to your account${k.tail ? `, ends ${k.tail}` : ""}`
+          : `saved, not used here: builds on krate.tech run on ${API_VENDOR_LABEL[runsOn]}`,
+        from_env: false,
+      }));
+    bridge.ownKey = keys.some((k) => k.set && k.vendor === runsOn);
     return keys;
   },
 
@@ -2148,6 +2161,16 @@ const COMMANDS = {
       );
     }
     if (raw.length < 20) return refuse("That looks too short to be a key. Copy the whole thing.");
+    // Only the key builds here spend is kept: another vendor's would be
+    // saved and never used (K-1544).
+    const h = await builderHealth();
+    const runsOn = API_VENDOR_LABEL[h && h.agent] ? h.agent : "anthropic";
+    if (vendor !== runsOn) {
+      return refuse(
+        `Builds on krate.tech run on ${API_VENDOR_LABEL[runsOn]}, so only that key is used here. ` +
+        `Krate Studio on your computer works with ${API_VENDOR_LABEL[vendor] || "other"} keys.`,
+      );
+    }
     key = raw;
     if (!bridge.token) {
       // Held in this tab until the sign-in every build needs;
