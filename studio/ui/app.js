@@ -115,6 +115,19 @@ function lsRemove(key) {
     localStorage.removeItem(key);
   } catch (e) {}
 }
+/* The person's own things -- the name they gave, their support threads,
+ * the email Make-it-for-me remembers -- are cleared when they sign out,
+ * and another tab still holding them used to write them back for whoever
+ * used the browser next (K-1559). On the web the bridge knows when this
+ * tab's person is gone (personGone, in bridge.js: signed out or another
+ * account signed in, here or in another tab); then the write is dropped.
+ * The desktop has no bridge and writes as before. */
+function personSet(key, value) {
+  try {
+    if (typeof personGone === "function" && personGone()) return false;
+  } catch (e) {}
+  return lsSet(key, value);
+}
 
 /* One door to the shell, and three things that can be behind it.
  *
@@ -9859,7 +9872,7 @@ function rememberSupKey(ref) {
   try {
     const keys = supKeys();
     keys.unshift(ref);
-    localStorage.setItem("krateSupKeys", JSON.stringify(keys.slice(0, 20)));
+    personSet("krateSupKeys", JSON.stringify(keys.slice(0, 20)));
   } catch (e) {}
 }
 /* Is there an account behind this sheet? Signed in, the hub already knows
@@ -10067,7 +10080,7 @@ $("makeitSend")?.addEventListener("click", async () => {
       agent: state.agent || "",
       why: state.makeit.why,
     });
-    try { lsSet("krateMakeitEmail", email); } catch (e) {}
+    try { personSet("krateMakeitEmail", email); } catch (e) {}
     $("makeitSend").textContent = "Sent";
     // Not "the finished file lands in your inbox, usually within a day".
     // That was a delivery time with no queue, no staffing and no SLA
@@ -10973,11 +10986,7 @@ function wireAccountOptions() {
     nick.dataset.wired = "1";
     try { nick.value = lsGet("krate-name") || ""; } catch (e) {}
     nick.addEventListener("input", () => {
-      const value = nick.value.trim();
-      try {
-        if (value) localStorage.setItem("krate-name", value);
-        else localStorage.removeItem("krate-name");
-      } catch (e) {}
+      saveNick(nick.value);
       paintGreeting();
     });
   }
@@ -12127,9 +12136,17 @@ async function obLoadAgents() {
 }
 
 
+/* What we call them, as the profile's name field saves it: emptied, the
+ * greeting goes back to the account's own name. */
+function saveNick(raw) {
+  const value = String(raw || "").trim();
+  if (value) personSet("krate-name", value);
+  else lsRemove("krate-name");
+}
+
 function finishOnboarding() {
   const name = ($("obName") && $("obName").value.trim()) || "";
-  if (name) lsSet("krate-name", name);
+  if (name) personSet("krate-name", name);
   markOnboarded();
   showView("home");
   paintGreeting();

@@ -568,6 +568,8 @@ async function claimForThisAccount(user) {
   try {
     localStorage.setItem(OWNER_KEY, mark);
     if (signIn) localStorage.setItem(OWNER_TOKEN_KEY, signIn);
+    // This tab now writes for this account (personGone).
+    bridge.owner = mark;
   } catch (e) {}
 }
 /* Whether the conversations kept in this browser may be painted in this
@@ -622,6 +624,30 @@ function onPersonForgotten(event) {
   } catch (e) {}
 }
 try { if (window.addEventListener) window.addEventListener("storage", onPersonForgotten); } catch (e) {}
+/* Whether this tab's person is gone: signed out, or another account
+ * signed in, here or in another tab (K-1559). Every write of the person's
+ * things asks first -- the conversations, the links to running apps, a
+ * build in flight, and through personSet in app.js the name, support
+ * threads and email -- and drops the write when they are gone.
+ *
+ * The storage event above comes late: a write queued in this tab before
+ * it arrived (a build finishing, a name typed) landed after the other tab
+ * had cleared everything, and put it back for whoever used the browser
+ * next. So this also reads the owner mark itself, at the moment of the
+ * write: if the mark this tab held is no longer the browser's, the person
+ * this tab was writing for is gone. A tab that never held a mark (nobody
+ * signed in yet) writes as before: what is typed signed out becomes the
+ * next account's. */
+try { bridge.owner = localStorage.getItem(OWNER_KEY); } catch (e) {}
+function personGone() {
+  if (bridge.forgotten) return true;
+  if (!bridge.owner) return false;
+  try {
+    return localStorage.getItem(OWNER_KEY) !== bridge.owner;
+  } catch (e) {
+    return false;
+  }
+}
 
 /* The browser's half of the second key.
  *
@@ -931,7 +957,7 @@ function localSessions() {
 }
 function saveLocalSessions(list) {
   // Signed out in another tab: this tab's copy is not written back.
-  if (bridge.forgotten) return;
+  if (personGone()) return;
   try { localStorage.setItem("krate-sessions", JSON.stringify(list.slice(0, 60))); } catch (e) {}
 }
 
@@ -1145,6 +1171,8 @@ function savedRunUrl(fileUrl) {
   try { return (JSON.parse(localStorage.getItem(RUN_URLS_KEY) || "{}") || {})[fileUrl] || ""; } catch (e) { return ""; }
 }
 function saveRunUrl(fileUrl, runUrl) {
+  // Signed out in another tab: their app links are not written back (K-1559).
+  if (personGone()) return;
   try {
     const all = JSON.parse(localStorage.getItem(RUN_URLS_KEY) || "{}") || {};
     all[fileUrl] = runUrl;
@@ -1563,6 +1591,8 @@ function jobIdOf(path) {
  */
 const RUNNING_KEY = "krate.web.running.v1";
 function rememberRunningJob(jobId, sessionId, request) {
+  // Signed out in another tab: their build is not written back (K-1559).
+  if (personGone()) return;
   try {
     localStorage.setItem(RUNNING_KEY, JSON.stringify({
       job: jobId, session: sessionId || "", request: request || "", at: Date.now(),

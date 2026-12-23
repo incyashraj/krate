@@ -222,6 +222,10 @@ jobs:
           # sign-in the hub confirmed as theirs, and a second tab does not
           # write them back after a sign-out (K-1553).
           node docs/landing/studio/owner-paint-test.mjs
+          # And that no Studio tab writes the person's app links, running
+          # build, support threads, name or email back after a sign-out,
+          # even before it hears of it (K-1559).
+          node docs/landing/studio/person-writes-test.mjs
           # And that Plan mode cannot build: it is a promise to a new
           # person, and a mode that sometimes builds is not a mode.
           node docs/landing/studio/modes-test.mjs
