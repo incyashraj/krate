@@ -68,7 +68,13 @@ pub fn current() -> Option<Identity> {
     serde_json::from_str(&text).ok()
 }
 
-/// Forget the stored token.
+/// Sign out: the hub ends this sign-in, then this computer forgets it.
+///
+/// Forgetting the token here alone left it working everywhere else
+/// (K-1558): a copy of `github.json` (a backup, a synced folder, another
+/// account on a shared computer) still signed in. So the hub is asked first
+/// to end the session this token is. Whatever it answers, or if it does not
+/// answer at all, the token is forgotten here all the same.
 pub fn sign_out() -> Result<bool> {
     let Some(path) = credentials_path() else {
         return Ok(false);
@@ -76,8 +82,57 @@ pub fn sign_out() -> Result<bool> {
     if !path.exists() {
         return Ok(false);
     }
+    if let Some(identity) = current() {
+        end_on_hub(&identity.token);
+    }
     std::fs::remove_file(&path)?;
     Ok(true)
+}
+
+/// How long signing out waits for the hub before signing out here anyway.
+const END_SESSION_WAIT: Duration = Duration::from_secs(4);
+
+/// The id the hub shows a sign-in by and ends it by (`sessionId` in
+/// cloud/worker/src/account-sessions.js): the first 16 hex of the token's
+/// SHA-256. The same for a Krate session (`krs_`) and a GitHub token. It
+/// names the session and cannot be turned back into the token.
+pub fn session_id(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(token.as_bytes())
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Ask the hub to end this one sign-in: `DELETE /account/sessions/<id>`,
+/// the token itself as the proof. A GitHub sign-in ends that one token at
+/// GitHub; the person's other sign-ins, and Krate's place under their
+/// GitHub applications, stay.
+///
+/// It never stands between the person and signing out: offline, a hub
+/// slower than [`END_SESSION_WAIT`], a session already ended, or a refusal,
+/// and nothing is said; the session then ends at its own expiry.
+fn end_on_hub(token: &str) {
+    if token.trim().is_empty() {
+        return;
+    }
+    // A hub the organisation's policy refuses is no hub to send it to.
+    let Ok(hub) = crate::org::hub_url(None) else {
+        return;
+    };
+    let url = format!(
+        "{}/account/sessions/{}",
+        hub.trim().trim_end_matches('/'),
+        session_id(token)
+    );
+    let _ = krate_http::builder(&url)
+        .timeout(END_SESSION_WAIT)
+        .build()
+        .delete(&url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .set("Accept", "application/json")
+        .call();
 }
 
 /// Store an identity that arrived from the browser sign-in.

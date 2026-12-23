@@ -29666,3 +29666,182 @@ fn a_store_picture(dir: &std::path::Path) -> std::path::PathBuf {
         .expect("png body");
     path
 }
+
+/// What a stand-in hub saw of one sign-out: the request line, the
+/// Authorization header, and whether the sign-in file was still on disk
+/// when the request arrived.
+#[derive(Debug, Default, Clone)]
+struct EndSessionSeen {
+    line: String,
+    authorization: String,
+    file_was_there: bool,
+}
+
+/// A hub that answers every request with `status` (or never answers, for
+/// `None`), and records each request it got.
+type EndSessionLog = std::sync::Arc<std::sync::Mutex<Vec<EndSessionSeen>>>;
+
+fn end_session_hub(status: Option<u16>, file: PathBuf) -> (String, EndSessionLog) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") && head.len() < 16 * 1024 {
+                match stream.read(&mut byte) {
+                    Ok(1) => head.push(byte[0]),
+                    _ => break,
+                }
+            }
+            let text = String::from_utf8_lossy(&head).to_string();
+            let authorization = text
+                .lines()
+                .find_map(|l| {
+                    let (name, value) = l.split_once(':')?;
+                    name.eq_ignore_ascii_case("authorization")
+                        .then(|| value.trim().to_string())
+                })
+                .unwrap_or_default();
+            log.lock().unwrap().push(EndSessionSeen {
+                line: text.lines().next().unwrap_or("").to_string(),
+                authorization,
+                file_was_there: file.exists(),
+            });
+            match status {
+                Some(code) => {
+                    let body = if code == 200 {
+                        r#"{"ok":true}"#
+                    } else {
+                        r#"{"error":"not-signed-in"}"#
+                    };
+                    let _ = stream.write_all(
+                        format!(
+                            "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\n\
+                             content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .as_bytes(),
+                    );
+                }
+                // Holds the connection open and says nothing.
+                None => {
+                    thread::sleep(Duration::from_secs(30));
+                }
+            }
+        }
+    });
+    (url, seen)
+}
+
+/// A home with someone signed in with `token`.
+fn signed_in_home(token: &str) -> (tempfile::TempDir, PathBuf) {
+    let home = tempfile::tempdir().expect("home");
+    let dir = home.path().join(".krate");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("github.json");
+    std::fs::write(
+        &file,
+        serde_json::json!({ "login": "ada", "name": "Ada", "avatar_url": null, "token": token })
+            .to_string(),
+    )
+    .unwrap();
+    (home, file)
+}
+
+fn sign_out_with_hub(home: &std::path::Path, hub: &str) -> std::process::Output {
+    krate()
+        .args(["account", "logout"])
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("KRATE_HUB_URL", hub)
+        .output()
+        .expect("krate account logout")
+}
+
+/// Signing out ends the sign-in on the hub, not only on this computer
+/// (K-1558): `krate account logout` (and Studio's Sign out, which runs it)
+/// asks the hub to end this session -- DELETE /account/sessions/<the first
+/// 16 hex of the token's SHA-256>, the token as the proof -- while the token
+/// is still on disk, then forgets it. A Krate session and a GitHub token
+/// are named the same way.
+#[test]
+fn signing_out_ends_the_session_on_the_hub_first() {
+    let id_of = |token: &str| -> String {
+        Sha256::digest(token.as_bytes())
+            .iter()
+            .take(8)
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+    // What sessionId() in cloud/worker/src/account-sessions.js answers for
+    // this token (run under node, 2026-12-23).
+    assert_eq!(id_of("krs_example"), "a6dbd44d8920d292");
+    for token in ["gho_k1558_github_token", "krs_k1558_krate_session"] {
+        let (home, file) = signed_in_home(token);
+        let (hub, seen) = end_session_hub(Some(200), file.clone());
+        let out = sign_out_with_hub(home.path(), &hub);
+        assert!(out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("signed out"),
+            "{out:?}"
+        );
+        assert!(!file.exists(), "the sign-in is still on this computer");
+        let id = id_of(token);
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 1, "one request to the hub: {seen:?}");
+        assert!(
+            seen[0]
+                .line
+                .starts_with(&format!("DELETE /account/sessions/{id} ")),
+            "the hub was not asked to end this session: {seen:?}"
+        );
+        assert_eq!(seen[0].authorization, format!("Bearer {token}"));
+        assert!(
+            seen[0].file_was_there,
+            "the token was forgotten before the hub was asked"
+        );
+    }
+}
+
+/// A hub that refuses, does not answer, or is not there never keeps the
+/// person signed in here, and says nothing frightening.
+#[test]
+fn signing_out_is_done_here_whatever_the_hub_says() {
+    // Refused, and unreachable (nothing listens on port 9).
+    for refused in [true, false] {
+        let (home, file) = signed_in_home("gho_k1558_refused");
+        let hub = if refused {
+            end_session_hub(Some(401), file.clone()).0
+        } else {
+            "http://127.0.0.1:9".to_string()
+        };
+        let out = sign_out_with_hub(home.path(), &hub);
+        assert!(out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("signed out"),
+            "{out:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stderr).trim().is_empty(),
+            "{out:?}"
+        );
+        assert!(!file.exists(), "still signed in here (refused: {refused})");
+    }
+    // A hub that holds the line open: signed out within a few seconds.
+    let (home, file) = signed_in_home("gho_k1558_silent");
+    let (hub, seen) = end_session_hub(None, file.clone());
+    let started = Instant::now();
+    let out = sign_out_with_hub(home.path(), &hub);
+    let took = started.elapsed();
+    assert!(out.status.success(), "{out:?}");
+    assert!(!file.exists(), "still signed in after a silent hub");
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    assert!(
+        took < Duration::from_secs(12),
+        "a silent hub held signing out for {took:?}"
+    );
+}
