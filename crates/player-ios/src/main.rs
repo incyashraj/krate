@@ -1692,6 +1692,11 @@ mod run_config;
 #[path = "../../player-android/src/account.rs"]
 mod account;
 
+// Ending the sign-in on the hub when the person signs out (K-1558).
+#[cfg(target_os = "ios")]
+#[path = "../../player-android/src/end_session.rs"]
+mod end_session;
+
 // Sync on Krate's home (IC-981 S2): the same file both phones read.
 #[cfg(any(target_os = "ios", test))]
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]

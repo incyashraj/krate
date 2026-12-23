@@ -44,6 +44,12 @@ mod hub;
 #[allow(dead_code)]
 mod account;
 
+// Ending the sign-in on the hub when the person signs out (K-1558), with
+// account.rs; host-tested against a stand-in hub.
+#[cfg(any(target_os = "android", test))]
+#[allow(dead_code)]
+mod end_session;
+
 #[cfg(target_os = "android")]
 mod player {
     use crate::home::{HomeAnswer, Indexed};

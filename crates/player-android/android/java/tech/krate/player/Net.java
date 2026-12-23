@@ -89,14 +89,25 @@ final class Net {
     /** One JSON answer, off the main thread, told on it. */
     static void json(final String method, final String path, final JSONObject send,
             final boolean signed, final Done done) {
+        json(method, path, send, signed, 15000, 20000, done);
+    }
+
+    /** The same, waiting at most `waitMs` to connect and as long to hear back. */
+    static void json(final String method, final String path, final JSONObject send,
+            final boolean signed, final int waitMs, final Done done) {
+        json(method, path, send, signed, waitMs, waitMs, done);
+    }
+
+    private static void json(final String method, final String path, final JSONObject send,
+            final boolean signed, final int connectMs, final int readMs, final Done done) {
         WORK.execute(() -> {
             int code = 0;
             JSONObject out = new JSONObject();
             try {
                 URL url = new URL(path.startsWith("http") ? path : hub() + path);
                 HttpURLConnection c = (HttpURLConnection) url.openConnection();
-                c.setConnectTimeout(15000);
-                c.setReadTimeout(20000);
+                c.setConnectTimeout(connectMs);
+                c.setReadTimeout(readMs);
                 c.setRequestMethod(method);
                 c.setRequestProperty("user-agent", AGENT);
                 c.setRequestProperty("accept", "application/json");

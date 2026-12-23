@@ -8,12 +8,12 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
@@ -339,26 +339,49 @@ final class Account {
         });
     }
 
-    /** Sign out here: the hub ends this session, then the phone forgets it. */
+    /** How long signing out waits for the hub before signing out here anyway. */
+    static final int END_SESSION_WAIT_MS = 4000;
+
+    /**
+     * The id the hub shows a sign-in by and ends it by (sessionId in
+     * cloud/worker/src/account-sessions.js): the first 16 hex of the token's
+     * SHA-256, for a Krate session and a GitHub token alike. It names the
+     * session and cannot be turned back into the token.
+     */
+    static String sessionIdOf(String token) {
+        try {
+            byte[] d = MessageDigest.getInstance("SHA-256").digest(token.getBytes("UTF-8"));
+            char[] hex = "0123456789abcdef".toCharArray();
+            StringBuilder id = new StringBuilder(16);
+            for (int i = 0; i < 8; i++) {
+                id.append(hex[(d[i] >> 4) & 0xf]).append(hex[d[i] & 0xf]);
+            }
+            return id.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Sign out here: the hub ends this session (DELETE
+     * /account/sessions/<id>, the token as the proof), then the phone
+     * forgets it (K-1558). One call, by the id worked out here, waiting at
+     * most END_SESSION_WAIT_MS to connect and as long to hear back: offline,
+     * refused or silent, the person is signed out here all the same, with
+     * nothing said. It asked for the session list first and waited up to 35
+     * seconds a call, twice, before the phone forgot the token.
+     */
     static void signOut(final Runnable after) {
-        Net.json("GET", "/account/sessions", null, true, (code, o) -> {
-            JSONArray list = o.optJSONArray("sessions");
-            String mine = null;
-            for (int i = 0; list != null && i < list.length(); i++) {
-                JSONObject s = list.optJSONObject(i);
-                if (s != null && s.optBoolean("current")) {
-                    mine = s.optString("id", null);
-                }
-            }
-            if (mine != null) {
-                Net.json("DELETE", "/account/sessions/" + mine, null, true, (c2, o2) -> {
-                    forget();
-                    after.run();
-                });
-            } else {
-                forget();
-                after.run();
-            }
+        String token = token();
+        String id = token == null ? null : sessionIdOf(token);
+        if (id == null) {
+            forget();
+            after.run();
+            return;
+        }
+        Net.json("DELETE", "/account/sessions/" + id, null, true, END_SESSION_WAIT_MS, (code, o) -> {
+            forget();
+            after.run();
         });
     }
 }

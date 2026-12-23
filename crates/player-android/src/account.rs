@@ -57,9 +57,11 @@ pub fn token(data_root: &Path) -> Option<String> {
     Some(text_of(&v, "token")).filter(|t| !t.is_empty())
 }
 
-/// Forget the sign-in on this phone.
+/// Sign out: the hub ends this sign-in, then this phone forgets it, even
+/// when the hub refuses or cannot be reached (K-1558).
 pub fn sign_out(data_root: &Path) {
-    let _ = std::fs::remove_file(kept(data_root));
+    let token = token(data_root);
+    crate::end_session::sign_out(&kept(data_root), token.as_deref(), HUB, USER_AGENT);
 }
 
 /// krate.tech's sign-in page for Krate on this phone: GitHub, Google or

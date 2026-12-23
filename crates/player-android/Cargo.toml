@@ -32,6 +32,9 @@ serde_json.workspace = true
 
 [dev-dependencies]
 tempfile = "3.27.0"
+# Signing out is proved against a stand-in hub on the computer
+# (src/end_session.rs, K-1558).
+ureq.workspace = true
 # The team-app proof (tests/org_team_app.rs) makes the organisation's key
 # on the computer it stands in for.
 krate-orgkeys = { path = "../orgkeys", features = ["agent"] }
