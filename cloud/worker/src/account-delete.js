@@ -46,6 +46,8 @@ export const CONFIRM_PHRASE = "delete my account";
 export const FRESH_SECONDS = 30 * 60;
 const DEFAULT_OPS = 800;
 const TOMBSTONE_SECONDS = 90 * 24 * 3600;
+/// How long a build case keeps the words it asked for (index.js, K-1537).
+const CASE_REQUEST_DAYS = 30;
 const JOB = (id) => `acctdel:${id}`;
 const ID = /^[A-Za-z0-9_.@-]{1,80}$/;
 
@@ -62,6 +64,7 @@ export const STEPS = [
   "support",
   "mail",
   "keys",
+  "cases",
   "referrals",
   "orgs-index",
   "connectors",
@@ -545,6 +548,20 @@ const STEP = {
     for (const key of [`keys:${id}`, `spend:${id}`, `mkacct:${id}`]) await env.APPS.delete(key);
   },
 
+  // The account's build cases (index.js, the funded-case ledger) and the
+  // words each one asked for (K-1537). A machine's own cases stay: they
+  // name a device, not the person, and hold no words.
+  async cases(env, deps, job) {
+    const id = job.who.id;
+    await eachKey(env, `case:acct:${id}:`, async (key) => {
+      await env.APPS.delete(key);
+      job.counts.build_cases = (job.counts.build_cases || 0) + 1;
+    }, job, "case");
+    await eachKey(env, `casereq:acct:${id}:`, async (key) => {
+      await env.APPS.delete(key);
+    }, job, "casereq");
+  },
+
   async referrals(env, deps, job) {
     const { id, refcode } = job.who;
     if (refcode && (await env.APPS.get(`rcode:${refcode}`)) === id) await env.APPS.delete(`rcode:${refcode}`);
@@ -986,6 +1003,31 @@ async function exportRoute(request, env, deps) {
     const m = await getJSON(env, key);
     if (m && identity.emails.includes(lower(m.email))) requests.push({ at: m.at, email: m.email, request: m.request, answers: m.answers });
   });
+  // Each app asked for on Krate's AI (the funded-case ledger): when, how it
+  // went, and the words asked while they are kept, 30 days (K-1537).
+  const cases = [];
+  const casePrefix = `case:acct:${id}:`;
+  await eachKey(env, casePrefix, async (key) => {
+    const c = await getJSON(env, key);
+    if (!c) return;
+    const caseId = key.slice(casePrefix.length);
+    const opened = Date.parse(c.opened || "");
+    const young = Number.isFinite(opened) && Date.now() - opened < CASE_REQUEST_DAYS * 24 * 3600 * 1000;
+    let request = young && c.request ? String(c.request) : "";
+    if (young && !request) request = (await env.APPS.get(`casereq:acct:${id}:${caseId}`)) || "";
+    cases.push({
+      id: caseId,
+      opened: c.opened || null,
+      closed: c.closed || null,
+      state: c.state || "",
+      made: Boolean(c.made),
+      change: Boolean(c.edit),
+      ...(request ? { request } : {}),
+      attempts: (Array.isArray(c.attempts) ? c.attempts : []).map((a) => ({ at: a.at, outcome: a.outcome, ...(a.note ? { note: a.note } : {}) })),
+    });
+  });
+  cases.sort((a, b) => String(a.opened || "").localeCompare(String(b.opened || "")));
+
   const founding = [];
   for (const e of identity.emails) {
     const f = await getJSON(env, `founding:${e}`);
@@ -1020,6 +1062,7 @@ async function exportRoute(request, env, deps) {
     payments,
     api_keys: Object.entries(keys || {}).map(([vendor, k]) => ({ vendor, ends_with: (k && k.tail) || "", added: (k && k.added) || null })),
     build_costs: await getJSON(env, `spend:${id}`, []),
+    build_cases: cases,
     organisations: [...orgs.values()],
     published_apps: apps,
     app_links: found.lines.map((l) => ({ url: `${base}/a/${l.id}`, name: l.name, app_id: l.app_id, versions: l.versions, current: l.current })),

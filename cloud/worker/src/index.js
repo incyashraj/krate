@@ -482,6 +482,11 @@ export default {
     }
     // An account deletion a request left part-way (account-delete.js).
     await resumeAccountDeletions(env, accountDeleteDeps()).catch((e) => console.error(`account deletions: ${e}`));
+    // Case records from before a request's words expired on their own lose
+    // them, a page a night (K-1537): nightly, because the ten-minute run
+    // must list nothing when idle, and a page because KV writes are the
+    // budget publishes share. One KV read a night once all are done.
+    await sweepCaseRequests(env).catch((e) => console.error(`case requests: ${e}`));
     await runScrub(env, { repair: false });
     // Closed organisations past their export window (IC-948 D).
     await sweepOrgs(env, orgAsk);
@@ -7481,7 +7486,7 @@ async function loadCases(env, prefixes) {
     for (const key of listing.keys) {
       const id = key.name.slice(prefix.length);
       if (byId.has(id)) continue;
-      const record = JSON.parse((await env.APPS.get(key.name)) || "null");
+      const record = withoutStaleRequest(JSON.parse((await env.APPS.get(key.name)) || "null"));
       if (record) byId.set(id, record);
     }
   }
@@ -7556,10 +7561,103 @@ async function deviceOnlyCount(env, device) {
   return Math.max(counter, madeCount(owned));
 }
 
+// What the person asked for is kept 30 days, the promise the privacy page
+// makes for builds (K-1537), and then only that the case happened.
+//
+// The case record itself stays for good, because the allowance counts it:
+// one free app EVER is a count of records, and a record that expired would
+// hand the app out again. So the words live apart from the record, in a key
+// KV itself deletes 30 days after the case opened:
+//
+//   casereq:acct:<userId>:<caseId>
+//
+// Only under the account, never the device: the words are read for the
+// "your app is ready" mail and the person's own export, and both need an
+// account. A device's case records carry outcomes and nothing typed.
+const CASE_REQUEST_DAYS = 30;
+
+function caseRequestKey(prefix, id) {
+  return `casereq:${prefix.slice("case:".length)}${id}`;
+}
+
+/// When a case's words go, in KV's seconds; null once that has passed (KV
+/// refuses an expiry less than a minute away).
+function caseRequestExpiry(record) {
+  const opened = Date.parse((record && record.opened) || "");
+  if (!Number.isFinite(opened)) return null;
+  const until = Math.floor(opened / 1000) + CASE_REQUEST_DAYS * 24 * 3600;
+  return until > Math.floor(Date.now() / 1000) + 60 ? until : null;
+}
+
+/// A record read back: a legacy one still holding its words past 30 days
+/// is shown without them (the nightly sweep strips them where they rest).
+function withoutStaleRequest(record) {
+  if (record && Object.prototype.hasOwnProperty.call(record, "request") && !caseRequestExpiry(record)) {
+    delete record.request;
+  }
+  return record;
+}
+
 async function writeCase(env, prefixes, record) {
-  await Promise.all(
-    prefixes.map((prefix) => env.APPS.put(`${prefix}${record.id}`, JSON.stringify(record))),
-  );
+  // Never the words in the record: they go in their own expiring key. A
+  // legacy record that still carries them moves them there on its next
+  // write.
+  const { request, ...kept } = record;
+  const puts = prefixes.map((prefix) => env.APPS.put(`${prefix}${record.id}`, JSON.stringify(kept)));
+  const words = String(request || "");
+  const until = words ? caseRequestExpiry(record) : null;
+  if (until) {
+    for (const prefix of prefixes) {
+      if (prefix.startsWith("case:acct:")) {
+        puts.push(env.APPS.put(caseRequestKey(prefix, record.id), words, { expiration: until }));
+      }
+    }
+  }
+  await Promise.all(puts);
+}
+
+/// What a case asked for, while it is kept: the words of a legacy record,
+/// or its own expiring key under the account.
+async function caseRequest(env, prefixes, record) {
+  if (record && record.request && caseRequestExpiry(record)) return String(record.request);
+  for (const prefix of prefixes) {
+    if (!prefix.startsWith("case:acct:")) continue;
+    const words = await env.APPS.get(caseRequestKey(prefix, record.id));
+    if (words) return words;
+  }
+  return "";
+}
+
+/// Strip the words from case records written before they lived apart
+/// (K-1537): a young one moves them to its expiring key, an old one drops
+/// them. A page of keys per run, carried on from where the last run
+/// stopped, and one read a run once every record has been through it. Only
+/// a record that holds words is written, so a page costs at most one write
+/// per such record (two for a young one under an account).
+export async function sweepCaseRequests(env, { page = Number(env.CASE_SWEEP_PAGE) || 200 } = {}) {
+  const MARK = "sweep:case-requests";
+  const state = JSON.parse((await env.APPS.get(MARK)) || "null") || {};
+  if (state.done) return { done: true, moved: 0 };
+  const listing = await env.APPS.list({ prefix: "case:", limit: page, cursor: state.cursor || undefined });
+  let moved = 0;
+  for (const key of listing.keys || []) {
+    const m = key.name.match(/^(case:(?:acct|dev):[^:]+:)([^:]+)$/);
+    if (!m) continue;
+    let record = null;
+    try {
+      record = JSON.parse((await env.APPS.get(key.name)) || "null");
+    } catch (_) {
+      record = null;
+    }
+    // An empty `request` (a migrated or offline case) holds nothing: not
+    // worth a write.
+    if (!record || !record.request) continue;
+    await writeCase(env, [m[1]], { ...record, id: m[2] });
+    moved += 1;
+  }
+  const done = Boolean(listing.list_complete || !listing.cursor);
+  await env.APPS.put(MARK, JSON.stringify(done ? { done: true, at: Date.now() } : { cursor: listing.cursor }));
+  return { done, moved };
 }
 
 /// The old counters become legacy cases, once, lazily.
@@ -7746,7 +7844,7 @@ const CASE_OUTCOMES = new Set([
 async function loadOwnCase(env, prefixes, id) {
   if (!/^[a-z0-9-]{1,40}$/.test(id)) return null;
   for (const prefix of prefixes) {
-    const record = JSON.parse((await env.APPS.get(`${prefix}${id}`)) || "null");
+    const record = withoutStaleRequest(JSON.parse((await env.APPS.get(`${prefix}${id}`)) || "null"));
     if (record) return record;
   }
   return null;
@@ -7779,7 +7877,7 @@ async function caseAttempt(request, env) {
   await writeCase(env, prefixes, record);
   // A build takes minutes and people leave the tab: the first file a case
   // makes is mailed to the person who asked for it.
-  if (firstMade && asker) await tellMade(env, asker, record);
+  if (firstMade && asker) await tellMade(env, asker, { ...record, request: await caseRequest(env, prefixes, record) });
 
   // The legacy counters mirror every consumption, whichever route consumed
   // it. planCount mirrors its own writes; without this, a made-attempt

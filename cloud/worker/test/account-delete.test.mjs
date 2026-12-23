@@ -139,6 +139,10 @@ async function livedIn(env, token, { email, seed, bundles, org }) {
   const ticket = ok(await hit(env, "POST", "/support/new", { token, json: { subject: `help ${seed}`, text: `it broke for ${seed}` } }), "ticket").body;
   const report = ok(await hit(env, "POST", "/report", { token, bytes: new Uint8Array([...ZIP, seed.charCodeAt(0)]), headers: { "x-krate-note": `report from ${seed}` } }), "report").body;
   ok(await hit(env, "POST", "/makeit", { json: { email, request: `a ${seed} tracker` } }), "makeit");
+  // An app asked for on Krate's AI: a build case under the account, and the
+  // words it asked for (K-1537).
+  const opened = ok(await hit(env, "POST", "/case/open", { token, json: { request: `a ${seed} habit app` } }), "case open").body;
+  ok(await hit(env, "POST", "/case/attempt", { token, json: { id: opened.id, outcome: "made" } }), "case made");
   // The founding-200 list is closed (F-322); a person who joined it before
   // still has the record, and deleting must still take it.
   env._kv.set(`founding:${email}`, JSON.stringify({ at: 1 }));
@@ -259,7 +263,7 @@ test("deleting an account removes every key that names it, and nothing of anyone
   // The world really holds ana everywhere this test looks.
   const was = snapshot(env);
   const anaKeys = [...was.kv].filter(([k, v]) => k.includes(ana.id) || String(v).includes(ana.id) || String(v).includes(ana.email)).map(([k]) => k.split(":")[0]);
-  for (const family of ["user", "session", "usess", "ident", "sess", "tick", "utick", "report", "makeit", "keys", "spend", "ent", "cust", "pay", "welcome-due", "announced", "mkacct", "rcode", "refby", "refs", "app", "owner", "line"]) {
+  for (const family of ["user", "session", "usess", "ident", "sess", "tick", "utick", "report", "makeit", "keys", "spend", "ent", "cust", "pay", "welcome-due", "announced", "mkacct", "rcode", "refby", "refs", "app", "owner", "line", "case", "casereq"]) {
     assert.ok(anaKeys.includes(family), `the fixture has no ${family}: key for ana -- it would prove nothing`);
   }
   assert.ok(was.kv.has(`founding:${ana.email}`) && [...was.r2.keys()].some((k) => k.startsWith(`acsync/${ana.id}/`)));
@@ -286,6 +290,7 @@ test("deleting an account removes every key that names it, and nothing of anyone
   assert.equal(r.body.counts.orgs_left, 2);
   assert.equal(r.body.counts.app_builds_removed, 2);
   assert.equal(r.body.counts.conversations, 1);
+  assert.equal(r.body.counts.build_cases, 1, "her build case went, with the words it asked for");
   assert.deepEqual(outside.cancelled.filter((s) => s === "sub_ana"), ["sub_ana"], "her paid plan was cancelled at Stripe");
 
   const now = assertOnlyTheirsWent(env, was, ana, {
@@ -428,7 +433,7 @@ test("a deletion that dies after the sign-ins went is finished by the nightly ru
       assert.equal(r.body.state, "done");
     }
     assert.equal(JSON.parse(env._kv.get(`acctdel:${ana.id}`)).state, "done", finisher);
-    assertOnlyTheirsWent(env, was, ana, { changedOnPurpose: [`refs:${zed.id}`, /^pay:/, `app-report:${zed.hashes[0]}`, /^scrub:/] });
+    assertOnlyTheirsWent(env, was, ana, { changedOnPurpose: [`refs:${zed.id}`, /^pay:/, `app-report:${zed.hashes[0]}`, /^scrub:/, "sweep:case-requests"] });
   }
 });
 
@@ -535,6 +540,9 @@ test("the export holds everything about the person and no token, key or secret",
   assert.equal(x.support_reports[0].id, ana.report);
   assert.equal(x.requests_sent[0].request, "a ana tracker");
   assert.deepEqual(x.api_keys, [{ vendor: "anthropic", ends_with: "wxyz", added: 1 }]);
+  // Her build case, with what she asked for while it is kept (K-1537).
+  assert.equal(x.build_cases.length, 1);
+  assert.deepEqual([x.build_cases[0].request, x.build_cases[0].made, x.build_cases[0].attempts.map((a) => a.outcome)], ["a ana habit app", true, ["made"]]);
   assert.equal(x.plan.plan, "monthly");
   assert.equal(x.payments[0].invoice, "in_ana");
   assert.equal(x.account_sync.devices[0].name, "ana's Mac");
