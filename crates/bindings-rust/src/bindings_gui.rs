@@ -34359,8 +34359,10 @@ pub mod krate {
         /// error, or its window closes. Reads and writes are bounded: at most 65536
         /// bytes a call, and a wait of at most 60 seconds.
         ///
-        /// Desktop only (macOS, Windows, Linux). In a browser tab and on a phone
-        /// every call answers `unavailable` with words that say so.
+        /// On macOS, Windows and Linux, and from a link in a Chrome or Edge tab on
+        /// a computer, through the browser's Web Serial: the person picks the device
+        /// from the browser's own list. In other browsers and on a phone every call
+        /// answers `unavailable` with words that say so.
         #[allow(dead_code, async_fn_in_trait, unused_imports, clippy::all)]
         pub mod ports {
             #[used]
@@ -53194,8 +53196,10 @@ pub mod krate {
         /// Every interface is released and every device closed when the run ends:
         /// when the app returns, stops with an error, or its window closes.
         ///
-        /// Desktop only (macOS, Windows, Linux). In a browser tab and on a phone
-        /// every call answers `unavailable` with words that say so.
+        /// On macOS, Windows and Linux, and from a link in a Chrome or Edge tab on
+        /// a computer, through the browser's WebUSB: the person picks the device
+        /// from the browser's own list. In other browsers and on a phone every call
+        /// answers `unavailable` with words that say so.
         #[allow(dead_code, async_fn_in_trait, unused_imports, clippy::all)]
         pub mod devices {
             #[used]

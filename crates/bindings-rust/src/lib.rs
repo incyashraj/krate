@@ -1834,8 +1834,10 @@ pub mod process {
 /// }
 /// ```
 ///
-/// A computer only: in a browser tab and on a phone every call answers
-/// `SerialError::Unavailable` with words saying so.
+/// On a computer, and from a link in a Chrome or Edge tab through Web
+/// Serial, where the browser's own device list is the pick; in other
+/// browsers and on a phone every call answers `SerialError::Unavailable`
+/// with words saying so.
 pub mod serial {
     use crate::bindings::krate::serial::ports as host;
     pub use crate::bindings::krate::serial::ports::{Parity, SerialError, Settings, StopBits};
@@ -1952,9 +1954,10 @@ pub mod serial {
 /// [`class_request`]), one of its endpoints, or, a class or vendor request,
 /// to the whole device ([`vendor_device_request`], [`class_device_request`]);
 /// an interface is claimed first either way. Of the standard requests only
-/// GET_STATUS and GET_DESCRIPTOR are sent. A computer only: in a browser tab
-/// and on a phone every call answers `UsbError::Unavailable` with words
-/// saying so.
+/// GET_STATUS and GET_DESCRIPTOR are sent. On a computer, and from a link in
+/// a Chrome or Edge tab through WebUSB, where the browser's own device list
+/// is the pick; in other browsers and on a phone every call answers
+/// `UsbError::Unavailable` with words saying so.
 pub mod usb {
     use crate::bindings::krate::usb::devices as host;
     pub use crate::bindings::krate::usb::devices::{

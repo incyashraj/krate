@@ -17,8 +17,10 @@ package krate:serial@0.1.0;
 /// error, or its window closes. Reads and writes are bounded: at most 65536
 /// bytes a call, and a wait of at most 60 seconds.
 ///
-/// Desktop only (macOS, Windows, Linux). In a browser tab and on a phone
-/// every call answers `unavailable` with words that say so.
+/// On macOS, Windows and Linux, and from a link in a Chrome or Edge tab on
+/// a computer, through the browser's Web Serial: the person picks the device
+/// from the browser's own list. In other browsers and on a phone every call
+/// answers `unavailable` with words that say so.
 interface ports {
   /// A port the person picked. Numbers are never reused within a run and
   /// mean nothing to another run.
