@@ -4440,6 +4440,9 @@ fn collect_source(root: &Path) -> Result<Vec<(String, PathBuf)>> {
                 // app's source back into the person's project (K-1322).
                 | "EXAMPLE.rs"
                 | "EXAMPLE.manifest.toml"
+                // The model app's task, beside it for the same reason
+                // (K-1533): the app's own task is krate-check.toml.
+                | "EXAMPLE.krate-check.toml"
                 // The attachment inbox: files the person handed the AI to
                 // read. Packing them shipped a founder's benchmark
                 // screenshots inside the app -- 1.4MB of a "210KB" bundle
@@ -5675,7 +5678,13 @@ mod tests {
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("src/lib.rs"), "// the app").unwrap();
         fs::write(root.join("Cargo.toml"), "[package]").unwrap();
-        for reference in ["EXAMPLE.rs", "EXAMPLE.manifest.toml", "KRATE_AUTHORING.md"] {
+        fs::write(root.join("krate-check.toml"), "name = \"t\"").unwrap();
+        for reference in [
+            "EXAMPLE.rs",
+            "EXAMPLE.manifest.toml",
+            "EXAMPLE.krate-check.toml",
+            "KRATE_AUTHORING.md",
+        ] {
             fs::write(root.join(reference), "reference").unwrap();
         }
         let names: Vec<String> = collect_source(root)
@@ -5685,7 +5694,19 @@ mod tests {
             .collect();
         assert!(names.iter().any(|n| n.ends_with("src/lib.rs")), "{names:?}");
         assert!(names.iter().any(|n| n.ends_with("Cargo.toml")), "{names:?}");
-        for reference in ["EXAMPLE.rs", "EXAMPLE.manifest.toml", "KRATE_AUTHORING.md"] {
+        // The app's own task travels; only the example's stays behind.
+        assert!(
+            names.iter().any(
+                |n| n.ends_with("krate-check.toml") && !n.ends_with("EXAMPLE.krate-check.toml")
+            ),
+            "{names:?}"
+        );
+        for reference in [
+            "EXAMPLE.rs",
+            "EXAMPLE.manifest.toml",
+            "EXAMPLE.krate-check.toml",
+            "KRATE_AUTHORING.md",
+        ] {
             assert!(
                 !names.iter().any(|n| n.ends_with(reference)),
                 "{reference} was packed: {names:?}"

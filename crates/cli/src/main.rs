@@ -14235,8 +14235,13 @@ builds cleanly, and imports only krate:* -- but it does nothing yet. Your job is
 to make it the app the request describes."
         ),
     };
+    // The seeded task file (K-1533): the starter's own krate-check.toml, or
+    // the example's as EXAMPLE.krate-check.toml. Mentioned only when it is
+    // there, so the prompt never sends the author looking for a file.
+    let seeded_task = |file: &str| Path::new(app_dir).join(file).is_file();
     let steps_two_three = match &model_starter {
-        Some(_) => "\
+        Some(_) => {
+            let mut steps = "\
 2. Read src/lib.rs once, whole -- it is your model AND your canvas. Then\n\
    transform it with targeted edits. Prefer editing sections over retyping\n\
    the file: the working structure is already right, and every line you\n\
@@ -14244,9 +14249,18 @@ to make it the app the request describes."
    the example.\n\
 3. Trim manifest.toml to exactly the capabilities the finished app uses --\n\
    the starter may declare things your app does not need.\n"
-            .to_string(),
-        None => format!(
-            "\
+                .to_string();
+            if seeded_task("krate-check.toml") {
+                steps.push_str(
+                    "   krate-check.toml beside it is the starter's primary task, which\n\
+   check-app runs: change its steps to this app's own primary task.\n",
+                );
+            }
+            steps
+        }
+        None => {
+            let mut steps = format!(
+                "\
 2. Your model app is EXAMPLE.rs in this directory ({example_name}: {example_shows}),\n\
    picked for this request, with its manifest beside it as\n\
    EXAMPLE.manifest.toml. Read it once, whole, and adapt its proven, working\n\
@@ -14254,7 +14268,15 @@ to make it the app the request describes."
    do not go hunting the filesystem for other examples.\n\
 3. Write the app: edit src/lib.rs, and set manifest.toml to exactly the\n\
    capabilities the app uses.\n"
-        ),
+            );
+            if seeded_task("EXAMPLE.krate-check.toml") {
+                steps.push_str(
+                    "   EXAMPLE.krate-check.toml is the example's primary task as steps:\n\
+   write this app's own as krate-check.toml in the same form.\n",
+                );
+            }
+            steps
+        }
     };
     let mut prompt = format!(
         "You are building a Krate desktop app in Rust from this request:\n\
@@ -16791,8 +16813,35 @@ fn seeded_manifest(example_manifest: &str, name: &str) -> String {
         .join("\n")
 }
 
+/// The model starter (K-205): the example IS the app's first src/lib.rs,
+/// manifest.toml and, when it has one, krate-check.toml. Seeded only into a
+/// workspace with no src/lib.rs yet -- a retry runs over the previous
+/// attempt's work and must never have it put back (K-078).
+fn seed_model_starter(app_dir: &Path, name: &str, example: &authoring_context::EmbeddedExample) {
+    let lib_dest = app_dir.join("src/lib.rs");
+    if !lib_dest.exists() {
+        let _ = fs::write(&lib_dest, example.lib);
+        let _ = fs::write(
+            app_dir.join("manifest.toml"),
+            seeded_manifest(example.manifest, name),
+        );
+        // The starter's primary task comes with it, so check-app proves the
+        // app still does its job instead of saying "completes its task: not
+        // checked" (K-1533).
+        let task_dest = app_dir.join("krate-check.toml");
+        if let (Some(task), false) = (example.task, task_dest.exists()) {
+            let _ = fs::write(task_dest, task);
+        }
+    }
+    let _ = fs::write(
+        app_dir.join(".starter-mode"),
+        format!("model:{}: {}", example.name, example.shows),
+    );
+}
+
 /// The reference files beside a blank skeleton: the closest example's code
-/// as EXAMPLE.rs and its manifest as EXAMPLE.manifest.toml. Written fresh
+/// as EXAMPLE.rs, its manifest as EXAMPLE.manifest.toml and its task (when
+/// it has one) as EXAMPLE.krate-check.toml. Written fresh
 /// each run -- reference material, never the author's work in progress.
 fn seed_reference_example(
     app_dir: &Path,
@@ -16807,6 +16856,20 @@ fn seed_reference_example(
         app_dir.join("EXAMPLE.manifest.toml"),
         seeded_manifest(example.manifest, name),
     );
+    // The example's primary task, named as the example's so check-app never
+    // runs it against an app that is not the example. An author that takes
+    // EXAMPLE.rs whole renames it to krate-check.toml (K-1533). Removed when
+    // this run's example has none, so a task from an earlier pick does not
+    // linger.
+    let task = app_dir.join("EXAMPLE.krate-check.toml");
+    match example.task {
+        Some(steps) => {
+            let _ = fs::write(&task, steps);
+        }
+        None => {
+            let _ = fs::remove_file(&task);
+        }
+    }
 }
 
 fn run_author_command(ctx: AuthorContext<'_>) -> Result<()> {
@@ -16865,18 +16928,7 @@ fn run_author_command(ctx: AuthorContext<'_>) -> Result<()> {
         }
     };
     if let Some(example) = model_starter {
-        let lib_dest = ctx.app_dir.join("src/lib.rs");
-        if !lib_dest.exists() {
-            let _ = fs::write(&lib_dest, example.lib);
-            let _ = fs::write(
-                ctx.app_dir.join("manifest.toml"),
-                seeded_manifest(example.manifest, ctx.name),
-            );
-        }
-        let _ = fs::write(
-            ctx.app_dir.join(".starter-mode"),
-            format!("model:{}: {}", example.name, example.shows),
-        );
+        seed_model_starter(ctx.app_dir, ctx.name, example);
     }
     if let Ok(app) = skeleton(ctx.name, ctx.sdk_prefix, world) {
         for file in &app.files {
@@ -31129,6 +31181,120 @@ mod example_seed_tests {
                 example.lib
             );
         }
+    }
+
+    /// Every shipped example that names its primary task carries it into
+    /// the binary, and none claims one it does not ship. Seeding used to
+    /// copy only lib.rs and the manifest, so apps/krate-contacts's task
+    /// (K-1148) never reached a workspace (K-1533).
+    #[test]
+    fn every_examples_task_is_embedded() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for example in crate::authoring_context::EMBEDDED_EXAMPLES {
+            let shipped = fs::read_to_string(
+                repo.join("apps")
+                    .join(example.name)
+                    .join("krate-check.toml"),
+            )
+            .ok();
+            assert_eq!(example.task, shipped.as_deref(), "{}", example.name);
+        }
+        assert!(
+            crate::authoring_context::example_by_name("krate-contacts")
+                .and_then(|e| e.task)
+                .is_some(),
+            "krate-contacts ships a task"
+        );
+    }
+
+    fn task_labels(task: &str) -> Vec<String> {
+        let doc: toml::Table = task.parse().expect("task toml");
+        doc["step"]
+            .as_array()
+            .expect("steps")
+            .iter()
+            .flat_map(|step| step.as_table().unwrap().iter())
+            .filter(|(key, _)| matches!(key.as_str(), "click" | "expect_text" | "expect_no_text"))
+            .map(|(_, value)| value.as_str().expect("a label").to_string())
+            .collect()
+    }
+
+    /// A model starter brings its task as krate-check.toml, and the task
+    /// still matches the renamed app: no label it clicks or expects is the
+    /// example's name, which the manifest rewrite replaces (the end-to-end
+    /// check-app run is what proves the labels are drawn).
+    #[test]
+    fn a_model_starter_brings_its_task() {
+        for example in crate::authoring_context::EMBEDDED_EXAMPLES {
+            let dir = tempfile::tempdir().expect("dir");
+            fs::create_dir_all(dir.path().join("src")).unwrap();
+            seed_model_starter(dir.path(), "customer-book", example);
+            let seeded = fs::read_to_string(dir.path().join("krate-check.toml")).ok();
+            assert_eq!(seeded.as_deref(), example.task, "{}", example.name);
+            let prompt =
+                claude_author_prompt_with(dir.path().to_str().unwrap(), "an app", "krate", false);
+            assert_eq!(
+                prompt.contains("krate-check.toml beside it is the starter's primary task"),
+                example.task.is_some(),
+                "{}",
+                example.name
+            );
+            let Some(task) = example.task else { continue };
+            let original: toml::Table = example.manifest.parse().unwrap();
+            let example_name = original["app"]["name"].as_str().unwrap();
+            let labels = task_labels(task);
+            assert!(!labels.is_empty(), "{}", example.name);
+            for label in labels {
+                assert!(
+                    !label.contains(example_name),
+                    "{}: the task looks for {label:?}, but the seed renames {example_name:?}",
+                    example.name
+                );
+            }
+        }
+        // A retry keeps what the author made of the task (K-078).
+        let contacts = crate::authoring_context::example_by_name("krate-contacts").unwrap();
+        let dir = tempfile::tempdir().expect("dir");
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::write(dir.path().join("src/lib.rs"), "// the author's").unwrap();
+        fs::write(dir.path().join("krate-check.toml"), "name = \"mine\"").unwrap();
+        seed_model_starter(dir.path(), "customer-book", contacts);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("krate-check.toml")).unwrap(),
+            "name = \"mine\""
+        );
+    }
+
+    /// Beside a blank skeleton the example's task is named as the
+    /// example's, so check-app never runs it against an app that is not the
+    /// example, and it goes when a later run picks an example with none.
+    #[test]
+    fn a_reference_example_brings_its_task_under_its_own_name() {
+        let contacts = crate::authoring_context::example_by_name("krate-contacts").unwrap();
+        let checklist = crate::authoring_context::example_by_name("krate-checklist").unwrap();
+        let dir = tempfile::tempdir().expect("dir");
+        seed_reference_example(dir.path(), "customer-book", contacts);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("EXAMPLE.krate-check.toml")).ok(),
+            contacts.task.map(str::to_string)
+        );
+        assert!(!dir.path().join("krate-check.toml").exists());
+        let prompt = claude_author_prompt_with(
+            dir.path().to_str().unwrap(),
+            "a contact book",
+            "krate",
+            false,
+        );
+        assert!(prompt.contains("EXAMPLE.krate-check.toml"), "{prompt}");
+        seed_reference_example(dir.path(), "customer-book", checklist);
+        assert!(!dir.path().join("EXAMPLE.krate-check.toml").exists());
+        let prompt = claude_author_prompt_with(
+            dir.path().to_str().unwrap(),
+            "a packing list",
+            "krate",
+            false,
+        );
+        assert!(!prompt.contains("EXAMPLE.krate-check.toml"), "{prompt}");
     }
 }
 

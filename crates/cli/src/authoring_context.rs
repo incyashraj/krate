@@ -3507,6 +3507,10 @@ pub struct EmbeddedExample {
     keywords: &'static [&'static str],
     pub lib: &'static str,
     pub manifest: &'static str,
+    /// The example's primary task (`krate-check.toml`), when the shipped app
+    /// has one. Seeded with the example, or check-app on a workspace that
+    /// started from it says "completes its task: not checked" (K-1533).
+    pub task: Option<&'static str>,
 }
 
 pub const EMBEDDED_EXAMPLES: &[EmbeddedExample] = &[
@@ -3543,6 +3547,7 @@ pub const EMBEDDED_EXAMPLES: &[EmbeddedExample] = &[
         ],
         lib: include_str!("../../../apps/krate-bounce/src/lib.rs"),
         manifest: include_str!("../../../apps/krate-bounce/manifest.toml"),
+        task: None,
     },
     EmbeddedExample {
         name: "krate-checklist",
@@ -3596,6 +3601,7 @@ pub const EMBEDDED_EXAMPLES: &[EmbeddedExample] = &[
         ],
         lib: include_str!("../../../apps/krate-checklist/src/lib.rs"),
         manifest: include_str!("../../../apps/krate-checklist/manifest.toml"),
+        task: None,
     },
     EmbeddedExample {
         name: "krate-contacts",
@@ -3617,6 +3623,7 @@ pub const EMBEDDED_EXAMPLES: &[EmbeddedExample] = &[
         ],
         lib: include_str!("../../../apps/krate-contacts/src/lib.rs"),
         manifest: include_str!("../../../apps/krate-contacts/manifest.toml"),
+        task: Some(include_str!("../../../apps/krate-contacts/krate-check.toml")),
     },
     EmbeddedExample {
         name: "krate-fetch",
@@ -3645,6 +3652,7 @@ pub const EMBEDDED_EXAMPLES: &[EmbeddedExample] = &[
         ],
         lib: include_str!("../../../apps/krate-fetch/src/lib.rs"),
         manifest: include_str!("../../../apps/krate-fetch/manifest.toml"),
+        task: None,
     },
     EmbeddedExample {
         name: "krate-focus",
@@ -3665,6 +3673,7 @@ pub const EMBEDDED_EXAMPLES: &[EmbeddedExample] = &[
         ],
         lib: include_str!("../../../apps/krate-focus/src/lib.rs"),
         manifest: include_str!("../../../apps/krate-focus/manifest.toml"),
+        task: None,
     },
     // Last on purpose: a tie on keywords goes to the later entry, so "a
     // minecraft style game" (one hit here, "game" one hit on krate-bounce)
@@ -3711,6 +3720,7 @@ pub const EMBEDDED_EXAMPLES: &[EmbeddedExample] = &[
         ],
         lib: include_str!("../../../apps/krate-hollow/src/lib.rs"),
         manifest: include_str!("../../../apps/krate-hollow/manifest.toml"),
+        task: None,
     },
 ];
 
