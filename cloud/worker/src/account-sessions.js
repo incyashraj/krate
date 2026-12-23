@@ -6,12 +6,22 @@
 //
 // What a session is, and why this costs no KV write per request:
 //
-// - A Krate session (Google, an email link, company sign-in) is a `krs_`
-//   token: `session:<token>` names the account, and `usess:<user>:<token>`
-//   already indexed it per person (support's sign-out uses it). That index
-//   entry now holds what the list shows -- the kind, a label read from the
-//   browser at sign-in ("Chrome on Mac"), when -- in the SAME write, so a
-//   Krate sign-in costs nothing more than before. Revoking deletes both.
+// - A Krate session (Google, an email link, Apple, company sign-in) is a
+//   `krs_` token: `session:ks-<hex>` names the account, and
+//   `usess:<user>:ks-<hex>` indexes it per person (support's sign-out uses
+//   it), `<hex>` being the token's SHA-256. That index entry holds what the
+//   list shows -- the kind, a label read from the browser at sign-in
+//   ("Chrome on Mac"), when -- in the SAME write, so a Krate sign-in costs
+//   nothing more than before. Revoking deletes both.
+//
+//   Both used to be named by the token itself, `session:<token>` and
+//   `usess:<user>:<token>`: anyone who could list the namespace's keys held
+//   every working Krate sign-in (K-1549). A session of that old shape still
+//   signs in: the lookup tries the hashed name, then the old one, and moves
+//   it the one time it finds it there (same account, same expiry, its index
+//   entry with it), so the only write a lookup ever adds is that move. The
+//   nightly run moves the sessions nobody uses, a page a night, then lists
+//   nothing more.
 //
 // - A GitHub sign-in hands the person GitHub's own token (read:user), not a
 //   Krate session, because organisations know people as github:<login> only
@@ -59,14 +69,25 @@ export async function sessionId(token) {
 /// What follows `usess:<user>:` for a GitHub sign-in: the token's hash.
 const HASHED = "gh-";
 const isHashed = (suffix) => suffix.startsWith(HASHED) && /^[0-9a-f]{64}$/.test(suffix.slice(HASHED.length));
+/// What follows `session:` and `usess:<user>:` for a Krate session: the
+/// token's hash (K-1549). Never a `krs_` token.
+const KRATE_HASHED = "ks-";
+const isKrateHashed = (suffix) => suffix.startsWith(KRATE_HASHED) && /^[0-9a-f]{64}$/.test(suffix.slice(KRATE_HASHED.length));
+const sessionKeyOfHash = (hash) => `session:${KRATE_HASHED}${hash}`;
 
-/// One index entry, read from its key: a Krate session (`krs_` token), a
-/// GitHub sign-in by hash, or a GitHub sign-in of the old shape, which
-/// names its token.
+/// The KV key a Krate session (a `krs_` token) is kept under.
+export async function sessionKey(token) {
+  return sessionKeyOfHash(await sha256HexOf(String(token)));
+}
+
+/// One index entry, read from its key: a Krate session by hash, a Krate
+/// session of the old shape (it names its `krs_` token), a GitHub sign-in
+/// by hash, or a GitHub sign-in of the old shape, which names its token.
 async function entryOf(key, prefix) {
   const suffix = key.slice(prefix.length);
   if (!suffix) return null;
-  if (suffix.startsWith("krs_")) return { key, krate: true, token: suffix, hash: await sha256HexOf(suffix) };
+  if (suffix.startsWith("krs_")) return { key, krate: true, token: suffix, hash: await sha256HexOf(suffix), legacy: true };
+  if (isKrateHashed(suffix)) return { key, krate: true, token: null, hash: suffix.slice(KRATE_HASHED.length) };
   if (isHashed(suffix)) return { key, krate: false, token: null, hash: suffix.slice(HASHED.length) };
   return { key, krate: false, token: suffix, hash: await sha256HexOf(suffix), legacy: true };
 }
@@ -74,7 +95,115 @@ async function entryOf(key, prefix) {
 /// The id a session is shown by, from what follows `usess:<user>:`.
 export async function indexedSessionId(suffix) {
   const s = String(suffix || "");
-  return isHashed(s) ? s.slice(HASHED.length, HASHED.length + 16) : sessionId(s);
+  return isHashed(s) || isKrateHashed(s) ? s.slice(3, 19) : sessionId(s);
+}
+
+/// Whether the session an index entry stands for still signs anyone in, by
+/// what follows `usess:<user>:`. A GitHub sign-in is GitHub's to say: true.
+export async function indexedSessionLive(env, suffix) {
+  const s = String(suffix || "");
+  if (isKrateHashed(s)) return Boolean(await env.APPS.get(sessionKeyOfHash(s.slice(KRATE_HASHED.length))));
+  if (s.startsWith("krs_")) return Boolean((await env.APPS.get(`session:${s}`)) || (await env.APPS.get(await sessionKey(s))));
+  return true;
+}
+
+/// When a key KV holds expires, as a listing says it, or 0.
+async function listedExpiration(env, name) {
+  try {
+    const listed = await env.APPS.list({ prefix: name, limit: 10 });
+    const k = (listed.keys || []).find((x) => x.name === name);
+    return (k && Number(k.expiration)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+/// Move a Krate session of the old shape to its hashed names (K-1549):
+/// `session:<token>` (when `owner`, its value, says it is still there) and
+/// its index entry `usess:<user>:<token>` (when it exists; `indexRaw` is
+/// its value when the caller has read it already). Each keeps its value and
+/// the expiry it had: `expiration` when a listing gave it, else 90 days
+/// from the sign-in the index entry records, else what KV's listing says.
+/// At most two writes and two deletes, once per session.
+async function moveKrate(env, token, hash, userId, { owner = null, indexRaw, expiration = null } = {}) {
+  const oldIndex = `usess:${userId}:${token}`;
+  const raw = indexRaw !== undefined ? indexRaw : await env.APPS.get(oldIndex);
+  const meta = raw === null || raw === undefined ? null : parsedMeta(raw);
+  const now = Math.floor(Date.now() / 1000);
+  let until = Number(expiration) || 0;
+  // 90 days from the sign-in, as newSession set it -- unless that has
+  // passed, which a session KV still holds cannot have done: then KV's own.
+  if (!until && meta && Number(meta.created_at) + SESSION_TTL_SECONDS > now + 120) until = Number(meta.created_at) + SESSION_TTL_SECONDS;
+  if (!until && owner) until = await listedExpiration(env, `session:${token}`);
+  if (!until) until = now + SESSION_TTL_SECONDS;
+  // KV refuses an expiry under a minute away.
+  if (until < now + 120) until = now + 120;
+  if (owner) {
+    await env.APPS.put(sessionKeyOfHash(hash), owner, { expiration: until });
+    await env.APPS.delete(`session:${token}`);
+  }
+  if (raw !== null && raw !== undefined) {
+    await env.APPS.put(`usess:${userId}:${KRATE_HASHED}${hash}`, raw, meta ? { expiration: until, metadata: meta } : { expiration: until });
+    await env.APPS.delete(oldIndex);
+  }
+}
+
+/// The account a Krate session (`krs_` token) signs in, or null. One KV
+/// read, by the token's hash; a session of the old shape is found by its
+/// token once and moved (K-1549), the one write this ever adds.
+export async function sessionUser(env, token) {
+  const t = String(token || "");
+  if (!t.startsWith("krs_")) return null;
+  const hash = await sha256HexOf(t);
+  const found = await env.APPS.get(sessionKeyOfHash(hash));
+  if (found) return found;
+  const owner = await env.APPS.get(`session:${t}`);
+  // Gone, or moved by another request a moment ago.
+  if (!owner) return (await env.APPS.get(sessionKeyOfHash(hash))) || null;
+  // A move that fails (KV's daily writes used up) still signs the person
+  // in; the next lookup, or the nightly run, moves it.
+  try {
+    await moveKrate(env, t, hash, owner, { owner });
+  } catch (e) {
+    console.error(`session move: ${e && e.message ? e.message : e}`);
+  }
+  return owner;
+}
+
+/// Every Krate session of the old shape, moved to its hashed names a page a
+/// night (K-1549): first `session:` (each with its index entry), then, once
+/// that is done, the index entries left naming a token, which moves the
+/// ones whose session lives and drops the ones whose session has ended. A
+/// page is at most two writes and two deletes a session; once both are
+/// done, two KV reads a night and no listing. Answers {done, moved, dropped}.
+export async function moveLegacyKrateSessions(env, { page = Number(env && env.SESSION_SWEEP_PAGE) || 100 } = {}) {
+  let moved = 0;
+  let dropped = 0;
+  const sessions = await sweepPage(env, "krate-sessions", "session:", page, async (k) => {
+    const t = k.name.slice("session:".length);
+    if (!t.startsWith("krs_")) return;
+    const owner = await env.APPS.get(k.name);
+    if (!owner) return;
+    await moveKrate(env, t, await sha256HexOf(t), owner, { owner, expiration: k.expiration });
+    moved += 1;
+  });
+  if (!sessions.done) return { done: false, moved, dropped };
+  const index = await sweepPage(env, "krate-index", "usess:", page, async (k) => {
+    const m = k.name.match(/^usess:([^:]+):(krs_.+)$/);
+    if (!m) return;
+    const raw = await env.APPS.get(k.name);
+    if (raw === null || raw === undefined) return;
+    const hash = await sha256HexOf(m[2]);
+    const owner = await env.APPS.get(`session:${m[2]}`);
+    if (!owner && !(await env.APPS.get(sessionKeyOfHash(hash)))) {
+      await env.APPS.delete(k.name);
+      dropped += 1;
+      return;
+    }
+    await moveKrate(env, m[2], hash, m[1], { owner, indexRaw: raw, expiration: k.expiration });
+    moved += 1;
+  });
+  return { done: index.done, moved, dropped };
 }
 
 /// Move a GitHub entry of the old shape (`usess:<user>:<token>`) to its
@@ -112,8 +241,12 @@ async function tokenOf(env, entry) {
 export async function sessionMeta(env, userId, token) {
   const t = String(token || "");
   if (!userId || !t) return null;
-  if (t.startsWith("krs_")) return parsedMeta(await env.APPS.get(`usess:${userId}:${t}`));
   const hash = await sha256HexOf(t);
+  if (t.startsWith("krs_")) {
+    // The hashed entry; the old one only until this session's first
+    // lookup has moved it (sessionUser).
+    return parsedMeta(await env.APPS.get(`usess:${userId}:${KRATE_HASHED}${hash}`)) || parsedMeta(await env.APPS.get(`usess:${userId}:${t}`));
+  }
   const found = parsedMeta(await env.APPS.get(`usess:${userId}:${HASHED}${hash}`));
   if (found) return found;
   const oldKey = `usess:${userId}:${t}`;
@@ -132,7 +265,7 @@ export async function moveLegacyGithubIndex(env, { page = 200 } = {}) {
     const m = k.name.match(/^usess:([^:]+):(.+)$/);
     if (!m) return;
     const entry = await entryOf(k.name, `usess:${m[1]}:`);
-    if (!entry || !entry.legacy) return;
+    if (!entry || entry.krate || !entry.legacy) return;
     const raw = await env.APPS.get(k.name);
     if (raw === null || raw === undefined) return;
     await moveLegacy(env, m[1], entry, raw, k.expiration);
@@ -182,10 +315,10 @@ export function sessionLabel(userAgent, from) {
 }
 
 /// The index entry a sign-in writes, holding what the session list shows:
-/// `usess:<user>:<krs_ token>` for a Krate session (the write that already
-/// happened), `usess:<user>:gh-<sha256 of the token>` for a GitHub sign-in
-/// (the one write it adds), with the token sealed inside so it can be
-/// revoked at GitHub. No key names a GitHub token (K-1543).
+/// `usess:<user>:ks-<sha256 of the token>` for a Krate session (the write
+/// that already happened), `usess:<user>:gh-<sha256 of the token>` for a
+/// GitHub sign-in (the one write it adds), with the token sealed inside so
+/// it can be revoked at GitHub. No key names a token (K-1543, K-1549).
 export async function recordSession(env, userId, token, { kind, label, ttl } = {}) {
   const meta = {
     kind: KINDS.has(kind) ? kind : "email",
@@ -194,7 +327,7 @@ export async function recordSession(env, userId, token, { kind, label, ttl } = {
   };
   const t = String(token);
   if (t.startsWith("krs_")) {
-    await env.APPS.put(`usess:${userId}:${t}`, JSON.stringify(meta), {
+    await env.APPS.put(`usess:${userId}:${KRATE_HASHED}${await sha256HexOf(t)}`, JSON.stringify(meta), {
       expirationTtl: ttl || SESSION_TTL_SECONDS,
       metadata: meta,
     });
@@ -245,8 +378,10 @@ async function revokeAtGitHub(env, token, clientId) {
 /// anyone in.
 async function endSession(env, entry, clientId) {
   if (entry.krate) {
-    await env.APPS.delete(`session:${entry.token}`);
-    if (entry.key) await env.APPS.delete(entry.key);
+    await env.APPS.delete(sessionKeyOfHash(entry.hash));
+    // An entry of the old shape: its session may still be too.
+    if (entry.token) await env.APPS.delete(`session:${entry.token}`);
+    for (const key of [entry.key, ...(entry.also || [])]) if (key) await env.APPS.delete(key);
     return true;
   }
   const token = await tokenOf(env, entry);
@@ -351,7 +486,8 @@ export async function endForDeletion(env, userId, clientId, extraGithub = []) {
     const entry = await entryOf(key, prefix);
     if (!entry) continue;
     if (entry.krate) {
-      await env.APPS.delete(`session:${entry.token}`);
+      await env.APPS.delete(sessionKeyOfHash(entry.hash));
+      if (entry.token) await env.APPS.delete(`session:${entry.token}`);
       await env.APPS.delete(key);
       out.krate += 1;
     } else {
@@ -430,10 +566,28 @@ export async function accountSessionsRoute(request, url, env, deps) {
     for (const k of listed.keys || []) {
       let entry = await entryOf(k.name, prefix);
       if (!entry) continue;
-      // A Krate session signed out another way is gone: leave it off.
-      if (entry.krate && !(await env.APPS.get(`session:${entry.token}`))) continue;
       let meta = k.metadata && typeof k.metadata === "object" ? k.metadata : null;
-      if (entry.legacy) {
+      if (entry.krate && entry.legacy) {
+        // An old entry names its Krate token: moved to its hashed name, with
+        // its session, the first time it is read (K-1549). A session signed
+        // out another way is gone: left off.
+        const raw = await env.APPS.get(k.name);
+        if (raw === null || raw === undefined) continue;
+        const owner = await env.APPS.get(`session:${entry.token}`);
+        if (!owner && !(await env.APPS.get(sessionKeyOfHash(entry.hash)))) continue;
+        if (!meta) meta = parsedMeta(raw);
+        // Listed either way: a move KV refuses (its daily writes used up)
+        // waits for the next read or the nightly run.
+        try {
+          await moveKrate(env, entry.token, entry.hash, userId, { owner, indexRaw: raw, expiration: k.expiration });
+          entry = { ...entry, key: `usess:${userId}:${KRATE_HASHED}${entry.hash}`, token: null, legacy: false };
+        } catch (e) {
+          console.error(`session move: ${e && e.message ? e.message : e}`);
+        }
+      } else if (entry.krate) {
+        // A Krate session signed out another way is gone: leave it off.
+        if (!(await env.APPS.get(sessionKeyOfHash(entry.hash)))) continue;
+      } else if (entry.legacy) {
         // An old entry names its GitHub token: moved to its hashed name the
         // first time it is read (K-1543). Gone already: moved by another.
         const raw = await env.APPS.get(k.name);
@@ -486,12 +640,12 @@ export async function accountSessionsRoute(request, url, env, deps) {
   // This session, even before the index lists it.
   if (!entry && id === currentId) {
     entry = bearer.startsWith("krs_")
-      ? { key: userId ? `usess:${userId}:${bearer}` : null, krate: true, token: bearer, hash: bearerHash }
+      ? { key: userId ? `usess:${userId}:${KRATE_HASHED}${bearerHash}` : null, also: userId ? [`usess:${userId}:${bearer}`] : [], krate: true, token: bearer, hash: bearerHash }
       : { key: userId ? `usess:${userId}:${HASHED}${bearerHash}` : null, also: userId ? [`usess:${userId}:${bearer}`] : [], krate: false, token: bearer, hash: bearerHash };
   }
   if (!entry) return json({ error: "no-such-session", message: "that session is not one of yours, or it has already ended" }, 404);
   // The session asking is signed out with the token it carries.
-  if (entry.hash === bearerHash) entry = { ...entry, token: bearer };
+  if (entry.hash === bearerHash && !entry.krate) entry = { ...entry, token: bearer };
   if (!(await endSession(env, entry, deps.githubClientId))) {
     return json(
       { error: "not-revocable", message: "GitHub would not sign that session out just now -- try again in a minute, or revoke Krate under GitHub Settings, Applications" },

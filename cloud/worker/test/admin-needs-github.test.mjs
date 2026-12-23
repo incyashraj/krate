@@ -15,6 +15,7 @@ import test from "node:test";
 import worker from "../src/index.js";
 import { r2Mock } from "./r2-mock.mjs";
 import "./github-stub.mjs";
+import { sessionUserOf } from "./session-keys.mjs";
 
 function env() {
   const kv = new Map();
@@ -39,14 +40,13 @@ async function emailSignIn(e, address) {
   e._kv.set("email:t1", JSON.stringify({ email: address, from: "", nonce: "", app_nonce: "" }));
   const r = await worker.fetch(new Request("https://hub.example/login/email/verify?t=t1"), e, { waitUntil() {} });
   assert.strictEqual(r.status, 302);
-  const session = [...e._kv.keys()].find((k) => k.startsWith("session:krs_"));
-  return session.slice("session:".length);
+  return new URLSearchParams(r.headers.get("location").split("#")[1]).get("token");
 }
 
 test("an email session whose address starts with an admin's login is not that admin", async () => {
   const e = env();
   const token = await emailSignIn(e, "boss@attacker.example");
-  const user = JSON.parse(e._kv.get(`user:${e._kv.get(`session:${token}`)}`));
+  const user = JSON.parse(e._kv.get(`user:${sessionUserOf(e, token)}`));
   assert.strictEqual(user.login, "boss", "the fixture really carries the hazard: the account's login is the admin's");
   for (const path of ["/admin/scrub/last", "/admin/api/overview", "/admin/api/reports", "/admin/api/people?days=7"]) {
     const r = await call(e, path, token);

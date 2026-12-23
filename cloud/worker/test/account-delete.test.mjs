@@ -22,6 +22,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { orgEnv, worker } from "./org-tools.mjs";
+import { sessionUserOf, sessionKeyOf, indexKeyOf } from "./session-keys.mjs";
+import { moveLegacyKrateSessions } from "../src/account-sessions.js";
 import { syncNamespace } from "./sync-account-tools.mjs";
 import { sha256Hex } from "./r2-mock.mjs";
 import { CONFIRM_PHRASE, STEPS, resumeAccountDeletions } from "../src/account-delete.js";
@@ -117,7 +119,7 @@ async function githubSignIn(env, login) {
   return `gho_${login}`;
 }
 
-const idOf = (env, token) => env._kv.get(`session:${token}`);
+const idOf = (env, token) => sessionUserOf(env, token);
 
 async function deviceOf(seed) {
   const public_key = seed.repeat(64).slice(0, 64);
@@ -411,6 +413,10 @@ test("a deletion that dies after the sign-ins went is finished by the nightly ru
   for (const finisher of ["nightly", "desk"]) {
     const env = hub({ KRATE_ADMINS: "alice" });
     const { ana, zed } = await world(env);
+    // The fixture's other sessions are of the old shape, which the nightly
+    // run moves to their hashed names (K-1549): moved first, so what the
+    // deletion changes is all that changes.
+    if (finisher === "nightly") await moveLegacyKrateSessions(env);
     const was = snapshot(env);
     const del = env.APPS.delete;
     let armed = true;
@@ -500,7 +506,30 @@ test("keeping published apps leaves them up and deletes the rest", async () => {
   assert.equal(r.body.state, "done");
   assert.ok(env._kv.has(`app:${pub.id}`) && env.BUNDLES._blobs.has(pub.id));
   assert.equal((await hit(env, "GET", `/a/${pub.id}`)).status, 200);
-  assert.ok(!env._kv.has(`session:${ana}`) && ![...env._kv.keys()].some((k) => k.startsWith("user:") && env._kv.get(k).includes("ana@corp")));
+  assert.ok(!env._kv.has(sessionKeyOf(ana)) && !env._kv.has(`session:${ana}`) && ![...env._kv.keys()].some((k) => k.startsWith("user:") && env._kv.get(k).includes("ana@corp")));
+});
+
+test("deleting an account ends its Krate sign-ins from before they were kept by hash, used or not (K-1549)", async () => {
+  const env = hub();
+  const ana = await emailSignIn(env, "ana@corp.example");
+  const id = idOf(env, ana);
+  const at = Math.floor(Date.now() / 1000) - 3600;
+  // Two sign-ins kept the old way, by the token itself: one used since
+  // (moved to its hash), one nobody has used (still named by its token).
+  const [used, unused] = [`krs_${"1".repeat(32)}`, `krs_${"2".repeat(32)}`];
+  for (const t of [used, unused]) {
+    env._kv.set(`session:${t}`, id);
+    env._kv.set(`usess:${id}:${t}`, JSON.stringify({ kind: "google", label: "A browser", created_at: at }));
+  }
+  ok(await hit(env, "GET", "/me", { token: used }), "the old sign-in still works");
+  assert.ok(env._kv.has(sessionKeyOf(used)) && env._kv.has(`session:${unused}`), "one moved, one not yet");
+  const r = ok(await deleteAs(env, ana), "delete");
+  assert.equal(r.body.state, "done");
+  for (const t of [ana, used, unused]) {
+    assert.equal((await hit(env, "GET", "/me", { token: t })).status, 401, "ended");
+    assert.ok(![...env._kv].some(([k, v]) => k.includes(t) || k === sessionKeyOf(t) || String(v).includes(t)), "nothing names it");
+  }
+  assert.ok(![...env._kv].some(([k, v]) => k.startsWith("session:") && v === id), "no session names the account");
 });
 
 test("only a fresh sign-in may delete; signed out may not", async () => {
@@ -508,7 +537,7 @@ test("only a fresh sign-in may delete; signed out may not", async () => {
   const ana = await emailSignIn(env, "ana@corp.example");
   const id = idOf(env, ana);
   assert.equal((await deleteAs(env, null)).status, 401);
-  const key = `usess:${id}:${ana}`;
+  const key = indexKeyOf(id, ana);
   const meta = JSON.parse(env._kv.get(key));
   meta.created_at -= 31 * 60;
   env._kv.set(key, JSON.stringify(meta));

@@ -14,6 +14,7 @@ import { test } from "node:test";
 import assert from "node:assert";
 import { orgEnv, worker } from "./org-tools.mjs";
 import { sessionLabel } from "../src/account-sessions.js";
+import { sessionUserOf, sessionKeyOf, indexKeyOf, tokenHash } from "./session-keys.mjs";
 
 const CHROME_MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36";
 const SAFARI_IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
@@ -160,7 +161,7 @@ test("signing out everywhere else keeps this session and ends the rest", async (
   const a = await emailSignIn(env, "ana@corp.example", CHROME_MAC);
   const rest = [await emailSignIn(env, "ana@corp.example", SAFARI_IPHONE), await emailSignIn(env, "ana@corp.example", FIREFOX_WIN), await emailSignIn(env, "ana@corp.example", EDGE_WIN)];
   // An index entry from before sessions carried their details still lists.
-  const userId = env._kv.get(`session:${a}`);
+  const userId = sessionUserOf(env, a);
   env._kv.set("session:krs_fromlastmonth", userId);
   env._kv.set(`usess:${userId}:krs_fromlastmonth`, "1");
   const old = (await list(env, a)).body.sessions.find((s) => s.created_at === null);
@@ -343,7 +344,7 @@ test("the nightly run moves old GitHub entries nobody reads, a page a night, the
     nothingHolds(env, t);
     assert.ok(env._kv.has(`usess:${userId}:gh-${await sha256(t)}`));
   }
-  assert.ok(env._kv.has(`usess:${userId}:krs_untouched`), "a Krate session's entry is left as it is");
+  assert.ok(!env._kv.has(`usess:${userId}:gh-${await sha256("krs_untouched")}`), "a Krate session's entry is never taken for a GitHub one");
   assert.strictEqual(JSON.parse(env._kv.get("sweep:github-index")).done, true);
   const after = lists;
   await worker.scheduled({ cron: "17 3 * * *" }, env);
@@ -360,4 +361,163 @@ test("without KEY_WRAP_SECRET a GitHub sign-in keeps no token at all: listed, an
   const self = (await list(env, one)).body.sessions.find((s) => s.current).id;
   assert.strictEqual((await hit(env, "DELETE", `/account/sessions/${self}`, { token: one })).status, 200);
   assert.strictEqual(gh.revokeCalls.at(-1).token, one);
+});
+
+/* K-1549: a Krate session (an email link, Google, Apple, a company sign-in)
+ * is kept under its token's hash, `session:ks-<hex>` and
+ * `usess:<user>:ks-<hex>`; one from before the change still signs in and
+ * moves there the first time it is used, keeping its expiry. */
+const oldToken = (digit) => `krs_${String(digit).repeat(32)}`;
+const nowSec = () => Math.floor(Date.now() / 1000);
+const holdsNoKrateToken = (env, token) => {
+  nothingHolds(env, token);
+  nothingHolds(env, token.slice(4));
+};
+
+test("no KV key or value holds a Krate sign-in token, signed in, used, listed or signed out", async () => {
+  const env = orgEnv();
+  const a = await emailSignIn(env, "ana@corp.example", CHROME_MAC);
+  const b = await emailSignIn(env, "ana@corp.example", SAFARI_IPHONE);
+  const userId = sessionUserOf(env, a);
+  assert.ok(userId, "found under the token's hash");
+  for (const t of [a, b]) {
+    assert.ok(env._kv.has(sessionKeyOf(t)) && env._kv.has(indexKeyOf(userId, t)), "kept under its hash");
+    holdsNoKrateToken(env, t);
+  }
+  assert.strictEqual((await hit(env, "GET", "/me", { token: a })).status, 200);
+  const r = await list(env, a);
+  assert.deepStrictEqual(r.body.sessions.map((s) => s.id).sort(), [tokenHash(a).slice(0, 16), tokenHash(b).slice(0, 16)].sort(), "the ids are what they always were");
+  assert.strictEqual((await hit(env, "DELETE", `/account/sessions/${tokenHash(b).slice(0, 16)}`, { token: a })).status, 200);
+  assert.ok(!env._kv.has(sessionKeyOf(b)) && !env._kv.has(indexKeyOf(userId, b)), "signing out takes both");
+  assert.strictEqual((await list(env, b)).status, 401);
+  for (const t of [a, b]) holdsNoKrateToken(env, t);
+});
+
+test("a Krate sign-in from before the change still signs in, and moves once to its hash with the expiry it had", async () => {
+  const env = orgEnv();
+  const a = await emailSignIn(env, "ana@corp.example", CHROME_MAC);
+  const userId = sessionUserOf(env, a);
+  // A Google sign-in from last month, kept the old way: named by its token.
+  const old = oldToken(7);
+  const created = nowSec() - 30 * 24 * 3600;
+  const meta = { kind: "google", label: "Safari on iPhone", created_at: created };
+  env._kv.set(`session:${old}`, userId);
+  env._kv.set(`usess:${userId}:${old}`, JSON.stringify(meta));
+  const seen = puts(env);
+
+  assert.strictEqual((await hit(env, "GET", "/me", { token: old })).status, 200, "still signed in");
+  const until = created + 90 * 24 * 3600;
+  assert.deepStrictEqual(
+    seen.filter((p) => /^(session|usess):/.test(p.k)).map((p) => [p.k, p.o.expiration]),
+    [[sessionKeyOf(old), until], [indexKeyOf(userId, old), until]],
+    "moved in two writes, on the 90-day clock it started",
+  );
+  assert.ok(!env._kv.has(`session:${old}`) && !env._kv.has(`usess:${userId}:${old}`), "the keys naming it are gone");
+  assert.strictEqual(env._kv.get(sessionKeyOf(old)), userId, "the same account");
+  assert.deepStrictEqual(JSON.parse(env._kv.get(indexKeyOf(userId, old))), meta);
+  holdsNoKrateToken(env, old);
+  const mine = (await list(env, old)).body.sessions.find((s) => s.current);
+  assert.deepStrictEqual([mine.id, mine.kind, mine.label, mine.created_at], [tokenHash(old).slice(0, 16), "google", "Safari on iPhone", created], "the same session in the list");
+
+  // Every lookup after that is one read and no write.
+  seen.length = 0;
+  for (const path of ["/me", "/account/sessions", "/me"]) assert.strictEqual((await hit(env, "GET", path, { token: old })).status, 200);
+  assert.deepStrictEqual(seen.map((p) => p.k), [], "a lookup writes nothing");
+
+  // A session from before its list entry carried a time: KV's own expiry.
+  const older = oldToken(8);
+  const kvSays = nowSec() + 5 * 24 * 3600;
+  env._kv.set(`session:${older}`, userId);
+  env._kv.set(`usess:${userId}:${older}`, "1");
+  const list0 = env.APPS.list;
+  env.APPS.list = async (o) => {
+    const r = await list0(o);
+    return { ...r, keys: r.keys.map((k) => (k.name === `session:${older}` ? { ...k, expiration: kvSays } : k)) };
+  };
+  assert.strictEqual((await hit(env, "GET", "/me", { token: older })).status, 200);
+  assert.deepStrictEqual(seen.filter((p) => /^(session|usess):/.test(p.k)).map((p) => [p.k, p.o.expiration]), [[sessionKeyOf(older), kvSays], [indexKeyOf(userId, older), kvSays]]);
+  holdsNoKrateToken(env, older);
+  // A token nobody issued is still refused, and writes nothing.
+  seen.length = 0;
+  assert.strictEqual((await hit(env, "GET", "/me", { token: oldToken(9) })).status, 401);
+  assert.deepStrictEqual(seen.map((p) => p.k), []);
+});
+
+test("signing out ends Krate sign-ins from before the change: used, unused, one by one or all the others", async () => {
+  const env = orgEnv();
+  const a = await emailSignIn(env, "ana@corp.example", CHROME_MAC);
+  const userId = sessionUserOf(env, a);
+  const [used, unused, byId] = [oldToken(1), oldToken(2), oldToken(3)];
+  for (const t of [used, unused, byId]) {
+    env._kv.set(`session:${t}`, userId);
+    env._kv.set(`usess:${userId}:${t}`, JSON.stringify({ kind: "email", label: "A browser", created_at: nowSec() - 3600 }));
+  }
+  // An entry whose session ended another way is left off, as before.
+  env._kv.set(`usess:${userId}:${oldToken(4)}`, JSON.stringify({ kind: "email", label: "A browser", created_at: nowSec() - 3600 }));
+  assert.strictEqual((await hit(env, "GET", "/me", { token: used })).status, 200);
+  // The list moves the ones nobody has used since.
+  const r = await list(env, a);
+  assert.strictEqual(r.body.sessions.length, 4);
+  for (const t of [used, unused, byId]) holdsNoKrateToken(env, t);
+  const del = await hit(env, "DELETE", `/account/sessions/${tokenHash(byId).slice(0, 16)}`, { token: a });
+  assert.deepStrictEqual([del.status, del.body], [200, { ok: true }]);
+  assert.strictEqual((await list(env, byId)).status, 401);
+  const out = await hit(env, "POST", "/account/sessions/revoke-others", { token: a });
+  assert.deepStrictEqual(out.body, { revoked: 2 });
+  for (const t of [used, unused]) assert.strictEqual((await hit(env, "GET", "/me", { token: t })).status, 401, "ended");
+  assert.deepStrictEqual((await list(env, a)).body.sessions.map((s) => s.current), [true]);
+  assert.ok(![...env._kv.keys()].some((k) => k.startsWith(`session:`) && env._kv.get(k) === userId && k !== sessionKeyOf(a)), "only this session still names the account");
+});
+
+/* A listing that honours limit and cursor, as KV's does, and counts itself. */
+function paged(env, counted) {
+  const lists = { n: 0 };
+  env.APPS.list = async ({ prefix = "", limit = 1000, cursor } = {}) => {
+    if (counted.includes(prefix)) lists.n += 1;
+    const all = [...env._kv.keys()].filter((k) => k.startsWith(prefix)).sort();
+    const from = cursor ? all.findIndex((k) => k > cursor) : 0;
+    const page = from < 0 ? [] : all.slice(from, from + limit);
+    const done = from < 0 || from + limit >= all.length;
+    return { keys: page.map((name) => ({ name })), list_complete: done, cursor: done ? undefined : page[page.length - 1] };
+  };
+  return lists;
+}
+
+test("the nightly run moves Krate sessions nobody uses, a page a night, then lists no more", async () => {
+  const env = orgEnv({ SESSION_SWEEP_PAGE: "2" });
+  const lists = paged(env, ["session:", "usess:"]);
+  const userId = "u-quiet";
+  env._kv.set(`user:${userId}`, JSON.stringify({ id: userId, login: "quiet", name: "", avatar_url: "" }));
+  const created = nowSec() - 10 * 24 * 3600;
+  const quiet = [oldToken("a"), oldToken("b"), oldToken("c")];
+  for (const t of quiet) {
+    env._kv.set(`session:${t}`, userId);
+    env._kv.set(`usess:${userId}:${t}`, JSON.stringify({ kind: "email", label: "A browser", created_at: created }));
+  }
+  // A list entry whose session has ended: nothing to move, so it goes.
+  env._kv.set(`usess:${userId}:${oldToken("d")}`, JSON.stringify({ kind: "email", label: "A browser", created_at: created }));
+  const seen = puts(env);
+  const oldShape = () => [...env._kv.keys()].filter((k) => /^session:krs_|^usess:[^:]+:krs_/.test(k));
+  assert.ok(oldShape().length >= 10, "the fixture holds old sessions: orgEnv's people and these");
+
+  let nights = 0;
+  while (!(env._kv.get("sweep:krate-index") && JSON.parse(env._kv.get("sweep:krate-index")).done) && nights < 30) {
+    await worker.scheduled({ cron: "17 3 * * *" }, env);
+    nights += 1;
+  }
+  assert.ok(nights > 3, `a page a night, not all at once (${nights} nights)`);
+  assert.deepStrictEqual(oldShape(), [], "no key names a Krate token");
+  for (const t of quiet) {
+    holdsNoKrateToken(env, t);
+    assert.strictEqual(seen.find((p) => p.k === sessionKeyOf(t)).o.expiration, created + 90 * 24 * 3600, "on the clock it had");
+  }
+  assert.ok(!env._kv.has(indexKeyOf(userId, oldToken("d"))), "an ended session's entry is not moved");
+  seen.length = 0;
+  assert.strictEqual((await hit(env, "GET", "/me", { token: quiet[0] })).status, 200, "still signed in, already moved");
+  assert.strictEqual((await hit(env, "GET", "/me", { token: "krs_alice" })).status, 200, "everyone else too");
+  assert.deepStrictEqual(seen.map((p) => p.k).filter((k) => /^(session|usess):/.test(k)), []);
+  const after = lists.n;
+  await worker.scheduled({ cron: "17 3 * * *" }, env);
+  await worker.scheduled({ cron: "17 3 * * *" }, env);
+  assert.strictEqual(lists.n, after, "done: later nights list nothing");
 });

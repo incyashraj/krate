@@ -33,7 +33,7 @@
 // What stays, and why, is in STAYS below and on the confirm step.
 
 import { extendOrg } from "./org.js";
-import { endForDeletion, sessionMeta, indexedSessionId } from "./account-sessions.js";
+import { endForDeletion, sessionMeta, indexedSessionId, indexedSessionLive } from "./account-sessions.js";
 import { endConnectorGrants } from "./mcp-oauth.js";
 import { eraseSync, syncSummary } from "./account-sync.js";
 import { webPackKey } from "./web-player.js";
@@ -938,10 +938,10 @@ async function exportRoute(request, env, deps) {
 
   const sessions = [];
   await eachKey(env, `usess:${id}:`, async (key) => {
-    const token = key.slice(`usess:${id}:`.length);
-    if (token.startsWith("krs_") && !(await env.APPS.get(`session:${token}`))) return;
+    const suffix = key.slice(`usess:${id}:`.length);
+    if (!(await indexedSessionLive(env, suffix))) return;
     const meta = await getJSON(env, key, {});
-    sessions.push({ id: await indexedSessionId(token), kind: meta.kind || "", label: meta.label || "", created_at: meta.created_at || null });
+    sessions.push({ id: await indexedSessionId(suffix), kind: meta.kind || "", label: meta.label || "", created_at: meta.created_at || null });
   });
 
   const found = await publishedBy(env, deps, identity);

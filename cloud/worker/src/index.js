@@ -118,7 +118,7 @@ import { orgChatRoute, chatSweep } from "./org-chat.js";
 // whose approving and candidates list they wrap.
 import { orgApprovalsRoute } from "./org-approvals.js";
 // Signed-in sessions, and signing out everywhere.
-import { accountSessionsRoute, recordSession, sessionLabel, endEverySession, endSessionsOfKind, moveLegacyGithubIndex, GITHUB_INDEX_TTL_SECONDS } from "./account-sessions.js";
+import { accountSessionsRoute, recordSession, sessionLabel, endEverySession, endSessionsOfKind, moveLegacyGithubIndex, moveLegacyKrateSessions, sessionUser, sessionKey, GITHUB_INDEX_TTL_SECONDS } from "./account-sessions.js";
 // Studio's interface without a release (IC-998).
 import { studioUiRoute } from "./studio-ui.js";
 // One account, every way in (IC-996): list, add and remove sign-ins.
@@ -493,6 +493,8 @@ export default {
     // (K-1543): GitHub sign-ins indexed by the token itself move to its
     // hash, and Apple refresh tokens kept in the clear are sealed.
     await moveLegacyGithubIndex(env).catch((e) => console.error(`github index: ${e}`));
+    // And Krate sessions named by their token move to its hash (K-1549).
+    await moveLegacyKrateSessions(env).catch((e) => console.error(`krate sessions: ${e}`));
     await sealAppleTokens(env).catch((e) => console.error(`apple tokens: ${e}`));
     await runScrub(env, { repair: false });
     // Closed organisations past their export window (IC-948 D).
@@ -4984,7 +4986,8 @@ async function sendDueWelcomes(env, now = Date.now()) {
 
 async function newSession(env, userId, meta = {}) {
   const token = `krs_${crypto.randomUUID().replaceAll("-", "")}`;
-  await env.APPS.put(`session:${token}`, userId, { expirationTtl: 90 * 24 * 3600 });
+  // Kept under the token's hash, never the token (K-1549).
+  await env.APPS.put(await sessionKey(token), userId, { expirationTtl: 90 * 24 * 3600 });
   // Indexed per user so support can revoke a person's sessions, and so the
   // person can see and sign out their own (account-sessions.js): the entry
   // holds the kind and the browser it came from, in the same write.
@@ -5833,7 +5836,7 @@ async function verifyGitHub(request, env) {
   // GitHub login: `github` is false, and nothing that trusts a GitHub login
   // (KRATE_ADMINS above all) may accept it (K-1085).
   if (token.startsWith("krs_")) {
-    const userId = await env.APPS.get(`session:${token}`);
+    const userId = await sessionUser(env, token);
     if (!userId) return null;
     const record = JSON.parse((await env.APPS.get(`user:${userId}`)) || "null");
     if (!record) return null;
@@ -7407,7 +7410,7 @@ async function authedUser(request, env) {
   const token = auth.replace(/^Bearer\s+/i, "").trim();
   if (!token) return null;
   if (token.startsWith("krs_")) {
-    const userId = await env.APPS.get(`session:${token}`);
+    const userId = await sessionUser(env, token);
     if (!userId) return null;
     return JSON.parse((await env.APPS.get(`user:${userId}`)) || "null");
   }

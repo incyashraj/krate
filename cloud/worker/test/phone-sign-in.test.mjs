@@ -17,6 +17,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { orgEnv, worker } from "./org-tools.mjs";
+import { sessionUserOf } from "./session-keys.mjs";
 import { CONFIRM_PHRASE } from "../src/account-delete.js";
 import { sessionLabel } from "../src/account-sessions.js";
 
@@ -298,12 +299,12 @@ test("Apple's native token signs in only with the nonce behind it, for the Playe
   assert.strictEqual(ok.status, 200, JSON.stringify(done));
   assert.match(done.token, /^krs_/);
   assert.strictEqual(done.name, "Ada Lovelace", "the name Apple gives once is kept");
-  const user = JSON.parse(appleEnv._kv.get(`user:${appleEnv._kv.get(`session:${done.token}`)}`));
+  const user = JSON.parse(appleEnv._kv.get(`user:${sessionUserOf(appleEnv, done.token)}`));
   assert.deepEqual(user.ways.map((w) => w.kind), ["apple"]);
 
   // The same Apple ID again is the same account, with no name this time.
   const back = await (await ask({ identity_token: tokenFor(claims), nonce: raw })).json();
-  assert.strictEqual(appleEnv._kv.get(`session:${back.token}`), appleEnv._kv.get(`session:${done.token}`));
+  assert.strictEqual(sessionUserOf(appleEnv, back.token), sessionUserOf(appleEnv, done.token));
 
   const off = orgEnv({ PUBLIC_BASE: "https://hub.test" });
   const closed = await worker.fetch(new Request("https://hub.test/login/apple/native", { method: "POST", body: "{}" }), off, { waitUntil() {} });

@@ -9,6 +9,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert";
 import { orgEnv, call, acme, worker } from "./org-tools.mjs";
+import { sessionUserOf } from "./session-keys.mjs";
 import { startIssuer } from "./fake-oidc.mjs";
 import { verifyIdToken } from "../src/org-sso.js";
 import { generateKeyPairSync, createSign } from "node:crypto";
@@ -147,7 +148,7 @@ test("the sign-in merges into the account that already proved that inbox, never 
   const accountId = "mail-erin-corp-example";
   env._kv.set("ident:email:erin@corp.example", accountId);
   const r = await signIn(env);
-  const userId = env._kv.get(`session:${r.hand.get("token")}`);
+  const userId = sessionUserOf(env, r.hand.get("token"));
   assert.strictEqual(userId, accountId, "the same account");
 });
 
@@ -375,7 +376,7 @@ test("enforce: a member at the domain who skips company sign-in gets sso-require
   await call(env, "erin@corp.example", "GET", "/orgs");
   env._kv.set("ident:email:erin@corp.example", "mail-erin-corp-example");
   const viaSso = await signIn(env);
-  assert.strictEqual(env._kv.get(`session:${viaSso.hand.get("token")}`), "mail-erin-corp-example", "the same account");
+  assert.strictEqual(sessionUserOf(env, viaSso.hand.get("token")), "mail-erin-corp-example", "the same account");
   const ssoToken = viaSso.hand.get("token");
   assert.strictEqual((await as(env, ssoToken, "GET", "/orgs/acme")).status, 200);
   // A second session of the same account, from an email link: no SSO.

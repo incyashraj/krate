@@ -9,6 +9,7 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import { orgEnv, call, acme, fixture, KEYS, worker } from "./org-tools.mjs";
+import { sessionUserOf } from "./session-keys.mjs";
 
 const auditCount = (env) => env.ORGS.object("acme").ctx.storage.db.prepare("SELECT COUNT(*) AS n FROM audit").get().n;
 
@@ -276,7 +277,7 @@ async function googleSignIn(env, claims) {
     assert.strictEqual(res.status, 302);
     const hand = new URLSearchParams(new URL(res.headers.get("location")).hash.slice(1));
     const token = hand.get("token");
-    const user = JSON.parse(env._kv.get(`user:${env._kv.get(`session:${token}`)}`));
+    const user = JSON.parse(env._kv.get(`user:${sessionUserOf(env, token)}`));
     return { token, user };
   } finally {
     restore();

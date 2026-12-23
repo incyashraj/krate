@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync, createSign } from "node:crypto";
 import worker from "../src/index.js";
 import { orgEnv } from "./org-tools.mjs";
+import { sessionUserOf } from "./session-keys.mjs";
 import "./github-stub.mjs";
 
 // GitHub's and Google's token exchanges, as the stub answers them.
@@ -113,7 +114,7 @@ test("a GitHub account adds Google, and both sign in to the same account", async
   env._kv.set(`login:${st}`, JSON.stringify({ from: "web", nonce: NONCE, app_nonce: "" }));
   const signin = await hit(env, `/login/google/callback?state=${st}&code=alice`);
   const token = fragment(signin.location).get("token");
-  assert.equal(env._kv.get(`session:${token}`), userId, "the Google sign-in opened the GitHub account");
+  assert.equal(sessionUserOf(env, token), userId, "the Google sign-in opened the GitHub account");
 });
 
 test("a link finished in someone else's browser adds nothing to anyone", async () => {
@@ -165,8 +166,8 @@ test("removing a way ends its sessions and keeps the account", async () => {
   const gone = await hit(env, "/me/sign-ins/google/g-alice", { token: session, method: "DELETE" });
   assert.equal(gone.status, 200, JSON.stringify(gone.body));
   assert.equal(env._kv.get("ident:google:g-alice"), undefined);
-  assert.equal(env._kv.get("session:krs_google-one"), undefined, "the Google sign-in's session ended");
-  assert.equal(env._kv.get(`session:${session}`), userId, "this session stays");
+  assert.equal(sessionUserOf(env, "krs_google-one"), undefined, "the Google sign-in's session ended");
+  assert.equal(sessionUserOf(env, session), userId, "this session stays");
   assert.ok(gone.body.ways.some((w) => w.kind === "github"));
 });
 
@@ -215,7 +216,7 @@ test("Sign in with Apple: a checked token signs in; a forged one does not", asyn
   const ok = await hit(env, "/login/apple/callback", { method: "POST", form: real });
   const token = fragment(ok.location).get("token");
   assert.ok(token && token.startsWith("krs_"), ok.location);
-  const userId = env._kv.get(`session:${token}`);
+  const userId = sessionUserOf(env, token);
   const user = JSON.parse(env._kv.get(`user:${userId}`));
   assert.equal(user.name, "Ada L");
   assert.deepEqual(user.ways.map((w) => w.kind), ["apple"]);
