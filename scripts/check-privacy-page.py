@@ -20,6 +20,8 @@ This reads the code, not a list kept beside it:
 - every environment switch `opted_out` honours, `krate telemetry off|on`, and
   an organisation's `[usage] counting = false` are named;
 - a first run that asks `[Y/n]` is described as asking, never as a notice;
+- the first-run question itself (`QUESTION` in usage.rs) names every action
+  and every field that is sent, so a person knows what they agree to (K-1539);
 - what the hub adds (home or cloud network) is named, and anything the hub
   reads from the body that the CLI does not send stays unsent.
 
@@ -47,6 +49,18 @@ FIELD_PHRASES = {
     "version": "krate version",
     "os": "operating system",
     "action": "fixed set of actions",
+    "ai": "whether an ai wrote",
+    "ok": "whether it worked",
+    "why": "one word for why",
+}
+
+# The words the first-run question uses for each field. Shorter than the
+# page's, since it fits a terminal; a field missing here fails the same way.
+QUESTION_PHRASES = {
+    "id": "random id",
+    "version": "the version",
+    "os": "operating system",
+    "action": "installs, makes, opens and publishes",
     "ai": "whether an ai wrote",
     "ok": "whether it worked",
     "why": "one word for why",
@@ -82,12 +96,20 @@ def usage_facts(rs):
     """What usage.rs sends and honours, read from its source."""
     actions = re.findall(r'Action::\w+\s*=>\s*"([a-z-]+)"', block(rs, "impl Action"))
     reasons = re.findall(r'OpenFailure::\w+\s*=>\s*"([a-z-]+)"', block(rs, "impl OpenFailure"))
-    body = block(rs, "pub fn record_with")
+    # The JSON body is written in `event_body` (K-1539 moved it out of
+    # `record_with` so a test can read it); either shape is read.
+    body = block(rs, "fn event_body") or block(rs, "pub fn record_with")
+    # Its format string's `{{` makes the braces uneven, so the block runs on
+    # past the function; stop it at the next item, or a later json! (such as
+    # `krate telemetry --json`) reads as fields that are sent.
+    body = re.split(r"\n(?:pub )?(?:fn|const|struct|enum|impl) ", body)[0]
     fields = re.findall(r'"([a-z_]+)":', body)
     opted = block(rs, "fn opted_out")
     switches = re.findall(r'var_os\("([A-Z_]+)"\)', opted)
     telemetry = block(rs, "pub fn telemetry_command")
-    states = re.findall(r'^\s*"([a-z]+)"\s*=>', telemetry, re.M)
+    # `krate telemetry` matches on the state twice (record, then say), so
+    # each state is counted once.
+    states = list(dict.fromkeys(re.findall(r'^\s*"([a-z]+)"\s*=>', telemetry, re.M)))
     return {
         "actions": actions,
         "reasons": reasons,
@@ -95,8 +117,20 @@ def usage_facts(rs):
         "switches": switches,
         "states": states,
         "org_switch": "counting_allowed" in opted,
-        "asks": "[Y/n]" in block(rs, "fn announce_once"),
+        "question": question_text(rs),
+        "asks": "[y/n]" in question_text(rs) or "[Y/n]" in block(rs, "fn announce_once"),
     }
+
+
+def question_text(rs):
+    """The first-run question as one lowercase line of words: the
+    `QUESTION` const's string pieces joined, terminal line breaks dropped."""
+    m = re.search(r"const QUESTION: &str = (.*?);\n", rs, re.S)
+    if not m:
+        return ""
+    pieces = re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1))
+    text = " ".join(piece.replace("\\n", " ") for piece in pieces)
+    return re.sub(r"\s+", " ", text).strip().lower()
 
 
 def hub_facts(js):
@@ -182,6 +216,23 @@ def check(page_path=PAGE, usage_path=USAGE, hub_path=HUB):
             problems.append(f"`krate telemetry {state}` works, and the page does not name it")
     if cli["org_switch"] and "[usage] counting = false" not in text:
         problems.append("an organisation's `[usage] counting = false` is honoured and not named")
+    question = cli["question"]
+    if not question:
+        problems.append("could not find `const QUESTION` in usage.rs: the first-run question cannot be checked")
+    else:
+        for word in cli["actions"]:
+            if not named(question, word) and word not in question:
+                problems.append(f"usage.rs sends the action `{word}`, which the first-run question does not name")
+        for field in cli["fields"]:
+            phrase = QUESTION_PHRASES.get(field)
+            if phrase is None:
+                problems.append(
+                    f"usage.rs sends the field `{field}`, which the first-run question has no words for: "
+                    f"say it in QUESTION, then add it to QUESTION_PHRASES")
+            elif phrase not in question:
+                problems.append(f"usage.rs sends `{field}`; the first-run question should say \"{phrase}\"")
+        if "krate telemetry off" not in question:
+            problems.append("the first-run question does not say how to turn counting off (`krate telemetry off`)")
     if cli["asks"]:
         if "prints one line" in text or not re.search(r"\basks\b", text):
             problems.append("the first run asks [Y/n]; the page must say it asks, not that it prints a line")
@@ -251,12 +302,27 @@ def self_test():
         caught(new_action, "action `share`", "a new action")
         caught(new_action, "the hub accepts actions", "a new action the hub drops")
 
+        # The question as it stood before K-1539: make/open/publish only,
+        # no ai, ok or why, and no way to turn it off.
+        q_anchor = "  Krate counts installs, makes, opens and publishes. Each sends a random id,\\n"
+        assert q_anchor in rs, "question fixture anchor moved"
+        old_q = rs.replace(q_anchor, "  Krate counts which of make/open/publish happened,\\n", 1)
+        old_q = old_q.replace("whether an AI wrote the app, whether", "and", 1)
+        old_q = old_q.replace("it worked, and if not, one word for why.", "nothing else.", 1)
+        old_q = old_q.replace("Turn it off any time with `krate telemetry off`. ", "", 1)
+        asked = run(rs_text=old_q)
+        for needle in ("first-run question does not name", "should say \"whether an ai wrote\"",
+                       "should say \"whether it worked\"", "should say \"one word for why\"",
+                       "how to turn counting off"):
+            caught(asked, needle, "the pre-K-1539 question")
+
         # A new field in the body: no wording exists, so it must fail.
         anchor = 'body.push(\'}\');'
         assert anchor in rs, "fixture anchor moved"
         field = rs.replace(anchor, 'body.push_str(r#","app":"x""#);\n    ' + anchor, 1)
         new_field = run(rs_text=field)
         caught(new_field, "field `app`", "a new field")
+        caught(new_field, "first-run question has no words", "a new field the question does not name")
         caught(new_field, "no longer unsent", "the hub-only field starting to be sent")
 
         # The hub starts storing something new from the body.
@@ -278,7 +344,7 @@ def self_test():
         # The noun "install" outside the list of actions is not naming it.
         assert "your install" in old_section, "fixture lost its hazard"
         caught(old, "action `install`", "the noun `install` taken for the action")
-    print("check-privacy-page self-test: ok (real page passes; 7 hazards caught)")
+    print("check-privacy-page self-test: ok (real page passes; 8 hazards caught)")
 
 
 def main():
