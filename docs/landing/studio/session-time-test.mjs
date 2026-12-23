@@ -26,7 +26,7 @@ const method = lift("  async sessions_list() {", "\n  },\n")
 function world(local, remote) {
   let saved = null;
   const run = new Function(
-    "localSessions", "saveLocalSessions", "bridge", "hub",
+    "localSessions", "saveLocalSessions", "bridge", "hub", "localListShown",
     `${helpers}\n${method}\nreturn sessions_list();`,
   );
   return run(
@@ -34,6 +34,8 @@ function world(local, remote) {
     (list) => { saved = list; },
     { token: "krs_x" },
     async () => ({ sessions: remote }),
+    // The copy is this sign-in's own (K-1553: owner-paint-test.mjs).
+    async () => true,
   ).then((list) => ({ list, saved }));
 }
 

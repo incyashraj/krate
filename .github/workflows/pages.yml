@@ -218,6 +218,10 @@ jobs:
           # localStorage, and that signing out takes the person's
           # conversations and the rest with it (K-1542).
           node docs/landing/studio/signout-test.mjs
+          # And that the conversations kept in a browser paint only for the
+          # sign-in the hub confirmed as theirs, and a second tab does not
+          # write them back after a sign-out (K-1553).
+          node docs/landing/studio/owner-paint-test.mjs
           # And that Plan mode cannot build: it is a promise to a new
           # person, and a mode that sometimes builds is not a mode.
           node docs/landing/studio/modes-test.mjs

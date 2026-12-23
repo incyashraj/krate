@@ -492,8 +492,11 @@ async function flushStash() {
  * nothing about who the person is. The theme and other looks are the
  * browser's, not the person's. */
 const OWNER_KEY = "krate-owner";
+// Which sign-in the hub last confirmed as that owner: its session id (the
+// first 16 hex of the token's SHA-256, what the sessions list shows).
+const OWNER_TOKEN_KEY = "krate-owner-tok";
 // Theirs: cleared on sign-out and when another account signs in.
-const PERSON_KEPT = ["krate-sessions", "krate.run.urls.v1", "krate.web.running.v1", "krateSupKeys", "krateMakeitEmail", "krate-name", OWNER_KEY];
+const PERSON_KEPT = ["krate-sessions", "krate.run.urls.v1", "krate.web.running.v1", "krateSupKeys", "krateMakeitEmail", "krate-name", OWNER_KEY, OWNER_TOKEN_KEY];
 const PERSON_TAB = ["krate_return"];
 // In flight from a sign-in: words typed and a key pasted while signed out,
 // waiting for the account they are about to be. Cleared on sign-out, kept
@@ -551,17 +554,74 @@ async function claimForThisAccount(user) {
   const who = String((user && (user.login || user.email)) || "");
   if (!who) return;
   let mark = "";
+  let signIn = "";
   try {
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(who));
     mark = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    if (bridge.token) signIn = await sessionIdOf(bridge.token);
   } catch (e) {
     return;
   }
   let was = null;
   try { was = localStorage.getItem(OWNER_KEY); } catch (e) {}
   if (was && was !== mark) forgetThePerson({ inFlight: false });
-  try { localStorage.setItem(OWNER_KEY, mark); } catch (e) {}
+  try {
+    localStorage.setItem(OWNER_KEY, mark);
+    if (signIn) localStorage.setItem(OWNER_TOKEN_KEY, signIn);
+  } catch (e) {}
 }
+/* Whether the conversations kept in this browser may be painted in this
+ * tab (K-1553). Studio paints them before the hub answers, which is what
+ * makes Home instant -- and was how, signed in over another account, the
+ * first person's list showed for a moment as the second's, or for good
+ * when the hub did not answer and the owner check never ran.
+ *
+ * So the copy shows only when it is nobody's yet (drafts typed signed out
+ * become the next account's, as before), or when the hub has confirmed
+ * this very sign-in as its owner. That confirmation is kept by the
+ * sign-in's id, so the owner's own list still paints instantly on the
+ * next visit, offline too. A new sign-in, of anyone, waits for the hub;
+ * signed out, a list someone left (a session that expired) is not shown. */
+async function localListShown() {
+  let owner = null;
+  let confirmed = null;
+  try {
+    owner = localStorage.getItem(OWNER_KEY);
+    confirmed = localStorage.getItem(OWNER_TOKEN_KEY);
+  } catch (e) {
+    return false;
+  }
+  if (!owner) return true;
+  if (!bridge.token || !confirmed) return false;
+  try {
+    return confirmed === (await sessionIdOf(bridge.token));
+  } catch (e) {
+    return false;
+  }
+}
+/* Signed out, or another account signed in, in another tab (K-1553).
+ *
+ * That tab cleared the person's things, and this one still held them in
+ * memory -- an open conversation, a build in flight -- and wrote them back
+ * the next time it saved. The owner mark going is the signal: both a
+ * sign-out (here or on the account page) and a different account claiming
+ * the browser remove it. This tab stops writing the person's list at once,
+ * then leaves for the front page, or reloads as the account now signed in.
+ * A session that only expired leaves the mark, so it does not move tabs. */
+function onPersonForgotten(event) {
+  if (!event || (event.key !== null && event.key !== OWNER_KEY)) return;
+  if (event.key === OWNER_KEY && (event.newValue !== null || event.oldValue === null)) return;
+  bridge.forgotten = true;
+  let next = null;
+  try { next = localStorage.getItem(TOKEN_KEY); } catch (e) {}
+  bridge.token = next;
+  bridge.me = null;
+  try {
+    if (next) window.location.reload();
+    else window.location.replace("/");
+  } catch (e) {}
+}
+try { if (window.addEventListener) window.addEventListener("storage", onPersonForgotten); } catch (e) {}
 
 /* The browser's half of the second key.
  *
@@ -870,6 +930,8 @@ function localSessions() {
   }
 }
 function saveLocalSessions(list) {
+  // Signed out in another tab: this tab's copy is not written back.
+  if (bridge.forgotten) return;
   try { localStorage.setItem("krate-sessions", JSON.stringify(list.slice(0, 60))); } catch (e) {}
 }
 
@@ -2423,11 +2485,13 @@ const COMMANDS = {
    * storage the whole time. Home now paints from this and refreshes from
    * the hub behind it. */
   async sessions_local() {
-    return localSessions();
+    // Not until this sign-in is confirmed as the copy's owner (K-1553).
+    return (await localListShown()) ? localSessions() : [];
   },
 
   async sessions_list() {
-    const local = localSessions().map(inSeconds);
+    const shown = await localListShown();
+    const local = shown ? localSessions().map(inSeconds) : [];
     if (!bridge.token) return local;
     let remote = [];
     try {
@@ -2436,6 +2500,9 @@ const COMMANDS = {
       // Offline, or the hub is down. Their local copy is still their work.
       return local;
     }
+    // The hub's list for this sign-in, without touching a copy that may
+    // be someone else's: account_status sorts that out.
+    if (!shown) return remote.map(inSeconds).sort((a, b) => (b.updated || 0) - (a.updated || 0));
     const byId = new Map();
     for (const s of [...local, ...remote.map(inSeconds)]) {
       const seen = byId.get(s.id);
@@ -3845,7 +3912,7 @@ requireSignIn();
       // Studio owns its own painting; ask it to redraw rather than
       // reaching into its DOM from here.
       if (typeof window.renderSessions === "function") {
-        try { window.renderSessions(localSessions()); } catch (e) {}
+        localListShown().then((ok) => window.renderSessions(ok ? localSessions() : [])).catch(() => {});
       }
       if (typeof window.renderShelf === "function") {
         try { window.renderShelf(); } catch (e) {}
