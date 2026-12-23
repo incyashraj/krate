@@ -73,7 +73,7 @@ function appleStub({ revokeStatus = 200 } = {}) {
 }
 
 function appleEnv(extra = {}) {
-  const env = orgEnv({ PUBLIC_BASE: "https://hub.test", APPLE_CLIENT_ID: "tech.krate.signin", APPLE_TEAM_ID: TEAM, APPLE_KEY_ID: KID, APPLE_PRIVATE_KEY: P8, ...extra });
+  const env = orgEnv({ PUBLIC_BASE: "https://hub.test", APPLE_CLIENT_ID: "tech.krate.signin", APPLE_TEAM_ID: TEAM, APPLE_KEY_ID: KID, APPLE_PRIVATE_KEY: P8, KEY_WRAP_SECRET: "wrap-secret", ...extra });
   env.__appleKeys = async () => [{ ...idKeys.publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256", use: "sig" }];
   return env;
 }
@@ -176,4 +176,86 @@ test("a revoke Apple does not take is counted, and the token is kept to try agai
   assert.strictEqual(done.state, "done", "the account still goes");
   assert.strictEqual(done.counts.apple_not_revoked, 1, JSON.stringify(done.counts));
   assert.ok(env._kv.get("appletok:apple-down"), "kept, so it can be handed back later");
+});
+
+/* K-1543: the refresh token is kept sealed with KEY_WRAP_SECRET, never in
+ * the clear; one kept in the clear before is still handed back, and is
+ * sealed by the nightly run or by a deletion that cannot hand it back yet. */
+
+const clear = (env, token) => {
+  for (const [k, v] of env._kv) assert.ok(!k.includes(token) && !String(v).includes(token), `held in the clear: ${k}`);
+};
+
+test("the refresh token is kept sealed, and opened to hand it back", async () => {
+  const env = appleEnv();
+  const apple = appleStub();
+  env.__appleFetch = apple.fetch;
+  const token = await signInOnPhone(env, "apple-sealed", "code-sealed");
+  const kept = JSON.parse(env._kv.get("appletok:apple-sealed"));
+  assert.deepStrictEqual(Object.keys(kept).sort(), ["at", "client_id", "sealed"]);
+  clear(env, "r.code-sealed");
+  const done = await (await call(env, "POST", "/me/delete", { token, body: { confirm: CONFIRM_PHRASE, apps: "remove" } })).json();
+  assert.strictEqual(done.state, "done");
+  assert.strictEqual(apple.calls.find((c) => c.url.endsWith("/auth/revoke")).form.get("token"), "r.code-sealed");
+  assert.strictEqual(apple.live.size, 0);
+});
+
+test("without KEY_WRAP_SECRET no refresh token is kept, and Apple sign-in works as before", async () => {
+  const env = appleEnv({ KEY_WRAP_SECRET: "" });
+  const apple = appleStub();
+  env.__appleFetch = apple.fetch;
+  const token = await signInOnPhone(env, "apple-nowrap", "code-nowrap");
+  assert.match(token || "", /^krs_/);
+  assert.strictEqual(env._kv.get("appletok:apple-nowrap"), undefined);
+  assert.strictEqual(apple.calls.length, 0, "not swapped: there is nothing to keep it under");
+});
+
+test("a token kept in the clear before is still handed back on deletion", async () => {
+  const env = appleEnv();
+  const apple = appleStub();
+  env.__appleFetch = apple.fetch;
+  const token = await signInOnPhone(env, "apple-old", "code-old");
+  env._kv.set("appletok:apple-old", JSON.stringify({ client_id: "tech.krate.player", refresh_token: "r.from-before", at: 1 }));
+  const done = await (await call(env, "POST", "/me/delete", { token, body: { confirm: CONFIRM_PHRASE, apps: "remove" } })).json();
+  assert.strictEqual(done.state, "done");
+  assert.strictEqual(apple.calls.filter((c) => c.url.endsWith("/auth/revoke")).at(-1).form.get("token"), "r.from-before");
+  assert.strictEqual(env._kv.get("appletok:apple-old"), undefined);
+});
+
+test("one kept in the clear that Apple does not take back yet is sealed while it waits", async () => {
+  const env = appleEnv();
+  const apple = appleStub({ revokeStatus: 503 });
+  env.__appleFetch = apple.fetch;
+  const token = await signInOnPhone(env, "apple-old-down", "code-od");
+  env._kv.set("appletok:apple-old-down", JSON.stringify({ client_id: "tech.krate.player", refresh_token: "r.waiting", at: 1 }));
+  const done = await (await call(env, "POST", "/me/delete", { token, body: { confirm: CONFIRM_PHRASE, apps: "remove" } })).json();
+  assert.strictEqual(done.counts.apple_not_revoked, 1);
+  clear(env, "r.waiting");
+  assert.ok(JSON.parse(env._kv.get("appletok:apple-old-down")).sealed, "kept to try again, sealed");
+});
+
+test("the nightly run seals every token kept in the clear, then lists no more", async () => {
+  const env = appleEnv();
+  for (const n of [1, 2, 3]) env._kv.set(`appletok:apple-night-${n}`, JSON.stringify({ client_id: "tech.krate.player", refresh_token: `r.night-${n}`, at: 1 }));
+  let lists = 0;
+  const list0 = env.APPS.list;
+  env.APPS.list = async (o) => {
+    if (o && o.prefix === "appletok:") lists += 1;
+    return list0(o);
+  };
+  await worker.scheduled({ cron: "17 3 * * *" }, env);
+  for (const n of [1, 2, 3]) {
+    clear(env, `r.night-${n}`);
+    const kept = JSON.parse(env._kv.get(`appletok:apple-night-${n}`));
+    assert.deepStrictEqual([kept.client_id, Boolean(kept.sealed), kept.at], ["tech.krate.player", true, 1]);
+  }
+  const after = lists;
+  await worker.scheduled({ cron: "17 3 * * *" }, env);
+  assert.strictEqual(lists, after, "done: the next night lists nothing");
+  // And a sealed one is still handed back.
+  const apple = appleStub();
+  env.__appleFetch = apple.fetch;
+  const { revokeAppleTokens } = await import("../src/apple-tokens.js");
+  assert.deepStrictEqual(await revokeAppleTokens(env, ["apple-night-2"]), { revoked: 1, left: 0 });
+  assert.strictEqual(apple.calls.at(-1).form.get("token"), "r.night-2");
 });

@@ -173,7 +173,7 @@ test("signing out everywhere else keeps this session and ends the rest", async (
 });
 
 test("a GitHub sign-in is listed (one write) and signed out at GitHub, so the hub refuses it after", async () => {
-  const env = orgEnv({ GITHUB_CLIENT_SECRET: "gh-secret" });
+  const env = orgEnv({ GITHUB_CLIENT_SECRET: "gh-secret", KEY_WRAP_SECRET: "wrap-secret" });
   const writes = counting(env);
   const one = await githubSignIn(env, "gho_zed_one", CHROME_MAC);
   assert.deepStrictEqual(writes.filter((k) => k.startsWith("usess:")).length, 1, "the one index entry");
@@ -226,4 +226,138 @@ test("labels read as a person says them", () => {
   assert.strictEqual(sessionLabel(CHROME_MAC, "app"), "Krate on Mac", "handed to the desktop app");
   assert.strictEqual(sessionLabel("Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/131.0"), "Firefox on Linux");
   assert.strictEqual(sessionLabel(""), "A browser");
+});
+
+/* K-1543: a GitHub sign-in's index entry is named by the token's hash and
+ * holds the token sealed; nothing in KV names or holds the raw token. */
+
+/* Every put, with its options, so a test can read the expiry it set. */
+function puts(env) {
+  const seen = [];
+  const put = env.APPS.put;
+  env.APPS.put = async (k, v, o) => {
+    seen.push({ k, v, o: o || {} });
+    return put(k, v, o);
+  };
+  return seen;
+}
+const sha256 = async (s) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+const nothingHolds = (env, token) => {
+  for (const [k, v] of env._kv) {
+    assert.ok(!k.includes(token), `a key names the token: ${k}`);
+    assert.ok(!String(v).includes(token), `a value holds the token in the clear: ${k}`);
+  }
+};
+
+test("a GitHub sign-in is indexed by its token's hash, sealed, and still signs out at GitHub", async () => {
+  const env = orgEnv({ GITHUB_CLIENT_SECRET: "gh-secret", KEY_WRAP_SECRET: "wrap-secret" });
+  const one = await githubSignIn(env, "gho_hash_one", CHROME_MAC);
+  const two = await githubSignIn(env, "gho_hash_two", FIREFOX_WIN);
+  const userId = env._kv.get("ghlogin:zed");
+  for (const t of [one, two]) {
+    const key = `usess:${userId}:gh-${await sha256(t)}`;
+    assert.ok(env._kv.has(key), `indexed by hash: ${key}`);
+    const held = JSON.parse(env._kv.get(key));
+    assert.deepStrictEqual([held.kind, Boolean(held.sealed && held.sealed.iv && held.sealed.body)], ["github", true]);
+    nothingHolds(env, t);
+  }
+  // The list's ids are what they always were: the first 16 hex of the hash.
+  const r = await list(env, one);
+  assert.deepStrictEqual(r.body.sessions.map((s) => s.id).sort(), [(await sha256(one)).slice(0, 16), (await sha256(two)).slice(0, 16)].sort());
+  // Signing the other one out opens its sealed token to ask GitHub.
+  const out = await hit(env, "POST", "/account/sessions/revoke-others", { token: one });
+  assert.deepStrictEqual(out.body, { revoked: 1 });
+  assert.strictEqual(gh.revokeCalls.at(-1).token, two, "GitHub was handed the real token");
+  assert.ok(!env._kv.has(`usess:${userId}:gh-${await sha256(two)}`));
+  assert.strictEqual((await list(env, two)).status, 401);
+  // And the one asking signs itself out by its id.
+  const del = await hit(env, "DELETE", `/account/sessions/${(await sha256(one)).slice(0, 16)}`, { token: one });
+  assert.deepStrictEqual([del.status, del.body], [200, { ok: true }]);
+  assert.ok(![...env._kv.keys()].some((k) => k.startsWith(`usess:${userId}:`)));
+});
+
+test("people signed in with GitHub before the change stay signed in; their entry moves to its hash the first time it is read", async () => {
+  const env = orgEnv({ GITHUB_CLIENT_SECRET: "gh-secret", KEY_WRAP_SECRET: "wrap-secret" });
+  const fresh = await githubSignIn(env, "gho_move_new", CHROME_MAC);
+  const userId = env._kv.get("ghlogin:zed");
+  // A sign-in from last month, indexed the old way: by the token itself.
+  const old = "gho_move_lastmonth";
+  gh.tokens.add(old);
+  const created = Math.floor(Date.now() / 1000) - 30 * 24 * 3600;
+  env._kv.set(`usess:${userId}:${old}`, JSON.stringify({ kind: "github", label: "Safari on iPhone", created_at: created }));
+  const seen = puts(env);
+
+  // Still signed in: the hub checks GitHub tokens against GitHub, not the index.
+  assert.strictEqual((await hit(env, "GET", "/orgs", { token: old })).status, 200);
+  const listed = await list(env, old);
+  assert.strictEqual(listed.status, 200, JSON.stringify(listed.body));
+  const mine = listed.body.sessions.find((s) => s.current);
+  assert.deepStrictEqual([mine.id, mine.label, mine.kind, mine.created_at], [(await sha256(old)).slice(0, 16), "Safari on iPhone", "github", created], "the same session, the same id");
+  assert.strictEqual(listed.body.sessions.length, 2);
+  // Moved: the old key is gone, the hashed one holds it sealed, on the
+  // same one-year clock it had.
+  const moved = `usess:${userId}:gh-${await sha256(old)}`;
+  assert.ok(!env._kv.has(`usess:${userId}:${old}`), "the key naming the token is gone");
+  assert.ok(env._kv.has(moved));
+  assert.strictEqual(seen.find((p) => p.k === moved).o.expiration, created + 365 * 24 * 3600);
+  nothingHolds(env, old);
+  // Reading again moves nothing more.
+  seen.length = 0;
+  await list(env, old);
+  assert.deepStrictEqual(seen.map((p) => p.k), []);
+  // And it can still be signed out from the other session, at GitHub.
+  const out = await hit(env, "POST", "/account/sessions/revoke-others", { token: fresh });
+  assert.deepStrictEqual(out.body, { revoked: 1 });
+  assert.strictEqual(gh.revokeCalls.at(-1).token, old);
+  assert.strictEqual((await list(env, old)).status, 401);
+});
+
+test("deleting an account checks a fresh GitHub sign-in by its hash, moving an old entry once", async () => {
+  const env = orgEnv({ GITHUB_CLIENT_SECRET: "gh-secret", KEY_WRAP_SECRET: "wrap-secret" });
+  await githubSignIn(env, "gho_fresh_seed", CHROME_MAC);
+  const userId = env._kv.get("ghlogin:zed");
+  const old = "gho_fresh_old";
+  gh.tokens.add(old);
+  env._kv.set(`usess:${userId}:${old}`, JSON.stringify({ kind: "github", label: "A browser", created_at: Math.floor(Date.now() / 1000) - 60 }));
+  const view = await hit(env, "GET", "/me/delete", { token: old });
+  assert.strictEqual(view.status, 200, JSON.stringify(view.body));
+  assert.strictEqual(view.body.fresh, true, "a sign-in a minute old is fresh");
+  assert.ok(!env._kv.has(`usess:${userId}:${old}`) && env._kv.has(`usess:${userId}:gh-${await sha256(old)}`));
+  assert.strictEqual((await hit(env, "GET", "/me/delete", { token: old })).body.fresh, true, "and found by its hash after");
+});
+
+test("the nightly run moves old GitHub entries nobody reads, a page a night, then lists no more", async () => {
+  const env = orgEnv({ GITHUB_CLIENT_SECRET: "gh-secret", KEY_WRAP_SECRET: "wrap-secret" });
+  const userId = "u-sleepy";
+  const tokens = ["gho_sleepy_a", "gho_sleepy_b", "gho_sleepy_c"];
+  for (const t of tokens) env._kv.set(`usess:${userId}:${t}`, JSON.stringify({ kind: "github", label: "A browser", created_at: 1 }));
+  env._kv.set(`usess:${userId}:krs_untouched`, JSON.stringify({ kind: "email" }));
+  let lists = 0;
+  const list0 = env.APPS.list;
+  env.APPS.list = async (o) => {
+    if (o && o.prefix === "usess:") lists += 1;
+    return list0(o);
+  };
+  await worker.scheduled({ cron: "17 3 * * *" }, env);
+  for (const t of tokens) {
+    nothingHolds(env, t);
+    assert.ok(env._kv.has(`usess:${userId}:gh-${await sha256(t)}`));
+  }
+  assert.ok(env._kv.has(`usess:${userId}:krs_untouched`), "a Krate session's entry is left as it is");
+  assert.strictEqual(JSON.parse(env._kv.get("sweep:github-index")).done, true);
+  const after = lists;
+  await worker.scheduled({ cron: "17 3 * * *" }, env);
+  assert.strictEqual(lists, after, "done: the next night lists nothing");
+});
+
+test("without KEY_WRAP_SECRET a GitHub sign-in keeps no token at all: listed, and it signs itself out", async () => {
+  const env = orgEnv({ GITHUB_CLIENT_SECRET: "gh-secret" });
+  const one = await githubSignIn(env, "gho_nowrap_one", CHROME_MAC);
+  const two = await githubSignIn(env, "gho_nowrap_two", SAFARI_IPHONE);
+  for (const t of [one, two]) nothingHolds(env, t);
+  const other = (await list(env, one)).body.sessions.find((s) => !s.current).id;
+  assert.strictEqual((await hit(env, "DELETE", `/account/sessions/${other}`, { token: one })).status, 502, "nothing to hand GitHub, and it says so");
+  const self = (await list(env, one)).body.sessions.find((s) => s.current).id;
+  assert.strictEqual((await hit(env, "DELETE", `/account/sessions/${self}`, { token: one })).status, 200);
+  assert.strictEqual(gh.revokeCalls.at(-1).token, one);
 });

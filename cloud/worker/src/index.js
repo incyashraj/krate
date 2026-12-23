@@ -118,12 +118,14 @@ import { orgChatRoute, chatSweep } from "./org-chat.js";
 // whose approving and candidates list they wrap.
 import { orgApprovalsRoute } from "./org-approvals.js";
 // Signed-in sessions, and signing out everywhere.
-import { accountSessionsRoute, recordSession, sessionLabel, endEverySession, endSessionsOfKind, sessionId, GITHUB_INDEX_TTL_SECONDS } from "./account-sessions.js";
+import { accountSessionsRoute, recordSession, sessionLabel, endEverySession, endSessionsOfKind, moveLegacyGithubIndex, GITHUB_INDEX_TTL_SECONDS } from "./account-sessions.js";
 // Studio's interface without a release (IC-998).
 import { studioUiRoute } from "./studio-ui.js";
 // One account, every way in (IC-996): list, add and remove sign-ins.
 import { addWay, wayFor, waysOf, signInsRoute, removeWayFrom, addable, appleAuthorizeUrl, verifyAppleIdToken } from "./sign-ins.js";
-import { keepAppleToken } from "./apple-tokens.js";
+import { keepAppleToken, sealAppleTokens } from "./apple-tokens.js";
+import { wrappingKey, sealKey, openKey } from "./key-wrap.js";
+import { sweepPage } from "./sweep.js";
 // Deleting an account, and its export (K-1245).
 import { accountDeleteRoute, deskDelete, resumeAccountDeletions } from "./account-delete.js";
 // A signed-in person's own app data on every device (IC-981), kept in one
@@ -487,6 +489,11 @@ export default {
     // must list nothing when idle, and a page because KV writes are the
     // budget publishes share. One KV read a night once all are done.
     await sweepCaseRequests(env).catch((e) => console.error(`case requests: ${e}`));
+    // Secrets written the old way get their new shape, a page a night
+    // (K-1543): GitHub sign-ins indexed by the token itself move to its
+    // hash, and Apple refresh tokens kept in the clear are sealed.
+    await moveLegacyGithubIndex(env).catch((e) => console.error(`github index: ${e}`));
+    await sealAppleTokens(env).catch((e) => console.error(`apple tokens: ${e}`));
     await runScrub(env, { repair: false });
     // Closed organisations past their export window (IC-948 D).
     await sweepOrgs(env, orgAsk);
@@ -7387,7 +7394,6 @@ function accountDeleteDeps() {
     orgAsk,
     deleteBigParts,
     sessionOwner,
-    sessionId,
     wantsNews,
     siteBase,
     hubBase: (env) => String(env.PUBLIC_BASE || "").replace(/\/$/, ""),
@@ -7635,14 +7641,10 @@ async function caseRequest(env, prefixes, record) {
 /// a record that holds words is written, so a page costs at most one write
 /// per such record (two for a young one under an account).
 export async function sweepCaseRequests(env, { page = Number(env.CASE_SWEEP_PAGE) || 200 } = {}) {
-  const MARK = "sweep:case-requests";
-  const state = JSON.parse((await env.APPS.get(MARK)) || "null") || {};
-  if (state.done) return { done: true, moved: 0 };
-  const listing = await env.APPS.list({ prefix: "case:", limit: page, cursor: state.cursor || undefined });
   let moved = 0;
-  for (const key of listing.keys || []) {
+  const { done } = await sweepPage(env, "case-requests", "case:", page, async (key) => {
     const m = key.name.match(/^(case:(?:acct|dev):[^:]+:)([^:]+)$/);
-    if (!m) continue;
+    if (!m) return;
     let record = null;
     try {
       record = JSON.parse((await env.APPS.get(key.name)) || "null");
@@ -7651,12 +7653,10 @@ export async function sweepCaseRequests(env, { page = Number(env.CASE_SWEEP_PAGE
     }
     // An empty `request` (a migrated or offline case) holds nothing: not
     // worth a write.
-    if (!record || !record.request) continue;
+    if (!record || !record.request) return;
     await writeCase(env, [m[1]], { ...record, id: m[2] });
     moved += 1;
-  }
-  const done = Boolean(listing.list_complete || !listing.cursor);
-  await env.APPS.put(MARK, JSON.stringify(done ? { done: true, at: Date.now() } : { cursor: listing.cursor }));
+  });
   return { done, moved };
 }
 
@@ -8094,49 +8094,8 @@ async function getOrMakeRefCode(env, user) {
  */
 const KEY_VENDORS = { anthropic: "Anthropic (Claude)", openai: "OpenAI" };
 
-/// The wrapping key, derived from a server secret. Absent in a dev worker
-/// with no secret set, and every key route then refuses rather than storing
-/// something it cannot protect.
-async function wrappingKey(env) {
-  const secret = env.KEY_WRAP_SECRET || "";
-  if (!secret) return null;
-  const material = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
-  return crypto.subtle.importKey("raw", material, { name: "AES-GCM" }, false, [
-    "encrypt",
-    "decrypt",
-  ]);
-}
-
-async function sealKey(env, plaintext) {
-  const wrap = await wrappingKey(env);
-  if (!wrap) return null;
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const sealed = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv },
-    wrap,
-    new TextEncoder().encode(plaintext),
-  );
-  const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
-  return { iv: b64(iv), body: b64(sealed) };
-}
-
-/// Decrypt one stored key. Used by the build service through /keys/use, and
-/// nowhere that answers a browser.
-async function openKey(env, record) {
-  const wrap = await wrappingKey(env);
-  if (!wrap || !record || !record.body) return null;
-  const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-  try {
-    const out = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: bytes(record.iv) },
-      wrap,
-      bytes(record.body),
-    );
-    return new TextDecoder().decode(out);
-  } catch (e) {
-    return null;
-  }
-}
+// The wrapping key and sealing live in key-wrap.js (wrappingKey, sealKey,
+// openKey), shared with the sign-in and Apple token modules (K-1543).
 
 async function listKeys(request, env) {
   const user = await authedUser(request, env);

@@ -20,6 +20,14 @@
 // The token is kept by the Apple account's own id (`appletok:<sub>`), the
 // same id the Krate account's Apple way holds, so a way added to an
 // existing account is found the same way as one that made the account.
+//
+// It is kept sealed with KEY_WRAP_SECRET (key-wrap.js), like an API key,
+// and opened only to hand it back (K-1543). A hub without that secret keeps
+// none. A token kept in the clear before is sealed by the nightly run, a
+// page a night, and on any deletion that cannot hand it back yet.
+
+import { sealKey, openKey, wrappingKey } from "./key-wrap.js";
+import { sweepPage } from "./sweep.js";
 
 const APPLE = "https://appleid.apple.com";
 const KEY = (sub) => `appletok:${sub}`;
@@ -58,6 +66,11 @@ const doFetch = (env) => env.__appleFetch || ((...a) => fetch(...a));
 /// the web page's code. Answers true when a token was kept. Never throws.
 export async function keepAppleToken(env, { sub, code, clientId, redirectUri }) {
   if (!appleTokensOn(env) || !sub || !code || !clientId) return false;
+  // Nothing to keep it under: not swapped, rather than kept in the clear.
+  if (!(await wrappingKey(env))) {
+    console.log("apple: no KEY_WRAP_SECRET, so no refresh token is kept");
+    return false;
+  }
   try {
     const form = new URLSearchParams({
       client_id: clientId,
@@ -77,7 +90,9 @@ export async function keepAppleToken(env, { sub, code, clientId, redirectUri }) 
     }
     const got = await r.json().catch(() => ({}));
     if (!got.refresh_token) return false;
-    await env.APPS.put(KEY(sub), JSON.stringify({ client_id: clientId, refresh_token: got.refresh_token, at: Date.now() }));
+    const sealed = await sealKey(env, String(got.refresh_token));
+    if (!sealed) return false;
+    await env.APPS.put(KEY(sub), JSON.stringify({ client_id: clientId, sealed, at: Date.now() }));
     return true;
   } catch (e) {
     console.log(`apple: token swap failed: ${e && e.message}`);
@@ -93,8 +108,12 @@ export async function revokeAppleTokens(env, subs) {
   const out = { revoked: 0, left: 0 };
   for (const sub of new Set((subs || []).filter(Boolean))) {
     const kept = JSON.parse((await env.APPS.get(KEY(sub))) || "null");
-    if (!kept || !kept.refresh_token) continue;
-    if (!appleTokensOn(env)) {
+    if (!kept || !(kept.sealed || kept.refresh_token)) continue;
+    // Sealed, or (kept before sealing) in the clear.
+    const token = kept.sealed ? await openKey(env, kept.sealed) : String(kept.refresh_token);
+    if (!appleTokensOn(env) || !token) {
+      // Left for the next run; one kept in the clear is sealed meanwhile.
+      if (!kept.sealed && token) await sealOne(env, sub, kept);
       out.left += 1;
       continue;
     }
@@ -103,7 +122,7 @@ export async function revokeAppleTokens(env, subs) {
       const form = new URLSearchParams({
         client_id: kept.client_id,
         client_secret: await appleClientSecret(env, kept.client_id),
-        token: kept.refresh_token,
+        token,
         token_type_hint: "refresh_token",
       });
       const r = await doFetch(env)(`${APPLE}/auth/revoke`, {
@@ -120,7 +139,39 @@ export async function revokeAppleTokens(env, subs) {
     if (ok) {
       await env.APPS.delete(KEY(sub));
       out.revoked += 1;
-    } else out.left += 1;
+    } else {
+      if (!kept.sealed) await sealOne(env, sub, kept);
+      out.left += 1;
+    }
   }
   return out;
+}
+
+/// Re-keep one token held in the clear, sealed. False when this hub has no
+/// KEY_WRAP_SECRET to seal it with.
+async function sealOne(env, sub, kept) {
+  const sealed = await sealKey(env, String(kept.refresh_token));
+  if (!sealed) return false;
+  const { refresh_token: _clear, ...rest } = kept;
+  await env.APPS.put(KEY(sub), JSON.stringify({ ...rest, sealed }));
+  return true;
+}
+
+/// Every Apple refresh token kept in the clear (before K-1543), sealed a
+/// page a night by the nightly run. Nothing at all without KEY_WRAP_SECRET.
+/// Answers {done, sealed}.
+export async function sealAppleTokens(env, { page = 200 } = {}) {
+  if (!(await wrappingKey(env))) return { done: false, sealed: 0 };
+  let sealed = 0;
+  const { done } = await sweepPage(env, "apple-tokens", "appletok:", page, async (k) => {
+    let kept = null;
+    try {
+      kept = JSON.parse((await env.APPS.get(k.name)) || "null");
+    } catch (_) {
+      kept = null;
+    }
+    if (!kept || kept.sealed || !kept.refresh_token) return;
+    if (await sealOne(env, k.name.slice(KEY("").length), kept)) sealed += 1;
+  });
+  return { done, sealed };
 }

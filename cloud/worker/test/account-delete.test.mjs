@@ -433,7 +433,7 @@ test("a deletion that dies after the sign-ins went is finished by the nightly ru
       assert.equal(r.body.state, "done");
     }
     assert.equal(JSON.parse(env._kv.get(`acctdel:${ana.id}`)).state, "done", finisher);
-    assertOnlyTheirsWent(env, was, ana, { changedOnPurpose: [`refs:${zed.id}`, /^pay:/, `app-report:${zed.hashes[0]}`, /^scrub:/, "sweep:case-requests"] });
+    assertOnlyTheirsWent(env, was, ana, { changedOnPurpose: [`refs:${zed.id}`, /^pay:/, `app-report:${zed.hashes[0]}`, /^scrub:/, /^sweep:/] });
   }
 });
 

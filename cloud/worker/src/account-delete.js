@@ -33,7 +33,7 @@
 // What stays, and why, is in STAYS below and on the confirm step.
 
 import { extendOrg } from "./org.js";
-import { endForDeletion } from "./account-sessions.js";
+import { endForDeletion, sessionMeta, indexedSessionId } from "./account-sessions.js";
 import { endConnectorGrants } from "./mcp-oauth.js";
 import { eraseSync, syncSummary } from "./account-sync.js";
 import { webPackKey } from "./web-player.js";
@@ -809,9 +809,10 @@ async function signedIn(request, env, deps) {
   return { user, bearer, githubLogin };
 }
 
-/// A sign-in made in the last half hour, by its own index entry.
+/// A sign-in made in the last half hour, by its own index entry (found by
+/// the token's hash for a GitHub sign-in, K-1543).
 async function freshSignIn(env, userId, bearer) {
-  const meta = await getJSON(env, `usess:${userId}:${bearer}`);
+  const meta = await sessionMeta(env, userId, bearer);
   const at = meta && Number(meta.created_at);
   return Boolean(at && Date.now() / 1000 - at <= FRESH_SECONDS);
 }
@@ -940,7 +941,7 @@ async function exportRoute(request, env, deps) {
     const token = key.slice(`usess:${id}:`.length);
     if (token.startsWith("krs_") && !(await env.APPS.get(`session:${token}`))) return;
     const meta = await getJSON(env, key, {});
-    sessions.push({ id: await deps.sessionId(token), kind: meta.kind || "", label: meta.label || "", created_at: meta.created_at || null });
+    sessions.push({ id: await indexedSessionId(token), kind: meta.kind || "", label: meta.label || "", created_at: meta.created_at || null });
   });
 
   const found = await publishedBy(env, deps, identity);

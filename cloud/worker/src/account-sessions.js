@@ -16,10 +16,19 @@
 // - A GitHub sign-in hands the person GitHub's own token (read:user), not a
 //   Krate session, because organisations know people as github:<login> only
 //   when GitHub vouched for it. The hub kept no record of those, so a GitHub
-//   sign-in now writes ONE index entry, `usess:<user>:<token>`, as a Krate
-//   one does. Revoking one asks GitHub to revoke the token (the OAuth app's
-//   own revocation endpoint) and drops the hub's six-hour identity cache, so
-//   every route that checks a GitHub token refuses it from then on.
+//   sign-in writes ONE index entry, as a Krate one does. Revoking one asks
+//   GitHub to revoke the token (the OAuth app's own revocation endpoint) and
+//   drops the hub's six-hour identity cache, so every route that checks a
+//   GitHub token refuses it from then on.
+//
+//   That entry is named by the token's SHA-256, `usess:<user>:gh-<hex>`,
+//   and holds the token sealed with KEY_WRAP_SECRET (key-wrap.js), opened
+//   only to ask GitHub to revoke it (K-1543). It used to be
+//   `usess:<user>:<token>`: anyone who could list the namespace's keys held
+//   working GitHub tokens. An entry of that old shape is moved the first
+//   time it is read (the session list, a deletion's fresh-sign-in check)
+//   and by the nightly run, a page a night; the sign-in it stands for keeps
+//   working throughout, because no sign-in is checked against this index.
 //
 // Nothing is written per request: no last-used time. The list is one KV
 // list call plus one read per Krate session (a session signed out another
@@ -28,6 +37,9 @@
 // eventually consistent, so a session made in the last minute may be
 // missing from it: the session making the request is always shown, from
 // its own token.
+
+import { sealKey, openKey } from "./key-wrap.js";
+import { sweepPage } from "./sweep.js";
 
 export const SESSION_TTL_SECONDS = 90 * 24 * 3600;
 /// A GitHub token does not expire; its index entry is dropped after a year.
@@ -42,6 +54,91 @@ async function sha256HexOf(text) {
 /// The id a session is shown and revoked by.
 export async function sessionId(token) {
   return (await sha256HexOf(String(token))).slice(0, 16);
+}
+
+/// What follows `usess:<user>:` for a GitHub sign-in: the token's hash.
+const HASHED = "gh-";
+const isHashed = (suffix) => suffix.startsWith(HASHED) && /^[0-9a-f]{64}$/.test(suffix.slice(HASHED.length));
+
+/// One index entry, read from its key: a Krate session (`krs_` token), a
+/// GitHub sign-in by hash, or a GitHub sign-in of the old shape, which
+/// names its token.
+async function entryOf(key, prefix) {
+  const suffix = key.slice(prefix.length);
+  if (!suffix) return null;
+  if (suffix.startsWith("krs_")) return { key, krate: true, token: suffix, hash: await sha256HexOf(suffix) };
+  if (isHashed(suffix)) return { key, krate: false, token: null, hash: suffix.slice(HASHED.length) };
+  return { key, krate: false, token: suffix, hash: await sha256HexOf(suffix), legacy: true };
+}
+
+/// The id a session is shown by, from what follows `usess:<user>:`.
+export async function indexedSessionId(suffix) {
+  const s = String(suffix || "");
+  return isHashed(s) ? s.slice(HASHED.length, HASHED.length + 16) : sessionId(s);
+}
+
+/// Move a GitHub entry of the old shape (`usess:<user>:<token>`) to its
+/// hashed name, sealing the token, and delete the old key. `raw` is the
+/// old entry's value; `expiration` KV's, when a listing gave it. Answers
+/// the entry as it now is.
+async function moveLegacy(env, userId, entry, raw, expiration) {
+  const meta = parsedMeta(raw) || {};
+  const kept = {
+    kind: "github",
+    label: String(meta.label || "A browser").slice(0, 80),
+    created_at: Number(meta.created_at) || null,
+  };
+  const key = `usess:${userId}:${HASHED}${entry.hash}`;
+  const now = Math.floor(Date.now() / 1000);
+  let until = Number(expiration) || (kept.created_at ? kept.created_at + GITHUB_INDEX_TTL_SECONDS : now + GITHUB_INDEX_TTL_SECONDS);
+  if (until < now + 120) until = now + 120;
+  const sealed = await sealKey(env, entry.token);
+  await env.APPS.put(key, JSON.stringify(sealed ? { ...kept, sealed } : kept), { expiration: until, metadata: kept });
+  await env.APPS.delete(entry.key);
+  return { ...entry, key, legacy: false };
+}
+
+/// The GitHub token an entry stands for: the old shape names it, the new
+/// one holds it sealed. Null when this hub cannot open it.
+async function tokenOf(env, entry) {
+  if (entry.token) return entry.token;
+  const meta = parsedMeta(await env.APPS.get(entry.key));
+  return meta && meta.sealed ? openKey(env, meta.sealed) : null;
+}
+
+/// What a sign-in's index entry says (kind, label, when), found by its
+/// token. A GitHub entry of the old shape is moved to its hashed name on
+/// the way. Null when there is none.
+export async function sessionMeta(env, userId, token) {
+  const t = String(token || "");
+  if (!userId || !t) return null;
+  if (t.startsWith("krs_")) return parsedMeta(await env.APPS.get(`usess:${userId}:${t}`));
+  const hash = await sha256HexOf(t);
+  const found = parsedMeta(await env.APPS.get(`usess:${userId}:${HASHED}${hash}`));
+  if (found) return found;
+  const oldKey = `usess:${userId}:${t}`;
+  const raw = await env.APPS.get(oldKey);
+  if (raw === null || raw === undefined) return null;
+  await moveLegacy(env, userId, { key: oldKey, krate: false, token: t, hash, legacy: true }, raw, null);
+  return parsedMeta(raw) || {};
+}
+
+/// Every GitHub index entry of the old shape, moved to its hashed name a
+/// page a night (the nightly run), so tokens nobody's list ever read again
+/// stop naming keys too. Answers {done, moved}.
+export async function moveLegacyGithubIndex(env, { page = 200 } = {}) {
+  let moved = 0;
+  const { done } = await sweepPage(env, "github-index", "usess:", page, async (k) => {
+    const m = k.name.match(/^usess:([^:]+):(.+)$/);
+    if (!m) return;
+    const entry = await entryOf(k.name, `usess:${m[1]}:`);
+    if (!entry || !entry.legacy) return;
+    const raw = await env.APPS.get(k.name);
+    if (raw === null || raw === undefined) return;
+    await moveLegacy(env, m[1], entry, raw, k.expiration);
+    moved += 1;
+  });
+  return { done, moved };
 }
 
 /// What a person reads for the device a sign-in came from: "Chrome on
@@ -84,16 +181,29 @@ export function sessionLabel(userAgent, from) {
   return "A browser";
 }
 
-/// The index entry a sign-in writes: `usess:<user>:<token>`, holding what
-/// the session list shows. For a Krate session this is the write that
-/// already happened; for a GitHub sign-in it is the one write it adds.
+/// The index entry a sign-in writes, holding what the session list shows:
+/// `usess:<user>:<krs_ token>` for a Krate session (the write that already
+/// happened), `usess:<user>:gh-<sha256 of the token>` for a GitHub sign-in
+/// (the one write it adds), with the token sealed inside so it can be
+/// revoked at GitHub. No key names a GitHub token (K-1543).
 export async function recordSession(env, userId, token, { kind, label, ttl } = {}) {
   const meta = {
     kind: KINDS.has(kind) ? kind : "email",
     label: String(label || "A browser").slice(0, 80),
     created_at: Math.floor(Date.now() / 1000),
   };
-  await env.APPS.put(`usess:${userId}:${token}`, JSON.stringify(meta), {
+  const t = String(token);
+  if (t.startsWith("krs_")) {
+    await env.APPS.put(`usess:${userId}:${t}`, JSON.stringify(meta), {
+      expirationTtl: ttl || SESSION_TTL_SECONDS,
+      metadata: meta,
+    });
+    return meta;
+  }
+  // Without KEY_WRAP_SECRET (a dev worker) the token is not kept at all:
+  // the sign-in is listed, and only it can sign itself out.
+  const sealed = await sealKey(env, t);
+  await env.APPS.put(`usess:${userId}:${HASHED}${await sha256HexOf(t)}`, JSON.stringify(sealed ? { ...meta, sealed } : meta), {
     expirationTtl: ttl || SESSION_TTL_SECONDS,
     metadata: meta,
   });
@@ -131,18 +241,20 @@ async function revokeAtGitHub(env, token, clientId) {
   }
 }
 
-/// End one session. True when it no longer signs anyone in.
-async function endSession(env, key, token, clientId) {
-  if (token.startsWith("krs_")) {
-    await env.APPS.delete(`session:${token}`);
-    if (key) await env.APPS.delete(key);
+/// End one session (an entry from entryOf). True when it no longer signs
+/// anyone in.
+async function endSession(env, entry, clientId) {
+  if (entry.krate) {
+    await env.APPS.delete(`session:${entry.token}`);
+    if (entry.key) await env.APPS.delete(entry.key);
     return true;
   }
-  if (!(await revokeAtGitHub(env, token, clientId))) return false;
+  const token = await tokenOf(env, entry);
+  if (!token || !(await revokeAtGitHub(env, token, clientId))) return false;
   try {
-    await env.APPS.delete(`token:${await sha256HexOf(token)}`);
+    await env.APPS.delete(`token:${entry.hash}`);
   } catch {}
-  if (key) await env.APPS.delete(key);
+  for (const key of [entry.key, ...(entry.also || [])]) if (key) await env.APPS.delete(key);
   return true;
 }
 
@@ -154,8 +266,8 @@ export async function endEverySession(env, userId, clientId) {
   const listed = await env.APPS.list({ prefix, limit: 1000 });
   let ended = 0;
   for (const k of listed.keys || []) {
-    const token = k.name.slice(prefix.length);
-    if (token && (await endSession(env, k.name, token, clientId))) ended += 1;
+    const entry = await entryOf(k.name, prefix);
+    if (entry && (await endSession(env, entry, clientId))) ended += 1;
   }
   return ended;
 }
@@ -175,8 +287,8 @@ export async function endSessionsOfKind(env, userId, kind, clientId) {
       meta = null;
     }
     if (!meta || meta.kind !== kind) continue;
-    const token = k.name.slice(prefix.length);
-    if (token && (await endSession(env, k.name, token, clientId))) ended += 1;
+    const entry = await entryOf(k.name, prefix);
+    if (entry && (await endSession(env, entry, clientId))) ended += 1;
   }
   return ended;
 }
@@ -228,25 +340,32 @@ export async function endForDeletion(env, userId, clientId, extraGithub = []) {
     if (listed.list_complete || !listed.cursor) break;
     cursor = listed.cursor;
   }
-  const github = new Set(extraGithub.filter((t) => t && !String(t).startsWith("krs_")));
+  // GitHub sign-ins by the hash of their token: the token when it is
+  // known (named by an old entry, opened from a sealed one, or the one the
+  // request carried), null when this hub cannot open it.
+  const github = new Map();
+  for (const t of extraGithub) {
+    if (t && !String(t).startsWith("krs_")) github.set(await sha256HexOf(String(t)), String(t));
+  }
   for (const key of entries) {
-    const token = key.slice(prefix.length);
-    if (!token) continue;
-    if (token.startsWith("krs_")) {
-      await env.APPS.delete(`session:${token}`);
+    const entry = await entryOf(key, prefix);
+    if (!entry) continue;
+    if (entry.krate) {
+      await env.APPS.delete(`session:${entry.token}`);
       await env.APPS.delete(key);
       out.krate += 1;
     } else {
-      github.add(token);
+      const token = await tokenOf(env, entry);
+      if (token || !github.has(entry.hash)) github.set(entry.hash, token || null);
       await env.APPS.delete(key);
     }
   }
-  for (const token of github) {
-    const ended = (await revokeGrantAtGitHub(env, token, clientId)) || (await revokeAtGitHub(env, token, clientId));
+  for (const [hash, token] of github) {
+    const ended = token ? (await revokeGrantAtGitHub(env, token, clientId)) || (await revokeAtGitHub(env, token, clientId)) : false;
     if (ended) out.github += 1;
     else out.github_left += 1;
     try {
-      await env.APPS.delete(`token:${await sha256HexOf(token)}`);
+      await env.APPS.delete(`token:${hash}`);
     } catch {}
   }
   return out;
@@ -275,7 +394,8 @@ export async function accountSessionsRoute(request, url, env, deps) {
   const bearer = (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
   const identity = bearer ? await deps.verifyGitHub(request, env) : null;
   if (!identity) return json({ error: "not-signed-in", message: "sign in first, then try again" }, 401);
-  const currentId = await sessionId(bearer);
+  const bearerHash = await sha256HexOf(bearer);
+  const currentId = bearerHash.slice(0, 16);
   const kindNow = bearer.startsWith("krs_") ? null : "github";
 
   // A stubbed identity for a local proof (KRATE_TEST_IDENTITIES) is one
@@ -308,22 +428,29 @@ export async function accountSessionsRoute(request, url, env, deps) {
     const prefix = `usess:${userId}:`;
     const listed = await env.APPS.list({ prefix, limit: 1000 });
     for (const k of listed.keys || []) {
-      const token = k.name.slice(prefix.length);
-      if (!token) continue;
+      let entry = await entryOf(k.name, prefix);
+      if (!entry) continue;
       // A Krate session signed out another way is gone: leave it off.
-      if (token.startsWith("krs_") && !(await env.APPS.get(`session:${token}`))) continue;
+      if (entry.krate && !(await env.APPS.get(`session:${entry.token}`))) continue;
       let meta = k.metadata && typeof k.metadata === "object" ? k.metadata : null;
-      if (!meta) meta = parsedMeta(await env.APPS.get(k.name));
+      if (entry.legacy) {
+        // An old entry names its GitHub token: moved to its hashed name the
+        // first time it is read (K-1543). Gone already: moved by another.
+        const raw = await env.APPS.get(k.name);
+        if (raw === null || raw === undefined) continue;
+        if (!meta) meta = parsedMeta(raw);
+        entry = await moveLegacy(env, userId, entry, raw, k.expiration);
+      }
+      if (!meta) meta = parsedMeta(await env.APPS.get(entry.key));
       entries.push({
-        key: k.name,
-        token,
+        ...entry,
         view: {
-          id: await sessionId(token),
+          id: entry.hash.slice(0, 16),
           label: (meta && meta.label) || "A browser",
           // Before sessions carried their kind, the index held "1".
-          kind: meta && KINDS.has(meta.kind) ? meta.kind : token.startsWith("krs_") ? olderKind : "github",
+          kind: meta && KINDS.has(meta.kind) ? meta.kind : entry.krate ? olderKind : "github",
           created_at: (meta && Number(meta.created_at)) || null,
-          current: token === bearer,
+          current: entry.hash === bearerHash,
         },
       });
     }
@@ -347,8 +474,8 @@ export async function accountSessionsRoute(request, url, env, deps) {
   if (method === "POST") {
     let revoked = 0;
     for (const e of entries) {
-      if (e.token === bearer) continue;
-      if (await endSession(env, e.key, e.token, deps.githubClientId)) revoked += 1;
+      if (e.hash === bearerHash) continue;
+      if (await endSession(env, e, deps.githubClientId)) revoked += 1;
     }
     return json({ revoked });
   }
@@ -357,9 +484,15 @@ export async function accountSessionsRoute(request, url, env, deps) {
   const id = String(rest[0] || "").toLowerCase();
   let entry = entries.find((e) => e.view.id === id);
   // This session, even before the index lists it.
-  if (!entry && id === currentId) entry = { key: userId ? `usess:${userId}:${bearer}` : null, token: bearer };
+  if (!entry && id === currentId) {
+    entry = bearer.startsWith("krs_")
+      ? { key: userId ? `usess:${userId}:${bearer}` : null, krate: true, token: bearer, hash: bearerHash }
+      : { key: userId ? `usess:${userId}:${HASHED}${bearerHash}` : null, also: userId ? [`usess:${userId}:${bearer}`] : [], krate: false, token: bearer, hash: bearerHash };
+  }
   if (!entry) return json({ error: "no-such-session", message: "that session is not one of yours, or it has already ended" }, 404);
-  if (!(await endSession(env, entry.key, entry.token, deps.githubClientId))) {
+  // The session asking is signed out with the token it carries.
+  if (entry.hash === bearerHash) entry = { ...entry, token: bearer };
+  if (!(await endSession(env, entry, deps.githubClientId))) {
     return json(
       { error: "not-revocable", message: "GitHub would not sign that session out just now -- try again in a minute, or revoke Krate under GitHub Settings, Applications" },
       502,
