@@ -516,7 +516,10 @@ pub fn judge(request: &str, _name: &str, source: &str) -> Acceptance {
             Outcome::Fail => format!("the app has nothing about {}", missing.join(", ")),
             Outcome::Skip => "not applicable".to_string(),
         };
-        whole.push(missing.is_empty() && !found.is_empty());
+        // Found in full, and more than one word: "reset" alone is in any
+        // app with a button, and vouched for "a countdown timer" in a chess
+        // game (K-1562).
+        whole.push(missing.is_empty() && found.len() >= 2);
         verdicts.push(Verdict {
             id: req.id.clone(),
             text: req.text.clone(),
@@ -1124,6 +1127,22 @@ mod tests {
     /// A behaviour found only in part never vouches for the subject: a
     /// checklist that calls `.split()` is not "a tip calculator that splits
     /// the bill".
+    /// K-1562: one word found is not a behaviour served. "reset" is in any
+    /// app with a button, so "a countdown timer with start and reset" was
+    /// accepted for a chess game because its board resets.
+    #[test]
+    fn a_one_word_behaviour_never_vouches_for_the_subject() {
+        let chess = "struct Board { squares: [Piece; 64] }\n\
+                     fn reset(board: &mut Board) {}\nfn legal_moves(board: &Board) {}";
+        let verdict = judge("a countdown timer with start and reset", "timer", chess);
+        assert!(!verdict.accepted, "{verdict:?}");
+        // A real timer is still accepted on the same words.
+        let timer = "struct Countdown { left: Duration, running: bool }\n\
+                     fn start(t: &mut Countdown) {}\nfn reset(t: &mut Countdown) {}\n\
+                     fn draw_timer(t: &Countdown) {}";
+        assert!(judge("a countdown timer with start and reset", "timer", timer).accepted);
+    }
+
     #[test]
     fn a_half_found_behaviour_never_vouches_for_the_subject() {
         let request = "a tip calculator that splits the bill";
