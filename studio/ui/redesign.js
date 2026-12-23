@@ -2901,7 +2901,15 @@
       // tell which to press; it stays in the page, out of sight.
       const want = [["retryBtn", "kr-dark"], ["switchAiBtn", "kr-ghost"], ["reportBtn", "kr-plain", "Report an issue"]]
         .filter(([id]) => { const b = $(id); return b && !b.classList.contains("hidden") && !b.hidden; });
-      const key = want.map(([id]) => id + ":" + ($(id).textContent || "")).join("|") + "|" + stopped;
+      // The card's words send the person to Details ("Press Details for the
+      // compiler output"), so the card carries a Details button whenever
+      // they do: the log's lines when there are some, otherwise the panel's
+      // Details, which keeps why it failed and how far it got. A failure
+      // read back after a restart has no log lines, and on a phone the
+      // panel's Details tab is an icon with no word (K-1547).
+      const hasLog = Boolean(($("buildLog") || {}).textContent || (($("failRaw") || {}).textContent || "").trim());
+      const namesDetails = /\bPress Details\b/.test(why);
+      const key = want.map(([id]) => id + ":" + ($(id).textContent || "")).join("|") + "|" + stopped + "|" + hasLog + "|" + namesDetails;
       if (acts.dataset.k !== key) {
         acts.dataset.k = key; acts.innerHTML = "";
         want.forEach(([id, cls, label], i) => {
@@ -2911,8 +2919,8 @@
           b.addEventListener("click", () => press($(id)));
           acts.appendChild(b);
         });
-        if (($("buildLog") || {}).textContent) {
-          const l = document.createElement("button"); l.type = "button"; l.className = "btn kr-plain"; l.dataset.fa = "log";
+        if (hasLog || namesDetails) {
+          const l = document.createElement("button"); l.type = "button"; l.className = "btn kr-plain"; l.dataset.fa = hasLog ? "log" : "details";
           l.innerHTML = `${ico("term", "kr-ico")}<span>Details</span>`; acts.appendChild(l);
         }
       }

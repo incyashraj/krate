@@ -227,6 +227,9 @@ jobs:
           # runs in ci.yml's hub job ("Studio inbox against the hub", K-1372).
           # /make's free-app wall offers ways on that work from it (K-1251).
           node docs/landing/studio/make-wall-test.mjs
+          # The failure card carries the Details button its words name, log
+          # or no log (K-1547).
+          node docs/landing/studio/fail-card-details-test.mjs
           # The phone declaration a build wrote comes back for the publish
           # sheet, and Publish sends what the sheet holds (IC-1015).
           node docs/landing/studio/declaration-test.mjs
