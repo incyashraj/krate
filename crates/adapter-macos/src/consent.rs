@@ -94,9 +94,9 @@ mod platform {
     use objc2::runtime::AnyObject;
     use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{
-        NSAlert, NSAlertStyle, NSApplication, NSBackingStoreType, NSButton, NSColor,
-        NSControlStateValueOff, NSControlStateValueOn, NSFont, NSTextField, NSView, NSWindow,
-        NSWindowStyleMask,
+        NSAlert, NSAlertStyle, NSApplication, NSApplicationActivationPolicy, NSBackingStoreType,
+        NSButton, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSFont, NSTextField,
+        NSView, NSWindow, NSWindowStyleMask,
     };
     use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
     use std::cell::Cell;
@@ -126,8 +126,10 @@ mod platform {
         alert.setInformativeText(&NSString::from_str(&body));
         alert.addButtonWithTitle(&NSString::from_str("OK"));
         let app = NSApplication::sharedApplication(mtm);
-        #[allow(deprecated)]
-        app.activateIgnoringOtherApps(true);
+        // The alert says why the app did not open; it must not hide
+        // behind the app that opened it either (K-947). runModal lays it
+        // out and orders it front; it only needs the level and the ask.
+        raise(&app, &alert.window());
         alert.runModal();
     }
 
@@ -142,9 +144,48 @@ mod platform {
         alert.setInformativeText(&NSString::from_str(body));
         alert.addButtonWithTitle(&NSString::from_str("OK"));
         let app = NSApplication::sharedApplication(mtm);
+        // The alert says why the app did not open; it must not hide
+        // behind the app that opened it either (K-947). runModal lays it
+        // out and orders it front; it only needs the level and the ask.
+        raise(&app, &alert.window());
+        alert.runModal();
+    }
+
+    /// The level the consent window sits at: AppKit's modal-panel level
+    /// (NSModalPanelWindowLevel), above every app's ordinary windows.
+    pub(super) const CONSENT_WINDOW_LEVEL: isize = 8;
+
+    /// Bring a window that needs an answer in front of whatever the person
+    /// is looking at (K-947).
+    ///
+    /// Opened from Studio, the app's "Open with Krate" window came up behind
+    /// Studio and the person saw nothing happen. Asking to be activated is
+    /// not enough: since macOS 14 activation is cooperative, and a process
+    /// started through `open` by another app is often refused it, so the
+    /// window stayed under the app that was in front. So the window does not
+    /// rely on activation: it is put at the modal-panel level, above every
+    /// app's ordinary windows, and ordered front whether or not this app
+    /// became active. A process that has not said what kind of app it is
+    /// yet becomes a regular one first, or its window is never shown.
+    fn come_to_front(app: &NSApplication, window: &NSWindow) {
+        raise(app, window);
+        window.orderFrontRegardless();
+        window.makeKeyAndOrderFront(None);
+    }
+
+    /// Everything [`come_to_front`] does short of ordering the window: a
+    /// regular app, the modal-panel level, and the ask to be active.
+    fn raise(app: &NSApplication, window: &NSWindow) {
+        if app.activationPolicy() == NSApplicationActivationPolicy::Prohibited {
+            app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+        }
+        window.setLevel(CONSENT_WINDOW_LEVEL);
+        // Still ask: when macOS allows it, the window also takes the keys,
+        // so Return opens and Escape cancels straight away. The replacement
+        // NSApp.activate is macOS 14 only; this one works on every macOS
+        // Krate supports.
         #[allow(deprecated)]
         app.activateIgnoringOtherApps(true);
-        alert.runModal();
     }
 
     /// Modal return codes. Distinct so the caller can tell Open from Cancel;
@@ -356,11 +397,7 @@ mod platform {
         window.setContentView(Some(&content));
 
         let app = NSApplication::sharedApplication(mtm);
-        // Matches the crate's existing window-activation path; the replacement
-        // NSApp.activate is not yet in the pinned objc2-app-kit.
-        #[allow(deprecated)]
-        app.activateIgnoringOtherApps(true);
-        window.makeKeyAndOrderFront(None);
+        come_to_front(&app, &window);
 
         // Block here until a button stops the modal loop. NSModalResponse is a
         // plain NSInteger, so this is the raw code the button set.
@@ -398,5 +435,20 @@ mod platform {
         let small = NSFont::smallSystemFontSize();
         label.setFont(Some(&NSFont::systemFontOfSize(small)));
         label
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    /// The consent window sits above every app's ordinary windows (K-947):
+    /// at AppKit's own modal-panel level, not at the normal level (0) where
+    /// Studio's window covered it. Read against the framework's constant, so
+    /// a hand-typed level that drifts from AppKit's fails here.
+    #[test]
+    fn the_consent_window_sits_above_ordinary_windows() {
+        let modal_panel = objc2_app_kit::NSModalPanelWindowLevel;
+        let normal = objc2_app_kit::NSNormalWindowLevel;
+        assert_eq!(super::platform::CONSENT_WINDOW_LEVEL, modal_panel);
+        assert!(super::platform::CONSENT_WINDOW_LEVEL > normal);
     }
 }
