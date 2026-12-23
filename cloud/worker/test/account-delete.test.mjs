@@ -479,7 +479,9 @@ test("a large account is deleted over several requests, each within its share", 
 });
 
 test("a GitHub account: its grant is revoked at GitHub and its moving names go with its apps", async () => {
-  const env = hub();
+  // The secret the hub seals sign-in tokens with (K-1543, K-1550): a hub
+  // without it keeps no GitHub token to hand back.
+  const env = hub({ KEY_WRAP_SECRET: "account-delete-wrap" });
   const gina = await githubSignIn(env, "gina");
   const id = env._kv.get("ghlogin:gina");
   const pub = ok(await hit(env, "POST", "/publish", { token: gina, bytes: SIGNED, headers: { "x-krate-name": "Bounce" } }), "publish").body;
@@ -496,6 +498,37 @@ test("a GitHub account: its grant is revoked at GitHub and its moving names go w
   assert.ok(!env.BUNDLES._blobs.has(pub.id));
   assert.equal((await hit(env, "GET", "/me", { token: gina })).status, 401);
   assert.equal((await hit(env, "GET", "/me", { token: zed })).status, 200);
+});
+
+test("a deletion that stops before the sign-ins keeps the GitHub token it was asked with sealed, and still revokes it (K-1550)", async () => {
+  const env = hub({ KEY_WRAP_SECRET: "account-delete-wrap" });
+  const hana = await githubSignIn(env, "hana");
+  const id = env._kv.get("ghlogin:hana");
+  // Its list entry holds no token to hand back (as one written by a hub
+  // without the secret does): only the deletion request itself has it.
+  for (const k of [...env._kv.keys()]) {
+    if (!k.startsWith(`usess:${id}:`)) continue;
+    const { sealed, ...rest } = JSON.parse(env._kv.get(k));
+    assert.ok(sealed, "the fixture's entry held it sealed");
+    env._kv.set(k, JSON.stringify(rest));
+  }
+  const del = env.APPS.delete;
+  let armed = true;
+  env.APPS.delete = async (k) => {
+    if (armed && k.startsWith("keys:")) throw new Error("the isolate was torn down");
+    return del(k);
+  };
+  assert.equal((await deleteAs(env, hana)).status, 500);
+  armed = false;
+  const waiting = env._kv.get(`acctdel:${id}`);
+  assert.equal(JSON.parse(waiting).state, "running", "stopped part-way, before the sign-ins");
+  assert.ok(!waiting.includes(hana), `the waiting job holds the token in the clear: ${waiting}`);
+  assert.equal(JSON.parse(waiting).github_sealed.length, 1, "it holds it sealed");
+  const revokedBefore = outside.revokedGrants.length;
+  const r = ok(await deleteAs(env, hana), "carried on");
+  assert.equal(r.body.state, "done");
+  assert.ok(outside.revokedGrants.slice(revokedBefore).includes(hana), "GitHub was handed the real token at the sign-ins step");
+  assert.ok(!env._kv.get(`acctdel:${id}`).includes("github_sealed"), "and the job keeps nothing of it");
 });
 
 test("keeping published apps leaves them up and deletes the rest", async () => {

@@ -37,6 +37,7 @@ import { endForDeletion, sessionMeta, indexedSessionId, indexedSessionLive } fro
 import { endConnectorGrants } from "./mcp-oauth.js";
 import { eraseSync, syncSummary } from "./account-sync.js";
 import { webPackKey } from "./web-player.js";
+import { sealKey, openKey } from "./key-wrap.js";
 import { deleteShots } from "./phone-store.js";
 import { indexHold } from "./phone-index.js";
 import { revokeAppleTokens } from "./apple-tokens.js";
@@ -604,8 +605,16 @@ const STEP = {
   },
 
   async sessions(env, deps, job) {
-    const ended = await endForDeletion(env, job.who.id, deps.githubClientId, job.github_tokens || []);
-    job.github_tokens = [];
+    // The GitHub token the deletion was asked with, opened only now: the
+    // job keeps it sealed (K-1550). A job from before kept it in the clear.
+    const tokens = [...(job.github_tokens || [])];
+    for (const sealed of job.github_sealed || []) {
+      const token = await openKey(env, sealed);
+      if (token) tokens.push(token);
+    }
+    const ended = await endForDeletion(env, job.who.id, deps.githubClientId, tokens);
+    delete job.github_tokens;
+    delete job.github_sealed;
     job.counts.sign_ins = (job.counts.sign_ins || 0) + ended.krate + ended.github;
     job.counts.github_not_revoked = (job.counts.github_not_revoked || 0) + ended.github_left;
   },
@@ -694,7 +703,7 @@ function preflightRefusal(env, view) {
 
 // ------------------------------------------------------------------ run
 
-function newJob(who, { by, apps, sessionOwner, githubTokens }) {
+function newJob(who, { by, apps, sessionOwner, githubSealed = [] }) {
   const key = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
   return {
     id: who.id,
@@ -705,7 +714,10 @@ function newJob(who, { by, apps, sessionOwner, githubTokens }) {
     touched: Date.now(),
     resume_key: key,
     session_owner: sessionOwner,
-    github_tokens: githubTokens,
+    // The request's own GitHub token, sealed with KEY_WRAP_SECRET
+    // (key-wrap.js) until the sessions step: a job that stalls waits for
+    // the nightly run, and KV is not a secret store (K-1550).
+    github_sealed: githubSealed,
     done: [],
     cursors: {},
     counts: {},
@@ -868,11 +880,16 @@ export async function accountDeleteRoute(request, url, env, deps) {
   if (!apps) return json({ error: "apps", message: "Say whether to remove your published apps or leave them up." }, 400);
   const refused = preflightRefusal(env, view);
   if (refused) return json(refused[1], refused[0]);
+  // A GitHub sign-in's own token goes to GitHub at the sessions step, so a
+  // desktop sign-in the hub never listed ends too. Sealed while it waits;
+  // a hub without KEY_WRAP_SECRET (a dev worker) keeps none, and ends only
+  // the sign-ins its list names.
+  const sealedBearer = bearer.startsWith("krs_") ? null : await sealKey(env, bearer);
   const job = newJob(identity, {
     by: "self",
     apps,
     sessionOwner: deps.sessionOwner(user),
-    githubTokens: bearer.startsWith("krs_") ? [] : [bearer],
+    githubSealed: sealedBearer ? [sealedBearer] : [],
   });
   await save(env, job);
   return runAndAnswer(env, deps, job);
@@ -900,7 +917,7 @@ export async function deskDelete(env, deps, body, admin, { dryRun }) {
   const apps = body.apps === "keep" ? "keep" : "remove";
   const refused = preflightRefusal(env, view);
   if (refused) return json(refused[1], refused[0]);
-  const job = newJob(who, { by: `support:${admin.login}`, apps, sessionOwner: deps.sessionOwner(user), githubTokens: [] });
+  const job = newJob(who, { by: `support:${admin.login}`, apps, sessionOwner: deps.sessionOwner(user) });
   await save(env, job);
   return runAndAnswer(env, deps, job);
 }
