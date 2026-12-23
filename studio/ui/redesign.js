@@ -1923,12 +1923,18 @@
       } catch (e) {}
       return;
     }
+    // Krate rides inside a gift only for the system this computer runs, a
+    // Mac or Linux (it carries its own engine); a gift for anything else
+    // could not keep "Krate inside", so it offers the link instead (K-951).
+    const plat = navigator.platform || "";
+    const gifts = /mac/i.test(plat) ? ["mac", "Mac"] : /linux/i.test(plat) ? ["linux", "Linux"] : null;
+    const linkFor = gifts ? (gifts[0] === "mac" ? "Windows and Linux" : "Windows and Mac") : "";
     pane.innerHTML = `<div class="kr-shacts"><button type="button" class="btn kr-dark" data-send>${ico("share")}<span>Send it</span></button>
         <button type="button" class="btn kr-ghost" data-show>${ico("folder")}Show in folder</button></div>
       <p class="kr-shst" data-st>A card with the app inside: Mail, Messages and AirDrop are one click away.</p>
-      <div class="kr-new"><b>For someone new to Krate</b><small>One file with Krate inside: it installs once, then opens the app.</small>
-        <div class="kr-os"><button type="button" class="btn kr-ghost" data-os="mac">Mac</button><button type="button" class="btn kr-ghost" data-os="windows">Windows</button><button type="button" class="btn kr-ghost" data-os="linux">Linux</button></div>
-        <p class="kr-shst" data-wst></p></div>`;
+      ${gifts ? `<div class="kr-new"><b>For someone new to Krate</b><small>One file with Krate inside: it installs once, then opens the app.</small>
+        <div class="kr-os"><button type="button" class="btn kr-ghost" data-os="${gifts[0]}">${gifts[1]}</button></div>
+        <p class="kr-shst" data-wst>${linkFor}: send the link. It opens in their browser.</p></div>` : `<p class="kr-shst" data-wst>For someone new to Krate, send the link. It opens in their browser.</p>`}`;
     const st = q("[data-st]", pane), wst = q("[data-wst]", pane);
     q("[data-send]", pane).addEventListener("click", () => { try { sendCard(shareApp, st); } catch (e) {} });
     q("[data-show]", pane).addEventListener("click", () => { if (isCurrent()) press($("filesSave")); else try { invokeReveal(); } catch (e) {} });

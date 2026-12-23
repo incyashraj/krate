@@ -650,8 +650,8 @@ console.log("ok  a refusal reads as an answer, and Plan mode offers the switch")
   const menu = app.slice(app.indexOf("function openSendSheet("));
   assert.match(menu.slice(0, 2400), /if \(!tauri\) \{\s*items\.push\(\{ label: "For someone new to Krate", value: "share the link: they get Krate once" \}\);/,
     "in a tab the gift row is a plain line that names what does work from here");
-  assert.match(menu.slice(0, 2400), /\} else items\.push\(\{ label: "For someone new to Krate", value: "installs once, then opens", run:/,
-    "on the desktop it opens into the three computers it can be for");
+  assert.match(menu.slice(0, 3200), /\} else if \(!giftHere\(\)\) \{\s*items\.push\(\{ label: "For someone new to Krate", value: "share the link: they get Krate once" \}\);\s*\} else items\.push\(\{ label: "For someone new to Krate", value: "installs once, then opens", run:/,
+    "on the desktop it offers only the gift Krate can ride inside, and the link otherwise (K-951)");
   assert.doesNotMatch(bridge, /getElementById\("sendWrapOs"\)/,
     "the bridge has nothing left to rewrite");
 }

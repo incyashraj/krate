@@ -13512,6 +13512,52 @@ fn player_install_puts_a_registered_player_in_the_home_folder() {
     assert!(String::from_utf8_lossy(&again.stdout).contains(&engine.display().to_string()));
 }
 
+/// The Mac gift's read-me says what this gift does (K-951): it promised
+/// "The first time, it installs Krate" even when the gift could not carry
+/// the player, and the friend was sent to a website instead.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_gift_read_me_promises_an_install_only_when_it_carries_the_player() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let Some(bundle) = pack_fixture(dir.path()) else {
+        eprintln!("skipping: phase2 smoke fixture not built");
+        return;
+    };
+    for carried in [false, true] {
+        let folder = dir.path().join(format!("gift-{carried}"));
+        let mut cmd = krate();
+        cmd.args(["wrap", "--for", "mac"])
+            .arg(&bundle)
+            .arg("-o")
+            .arg(&folder)
+            .env_remove("KRATE_GIFT_ANY_PLAYER");
+        if carried {
+            cmd.env("KRATE_GIFT_ANY_PLAYER", "1");
+        }
+        let out = cmd.output().expect("run krate wrap");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let read_me = std::fs::read_to_string(folder.join("Read me first.txt")).unwrap();
+        assert_eq!(
+            folder.join(".player/krate").exists(),
+            carried,
+            "the player rides along only when carried ({carried})"
+        );
+        if carried {
+            assert!(read_me.contains("it installs Krate"), "{read_me}");
+        } else {
+            assert!(
+                !read_me.contains("installs Krate"),
+                "a gift without the player promised to install it: {read_me}"
+            );
+            assert!(read_me.contains("krate.tech/open"), "{read_me}");
+        }
+    }
+}
+
 /// The Mac gift is ONE file: a disk image with the opener, the app and the
 /// player inside (IC-383). Mounting it shows exactly that.
 #[cfg(target_os = "macos")]

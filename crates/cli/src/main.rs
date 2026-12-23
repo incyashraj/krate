@@ -1029,14 +1029,15 @@ enum Command {
         shot: Option<PathBuf>,
     },
 
-    /// Wrap an app for one friend on one system: a double-clickable file
-    /// that installs Krate once (a small download, checksums verified) and
-    /// then opens the app.
+    /// Wrap an app for one friend on one system who does not have Krate
+    /// yet: one file they double-click to open the app.
     ///
-    /// The wrap does NOT carry the 24 MB player -- it plants it, so the
-    /// next .krate that friend receives just opens. The file stays roughly
-    /// the app's own size, and it is still a valid bundle: `krate run`
-    /// reads the app straight out of it.
+    /// A Mac gift (from a Krate that Krate signed) and a Linux gift made on
+    /// Linux carry the player and install it the first time, with nothing
+    /// to download; the friend's next .krate just opens. Any other gift
+    /// sends the friend to krate.tech/open to get Krate once, then opens
+    /// the app. A script wrap is still a valid bundle: `krate run` reads
+    /// the app straight out of it.
     Wrap {
         /// Path to the .krate bundle to wrap.
         bundle: PathBuf,
@@ -8863,17 +8864,23 @@ fn finish_mac_gift(
     // out, and the friend is sent to krate.tech instead (IC-381).
     let carried = carry_mac_player(out_dir, parts)?;
 
-    // One line the receiver can read without opening anything.
+    // One line the receiver can read without opening anything. It says
+    // what this gift really does: only one that carries the player can
+    // promise to install it (K-951).
+    let first_time = if carried {
+        "The first time, it installs Krate -- a free player, the same idea\n\
+         as a video player -- into your own Applications folder. No password.\n\
+         After that, every Krate app anyone sends you just opens.\n\n\
+         More at krate.tech/open\n"
+    } else {
+        "The first time, it opens krate.tech/open in your browser: get Krate\n\
+         there once -- a free player, the same idea as a video player -- then\n\
+         double-click the opener again. After that, every Krate app anyone\n\
+         sends you just opens.\n"
+    };
     fs::write(
         out_dir.join("Read me first.txt"),
-        format!(
-            "{app_name}\n\n\
-             Double-click the opener and the app opens.\n\n\
-             The first time, it installs Krate -- a free player, the same idea\n\
-             as a video player -- into your own Applications folder. No password.\n\
-             After that, every Krate app anyone sends you just opens.\n\n\
-             More at krate.tech/open\n"
-        ),
+        format!("{app_name}\n\nDouble-click the opener and the app opens.\n\n{first_time}"),
     )
     .context("could not write the read-me")?;
 

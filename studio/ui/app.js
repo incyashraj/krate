@@ -6760,11 +6760,13 @@ async function openSendSheet(which, version, anchor) {
   // the row says what does work from here instead of pretending.
   if (!tauri) {
     items.push({ label: "For someone new to Krate", value: "share the link: they get Krate once" });
+  } else if (!giftHere()) {
+    items.push({ label: "For someone new to Krate", value: "share the link: they get Krate once" });
   } else items.push({ label: "For someone new to Krate", value: "installs once, then opens", run: (row) => {
     if (row.dataset.open) return true;
     row.dataset.open = "1";
     let after = row;
-    for (const [os, name] of [["mac", "Mac"], ["windows", "Windows"], ["linux", "Linux"]]) {
+    for (const [os, name] of [giftHere()]) {
       const b = document.createElement("button");
       b.type = "button"; b.setAttribute("role", "menuitem"); b.className = "pop-sub";
       const label = document.createElement("span"); label.textContent = `For a ${name}`;
@@ -6779,6 +6781,15 @@ async function openSendSheet(which, version, anchor) {
     items.push({ label: `Sharing v${version}`, value: `newest is v${state.session.builds}` });
   }
   popMenu(anchor || $("barShare"), items);
+}
+
+/* The one gift this computer can make with Krate inside (K-951): the engine
+ * rides along only for the system it runs on, a Mac (when Krate signed it)
+ * or Linux. Windows, and a gift for another system, would send the friend
+ * to krate.tech first, which the link already does better. */
+function giftHere() {
+  const plat = (typeof navigator !== "undefined" && navigator.platform) || "";
+  return /mac/i.test(plat) ? ["mac", "Mac"] : /linux/i.test(plat) ? ["linux", "Linux"] : null;
 }
 
 /* "Publish to <org>" (IC-958 D): the engine does everything -- this
@@ -7133,7 +7144,8 @@ async function makeWrap(app, os, label) {
     // Linux. Anything else still sends the friend to krate.tech first, and
     // says so rather than promising an install it cannot do.
     // In a tab the build service (Linux) makes the gift, so Linux carries it too.
-    const carries = os === "mac" || (os === "linux" && (!tauri || /linux/i.test(navigator.platform || "")));
+    const here = giftHere();
+    const carries = !tauri ? (os === "mac" || os === "linux") : !!here && here[0] === os;
     label.textContent = os === "mac" && !/\.(dmg|zip)$/i.test(name) ? `${name} · send the whole folder`
       : carries ? `${name} · send this one file, Krate comes with it`
       : `${name} · your friend gets Krate from krate.tech first`;
