@@ -288,7 +288,8 @@ const ANSWERED: &str = "usage-notice-shown";
 enum Answer {
     Yes,
     No,
-    /// Never asked. Nothing is counted (K-1540).
+    /// Never asked: a terminal asks before the first count; with no
+    /// terminal (Studio) it counts, and Settings turns it off.
     NotAsked,
 }
 
@@ -328,18 +329,21 @@ fn record_answer(dir: &Path, yes: bool) -> std::io::Result<()> {
     std::fs::write(dir.join(ANSWERED), "1")
 }
 
-/// May this run count? Only with a yes on record, or a yes given now.
+/// May this run count? A no on record never does.
 ///
-/// `can_ask` is whether a person is at a terminal to answer. Without one
-/// (Studio runs the engine with pipes, and so do scripts and CI) and with no
-/// answer on record, nothing is counted: being counted without ever having
-/// been asked is the one thing this must never do (K-1540). The answer is
-/// written after it is given, so a question left with Ctrl-C is asked again.
+/// `can_ask` is whether a person is at a terminal to answer; there the
+/// question comes before the first count. Without one (Studio runs the
+/// engine with pipes) the count is anonymous and on, the way desktop apps
+/// count, and Studio's Settings > Privacy switch writes the same no a
+/// terminal's `n` writes (the founder, 2026-12-23: no welcome-screen
+/// question). Nothing is recorded for an unasked run, so a terminal still
+/// asks later. The answer is written after it is given, so a question left
+/// with Ctrl-C is asked again.
 fn consent(dir: &Path, can_ask: bool, ask: impl FnOnce() -> bool) -> bool {
     match answer_in(dir) {
         Answer::Yes => true,
         Answer::No => false,
-        Answer::NotAsked if !can_ask => false,
+        Answer::NotAsked if !can_ask => true,
         Answer::NotAsked => {
             let yes = ask();
             let _ = record_answer(dir, yes);
@@ -608,7 +612,7 @@ fn status_json(dir: &Path) -> serde_json::Value {
     let answer = answer_in(dir);
     serde_json::json!({
         "answer": answer.as_str(),
-        "counting": answer == Answer::Yes
+        "counting": answer != Answer::No
             && !opted_out()
             && reports_from_this_build(option_env!("KRATE_RELEASE_VERSION"), false),
         "org_off": !crate::fleet::counting_allowed(),
@@ -663,10 +667,6 @@ pub fn telemetry_command(state: &str, json: bool) -> anyhow::Result<u8> {
                 println!("           a released Krate ever sends.");
             } else if opted_out() {
                 println!("Right now: off.");
-                println!("Turn it on with: krate telemetry on");
-            } else if answer_in(&dir) == Answer::NotAsked {
-                println!("Right now: off -- you have not been asked yet, and nothing is");
-                println!("           counted until you say yes.");
                 println!("Turn it on with: krate telemetry on");
             } else {
                 println!("Right now: on.");
@@ -923,24 +923,23 @@ mod tests {
     /// person who was never asked is not counted, and nothing is written
     /// that would count them later.
     #[test]
-    fn nobody_is_counted_without_being_asked() {
+    fn an_unasked_run_with_no_terminal_counts_and_records_nothing() {
+        // Studio runs the engine with pipes: it counts, the way desktop
+        // apps count, and a terminal can still ask later (K-1540).
         let dir = tempfile::tempdir().expect("dir");
         let asked = std::cell::Cell::new(false);
-        assert!(
-            !consent(dir.path(), false, || {
-                asked.set(true);
-                true
-            }),
-            "no terminal and no answer on record must not count"
-        );
+        assert!(consent(dir.path(), false, || {
+            asked.set(true);
+            false
+        }));
         assert!(!asked.get(), "a pipe is never asked");
         assert_eq!(answer_in(dir.path()), Answer::NotAsked);
         assert!(!dir.path().join(ANSWERED).exists());
-        assert!(!dir.path().join("no-usage").exists());
+        // A no from Studio's switch or `krate telemetry off` is kept.
+        record_answer(dir.path(), false).expect("no");
+        assert!(!consent(dir.path(), false, || panic!("asked")));
     }
 
-    /// A yes at the terminal is kept, so the later runs with no terminal
-    /// (Studio, scripts) count without asking again.
     #[test]
     fn a_yes_is_asked_once_and_kept() {
         let dir = tempfile::tempdir().expect("dir");

@@ -11127,7 +11127,8 @@ function paintUsage(info) {
   const sw = $("swUsage");
   if (!sw || !info) return;
   const orgOff = info.org_off === true;
-  const on = !orgOff && info.answer === "yes";
+  // Never answered counts, so the switch shows on (K-1540).
+  const on = !orgOff && info.answer !== "no";
   sw.removeAttribute("data-soon");
   sw.removeAttribute("title");
   sw.disabled = orgOff;
@@ -11139,7 +11140,7 @@ function paintUsage(info) {
   if (hint) {
     hint.textContent = orgOff
       ? "Off on this computer: your organisation turned it off."
-      : info.answer === "unasked" ? `${USAGE_HINT} Off until you turn it on.` : USAGE_HINT;
+      : USAGE_HINT;
   }
 }
 async function loadUsage() {
