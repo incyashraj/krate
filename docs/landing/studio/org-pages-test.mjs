@@ -274,7 +274,7 @@ import { KIT, ORGS, DASH, JOIN, OPEN, check, page, settle, storage, P, ACME, mem
   const mem = await page(url, code, { token: "tok-erin", routes: route(200, { name: "Bounce", version: "1.0.0", size: 13778, org: { slug: "acme", name: "Acme" } }) });
   check(mem.sent.every((s) => !s.url.includes("/meta/")), "a private app never asks /meta");
   check(mem.sent[0].headers.accept === "application/json" && mem.sent[0].headers.authorization === "Bearer tok-erin", "it asks /a/ with the session and Accept: application/json");
-  check(/From Acme/.test(mem.el("taKick").textContent) && /Bounce 1\.0\.0/.test(mem.el("taName").textContent) && mem.el("taRow").hidden === false, "a member sees the app, who sent it, and Download");
+  check(/From Acme/.test(mem.el("taSize").textContent) && /Bounce 1\.0\.0/.test(mem.el("taName").textContent) && mem.el("taRow").hidden === false, "a member sees the app, who sent it, and Download");
 
   const stranger = await page(url, code, { token: "tok-stranger", routes: route(403, { error: "not-a-member", message: "" }) });
   check(/not shared with you/.test(stranger.el("taName").textContent) && !/acme/i.test(stranger.el("theirApp").shown + stranger.el("pageHead").textContent), "a stranger is told it is not shared with them, and learns no organisation");

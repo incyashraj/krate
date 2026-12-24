@@ -36,8 +36,6 @@
 #taShot[hidden] + .ta-doc { display: block; }
 .ta-doc.own { width: 74px; height: 74px; border-radius: 17px; object-fit: cover; filter: none; box-shadow: 0 0 0 1px var(--hair); }
 .ta-text { min-width: 0; }
-.ta-kicker { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 500; color: var(--green); }
-.ta-kicker::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 4px var(--green-soft); }
 .theirapp h2 { margin-top: 6px; font-size: 24px; letter-spacing: -.03em; line-height: 1.15; overflow-wrap: anywhere; }
 .ta-sub { margin-top: 4px; font-size: 14px; color: var(--mute); }
 /* An older version than the app's current one (IC-976): one quiet line. */
@@ -48,10 +46,6 @@
 .theirapp .dlrow { margin-top: 14px; }
 /* a private app (?private=1): sign-in choices or a refusal inside the card */
 .theirapp.private { box-shadow: 0 0 0 1px var(--hair), var(--sh-1); }
-.theirapp.private .ta-kicker { color: var(--accent); }
-.theirapp.private .ta-kicker::before { background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
-.theirapp.refused .ta-kicker { color: var(--warn); }
-.theirapp.refused .ta-kicker::before { background: var(--warn); box-shadow: 0 0 0 4px var(--warn-soft); }
 #taMore .stack { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
 #taMore .fine { margin-top: 10px; font-size: 13px; color: var(--ink-3); }
 #taMore .offline-note { margin-top: 12px; padding: 10px 12px; border-radius: 12px; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); background: var(--soft); }
@@ -168,7 +162,6 @@
     <img id="taShot" alt="" hidden>
     <img class="ta-doc" src="/krate-doc.png" alt="">
     <div class="ta-text">
-      <p class="ta-kicker" id="taKick">Waiting for you</p>
       <h2 id="taName">Your app</h2>
       <p class="ta-sub" id="taSize"></p>
       <p class="ta-newer" id="taNewer" hidden></p>
@@ -586,8 +579,7 @@ document.querySelectorAll("[data-copy]").forEach(function (b) {
     var phone = handheld();
     document.getElementById("galleryCard").hidden = true;
     card.classList.add("private");
-    function state(kick, title, sub, kids, refused) {
-      document.getElementById("taKick").textContent = kick;
+    function state(title, sub, kids, refused) {
       document.getElementById("taName").textContent = title;
       document.getElementById("taSize").textContent = sub;
       more.textContent = "";
@@ -602,12 +594,12 @@ document.querySelectorAll("[data-copy]").forEach(function (b) {
     }
     function signedOut() {
       document.getElementById("pageHead").textContent = "Someone sent you a private app.";
-      state("Private app", "Sign in to open it",
+      state("Sign in to open it",
         "It opens only for the people it was sent to. Sign in with the account they sent it to, and you come straight back here.",
         [K.signInChoices(here)]);
     }
     if (!K.token()) { signedOut(); return; }
-    state("Private app", "Checking it is yours", "One moment.", []);
+    state("Checking it is yours", "One moment.", []);
     K.api("GET", "/a/" + hash, null, { accept: "application/json" }).then(function (res) {
       var b = res.body || {};
       if (res.ok) {
@@ -622,7 +614,7 @@ document.querySelectorAll("[data-copy]").forEach(function (b) {
         terms.className = "offline-note";
         terms.id = "offlineNote";
         terms.textContent = K.offlineNotice(b.offline);
-        state(org ? "From " + org : "Private app", name + (b.version ? " " + b.version : ""), size + "It runs on Mac, Windows and Linux.", [terms], false);
+        state(name + (b.version ? " " + b.version : ""), (org ? "From " + org + ". " : "") + size + "It runs on Mac, Windows and Linux.", [terms], false);
         if (!phone) {
           var get = document.getElementById("taGet");
           var file = K.fileName(name);
@@ -658,29 +650,29 @@ document.querySelectorAll("[data-copy]").forEach(function (b) {
         // as org_name, its short name as org.
         var from = b.org_name || (b.org && (b.org.name || b.org.slug || b.org)) || "the organisation";
         document.getElementById("pageHead").textContent = "This app no longer opens for you.";
-        state("Private app", "You were removed from " + from, "Its apps no longer open for you. Your own apps and your account are untouched. If this is a mistake, ask one of its owners.", [], true);
+        state("You were removed from " + from, "Its apps no longer open for you. Your own apps and your account are untouched. If this is a mistake, ask one of its owners.", [], true);
         return;
       }
       if (b.error === "not-a-member" || b.error === "role-cannot") {
         document.getElementById("pageHead").textContent = "This app is private.";
-        state("Private app", "It is not shared with you", "It was sent to the people of an organisation, and this account is not one of them. If you expected it, ask the person who sent it to invite you.", [stack(again)], true);
+        state("It is not shared with you", "It was sent to the people of an organisation, and this account is not one of them. If you expected it, ask the person who sent it to invite you.", [stack(again)], true);
         return;
       }
       if (b.error === "digest-mismatch" || res.status === 404) {
         document.getElementById("pageHead").textContent = "This app is not out yet.";
-        state("Private app", "There is no app at this link yet", "It may still be waiting for approval, or the link was cut short. Check the link you were sent.", [], true);
+        state("There is no app at this link yet", "It may still be waiting for approval, or the link was cut short. Check the link you were sent.", [], true);
         return;
       }
       if (b.error === "org-closed") {
         document.getElementById("pageHead").textContent = "This app no longer opens.";
-        state("Private app", "The organisation that sent it has closed", "Its apps stopped opening when it closed. If you still need this one, ask the person who sent it.", [], true);
+        state("The organisation that sent it has closed", "Its apps stopped opening when it closed. If you still need this one, ask the person who sent it.", [], true);
         return;
       }
       // A withdrawn version and an app for other groups carry what the
       // page says about them (IC-949, R).
       if (b.error === "release-withdrawn") document.getElementById("pageHead").textContent = "This app no longer opens.";
       var w = K.refusal(b.error, { here: here, message: b.message, org: b.org_name || undefined, withdrawn: b.withdrawn, groups: b.groups });
-      state("Private app", w.title, w.body, [], true);
+      state(w.title, w.body, [], true);
     });
     function el(tag, a, t) { return K.el(tag, a, t); }
     function stack(x) { return K.el("div", { class: "stack" }, [x]); }

@@ -67,7 +67,7 @@ BLOCK = """
    good reason to be smaller. */
 @media (max-width: 860px) {
   .starpill.starpill, .badge.badge, .tag.tag, .kicker.kicker,
-  .ta-kicker.ta-kicker, .num.num, .dlnote.dlnote, .note.note, .kb.kb {
+  .num.num, .dlnote.dlnote, .note.note, .kb.kb {
     font-size: 11.5px;
   }
 }
