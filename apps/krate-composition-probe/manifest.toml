@@ -1,0 +1,21 @@
+[app]
+id = "dev.krate.composition-probe"
+name = "Two Lines"
+version = "0.1.0"
+entry = "target/wasm32-wasip1/release/krate_composition_probe.wasm"
+world = "krate:app/gui@0.2.0"
+
+[[capabilities]]
+cap = "ui.window:create"
+rationale = "A window with a title field and a note to write in"
+required = true
+
+[[capabilities]]
+cap = "io.stdout"
+rationale = "Report what was typed, for automated runs"
+required = true
+
+[[capabilities]]
+cap = "io.args"
+rationale = "Read the flag used by automated tests"
+required = true

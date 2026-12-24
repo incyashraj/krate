@@ -16028,6 +16028,131 @@ fn a_vault_opens_only_for_its_owner() {
     );
 }
 
+/// Japanese typed through an input method into both kinds of text an app has
+/// (krate:ui/composition, IC-1020).
+///
+/// `composition-probe.wasm` is apps/krate-composition-probe built: a title in
+/// Krate's own text field and a note the app draws. `compose` stands in for
+/// the input method, which a headless run has none of. What the note drew is
+/// read from what it tells the screen reader; what was typed, from what the
+/// app prints as it closes.
+#[test]
+fn a_word_is_composed_then_typed_in_a_field_and_in_a_drawn_note() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let wasm = dir.path().join("code.wasm");
+    std::fs::write(&wasm, include_bytes!("fixtures/composition-probe.wasm")).expect("probe");
+    let manifest = dir.path().join("manifest.toml");
+    std::fs::write(
+        &manifest,
+        "[app]\nid = \"dev.krate.composition-probe\"\nname = \"Two Lines\"\nversion = \"1.0.0\"\n\
+         entry = \"code.wasm\"\nworld = \"krate:app/gui@0.2.0\"\n\n\
+         [[capabilities]]\ncap = \"ui.window:create\"\nrationale = \"window\"\nrequired = true\n\n\
+         [[capabilities]]\ncap = \"io.stdout\"\nrationale = \"print\"\nrequired = true\n\n\
+         [[capabilities]]\ncap = \"io.args\"\nrationale = \"args\"\nrequired = true\n",
+    )
+    .expect("manifest");
+    let run = |steps: &[(&str, &str)], plain: bool| -> String {
+        let mut task = String::from("name = \"write a note\"\n");
+        for (kind, value) in steps {
+            let value = match *kind {
+                "wait_ms" => value.to_string(),
+                _ => format!("{value:?}"),
+            };
+            task.push_str(&format!("[[step]]\n{kind} = {value}\n"));
+        }
+        let file = dir.path().join("task.toml");
+        std::fs::write(&file, task).expect("task");
+        let mut cmd = krate();
+        cmd.arg("run")
+            .arg("--headless")
+            .arg(&wasm)
+            .arg("--manifest")
+            .arg(&manifest)
+            .arg("--auto-grant")
+            .arg("--task")
+            .arg(&file);
+        if plain {
+            cmd.arg("--").arg("plain");
+        }
+        let out = cmd.output().expect("run");
+        let said = String::from_utf8_lossy(&out.stdout).to_string();
+        assert!(
+            out.status.success(),
+            "{said}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        said
+    };
+    let shot = |name: &str| dir.path().join(name).to_string_lossy().to_string();
+    let same = |a: &str, b: &str| {
+        std::fs::read(shot(a)).expect("shot") == std::fs::read(shot(b)).expect("shot")
+    };
+    let title = "0.5,0.05";
+    let note = "0.5,0.6";
+
+    // The app's own drawing: the word is read, drawn, and typed once.
+    let said = run(
+        &[
+            ("click_at", note),
+            ("type", "a"),
+            ("compose", "にほ"),
+            ("expect_text", "Composing にほ [6-6]"),
+            ("type", "日本"),
+            ("expect_no_text", "Composing"),
+            // A click somewhere else takes a word as it stands.
+            ("compose", "ご"),
+            ("expect_text", "Composing ご"),
+            ("click_at", "0.3,0.8"),
+            ("expect_no_text", "Composing"),
+            ("expect_text", "Note"),
+        ],
+        false,
+    );
+    assert!(said.contains("note:a日本ご"), "{said}");
+    assert!(said.contains("title:\n"), "{said}");
+
+    // Krate's own field: shown underlined with no app code, typed once.
+    let said = run(
+        &[
+            ("click_at", title),
+            ("type", "a"),
+            ("shoot", &shot("before.png")),
+            ("compose", "にほ"),
+            ("wait_ms", "200"),
+            ("shoot", &shot("composing.png")),
+            ("type", "日本"),
+            ("expect_text", "a日本"),
+        ],
+        false,
+    );
+    assert!(said.contains("title:a日本"), "{said}");
+    assert!(
+        !same("before.png", "composing.png"),
+        "the word is on screen"
+    );
+
+    // An app that never says where its caret is: the word shows at the foot
+    // of its window, and goes once it is typed.
+    let said = run(
+        &[
+            ("click_at", note),
+            ("shoot", &shot("empty.png")),
+            ("compose", "にほ"),
+            ("wait_ms", "200"),
+            ("shoot", &shot("foot.png")),
+            ("compose", ""),
+            ("wait_ms", "200"),
+            ("shoot", &shot("gone.png")),
+            ("type", "日本"),
+            ("expect_text", "Note"),
+        ],
+        true,
+    );
+    assert!(said.contains("note:日本"), "{said}");
+    assert!(!same("empty.png", "foot.png"), "the word is on screen");
+    assert!(same("empty.png", "gone.png"), "and gone when it is dropped");
+}
+
 /// The person's dark mode, contrast and text size reach an app
 /// (krate:ui/appearance, IC-925).
 ///

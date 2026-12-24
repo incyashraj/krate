@@ -206,7 +206,7 @@ key = \"Enter\"\n\
 expect_text = \"milk\"   # a label containing this must now be on screen\n\
 ```\n\
 \n\
-Steps: `click`, `type`, `key`, `paste`, `pick`, `scroll`, `wait_ms`, `expect_text`,\n\
+Steps: `click`, `type`, `compose`, `key`, `paste`, `pick`, `scroll`, `wait_ms`, `expect_text`,\n\
 `expect_no_text`, `expect_stored`, `expect_notified`, `expect_requested`,\n\
 one per step; `expect_stored = \"milk\"` is checked against the app's own\n\
 store on disk (its key-value store and database), `expect_notified =\n\
@@ -226,7 +226,10 @@ folder picker with an empty file or folder of that name, made for the\n\
 check. `scroll = \"0 400\"` turns the mouse wheel down 400 pixels over the\n\
 middle of the window (`\"0 -400\"` back up, `\"0 400 0.5,0.8\"` at a point):\n\
 an app whose list runs past the bottom proves its last rows can be reached\n\
-with a `scroll` and then an `expect_text` of the last row. check-app turns\n\
+with a `scroll` and then an `expect_text` of the last row. `compose = \"にほん\"`\n\
+is a word an input method is still working on, and `type = \"日本\"` after it\n\
+the word the person chose: how an editor the app draws proves it can be typed\n\
+into in Japanese. check-app turns\n\
 the wheel once by itself and fails an app that shows rows below its window\n\
 and moves nothing. A task with no expectation is refused: completing it has to\n\
 mean something. In an app drawn on a canvas, `click` and `expect_text`\n\
@@ -587,7 +590,21 @@ the usual `TextInput` and key events. Every Krate host (Mac, Windows, \
 Linux, a phone, a browser tab) sends a typed letter as BOTH a key event \
 and a `TextInput`: take characters only from `TextInput`, and use key \
 events for Backspace, Enter, Tab and the arrows. Taking letters from both \
-types every letter twice (a generated co-op game's room code did). Keep \
+types every letter twice (a generated co-op game's room code did). Apply \
+the events in the order they come. Japanese, Chinese and Korean are typed \
+as a word that changes until it is chosen: draw it, or the person types \
+blind. While the field has the focus, call \
+`krate::ui::composition::set_caret(win, x, y, w, h)` with the caret's place \
+in the window (where a list of choices opens), and each time around the \
+loop ask `composition::composing(win)`: `Some(word)` is `word.text` to draw \
+underlined at the caret, with `word.start..word.end` (bytes) under a \
+thicker line. It is not in the text yet; the chosen word comes as \
+`TextInput`. `events::wait` returns `None` when the word changed, so draw \
+again on `None`. On a click elsewhere in the text, and before `stop(win)`, \
+insert what `composition::finish(win)` returns. Accents typed as two keys \
+and the emoji picker work the same way, with nothing more to do. \
+`apps/krate-composition-probe` is a whole small editor doing this. A \
+`text-field` or `text-area` widget needs none of it. Keep \
 such a field in a \
 `krate::layout::Field`: `insert` the `TextInput` text, pass keys to \
 `key_with(&k.key, k.modifiers.shift, k.modifiers.meta || \

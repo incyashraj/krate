@@ -1188,6 +1188,9 @@ takes this path, so any of them is a model for the wiring.
 - `bluetooth::disconnect: func(device: u64)`
 - `text-entry::start: func(window: u64) -> bool`
 - `text-entry::stop: func(window: u64)`
+- `composition::set-caret: func(window: u64, x: f32, y: f32, width: f32, height: f32)`
+- `composition::composing: func(window: u64) -> option<composing-text>`
+- `composition::finish: func(window: u64) -> string`
 - `touch::touches: func(window: u64) -> list<touch-point>`
 - `dialog::message: func(window: u64, title: string, body: string) -> result<_, ui-error>`
 - `dialog::confirm: func(window: u64, title: string, body: string) -> result<bool, ui-error>`
