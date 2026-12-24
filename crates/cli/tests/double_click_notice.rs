@@ -49,7 +49,7 @@ fn exited_with(out: &Output, code: i32) {
 }
 
 /// A file past the size this Krate opens, without the disk: sparse.
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 fn too_large(path: &Path) {
     let file = std::fs::File::create(path).expect("create");
     file.set_len(krate_bundle::LOCAL_LIMITS.bundle_bytes + 1)
