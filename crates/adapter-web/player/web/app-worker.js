@@ -123,7 +123,14 @@ self.onmessage = async ({ data }) => {
           const key = r.join(',');
           if (key !== w.fieldsKey) { w.fieldsKey = key; fields = r; }
         }
-        post({ t: 'frame', id, seq, inputAt: pendingInputAt, paintedAt: now(), screen, fields });
+        // And where the caret of the focused one is, for an input method.
+        let caret;
+        if (ui.text_focused(id)) {
+          const c = Array.from(ui.text_caret(id));
+          const key = c.join(',');
+          if (key !== w.caretKey) { w.caretKey = key; caret = c; }
+        }
+        post({ t: 'frame', id, seq, inputAt: pendingInputAt, paintedAt: now(), screen, fields, caret });
         pendingInputAt = undefined;
       }
     };
@@ -200,6 +207,10 @@ self.onmessage = async ({ data }) => {
       },
       setSafe: (safe, fill) => { data.safe = safe; if (fill !== undefined) data.fill = fill; },
       textEntry: (on) => post({ t: 'text-entry', on }),
+      // krate:ui/composition: where the app's own caret is, and a word the
+      // app took or dropped.
+      caretAt: (caret) => post({ t: 'caret', caret }),
+      wordEnded: () => post({ t: 'word-ended' }),
       // The Player module's memory, for handing a scene's vertices over.
       memory: () => player.memory.buffer,
       // krate:gfx/scene3d: whether the page has WebGPU, and the way to it.

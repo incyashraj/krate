@@ -211,6 +211,16 @@ export function buildImports(ctx) {
     copyKeyAt = 0;
     return fresh;
   };
+  // The word an input method is composing for an app that draws it itself
+  // (krate:ui/composition, IC-1020). `drawn` once the app gave its caret;
+  // `wake` when the word changed since the app last waited.
+  const compose = { drawn: false, word: undefined, wake: false, caret: '' };
+  const composed = (r) => {
+    // The page counts in UTF-16 units; the app is told bytes.
+    const bytes = (to) => new TextEncoder().encode(r.text.slice(0, to)).length;
+    compose.word = r.text ? { text: r.text, start: bytes(r.start), end: bytes(Math.max(r.start, r.end)) } : undefined;
+    compose.wake = true;
+  };
   // Apply one record from the page's ring to the ui host.
   const apply = (r) => {
     const w = r.window;
@@ -226,6 +236,8 @@ export function buildImports(ctx) {
         if (r.pressed) { ctx.inputAt(r.at); if (isCopyKey(r)) copyKeyAt = Date.now(); }
         break;
       case 'text': ui.text(w, r.text); ctx.inputAt(r.at); break;
+      case 'compose': composed(r); ctx.inputAt(r.at); break;
+      case 'under': ui.composing(w, r.count); break;
       case 'close': ui.close_requested(w); break;
       case 'resize': if (r.safe) ctx.setSafe(r.safe, r.fill); ctx.resize(w, r.width, r.height); break;
       case 'theme': ui.theme(r.dark); break;
@@ -239,6 +251,14 @@ export function buildImports(ctx) {
   };
   const drain = () => {
     for (let r = ring.take(0); r; r = ring.take(0)) apply(r);
+  };
+  // The app takes the word as it stands; the page's field forgets it.
+  const takeWord = () => {
+    const word = compose.word;
+    if (!word) return '';
+    compose.word = undefined;
+    ctx.wordEnded();
+    return word.text;
   };
   const nextEvent = () => {
     if (fileEvents.length) return fileEvents.shift();
@@ -914,6 +934,9 @@ export function buildImports(ctx) {
         for (;;) {
           const e = nextEvent();
           if (e) return e;
+          // The word changed and this app draws it: there is no event for
+          // that, so the wait ends and the app looks.
+          if (compose.wake) { compose.wake = false; return undefined; }
           ctx.present();
           const left = until === Infinity ? undefined : Math.max(0, until - performance.now());
           if (left === 0) return undefined;
@@ -967,7 +990,25 @@ export function buildImports(ctx) {
     },
     'krate:ui/text-entry': {
       start: (w) => { ctx.textEntry(true); return true; },
-      stop: () => { ctx.textEntry(false); },
+      stop: () => {
+        // An app that wanted the word called `finish` first.
+        takeWord();
+        compose.drawn = false;
+        compose.caret = '';
+        ctx.textEntry(false);
+      },
+    },
+    'krate:ui/composition': {
+      setCaret: (w, x, y, width, height) => {
+        const caret = Array.from(ui.window_rect(x, y, width, height));
+        const key = caret.join(',');
+        if (compose.drawn && key === compose.caret) return;
+        compose.drawn = true;
+        compose.caret = key;
+        ctx.caretAt(caret);
+      },
+      composing: () => { drain(); return compose.word; },
+      finish: () => { drain(); return takeWord(); },
     },
     'krate:ui/screen': {
       facts(w) {

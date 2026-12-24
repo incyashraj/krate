@@ -463,6 +463,7 @@ fn same_look(a: &WidgetPlacement, b: &WidgetPlacement) -> bool {
         && a.value == b.value
         && a.selection == b.selection
         && a.text_cursor == b.text_cursor
+        && a.composing == b.composing
         && a.clip == b.clip
         && (a.x, a.y, a.width, a.height) == (b.x, b.y, b.width, b.height)
         && a.text == b.text
@@ -635,6 +636,10 @@ pub struct WebUi {
     /// An event taken off the queue while gathering scroll steps, handed
     /// out next.
     held_back: Option<UiEvent>,
+    /// How many characters before the caret of the focused field are a word
+    /// an input method is still composing (IC-1020): they are in the app's
+    /// text already, rewritten as they change, and are shown underlined.
+    composing: Option<(WindowId, usize)>,
 }
 
 /// Movement past this many logical pixels turns a touch from a tap into a
@@ -684,6 +689,7 @@ impl WebUi {
             touch: None,
             fingers: BTreeMap::new(),
             held_back: None,
+            composing: None,
         }
     }
 
@@ -1167,6 +1173,77 @@ impl WebUi {
         .collect()
     }
 
+    /// Where the caret of the focused text field is in `window`, as x, y,
+    /// width, height in logical pixels, or nothing when none is focused: an
+    /// input method's list of choices opens there.
+    pub fn text_caret(&self, window: u64) -> Vec<f32> {
+        let caret = || {
+            let id = self.window_id(window).ok()?;
+            let focused = self.adapter.focused_widget(id).ok().flatten()?;
+            let (tree, layout) = self.layout(id)?;
+            let offsets = &self.offsets;
+            let placed = krate_lowering::placements(
+                &tree,
+                &layout,
+                |s| offsets.get(&(id, s)).copied().unwrap_or(0.0),
+                |_| None,
+            );
+            let field = placed.iter().find(|p| p.widget == focused)?;
+            matches!(field.kind, WidgetKind::TextField | WidgetKind::TextArea).then(|| {
+                let end = field.label.as_deref().unwrap_or("").len() as u32;
+                let at = field.text_cursor.map_or(end, |(caret, _)| caret);
+                let c = krate_adapter_common::vector_text::field_caret(field, at);
+                vec![c.x, c.y, c.width, c.height]
+            })
+        };
+        caret().unwrap_or_default()
+    }
+
+    /// The last `count` characters before the caret are a word still being
+    /// composed; 0 when it is done.
+    pub fn composing(&mut self, window: u64, count: u32) {
+        let Ok(id) = self.window_id(window) else {
+            return;
+        };
+        self.composing = (count > 0).then_some((id, count as usize));
+        self.mark(id);
+    }
+
+    /// Underline the word being composed in the focused field.
+    fn underline_composing(&self, id: WindowId, placements: &mut [WidgetPlacement]) {
+        let Some((window, count)) = self.composing else {
+            return;
+        };
+        let focused = self.adapter.focused_widget(id).ok().flatten();
+        let Some(field) = placements.iter_mut().find(|p| Some(p.widget) == focused) else {
+            return;
+        };
+        if window != id || !matches!(field.kind, WidgetKind::TextField | WidgetKind::TextArea) {
+            return;
+        }
+        let label = field.label.as_deref().unwrap_or("");
+        let end = krate_adapter_common::composition::char_floor(
+            label,
+            field.text_cursor.map_or(label.len(), |(at, _)| at as usize),
+        );
+        let start = label[..end]
+            .char_indices()
+            .rev()
+            .nth(count - 1)
+            .map_or(0, |(at, _)| at);
+        field.composing = Some((start as u32, end as u32));
+    }
+
+    /// A rectangle an app gave in the coordinates it draws in, in the
+    /// window's: the way back from [`Self::to_design`].
+    pub fn window_rect(&self, x: f32, y: f32, width: f32, height: f32) -> [f32; 4] {
+        // Where the design's origin and one unit of it fall in the window.
+        let Some((x0, y0, k)) = self.to_design(0.0, 0.0) else {
+            return [x, y, width, height];
+        };
+        [(x - x0) * k, (y - y0) * k, width * k, height * k]
+    }
+
     /// A key, with the DOM's name for it. `text` is what it typed, when it
     /// typed something; it arrives as `text-input` after the key, as on
     /// desktop.
@@ -1399,7 +1476,7 @@ impl WebUi {
         if !self.frames.get(&id).is_some_and(|f| f.dirty) {
             return false;
         }
-        let placements = match self.layout(id) {
+        let mut placements = match self.layout(id) {
             Some((tree, layout)) => {
                 let offsets = &self.offsets;
                 let images = &self.images;
@@ -1412,6 +1489,7 @@ impl WebUi {
             }
             None => Vec::new(),
         };
+        self.underline_composing(id, &mut placements);
         let interaction = PaintInteraction {
             hovered: self.hovered,
             pressed: self.pressed,
@@ -1946,6 +2024,45 @@ mod tests {
         .unwrap();
         drain(ui);
         win
+    }
+
+    /// IC-1020: the word being composed is underlined in the focused field
+    /// and nowhere else, and its caret moves along the text.
+    #[test]
+    fn a_word_being_composed_is_underlined_in_its_field() {
+        let mut ui = WebUi::new(1.0, false);
+        let win = form(&mut ui);
+        let field = |label: &str| {
+            node(
+                2,
+                Some(1),
+                "text-field",
+                json!({ "label": label, "style": { "height": 32.0, "grow": 0.0, "padding": 0.0 } }),
+            )
+        };
+        assert!(ui.text_caret(win).is_empty(), "nothing is focused");
+        ui.focus(win, 2).unwrap();
+        let empty = ui.text_caret(win);
+        ui.upsert(win, &field("aにほ")).unwrap();
+        let typed = ui.text_caret(win);
+        assert!(typed[0] > empty[0] && typed[3] > 4.0, "{empty:?} {typed:?}");
+        assert!(ui.render(win));
+        let id = ui.window_id(win).unwrap();
+        let shown = |ui: &WebUi| {
+            let (placements, _) = ui.frames[&id].shown.as_ref().unwrap();
+            placements.iter().map(|p| p.composing).collect::<Vec<_>>()
+        };
+        assert!(shown(&ui).iter().all(Option::is_none));
+        ui.composing(win, 2);
+        assert!(ui.render(win), "the underline alone repaints");
+        assert_eq!(shown(&ui).iter().flatten().collect::<Vec<_>>(), [&(1, 7)]);
+        // More characters than the field holds yet: the app is still behind.
+        ui.composing(win, 9);
+        assert!(ui.render(win));
+        assert_eq!(shown(&ui).iter().flatten().collect::<Vec<_>>(), [&(0, 7)]);
+        ui.composing(win, 0);
+        assert!(ui.render(win), "the underline goes");
+        assert!(shown(&ui).iter().all(Option::is_none));
     }
 
     /// A press on the text field focuses it; typing goes to it as a key and

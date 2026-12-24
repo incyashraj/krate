@@ -161,6 +161,22 @@ impl Ui {
         self.inner.text_rects(id(window))
     }
 
+    /// Where the focused text field's caret is: x, y, width, height, or
+    /// nothing.
+    pub fn text_caret(&self, window: &str) -> Vec<f32> {
+        self.inner.text_caret(id(window))
+    }
+
+    /// The last `count` characters before the caret are still being composed.
+    pub fn composing(&mut self, window: &str, count: u32) {
+        self.inner.composing(id(window), count);
+    }
+
+    /// A rectangle in the app's own coordinates, in the window's.
+    pub fn window_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<f32> {
+        self.inner.window_rect(x, y, width, height).to_vec()
+    }
+
     pub fn key(&mut self, window: &str, key: &str, pressed: bool, mods: u8, text: Option<String>) {
         self.inner
             .key(id(window), key, pressed, mods, text.as_deref());

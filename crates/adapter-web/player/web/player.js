@@ -16,7 +16,7 @@
 
 import init, { consent, Grants, scene3d_gpu } from './krate_web.js';
 import { makeBridgeMemory, pageBridge } from './bridge.js';
-import { makeRing, pageRing, browserKeepsKey } from './ring.js';
+import { makeRing, pageRing, browserKeepsKey, hiddenField } from './ring.js';
 import { makeAudioMemory, pageAudio } from './audio.js';
 import { TeamData } from './org-data.js';
 import { SharedStore, SharedFail } from './shared-store.js';
@@ -1678,6 +1678,7 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     // A field starts empty, and one put away leaves nothing behind.
     if (!!on !== wantsText) resetIme();
     wantsText = !!on;
+    if (!on) hidden.draws(false);
     if (on) $('ime').focus({ preventScroll: true }); else { $('ime').blur(); canvas.focus(); }
     typeKey();
     setTimeout(typeKey, 400);
@@ -2286,6 +2287,7 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
         }
         if (data.screen) report.screen = JSON.parse(data.screen);
         if (data.fields) textRects.set(data.id, data.fields);
+        if (data.caret) placeIme(data.caret);
         break;
       }
       case 'title': document.title = `${data.title} - Krate`; break;
@@ -2319,6 +2321,9 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
         notice(`${name} draws in 3D. ${data.why}`);
         break;
       case 'text-entry': typing(data.on); break;
+      // An app that draws the word itself says where its caret is.
+      case 'caret': hidden.draws(true); placeIme(data.caret); break;
+      case 'word-ended': hidden.forget(); break;
       case 'pointer-lock': onLockWanted(data.on); break;
       case 'marks': report.workerMarks = data.marks; report.views = data.views; break;
       case 'closed': windows.delete(data.id); break;
@@ -2522,60 +2527,32 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     if (text) ring.push({ type: 'text', window: win(), text, at: performance.timeOrigin + performance.now() });
     e.preventDefault();
   });
-  // A phone's keyboard types into the hidden field; its text goes to the
-  // app. One placeholder character stays at the front so Backspace always
-  // has something to delete (an empty field sends no event for it).
-  //
-  // The field keeps what was typed, as a real one does, and after each
-  // change the app is sent the difference: Backspaces for what went, then
-  // the text that came. So the keyboard sees the word it is working on: a
-  // predictive suggestion, an autocorrection, dictation, an emoji, a paste,
-  // a word composed in Japanese or on Android's keyboard each reach the
-  // app as exactly the change they made. Emptying the field after every
-  // key hid the word from the keyboard, and a suggestion tapped after
-  // "Hel" typed "HelHello" (K-1485).
+  // A keyboard types into the hidden field; its text goes to the app
+  // (hiddenField in ring.js says how a change becomes keys and text).
   const ime = $('ime');
-  const HOLD = ' ';
-  // The characters the app has been sent since the field was last emptied.
-  let imeSent = [];
-  function resetIme() {
-    ime.value = HOLD;
-    imeSent = [];
-    try { ime.setSelectionRange(1, 1); } catch {}
-  }
-  resetIme();
-  const imeSync = (e) => {
-    const v = ime.value;
-    const held = v.startsWith(HOLD);
-    let now = Array.from(held ? v.slice(HOLD.length) : v);
-    let back = 0;
-    if (held) {
-      let same = 0;
-      while (same < imeSent.length && same < now.length && imeSent[same] === now[same]) same += 1;
-      back = imeSent.length - same;
-      now = now.slice(same);
-    } else {
-      // The placeholder itself went (Backspace at the front): one of the
-      // app's own characters goes too.
-      back = imeSent.length + 1;
-    }
-    for (let i = 0; i < back; i += 1) press('Backspace', e);
-    // A line break from the keyboard is the Return key; from a paste it is
-    // part of the text.
-    const lineKey = e && /^insert(LineBreak|Paragraph)$/.test(e.inputType || '');
-    const added = now.join('');
-    if (lineKey && added.includes('\n')) {
-      added.split('\n').forEach((piece, i) => { if (i > 0) press('Enter', e); typed(piece, e); });
-      resetIme();
-      return;
-    }
-    typed(added, e);
-    imeSent = Array.from(held ? v.slice(HOLD.length) : v);
-    if (!held || imeSent.length > 400) {
-      // Put the placeholder back (and keep a long field short).
-      resetIme();
-    }
+  const typed = (text, e) => { if (text) ring.push({ type: 'text', window: win(), text, at: at(e) }); };
+  const press = (name, e) => {
+    ring.push({ type: 'key', window: win(), key: name, pressed: true, mods: 0, at: at(e) });
+    ring.push({ type: 'key', window: win(), key: name, pressed: false, mods: 0, at: at(e) });
   };
+  const hidden = hiddenField(ime, {
+    typed,
+    press,
+    word: (text, start, end, e) => ring.push({ type: 'compose', window: win(), text: text.slice(0, 200), start, end, at: at(e) }),
+    under: (count, e) => ring.push({ type: 'under', window: win(), count, at: at(e) }),
+  });
+  function resetIme() { hidden.reset(); }
+  // The system's list of choices opens beside the field that is composing,
+  // so on a computer the hidden field sits at the caret. A phone's list is
+  // on its keyboard, and moving the field there would scroll the page.
+  function placeIme(caret) {
+    if (coarse() || !caret || caret.length < 4) return;
+    const s = canvas.getBoundingClientRect();
+    const p = (ime.offsetParent || document.body).getBoundingClientRect();
+    ime.style.left = `${Math.max(0, s.left - p.left + Math.min(caret[0], s.width - 2))}px`;
+    ime.style.top = `${Math.max(0, s.top - p.top + Math.min(caret[1], s.height - 2))}px`;
+    ime.style.height = `${Math.max(1, Math.min(caret[3], 200))}px`;
+  }
   // The tap on "Tap to type" is the gesture a phone needs to open its keyboard.
   $('typeKey').addEventListener('click', (e) => {
     e.preventDefault();
@@ -2584,17 +2561,9 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   });
   ime.addEventListener('focus', () => setTimeout(typeKey, 400));
   ime.addEventListener('blur', () => setTimeout(typeKey, 100));
-  let composing = false;
-  const typed = (text, e) => { if (text) ring.push({ type: 'text', window: win(), text, at: at(e) }); };
-  const press = (name, e) => {
-    ring.push({ type: 'key', window: win(), key: name, pressed: true, mods: 0, at: at(e) });
-    ring.push({ type: 'key', window: win(), key: name, pressed: false, mods: 0, at: at(e) });
-  };
-  // A word being composed goes as it changes too, so the app's field shows
-  // it while it is typed, as the marked text of a native field does.
-  ime.addEventListener('compositionstart', () => { composing = true; });
-  ime.addEventListener('compositionend', (e) => { composing = false; imeSync(e); });
-  ime.addEventListener('input', imeSync);
+  ime.addEventListener('compositionstart', (e) => hidden.start(e));
+  ime.addEventListener('compositionend', (e) => hidden.end(e));
+  ime.addEventListener('input', (e) => hidden.sync(e));
   // Keys sent as keys rather than text: Enter, Tab, arrows, Escape, the
   // keys that move in a line, and a computer's shortcuts (Cmd or Ctrl with a
   // key: select all, copy, cut), so an app's own text field still answers
@@ -2603,14 +2572,14 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   const asKey = (e) => /^(Enter|Tab|Escape|Arrow\w+|Home|End|PageUp|PageDown|Delete)$/.test(e.key)
     || ((e.metaKey || e.ctrlKey) && e.key.length === 1 && !/^[vV]$/.test(e.key));
   ime.addEventListener('keydown', (e) => {
-    if (composing || e.isComposing || !asKey(e)) return;
+    if (hidden.composing() || e.isComposing || !asKey(e)) return;
     ring.push({ type: 'key', window: win(), key: e.key, pressed: true, mods: mods(e), at: at(e) });
     if (!browserKeepsKey(e)) e.preventDefault();
     // Return ends the line: the next word starts in an empty field.
     if (e.key === 'Enter') resetIme();
   });
   ime.addEventListener('keyup', (e) => {
-    if (composing || e.isComposing || !asKey(e)) return;
+    if (hidden.composing() || e.isComposing || !asKey(e)) return;
     ring.push({ type: 'key', window: win(), key: e.key, pressed: false, mods: mods(e), at: at(e) });
   });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
