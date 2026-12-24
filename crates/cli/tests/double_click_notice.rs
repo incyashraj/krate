@@ -233,28 +233,36 @@ fn a_panic_on_a_double_click_is_shown_before_the_process_ends() {
 
 /// A double-click's own door with somebody reading stderr -- Studio, a test
 /// harness, CI -- says it on stderr and puts up no dialog: a modal there
-/// waits for a click nobody can give (K-240).
+/// waits for a click nobody can give (K-240). `open-app` is the Mac's door
+/// and does not exist on Linux, whose menu entry runs `run --consent`.
 #[cfg(not(windows))]
 #[test]
 fn a_watched_stderr_never_gets_a_dialog_even_at_a_double_click() {
-    let dir = tempfile::tempdir().expect("temp");
-    let bundle = damaged(dir.path(), "Notes");
-    let shown = dir.path().join("notice.json");
-    let out = isolated(krate(), dir.path(), &shown)
-        .stderr(std::process::Stdio::piped())
-        .arg("open-app")
-        .arg(&bundle)
-        .output()
-        .expect("run");
-    assert!(!out.status.success(), "{}", said(&out));
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("damaged"),
-        "{}",
-        said(&out)
-    );
-    assert!(
-        notice(&shown).is_none(),
-        "a run whose stderr is read showed a dialog: {:?}",
-        notice(&shown)
-    );
+    let doors: &[&[&str]] = if cfg!(target_os = "macos") {
+        &[&["open-app"], &["run", "--consent"]]
+    } else {
+        &[&["run", "--consent"]]
+    };
+    for door in doors {
+        let dir = tempfile::tempdir().expect("temp");
+        let bundle = damaged(dir.path(), "Notes");
+        let shown = dir.path().join("notice.json");
+        let out = isolated(krate(), dir.path(), &shown)
+            .stderr(std::process::Stdio::piped())
+            .args(*door)
+            .arg(&bundle)
+            .output()
+            .expect("run");
+        exited_with(&out, 1);
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("damaged"),
+            "{door:?}: {}",
+            said(&out)
+        );
+        assert!(
+            notice(&shown).is_none(),
+            "{door:?}: a run whose stderr is read showed a dialog: {:?}",
+            notice(&shown)
+        );
+    }
 }
