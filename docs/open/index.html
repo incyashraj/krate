@@ -62,7 +62,8 @@
 #warnCard { box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 30%, var(--hair)), var(--sh-1); }
 .dlnote { margin-top: 12px; font-size: 13.5px; line-height: 1.55; color: var(--ink-3); }
 .dlnote:empty { display: none; }
-.term-h { margin-top: 22px; font-size: 13.5px; color: var(--ink-3); }
+.term-h { margin-top: 22px; font-size: 13.5px; color: var(--ink-3); cursor: pointer; width: fit-content; }
+#terminal[open] .term-h { margin-bottom: 10px; }
 .termbox { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 6px 6px 14px; border-radius: 12px; background: var(--soft); box-shadow: inset 0 0 0 1px var(--hair); }
 .termbox code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; scrollbar-width: none; font: 500 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); }
 .termbox code::before { content: "$ "; color: var(--ink-4); }
@@ -83,7 +84,6 @@
 .perm .p span em { font-style: normal; font-size: 12.5px; color: var(--ink-3); }
 .perm .acts { margin-top: 14px; justify-content: flex-end; gap: 8px; }
 .perm .acts .btn { height: 34px; padding: 0 14px; font-size: 13.5px; }
-.permnote { margin-top: 10px; font-size: 12.5px; color: var(--ink-3); text-align: center; }
 
 #galleryCard { text-align: center; padding: 34px 26px; }
 #galleryCard .btn { margin-top: 16px; }
@@ -140,9 +140,8 @@
 
 <main>
 <section class="ph wrap n">
-  <span class="pill"><img src="/krate-mark-3d-96.png" alt="">Received an app?</span>
   <h1 class="page" id="pageHead">Someone sent you an app.</h1>
-  <p class="lede pagesub">It is one small file, like a photo. Open it right here in your browser, on a phone or a computer. To keep apps on your computer, get Krate once: after that, every app anyone sends you just opens, and each one tells you what it wants first.</p>
+  <p class="lede pagesub">Open it right here in your browser, or get Krate once and every app anyone sends you opens with a double-click.</p>
 
   <!-- A .krate file the person already has: the hub's file page opens it in the browser, and the file is not uploaded.
        Hidden when the page is about one app (?a=<hash>). -->
@@ -177,14 +176,14 @@
       <div class="stepn">1</div>
       <div class="body">
         <h2>Get Krate, once</h2>
-        <p id="dlSize">Free and open source. This is the only setup there is: after it, every app anyone ever sends you is just a double-click.</p>
+        <p id="dlSize">Free and open source. After this, every app anyone sends you opens with a double-click.</p>
         <p class="dlrow"><a class="btn dark" id="dlBtn" href="https://github.com/incyashraj/krate/releases/latest">Download Krate</a><a class="btn ghost" id="dlBtn2" href="https://github.com/incyashraj/krate/releases/latest" hidden>Download for Intel Macs</a></p>
         <p class="dlnote" id="dlNote"></p>
-        <div id="terminal">
-          <p class="term-h">Comfortable in a terminal instead?</p>
+        <details id="terminal">
+          <summary class="term-h">Install from a terminal</summary>
           <div class="termbox"><code>curl -fsSL <span class="u">https://krate.tech/install.sh | sh</span></code><button data-copy="curl -fsSL https://krate.tech/install.sh | sh">Copy</button></div>
           <div class="termbox"><code>irm <span class="u">https://krate.tech/install.ps1 | iex</span></code><button data-copy="irm https://krate.tech/install.ps1 | iex">Copy</button></div>
-        </div>
+        </details>
       </div>
     </div>
 
@@ -202,7 +201,7 @@
       <div class="stepn" id="stepOpen">2</div>
       <div class="body">
         <h2 id="openTitle">Double-click the file</h2>
-        <p id="openBody">The same as a document or a photo. Nothing to unzip, nothing to install per app, no developer tools.</p>
+        <p id="openBody">Like a document or a photo. Nothing to unzip.</p>
       </div>
     </div>
 
@@ -211,7 +210,7 @@
       <div class="body">
         <div>
           <h2>Decide what it may do</h2>
-          <p>Before any of the app runs, a window like this appears. The app opens with exactly what you allow: it cannot reach the internet, or any other folder on your computer.</p>
+          <p>Before it runs, Krate shows what the app wants. It gets only what you allow.</p>
         </div>
         <div>
           <div class="perm" aria-label="An example of Krate's permission window">
@@ -221,14 +220,13 @@
             <div class="p"><i><svg viewBox="0 0 16 16" fill="none"><path d="M3.5 8.5l3 3 6-6.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></i><span><b>use your clipboard</b><em>to copy and paste inside the app</em></span></div>
             <div class="acts"><span class="btn ghost">Cancel</span><span class="btn dark">Allow and open</span></div>
           </div>
-          <p class="permnote">It gets nothing else: no files, no internet, no camera.</p>
         </div>
       </div>
     </div>
 
     <div class="card rv" id="galleryCard">
       <h2>Nothing to open yet?</h2>
-      <p>Take a real one from the gallery. Every listing is one click and the same permission flow.</p>
+      <p>Try one from the gallery.</p>
       <a class="btn ghost" href="/cloud/">Browse the gallery</a>
     </div>
   </div>
@@ -302,14 +300,12 @@ document.querySelectorAll("[data-copy]").forEach(function (b) {
       btn2.textContent = "Copied";
       setTimeout(function () { btn2.textContent = "Copy the link"; }, 1500);
     });
-    note.textContent = "On a phone, a Krate app opens right in the browser, with nothing to install. "
-      + "To keep apps as native apps, open this page on a Mac, Windows or Linux computer.";
+    note.textContent = "To keep apps as native apps, open this page on a Mac, Windows or Linux computer.";
     document.getElementById("dlSize").textContent = "Free and open source. "
-      + "This is the only setup there is: after it, every app anyone ever sends you just opens.";
+      + "After this, every app anyone sends you just opens.";
     document.getElementById("terminal").hidden = true;
     document.getElementById("openTitle").textContent = "Open the file on that computer";
-    document.getElementById("openBody").textContent = "Once Krate is there, the file opens "
-      + "like a document or a photo. Nothing to unzip, nothing to install per app.";
+    document.getElementById("openBody").textContent = "Once Krate is there, it opens like a document or a photo.";
     return;
   }
   if (os === "mac") {
@@ -320,9 +316,8 @@ document.querySelectorAll("[data-copy]").forEach(function (b) {
     btn.textContent = "Download for Apple Silicon Macs";
     btn2.textContent = "Download for Intel Macs";
     btn2.hidden = false;
-    note.textContent = "Macs sold since 2020 are Apple Silicon (M1 and later). "
-      + "Not sure? Apple menu, About This Mac: a Chip line means Apple Silicon, "
-      + "a Processor line means Intel.";
+    note.textContent = "Most Macs since 2020 are Apple Silicon. To check: Apple menu, "
+      + "About This Mac. A Chip line means Apple Silicon.";
   } else if (os === "win") {
     btn.textContent = "Download Krate for Windows";
   } else if (os === "linux") {
@@ -355,9 +350,7 @@ document.querySelectorAll("[data-copy]").forEach(function (b) {
     linux: [function (n) { return /^krate-studio-.*\.AppImage$/.test(n); }]
   };
   if (os === "linux") {
-    note.textContent = "This installs Krate Studio, which opens files people "
-      + "send you and also lets you make your own. A smaller open-only "
-      + "player for Linux is coming.";
+    note.textContent = "This installs Krate Studio, which opens apps and makes them too.";
   }
   if (!WANT[os]) return;
   fetch("https://api.github.com/repos/incyashraj/krate/releases/latest")
@@ -401,8 +394,8 @@ document.querySelectorAll("[data-copy]").forEach(function (b) {
       var size = document.getElementById("dlSize");
       if (mb > 0 && size) {
         size.textContent = "About " + (mb < 10 ? mb.toFixed(1) : Math.round(mb))
-          + " MB, free and open source. This is the only setup there is: "
-          + "after it, every app anyone ever sends you is just a double-click.";
+          + " MB, free and open source. After this, every app anyone sends you "
+          + "opens with a double-click.";
       }
     })
     .catch(function () { /* the releases page is the fallback, already set */ });
@@ -422,20 +415,15 @@ document.querySelectorAll("[data-copy]").forEach(function (b) {
   var body = document.getElementById("warnBody");
   if (os === "mac") {
     title.textContent = "Your Mac will ask once";
-    body.textContent = "The first time you open it, macOS asks whether you are "
-      + "sure, because it came from the internet. Click Open. Krate is signed "
-      + "and notarized by Apple, so there is no scary unidentified-developer "
-      + "warning -- just the ordinary question.";
+    body.textContent = "macOS asks if you want to open it, because it came from "
+      + "the internet. Click Open.";
   } else if (os === "win") {
     title.textContent = "Windows will warn once";
-    body.innerHTML = "You will see a blue <b>Windows protected your PC</b> screen. "
-      + "This is not a virus warning: it means we have not bought a Microsoft "
-      + "signing certificate yet. Click <b>More info</b>, then <b>Run anyway</b>. "
-      + "It only happens on this one install.";
+    body.innerHTML = "A blue <b>Windows protected your PC</b> screen appears. "
+      + "Click <b>More info</b>, then <b>Run anyway</b>. It only happens once.";
   } else if (os === "linux") {
     title.textContent = "One box to tick";
-    body.textContent = "Depending on your desktop, you may need to mark the "
-      + "downloaded file as executable before it will run -- right-click, "
+    body.textContent = "You may need to let the file run: right-click it, "
       + "Properties, Permissions, Allow executing as program.";
   }
   if (os) {
@@ -480,10 +468,10 @@ document.querySelectorAll("[data-copy]").forEach(function (b) {
     // so the computer's steps go; a computer keeps them, second.
     var lede = document.querySelector(".pagesub");
     if (phone) {
-      if (lede) lede.textContent = "It opens right here in your browser, with nothing to install, and shows you first what it may touch.";
+      if (lede) lede.textContent = "It opens right here in your browser, with nothing to install.";
       document.getElementById("steps").hidden = true;
     } else if (lede) {
-      lede.textContent = "It opens right here in this tab, with nothing to install. To keep it as an app on this computer, get Krate once: after that, every app anyone sends you opens with a double-click.";
+      lede.textContent = "It opens right here in this tab, with nothing to install. To keep it on this computer, get Krate below.";
     }
   }
   if (!hash || !/^[0-9a-f]{8,64}$/.test(hash)) return;
@@ -510,8 +498,8 @@ document.querySelectorAll("[data-copy]").forEach(function (b) {
         pretty = size.trim();
       }
       var where = /^[0-9a-f]{64}$/.test(hash)
-        ? (handheld() ? "it opens in this browser" : "it opens in this tab, or in Krate on Mac, Windows and Linux")
-        : "it runs on Mac, Windows and Linux";
+        ? (handheld() ? "opens in this browser" : "opens in this tab, or natively on Mac, Windows and Linux")
+        : "runs natively on Mac, Windows and Linux";
       document.getElementById("taSize").textContent = pretty
         ? pretty + " -- " + where
         : where.charAt(0).toUpperCase() + where.slice(1);
@@ -552,9 +540,7 @@ document.querySelectorAll("[data-copy]").forEach(function (b) {
         get.textContent = "Download " + name;
         document.getElementById("taRow").hidden = false;
         document.getElementById("openTitle").textContent = "Double-click " + name;
-        document.getElementById("openBody").textContent = "Find it in your downloads and "
-          + "double-click it, the same as a document or a photo. Nothing to unzip, nothing to "
-          + "install per app.";
+        document.getElementById("openBody").textContent = "It is in your downloads.";
       }
       inThisTab(handheld());
       document.getElementById("theirApp").hidden = false;
@@ -614,7 +600,7 @@ document.querySelectorAll("[data-copy]").forEach(function (b) {
         terms.className = "offline-note";
         terms.id = "offlineNote";
         terms.textContent = K.offlineNotice(b.offline);
-        state(name + (b.version ? " " + b.version : ""), (org ? "From " + org + ". " : "") + size + "It runs on Mac, Windows and Linux.", [terms], false);
+        state(name + (b.version ? " " + b.version : ""), (org ? "From " + org + ". " : "") + size + "It runs natively on Mac, Windows and Linux.", [terms], false);
         if (!phone) {
           var get = document.getElementById("taGet");
           var file = K.fileName(name);
@@ -637,8 +623,7 @@ document.querySelectorAll("[data-copy]").forEach(function (b) {
           });
           document.getElementById("taRow").hidden = false;
           document.getElementById("openTitle").textContent = "Double-click " + name;
-          document.getElementById("openBody").textContent = "Find it in your downloads and double-click it, "
-            + "the same as a document or a photo. Nothing to unzip, nothing to install per app.";
+          document.getElementById("openBody").textContent = "It is in your downloads.";
         }
         inThisTab(phone);
         return;
