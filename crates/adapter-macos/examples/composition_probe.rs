@@ -279,6 +279,22 @@ mod probe {
             pump(&adapter, id).is_empty(),
             &(),
         );
+        // The keys that walk the choices and take one belong to the word: an
+        // app that heard this Return would send a form half typed.
+        let mut heard = Vec::new();
+        for (code, text) in [(125, "\u{f701}"), (123, "\u{f702}"), (36, "\r")] {
+            for down in [true, false] {
+                let none = NSEventModifierFlags::empty();
+                post(&window, code, text, text, none, down, false);
+                heard.extend(pump(&adapter, id));
+            }
+        }
+        check(
+            &mut ok,
+            "drawn: while a word is composed its keys do not reach the app",
+            heard.is_empty() && word().is_some(),
+            &(&heard, word()),
+        );
         // Where the list of choices opens: the caret, on the screen.
         // SAFETY: NSTextInputClient's own method and types; no range is read back.
         let at: NSRect = unsafe {
