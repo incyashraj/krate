@@ -15,7 +15,8 @@
 //       bytes, and hears the chosen word once;
 //   (c) the page's hidden field, where the browser opens its list of
 //       choices, sits at the note's caret and moves with it;
-//   (d) a click elsewhere in the note takes the word as it stands, once;
+//   (d) a click elsewhere in the note takes the word as it stands, once, and
+//       the next word composes there; a click on the title composes there;
 //   (e) plain typing, a key held down, Backspace and a Cmd shortcut arrive
 //       in the note as they did;
 //   (f) no console errors.
@@ -159,11 +160,18 @@ await compose('ご');
 await heard();
 await press(300, 220);
 {
+  // The browser ends the word as the press takes the focus, so it comes as
+  // typed text just before the press; `finish` then has nothing left.
   const lines = await heard();
-  check(lines.includes('note:a日本ご') && !lines.some((l) => l.startsWith('typed')), 'a click takes the word as it stands, once', lines);
+  check(lines.includes('note:a日本ご') && lines.filter((l) => l.startsWith('typed')).length <= 1, 'a click takes the word as it stands, once, before the click', lines);
 }
 await page.keyboard.type('b');
-same((await heard()).filter((l) => l.startsWith('typed')), ['typed note:b'], 'and typing goes on after it');
+same(await heard(), ['typed note:b'], 'and typing goes on after it');
+check((await field()).focused, 'the page still types into its hidden field', await field());
+await compose('ほ');
+same(await heard(), ['composing:ほ [3-3]'], 'and so does composing');
+await commit('保');
+same((await heard()).filter((l) => l.startsWith('typed')), ['typed note:保'], 'and choosing');
 
 // ------------------------------------------------------- (e) plain typing
 await page.keyboard.down('w');
@@ -177,6 +185,25 @@ await page.keyboard.press('Enter');
 same(await heard(), ['key:Enter'], 'Enter is a key');
 await page.keyboard.press('Control+a');
 same((await heard()).filter((l) => l !== 'key:Control'), ['key:a'], 'a shortcut is a key and types nothing');
+
+// --------------------------------------------- from the note to the title
+// A quick click: down and up before the app can answer, so its `stop` for
+// the note comes after the click has already chosen the title.
+{
+  const [x, y] = await at(240, 34);
+  await page.evaluate(([clientX, clientY]) => {
+    const canvas = document.elementFromPoint(clientX, clientY);
+    const how = { clientX, clientY, pointerId: 1, pointerType: 'mouse', isPrimary: true, bubbles: true, cancelable: true };
+    canvas.dispatchEvent(new PointerEvent('pointerdown', { ...how, buttons: 1 }));
+    canvas.dispatchEvent(new PointerEvent('pointerup', how));
+  }, [x, y]);
+}
+await heard();
+// Looked at before composing: DevTools' composing focuses a field itself.
+check((await field()).focused, 'a click on the title leaves the hidden field the keyboard', await field());
+await compose('え');
+await commit('絵');
+same((await heard()).filter((l) => l.startsWith('typed')).slice(-1), ['typed title:絵'], 'and a word composes there');
 
 check(errors.length === 0, 'no console errors', errors);
 await browser.close();

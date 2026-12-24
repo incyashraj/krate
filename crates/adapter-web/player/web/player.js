@@ -1668,6 +1668,8 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   // field inside that tap, and a "Tap to type" button stays up until the
   // keyboard is.
   let wantsText = false;
+  // Whether the last tap or click was on one of Krate's own text fields.
+  let onField = false;
   const coarse = () => matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
   const keyboardUp = () => {
     const vv = window.visualViewport;
@@ -1679,7 +1681,10 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     if (!!on !== wantsText) resetIme();
     wantsText = !!on;
     if (!on) hidden.draws(false);
-    if (on) $('ime').focus({ preventScroll: true }); else { $('ime').blur(); canvas.focus(); }
+    // Done typing because the person clicked one of Krate's text fields: the
+    // hidden field stays, for that one. The app hears of the click and says
+    // it is done after the click is over.
+    if (on || onField) $('ime').focus({ preventScroll: true }); else { $('ime').blur(); canvas.focus(); }
     typeKey();
     setTimeout(typeKey, 400);
   }
@@ -2409,6 +2414,15 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
   const mods = (e) => (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
   const at = (e) => performance.timeOrigin + e.timeStamp;
   const win = () => current;
+  // A press let go on a text field: what is typed next goes there.
+  const pressedField = (e) => {
+    const r = textRects.get(win()) || [];
+    onField = false;
+    for (let i = 0; i + 3 < r.length && !onField; i += 4) {
+      onField = e.offsetX >= r[i] && e.offsetX < r[i] + r[i + 2] && e.offsetY >= r[i + 1] && e.offsetY < r[i + 1] + r[i + 3];
+    }
+    if (onField) { resetIme(); ime.focus({ preventScroll: true }); }
+  };
   // A finger is not a mouse: the Player module maps it as a phone does (a
   // tap presses, a drag scrolls, a canvas follows the finger).
   const touchPhase = { pointerdown: 'start', pointermove: 'move', pointerup: 'end', pointercancel: 'cancel' };
@@ -2416,16 +2430,7 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     ring.push({ type: 'touch', window: win(), phase: touchPhase[e.type], finger: e.pointerId, x: e.offsetX, y: e.offsetY, at: at(e) });
     // The keyboard comes up only inside the tap itself, so the page raises
     // it here when the finger lifts on a text field.
-    if (e.type === 'pointerup') {
-      const r = textRects.get(win()) || [];
-      for (let i = 0; i + 3 < r.length; i += 4) {
-        if (e.offsetX >= r[i] && e.offsetX < r[i] + r[i + 2] && e.offsetY >= r[i + 1] && e.offsetY < r[i + 1] + r[i + 3]) {
-          resetIme();
-          ime.focus({ preventScroll: true });
-          break;
-        }
-      }
-    }
+    if (e.type === 'pointerup') pressedField(e);
     e.preventDefault();
   };
   // A press held, for a file picker the app asks for while it is down.
@@ -2460,15 +2465,13 @@ async function start({ meta, modules, glue, granted, storeKey, playerModule, wor
     // does: the hidden field, where dictation, the emoji picker and an
     // input method put their text. The canvas only hears keys, so text
     // that arrives as an insert reached no field (K-1299).
-    if (e.button === 0) {
-      const r = textRects.get(win()) || [];
-      for (let i = 0; i + 3 < r.length; i += 4) {
-        if (e.offsetX >= r[i] && e.offsetX < r[i] + r[i + 2] && e.offsetY >= r[i + 1] && e.offsetY < r[i + 1] + r[i + 3]) {
-          resetIme();
-          ime.focus({ preventScroll: true });
-          break;
-        }
-      }
+    if (e.button === 0) pressedField(e);
+    // The press gave the canvas the focus, which also ended a word being
+    // composed. An app that is typing goes on in the hidden field, or after
+    // one click in its text no input method could compose there (IC-1020).
+    if (wantsText && !onField && document.pointerLockElement !== canvas) {
+      resetIme();
+      ime.focus({ preventScroll: true });
     }
   });
   canvas.addEventListener('pointercancel', (e) => { if (e.pointerType === 'touch') touch(e); });
