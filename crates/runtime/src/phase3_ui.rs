@@ -837,6 +837,38 @@ impl<'a> Phase3UiDispatcher<'a> {
         self.adapter.set_text_entry(id, on)
     }
 
+    /// Tell the host what a window types into, or that it types into nothing
+    /// (IC-1020). A host that cannot compose says so once in the log.
+    pub fn set_typing(
+        &self,
+        id: WindowId,
+        spot: Option<krate_adapter_common::composition::TypingSpot>,
+    ) {
+        if let Err(error) = self.adapter.set_typing(id, spot) {
+            tracing::warn!(?error, window = id.get(), "words cannot be composed here");
+        }
+    }
+
+    /// The word an input method is composing in a window.
+    pub fn composing(&self, id: WindowId) -> Option<krate_adapter_common::composition::Composing> {
+        self.adapter.composing(id)
+    }
+
+    /// Make the input method forget the word it is composing.
+    pub fn end_composing(&self, id: WindowId) {
+        self.adapter.end_composing(id)
+    }
+
+    /// Whether text fields here are system controls that compose themselves.
+    pub fn native_text_fields(&self) -> bool {
+        self.adapter.native_text_fields()
+    }
+
+    /// Whether the host shows a composing word the app does not draw.
+    pub fn shows_composing(&self) -> bool {
+        self.adapter.shows_composing()
+    }
+
     /// A window's pointer motion since the last call.
     pub fn take_pointer_motion(&self, id: WindowId) -> (f32, f32) {
         self.adapter.take_pointer_motion(id)

@@ -15,8 +15,8 @@ Developer ownership and control is the default (IC-175, IC-176). Krate enforces 
 
 ## Summary
 
-- 89 boundaries reviewed, 80 of them WIT interfaces (80 declared under wit/krate).
-- 37 compulsory, each with a justification or a recorded gap; 52 optional.
+- 90 boundaries reviewed, 81 of them WIT interfaces (81 declared under wit/krate).
+- 37 compulsory, each with a justification or a recorded gap; 53 optional.
 - 10 recorded gaps where the escape hatch does not yet exist or the boundary is narrower than a developer would want.
 
 ## Every boundary
@@ -74,6 +74,7 @@ Developer ownership and control is the default (IC-175, IC-176). Krate enforces 
 | `krate:ui@0.1.0/appearance` | wit | reading whether the system is in dark mode, wants more contrast, and the person's text size | the colours for light and dark, how text grows, and how the layout makes room for it | the app's own fixed look (check-app fails one that stays bright in dark mode or keeps text small) | no | -- |
 | `krate:ui@0.1.0/bluetooth` | wit | Bluetooth LE reached only through a device the person picks in Krate's own list, then read, write, subscribe and notifications by service and characteristic UUID | which service to ask for, what to read and write, and what the values mean | none: bluetooth.connect is opt-in, and an app can never scan or reach a device the person did not pick | no | -- |
 | `krate:ui@0.1.0/clipboard` | wit | that the clipboard is the person's and reached through a grant | what is put on it | none: the clipboard is the host's | yes | recipient-permission |
+| `krate:ui@0.1.0/composition` | wit | that a word typed through an input method is told apart from typed text until it is chosen, and that the system's list of choices opens at the app's caret | how the word is drawn, where the caret is, and when a word is taken as it stands | never calling set-caret: Krate shows the word at the foot of the window and the chosen text arrives as text-input | no | -- |
 | `krate:ui@0.1.0/dialog` | wit | that a path outside the grants is chosen by the person in a system dialog, never named by the app | when to ask, what to do with the answer | none: this is how the person's authority reaches the app | yes | recipient-permission |
 | `krate:ui@0.1.0/events` | wit | that input arrives from the host, one event at a time, in the person's own order | what every event means | none: input is the host's to deliver | yes | platform |
 | `krate:ui@0.1.0/haptics` | wit | the seven feels a phone taps back with and an impact's strength from 0 to 1, each played as the platform's own | when to tap and which feel; whether to tap at all | none needed: no capability, and a device with nothing to tap answers available() false | no | -- |

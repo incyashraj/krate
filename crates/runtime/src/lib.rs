@@ -1906,6 +1906,7 @@ impl Runtime {
         link_phase2!(ui4::trash);
         // Phase 4 only: the computer's spell checker (K-1340).
         link_gui!(ui4::spelling);
+        link_gui!(ui4::composition);
         // Phase 4 only: real menus -- the bar, submenus, shortcuts and
         // right-click menus (IC-1002).
         link_gui!(ui4::menus);

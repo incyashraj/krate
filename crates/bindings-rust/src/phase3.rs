@@ -7,7 +7,7 @@
 
 #![allow(clippy::too_many_arguments)]
 
-/// `krate:ui`: accessibility, app_view, appearance, bluetooth, clipboard, dialog, events, haptics, image, launcher, location, menu, menus, motion, notifications, notify, photos, pointer, print, reminders, screen, share, sign_in, spelling, text_entry, touch, trash, tray, tree, unlock, web_page, window.
+/// `krate:ui`: accessibility, app_view, appearance, bluetooth, clipboard, composition, dialog, events, haptics, image, launcher, location, menu, menus, motion, notifications, notify, photos, pointer, print, reminders, screen, share, sign_in, spelling, text_entry, touch, trash, tray, tree, unlock, web_page, window.
 pub mod ui {
     /// `krate:ui/accessibility`.
     pub mod accessibility {
@@ -150,6 +150,30 @@ pub mod ui {
         /// Write UTF-8 text to the host clipboard.
         pub fn write_text(text: &str) -> Result<(), UiError> {
             crate::bindings::krate::ui::clipboard::write_text(text)
+        }
+    }
+    /// `krate:ui/composition`.
+    pub mod composition {
+        pub use crate::bindings::krate::ui::composition::ComposingText;
+
+        /// Say where the caret is in a window the app owns, in the coordinates it
+        /// draws in: the system's list of choices opens there. It also says that
+        /// this app draws the word itself, until `text-entry.stop`.
+        pub fn set_caret(window: u64, x: f32, y: f32, width: f32, height: f32) {
+            crate::bindings::krate::ui::composition::set_caret(window, x, y, width, height)
+        }
+
+        /// The word being composed now, or none.
+        pub fn composing(window: u64) -> Option<ComposingText> {
+            crate::bindings::krate::ui::composition::composing(window)
+        }
+
+        /// Take the word as it stands and end it: call it when the person clicks
+        /// somewhere else, and before `text-entry.stop`, and put what it returns
+        /// into the text at the caret. No `text-input` comes for it. Empty when no
+        /// word was being composed.
+        pub fn finish(window: u64) -> alloc::string::String {
+            crate::bindings::krate::ui::composition::finish(window)
         }
     }
     /// `krate:ui/dialog`.

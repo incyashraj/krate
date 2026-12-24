@@ -597,6 +597,22 @@ impl UiAdapter for LinuxWinitPrototypeUiAdapter {
         winit_native::set_pointer_capture(window, capture)
     }
 
+    fn set_typing(
+        &self,
+        window: WindowId,
+        spot: Option<krate_adapter_common::composition::TypingSpot>,
+    ) -> Result<(), UiAdapterError> {
+        winit_native::set_typing(window, spot)
+    }
+
+    fn composing(&self, window: WindowId) -> Option<krate_adapter_common::composition::Composing> {
+        winit_native::composing(window)
+    }
+
+    fn end_composing(&self, window: WindowId) {
+        winit_native::end_composing(window)
+    }
+
     fn drain_raw_key_input(&self) -> Vec<krate_adapter_common::ui::RawKeySample> {
         winit_native::drain_key_samples()
     }

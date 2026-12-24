@@ -6,6 +6,7 @@
 pub mod appview;
 pub mod canvas_damage;
 pub mod canvas_list;
+pub mod composition;
 pub mod drawtext;
 pub mod kv;
 pub mod locale;

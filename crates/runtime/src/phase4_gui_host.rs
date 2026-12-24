@@ -1226,6 +1226,56 @@ impl ui4::text_entry::Host for Phase3GuiHost {
     }
 }
 
+/// Words typed through an input method, for apps that draw their own text
+/// (IC-1020). Phase 4 only. No permission: it is typing in the app's own
+/// window, and the finished word is the same `text-input` as ever.
+impl ui4::composition::Host for Phase3GuiHost {
+    fn set_caret(
+        &mut self,
+        window: u64,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    ) -> wasmtime::Result<()> {
+        if let Ok(id) = self.window_id(window) {
+            self.composition_caret(
+                id,
+                krate_adapter_common::composition::CaretArea {
+                    x,
+                    y,
+                    width,
+                    height,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    fn composing(
+        &mut self,
+        window: u64,
+    ) -> wasmtime::Result<Option<ui4::composition::ComposingText>> {
+        let word = self
+            .window_id(window)
+            .ok()
+            .and_then(|id| self.composing_word(id));
+        Ok(word.map(|word| ui4::composition::ComposingText {
+            text: word.text,
+            start: word.start,
+            end: word.end,
+        }))
+    }
+
+    fn finish(&mut self, window: u64) -> wasmtime::Result<String> {
+        let word = self
+            .window_id(window)
+            .ok()
+            .and_then(|id| self.take_composing(id));
+        Ok(word.unwrap_or_default())
+    }
+}
+
 impl ui4::events::Host for Phase3GuiHost {
     fn poll(&mut self) -> wasmtime::Result<Option<ui4::types::Event>> {
         if let Some(notice) = self.take_drop_notice() {

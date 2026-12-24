@@ -659,6 +659,33 @@ impl UiAdapter for AndroidWinitPrototypeUiAdapter {
         }
     }
 
+    /// A word being composed is kept aside for an app that draws it itself
+    /// (IC-1020). In a text field it is written as it grows, as before: an
+    /// Android keyboard composes every word, and a search field must hear it.
+    fn set_typing(
+        &self,
+        _window: WindowId,
+        spot: Option<krate_adapter_common::composition::TypingSpot>,
+    ) -> Result<(), UiAdapterError> {
+        #[cfg(target_os = "android")]
+        typing::set_aside(spot.is_some_and(|spot| spot.drawn_by_app));
+        #[cfg(not(target_os = "android"))]
+        let _ = spot;
+        Ok(())
+    }
+
+    #[cfg(target_os = "android")]
+    fn composing(&self, window: WindowId) -> Option<krate_adapter_common::composition::Composing> {
+        let word = typing::word(window)?;
+        let end = word.len();
+        krate_adapter_common::composition::Composing::new(word, end, end)
+    }
+
+    #[cfg(target_os = "android")]
+    fn end_composing(&self, _window: WindowId) {
+        typing::forget_word();
+    }
+
     /// Whether TalkBack (or another screen reader that explores by touch)
     /// is on (IC-926).
     fn screen_reader_on(&self) -> bool {

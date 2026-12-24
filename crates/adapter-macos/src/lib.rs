@@ -13,6 +13,8 @@ mod appkit;
 #[cfg(target_os = "macos")]
 mod bluetooth;
 mod clipboard;
+#[cfg(target_os = "macos")]
+mod composition;
 mod consent;
 #[cfg(target_os = "macos")]
 mod location;
@@ -229,6 +231,10 @@ impl MacosAppKitPrototypeUiAdapter {
             let Some(session) = sessions.get(&id) else {
                 return Ok(None);
             };
+            // A word still being composed is not the field's text yet.
+            if session.composing_widget() == Some(widget) {
+                return Ok(None);
+            }
             session.widget_text(widget).map(Some)
         })
     }
@@ -710,6 +716,41 @@ impl UiAdapter for MacosAppKitPrototypeUiAdapter {
 
     fn take_pointer_motion(&self, id: WindowId) -> (f32, f32) {
         appkit::take_pointer_motion(id)
+    }
+
+    /// Compose words typed into a window the app draws (IC-1020). A window
+    /// that is not on screen has nobody typing in it.
+    fn set_typing(
+        &self,
+        id: WindowId,
+        spot: Option<krate_adapter_common::composition::TypingSpot>,
+    ) -> Result<(), UiAdapterError> {
+        APPKIT_PROTOTYPE_SESSIONS.with(|sessions| {
+            if let Some(session) = sessions.borrow().get(&id) {
+                session.window().set_typing(spot);
+            }
+        });
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn composing(&self, id: WindowId) -> Option<krate_adapter_common::composition::Composing> {
+        composition::composing(id)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn end_composing(&self, id: WindowId) {
+        composition::end_composing(id)
+    }
+
+    /// A text field here is an NSTextField, which composes by itself.
+    fn native_text_fields(&self) -> bool {
+        true
+    }
+
+    /// The typing view shows the word when the app does not draw it.
+    fn shows_composing(&self) -> bool {
+        true
     }
 
     /// Hold the pointer in the real NSWindow. A headless run has no pointer
@@ -1429,6 +1470,7 @@ mod tests {
             value: None,
             selection: None,
             text_cursor: None,
+            composing: None,
             clip: None,
             clickable: false,
             role: None,

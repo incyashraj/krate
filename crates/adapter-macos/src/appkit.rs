@@ -596,6 +596,7 @@ impl AppKitWindowEventLoopDriver {
         // Dispatch pending NSApplication events first so real mouse and
         // keyboard input reaches the native views before state is read.
         session.window().pump_app_events()?;
+        session.show_waiting()?;
         session.refresh(backend, adapter)?;
         let callbacks_handled =
             session.drain_native_delegate_callbacks(&self.bridge, backend, adapter)?;
@@ -704,6 +705,9 @@ pub struct AppKitWindowSession {
     event_state: AppKitWindowEventState,
     native_delegate: Option<AppKitWindowNativeDelegate>,
     widget_surface: Option<AppKitWidgetSurface>,
+    /// What the app last asked to show while a word was being composed in one
+    /// of its text fields: shown once the word is done (IC-1020).
+    waiting: Option<Vec<AppKitWidgetPlacement>>,
 }
 
 impl AppKitWindowSession {
@@ -746,6 +750,15 @@ impl AppKitWindowSession {
         &mut self,
         placements: &[AppKitWidgetPlacement],
     ) -> Result<AppKitWidgetSurfaceSnapshot, UiAdapterError> {
+        // Lowering makes text fields anew, and with them would go the word a
+        // person is in the middle of composing. It waits for the word.
+        if let Some(surface) = &self.widget_surface {
+            if surface.composing().is_some() {
+                self.waiting = Some(placements.to_vec());
+                return Ok(surface.snapshot());
+            }
+        }
+        self.waiting = None;
         let delegate = self.native_delegate.as_ref().ok_or_else(|| {
             UiAdapterError::Unsupported(
                 "AppKit widget lowering needs the native delegate installed first".to_string(),
@@ -781,6 +794,29 @@ impl AppKitWindowSession {
         self.widget_surface
             .as_ref()
             .map(AppKitWidgetSurface::snapshot)
+    }
+
+    /// Show what waited for a composed word, now that it is done. A field
+    /// keeps the text it has: the app has not heard of the word yet.
+    fn show_waiting(&mut self) -> Result<(), UiAdapterError> {
+        let composing = |s: &AppKitWidgetSurface| s.composing().is_some();
+        if self.waiting.is_none() || self.widget_surface.as_ref().is_some_and(composing) {
+            return Ok(());
+        }
+        let mut placements = self.waiting.take().unwrap_or_default();
+        for placement in &mut placements {
+            if matches!(placement.kind, WidgetKind::TextField | WidgetKind::TextArea) {
+                if let Ok(text) = self.widget_text(placement.widget) {
+                    placement.label = Some(text);
+                }
+            }
+        }
+        self.lower_widget_placements(&placements).map(|_| ())
+    }
+
+    /// The text field a word is being composed in.
+    pub fn composing_widget(&self) -> Option<WidgetId> {
+        self.widget_surface.as_ref()?.composing()
     }
 
     fn widget_surface(&self) -> Result<&AppKitWidgetSurface, UiAdapterError> {
@@ -965,6 +1001,7 @@ impl AppKitWindowBackend {
             event_state,
             native_delegate: None,
             widget_surface: None,
+            waiting: None,
         })
     }
 
@@ -1142,6 +1179,9 @@ pub(crate) fn set_process_identity(name: &str, icon_png: Option<&[u8]>) {
 pub(crate) fn set_process_identity(_name: &str, _icon_png: Option<&[u8]>) {}
 
 #[cfg(target_os = "macos")]
+pub(crate) use platform::{content_height, push_typed_text};
+
+#[cfg(target_os = "macos")]
 mod platform {
 
     /// Build an NSImage from the guest's RGBA bytes.
@@ -1255,6 +1295,7 @@ mod platform {
         Retained::from(control.as_ref())
     }
     use super::*;
+    use crate::composition::KeyRoute;
     use objc2::rc::{autoreleasepool, Retained};
     use objc2::runtime::{AnyObject, ProtocolObject};
     use objc2::{
@@ -1432,6 +1473,20 @@ mod platform {
                 .collect()
         }
 
+        /// The text field an input method is composing a word in now: its
+        /// editor holds text that is not typed yet.
+        pub fn composing(&self) -> Option<WidgetId> {
+            self.editable_widgets().into_iter().find(|widget| {
+                self.controls
+                    .get(widget)
+                    .and_then(|view| view.downcast_ref::<NSControl>())
+                    .and_then(|control| control.currentEditor())
+                    // SAFETY: a field editor is an NSTextView, which answers
+                    // NSTextInputClient's hasMarkedText.
+                    .is_some_and(|editor| unsafe { msg_send![&*editor, hasMarkedText] })
+            })
+        }
+
         /// Trigger a lowered button exactly as a physical click would.
         ///
         /// AppKit's `performClick:` drives the same target-action path a real
@@ -1561,6 +1616,11 @@ mod platform {
         /// Return the opaque AppKit handle attached to the shared window registry.
         pub fn native_handle(&self) -> NativeWindowHandle {
             self.native_handle
+        }
+
+        /// Let the input method compose in this window, or stop it (IC-1020).
+        pub fn set_typing(&self, spot: Option<krate_adapter_common::composition::TypingSpot>) {
+            crate::composition::set_typing(&self.window, self.id, spot);
         }
 
         /// Read current AppKit window state without draining the Krate queue.
@@ -2486,6 +2546,22 @@ mod platform {
         WINDOW_SCALES.with(|scales| scales.borrow().get(&id.get()).copied())
     }
 
+    /// Text that came from no key press: a finished word, a picked emoji.
+    pub(crate) fn push_typed_text(window: WindowId, text: String) {
+        PENDING_KEY_SAMPLES.with(|slot| {
+            slot.borrow_mut()
+                .push(krate_adapter_common::ui::RawKeySample::text_only(
+                    window, text,
+                ));
+        });
+    }
+
+    /// The height of the area the app draws in, for turning its top-down
+    /// coordinates into the window's bottom-up ones.
+    pub(crate) fn content_height(window: &NSWindow) -> f64 {
+        effective_content_rect(window).size.height
+    }
+
     pub fn take_raw_key_samples() -> Vec<krate_adapter_common::ui::RawKeySample> {
         PENDING_KEY_SAMPLES.with(|slot| slot.borrow_mut().drain(..).collect())
     }
@@ -2976,12 +3052,34 @@ mod platform {
                 }
             }
 
+            // A window typing into something hands its keys to the input
+            // method (IC-1020). While a word is composed they are all its
+            // own, before any shortcut; otherwise a menu shortcut wins, below.
+            let mut route = KeyRoute::Plain;
+            let composing = crate::composition::composing(self.id).is_some();
+            if composing || !pressed {
+                route = crate::composition::key(&self.window, self.id, event, pressed);
+                if route == KeyRoute::Taken {
+                    return true;
+                }
+            }
+
             let characters = event.charactersIgnoringModifiers();
             let characters = characters.as_deref().map(|text| text.to_string());
             let key_code = event.keyCode();
             let Some(key) = portable_key_name(key_code, characters.as_deref()) else {
                 // Unknown key: captured anyway so it cannot beep, but no
                 // sample -- there is no portable name an app could ask for.
+                // The keys that switch a Japanese keyboard are among them.
+                if pressed && !composing {
+                    route = crate::composition::key(&self.window, self.id, event, true);
+                }
+                // What a key with no name types is still typed.
+                if let KeyRoute::Typed(Some(text)) = route {
+                    if !text.chars().any(char::is_control) {
+                        push_typed_text(self.id, text);
+                    }
+                }
                 return true;
             };
             // A shortcut of the app's own menu bar chooses its item, as a
@@ -3005,6 +3103,12 @@ mod platform {
             if key == "Escape" && pressed {
                 release_pointer(self.id);
             }
+            if pressed && !composing {
+                route = crate::composition::key(&self.window, self.id, event, true);
+                if route == KeyRoute::Taken {
+                    return true;
+                }
+            }
 
             let modifiers = krate_adapter_common::ui::Modifiers {
                 shift: flags.contains(NSEventModifierFlags::Shift),
@@ -3016,6 +3120,12 @@ mod platform {
             // Printable text travels with the press, the same shape the winit
             // adapters produce, so the host's text synthesis works unchanged.
             // A Command chord types nothing: Cmd-V is a paste, not a "v".
+            // The input method's answer, when it was asked, is the text: an
+            // Option key's character, a dead key's accent on its letter.
+            let characters = match route {
+                KeyRoute::Typed(text) => text,
+                _ => characters,
+            };
             let text = if pressed && !flags.contains(NSEventModifierFlags::Command) {
                 characters.filter(|value| {
                     value.chars().next().is_some_and(|ch| {
@@ -3423,6 +3533,11 @@ mod platform {
             Vec::new()
         }
 
+        /// No native controls exist off macOS, so nothing composes in one.
+        pub fn composing(&self) -> Option<WidgetId> {
+            None
+        }
+
         /// No native controls exist off macOS, so there is nothing to tear down.
         pub fn teardown(&self) {}
 
@@ -3437,6 +3552,9 @@ mod platform {
     impl AppKitWindowPrototype {
         /// Nothing is on screen in a build that is not for a Mac.
         pub fn order_out(&self) {}
+
+        /// There is no input method to compose with off macOS.
+        pub fn set_typing(&self, _spot: Option<krate_adapter_common::composition::TypingSpot>) {}
 
         /// Full-bleed windows are only available in macOS builds; the stub
         /// reports no size change so callers queue nothing (K-117).

@@ -77,17 +77,80 @@ pub(crate) enum Stroke {
 pub(crate) struct Keystrokes {
     /// The composing word as the app's field now shows it.
     composing: String,
+    /// The app draws the word being composed itself (krate:ui/composition,
+    /// IC-1020): it is kept aside in `word` and typed once it is chosen.
+    aside: bool,
+    word: Option<String>,
+    /// What the app already took or dropped of the word the keyboard is
+    /// still composing: it is not typed a second time.
+    taken: String,
 }
 
 impl Keystrokes {
     /// A new field: nothing is being composed in it.
     pub(crate) fn reset(&mut self) {
         self.composing.clear();
+        self.word = None;
+        self.taken.clear();
+    }
+
+    /// Whether the app draws the word being composed.
+    pub(crate) fn set_aside(&mut self, aside: bool) {
+        self.aside = aside;
+        if !aside {
+            self.word = None;
+        }
+    }
+
+    /// The word kept aside for the app to draw.
+    pub(crate) fn word(&self) -> Option<&str> {
+        self.word.as_deref()
+    }
+
+    /// The app has the word, or wants none of it.
+    pub(crate) fn forget_word(&mut self) {
+        if let Some(word) = self.word.take() {
+            self.taken.push_str(&word);
+        }
     }
 
     pub(crate) fn feed(&mut self, event: ImeEvent, out: &mut Vec<Stroke>) {
+        let fresh = |taken: &str, text: String| match text.strip_prefix(taken) {
+            Some(rest) => rest.to_string(),
+            None => text,
+        };
+        // A word taken back into composing is in the app's text already, and
+        // is changed there; a new one goes aside.
+        let aside = self.aside && self.composing.is_empty();
+        match event {
+            ImeEvent::Compose(text) if aside => {
+                let text = fresh(&self.taken, text);
+                self.word = (!text.is_empty()).then_some(text);
+                return;
+            }
+            ImeEvent::Delete { before, after } if self.word.is_some() => {
+                let word = self.word.take().unwrap_or_default();
+                let count = word.chars().count();
+                let kept = count.saturating_sub(before as usize);
+                self.word = (kept > 0).then(|| word.chars().take(kept).collect());
+                let rest = (before as usize).saturating_sub(count);
+                out.extend((0..rest).map(|_| Stroke::Key("Backspace".to_string())));
+                out.extend((0..after).map(|_| Stroke::Key("Delete".to_string())));
+                return;
+            }
+            // The word is final as it stood.
+            ImeEvent::FinishCompose | ImeEvent::Key(_) => {
+                if let Some(word) = self.word.take() {
+                    rewrite("", &word, out);
+                }
+                self.taken.clear();
+            }
+            _ => {}
+        }
         match event {
             ImeEvent::Commit(text) => {
+                self.word = None;
+                let text = fresh(&std::mem::take(&mut self.taken), text);
                 let shown = std::mem::take(&mut self.composing);
                 rewrite(&shown, &text, out);
             }
@@ -229,8 +292,29 @@ mod real {
         up: false,
         strokes: Keystrokes {
             composing: String::new(),
+            aside: false,
+            word: None,
+            taken: String::new(),
         },
     });
+
+    /// Whether the app draws the word being composed itself.
+    pub fn set_aside(aside: bool) {
+        STATE.lock().expect("typing lock").strokes.set_aside(aside);
+    }
+
+    /// The word kept aside for the app in `window`.
+    pub fn word(window: WindowId) -> Option<String> {
+        let state = STATE.lock().expect("typing lock");
+        (state.window == Some(window))
+            .then(|| state.strokes.word().map(str::to_string))
+            .flatten()
+    }
+
+    /// The app has the word, or wants none of it.
+    pub fn forget_word() {
+        STATE.lock().expect("typing lock").strokes.forget_word();
+    }
 
     /// Bring the keyboard up for `window`, or put it away. True when it was
     /// asked up. `many_lines` makes its Enter key a new line, not Done.
@@ -381,6 +465,60 @@ mod tests {
     fn finishing_a_word_keeps_it_and_the_next_starts_fresh() {
         let strokes = run(&["m:ok", "f:", "m:go", "f:"]);
         assert_eq!(typed(&strokes), "okgo");
+    }
+
+    /// IC-1020: for an app that draws the word, nothing is typed until the
+    /// word is chosen, and then only the word.
+    #[test]
+    fn an_app_that_draws_the_word_gets_it_aside() {
+        let mut keys = Keystrokes::default();
+        keys.set_aside(true);
+        let feed = |keys: &mut Keystrokes, lines: &[&str]| {
+            let mut out = Vec::new();
+            for line in lines {
+                keys.feed(parse(line).expect("a line"), &mut out);
+            }
+            (typed(&out), keys.word().map(str::to_string))
+        };
+        assert_eq!(
+            feed(&mut keys, &["m:n", "m:ni", "m:nihao"]),
+            (String::new(), Some("nihao".into()))
+        );
+        assert_eq!(feed(&mut keys, &["c:你好"]), ("你好".into(), None));
+        // Finished as it stands, and by a key.
+        assert_eq!(feed(&mut keys, &["m:ok", "f:"]), ("ok".into(), None));
+        assert_eq!(feed(&mut keys, &["m:go", "k:Enter"]), ("go\n".into(), None));
+        // Shortened while it is aside: the app's own text is not touched.
+        let (text, word) = feed(&mut keys, &["m:word", "d:2,0"]);
+        assert_eq!((text.as_str(), word.as_deref()), ("", Some("wo")));
+        feed(&mut keys, &["c:wo"]);
+        // Emptied.
+        assert_eq!(feed(&mut keys, &["m:a", "m:"]), (String::new(), None));
+        // A word typed before is changed where it is.
+        let mut out = Vec::new();
+        for line in ["r:cat", "m:cart"] {
+            keys.feed(parse(line).expect("a line"), &mut out);
+        }
+        assert_eq!(out[0], Stroke::Key("Backspace".into()));
+        assert_eq!(keys.word(), None);
+    }
+
+    /// The app took the word (a click elsewhere): the keyboard, which goes
+    /// on composing it, does not type it a second time.
+    #[test]
+    fn a_word_the_app_took_is_not_typed_twice() {
+        let mut keys = Keystrokes::default();
+        keys.set_aside(true);
+        let mut out = Vec::new();
+        keys.feed(ImeEvent::Compose("hel".into()), &mut out);
+        keys.forget_word();
+        assert_eq!(keys.word(), None);
+        keys.feed(ImeEvent::Compose("hello".into()), &mut out);
+        assert_eq!(keys.word(), Some("lo"));
+        keys.feed(ImeEvent::Commit("hello".into()), &mut out);
+        assert_eq!(typed(&out), "lo");
+        keys.feed(ImeEvent::Commit("hello".into()), &mut out);
+        assert_eq!(typed(&out), "lohello", "the next word is whole");
     }
 
     #[test]

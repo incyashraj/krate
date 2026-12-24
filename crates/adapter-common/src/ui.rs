@@ -1514,6 +1514,9 @@ pub struct WidgetPlacement {
     /// a text widget the app edits itself. Painting hosts draw a caret bar at
     /// `cursor` and a wash over `[min, max)`; `None` paints a passive label.
     pub text_cursor: Option<(u32, u32)>,
+    /// The part of `label` an input method is still composing, as byte
+    /// offsets: painters underline it (IC-1020). `None` when nothing is.
+    pub composing: Option<(u32, u32)>,
     /// Clip rectangle (x, y, w, h) in logical pixels, set for widgets
     /// inside Scroll containers; painters must not draw outside it.
     pub clip: Option<(f32, f32, f32, f32)>,
@@ -1563,6 +1566,7 @@ impl Default for WidgetPlacement {
             value: None,
             selection: None,
             text_cursor: None,
+            composing: None,
             clip: None,
             x: 0.0,
             y: 0.0,
@@ -1613,6 +1617,26 @@ pub struct RawKeySample {
     pub modifiers: Modifiers,
     /// Text produced by the press after keyboard layout processing.
     pub text: Option<String>,
+}
+
+impl RawKeySample {
+    /// Text that came from no key: a word the input method finished, an
+    /// emoji picked. It has an empty key name, so the runtime delivers the
+    /// text and no key event, in order with the keys around it.
+    pub fn text_only(window: WindowId, text: impl Into<String>) -> Self {
+        Self {
+            window,
+            key: String::new(),
+            pressed: true,
+            modifiers: Modifiers::default(),
+            text: Some(text.into()),
+        }
+    }
+
+    /// Whether this carries text alone, with no key pressed.
+    pub fn is_text_only(&self) -> bool {
+        self.key.is_empty()
+    }
 }
 
 /// One raw mouse-wheel sample from a native backend, before routing.
@@ -2581,6 +2605,42 @@ pub trait UiAdapter: WindowAdapter {
     /// window. True when a keyboard is now showing. Hosts whose keyboard is
     /// a physical one have nothing to show.
     fn set_text_entry(&self, _window: WindowId, _on: bool) -> bool {
+        false
+    }
+
+    /// Let the system's input method compose words typed into a window, or
+    /// stop it (`None`), which drops a word still being composed (IC-1020).
+    ///
+    /// Only a window that is typing into something is told so: a game's held
+    /// keys must not open a list of Japanese words. Setting the same spot
+    /// again changes nothing. Hosts with no input method to ask do nothing.
+    fn set_typing(
+        &self,
+        _window: WindowId,
+        _spot: Option<crate::composition::TypingSpot>,
+    ) -> Result<(), UiAdapterError> {
+        Ok(())
+    }
+
+    /// The word being composed in a window now, for a host to draw or an app
+    /// to read. `None` when nothing is, or the system shows it itself.
+    fn composing(&self, _window: WindowId) -> Option<crate::composition::Composing> {
+        None
+    }
+
+    /// End the word being composed in a window. The word as it stood is the
+    /// caller's to deliver or drop; the input method forgets it.
+    fn end_composing(&self, _window: WindowId) {}
+
+    /// Whether this host's text fields are the system's own controls, which
+    /// compose by themselves and need nothing from Krate.
+    fn native_text_fields(&self) -> bool {
+        false
+    }
+
+    /// Whether this host shows a composing word itself when the app does not
+    /// draw it. False leaves it to the runtime to draw over the window.
+    fn shows_composing(&self) -> bool {
         false
     }
 

@@ -12,6 +12,7 @@ fn main() {
         value: None,
         selection: None,
         text_cursor: None,
+        composing: None,
         clip: None,
         role: None,
         pixels: None,

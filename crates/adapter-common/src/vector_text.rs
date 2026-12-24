@@ -930,10 +930,55 @@ fn layout_has_glyphs(layout: &Layout<()>) -> bool {
     })
 }
 
-/// Clamp a character offset to a string's character count, so a caret past the
-/// end of the text lands at the end rather than out of range.
+/// How many characters come before byte `offset`, so a caret past the end of
+/// the text lands at the end rather than out of range. The app counts in bytes
+/// (`text-cursor`), and one Japanese character is three of them.
 fn clamp_char_offset(text: &str, offset: usize) -> usize {
-    offset.min(text.chars().count())
+    text[..crate::composition::char_floor(text, offset)]
+        .chars()
+        .count()
+}
+
+/// The lines to rule under a word being composed: x, y and width in the
+/// layout's own space, one per line the word is on.
+fn composing_rules(layout: &Layout<()>, (start, end): (u32, u32)) -> Vec<(f32, f32, f32)> {
+    use parley::{Affinity, Cursor, Selection};
+    let at = |index: u32, side| Cursor::from_byte_index(layout, index as usize, side);
+    Selection::new(at(start, Affinity::Downstream), at(end, Affinity::Upstream))
+        .geometry(layout)
+        .into_iter()
+        .map(|(b, _)| (b.x0 as f32, b.y1 as f32, (b.x1 - b.x0) as f32))
+        .collect()
+}
+
+/// Where in the window the text of a drawn field stands at byte `at`: where a
+/// caret there is, and where the input method's list of choices belongs
+/// (IC-1020). Logical pixels.
+pub fn field_caret(placement: &WidgetPlacement, at: u32) -> crate::composition::CaretArea {
+    let inset = 4.0;
+    let label = placement.label.as_deref().unwrap_or("");
+    let many_lines = placement.kind == WidgetKind::TextArea;
+    TEXT_ENGINE.with(|engine| {
+        let engine = &mut *engine.borrow_mut();
+        let width = many_lines.then_some((placement.width - inset * 2.0).max(1.0));
+        // An empty field still has a line to put the caret on.
+        let shown = if label.is_empty() { "Xg" } else { label };
+        let at = if label.is_empty() { 0 } else { at as usize };
+        let layout = engine.layout_text(shown, 1.0, width);
+        let caret = parley::Cursor::from_byte_index(&layout, at, parley::Affinity::Downstream)
+            .geometry(&layout, 1.0);
+        let top = if many_lines {
+            placement.y + inset
+        } else {
+            placement.y + (placement.height - layout.height()) / 2.0
+        };
+        crate::composition::CaretArea {
+            x: (placement.x + inset + caret.x0 as f32).min(placement.x + placement.width),
+            y: (top + caret.y0 as f32).min(placement.y + placement.height),
+            width: 1.0,
+            height: (caret.y1 - caret.y0) as f32,
+        }
+    })
 }
 
 fn argb(color: u32) -> AlphaColor<vello_cpu::color::Srgb> {
@@ -1529,6 +1574,16 @@ pub fn try_paint_placements_with_holes(
                             px + inset,
                             py + inset,
                         );
+                        for (x, y, w) in placement
+                            .composing
+                            .map(|word| composing_rules(&layout, word))
+                            .unwrap_or_default()
+                        {
+                            let ink = crate::painter::theme().field_text;
+                            // On a whole row, or one line blurs into two.
+                            let (x, y) = (px + inset + x, (py + inset + y - scale).round());
+                            fill(&mut ctx, ink, x, y, w, scale.round().max(1.0));
+                        }
                     }
                     continue;
                 }
@@ -1788,6 +1843,17 @@ pub fn try_paint_placements_with_holes(
                 None => px + (pw - tw) / 2.0,
             };
             let ty = py + (ph - th) / 2.0;
+            // A word still being composed is underlined, as everywhere else on
+            // the computer (IC-1020).
+            for (x, y, w) in placement
+                .composing
+                .map(|word| composing_rules(&layout, word))
+                .unwrap_or_default()
+            {
+                // On a whole row, or one line blurs into two.
+                let y = (ty + y - scale).round();
+                fill(&mut ctx, ink, tx + x, y, w, scale.round().max(1.0));
+            }
             if draw_layout_styled(
                 &mut ctx,
                 &mut resources,
@@ -2249,6 +2315,7 @@ mod tests {
             value: None,
             selection: None,
             text_cursor: None,
+            composing: None,
             clip: None,
             x: 0.0,
             y: 0.0,
@@ -2389,6 +2456,7 @@ mod tests {
             value: None,
             selection: None,
             text_cursor: None,
+            composing: None,
             clip: None,
             x: 0.0,
             y: 0.0,
@@ -2483,6 +2551,7 @@ mod tests {
             value: None,
             selection: None,
             text_cursor: None,
+            composing: None,
             clip: None,
             x: 10.0,
             y: 10.0,
@@ -2545,6 +2614,7 @@ mod tests {
             value: None,
             selection: None,
             text_cursor: None,
+            composing: None,
             clip: None,
             x: 0.0,
             y: 0.0,
@@ -2598,6 +2668,7 @@ mod tests {
             value: None,
             selection: None,
             text_cursor: None,
+            composing: None,
             clip: None,
             x: 10.0,
             y: 10.0,
@@ -2663,6 +2734,7 @@ mod text_area_tests {
             value: None,
             selection: None,
             text_cursor: None,
+            composing: None,
             clip: None,
             x: 0.0,
             y: 0.0,
@@ -2674,6 +2746,94 @@ mod text_area_tests {
             text: None,
             r#box: None,
         }
+    }
+
+    fn painted(placement: &WidgetPlacement, w: u32, h: u32) -> Option<Vec<u32>> {
+        let mut buffer = vec![0u32; (w * h) as usize];
+        try_paint_placements(
+            &mut buffer,
+            w,
+            h,
+            1.0,
+            std::slice::from_ref(placement),
+            PaintInteraction::default(),
+        )
+        .then_some(buffer)
+    }
+
+    /// The longest solid run of text ink on any row, and that row: a rule
+    /// under a word is far longer than any stroke of a letter.
+    fn longest_rule(buffer: &[u32], w: u32) -> (usize, usize) {
+        let ink = crate::painter::theme().field_text;
+        let mut best = (0, 0);
+        for (y, row) in buffer.chunks(w as usize).enumerate() {
+            let mut run = 0;
+            for px in row {
+                run = if *px == ink { run + 1 } else { 0 };
+                best = best.max((run, y));
+            }
+        }
+        best
+    }
+
+    /// IC-1020: only the word being composed is underlined, in a one-line
+    /// field and in a text area, on each line it wraps over.
+    #[test]
+    fn a_word_being_composed_is_underlined() {
+        for kind in [WidgetKind::TextField, WidgetKind::TextArea] {
+            let mut field = area("note nihongo", 300.0, 60.0);
+            field.kind = kind;
+            let Some(plain) = painted(&field, 300, 60) else {
+                eprintln!("skipping: no usable system fonts on this host");
+                return;
+            };
+            field.composing = Some((5, 12));
+            let shown = painted(&field, 300, 60).expect("painted");
+            let (before, _) = longest_rule(&plain, 300);
+            let (after, row) = longest_rule(&shown, 300);
+            assert!(before < 12, "{kind:?}: no rule without a word: {before}");
+            let word = TEXT_ENGINE.with(|engine| {
+                engine
+                    .borrow_mut()
+                    .layout_text("nihongo", 1.0, None)
+                    .width()
+            });
+            assert!(
+                (after as f32 - word).abs() < 6.0,
+                "{kind:?}: the rule is the word's width: {after} against {word}"
+            );
+            // It sits under the letters and starts at the word, not the line.
+            let caret = field_caret(&field, 5);
+            let start = shown[row * 300..]
+                .iter()
+                .position(|px| *px == crate::painter::theme().field_text)
+                .expect("ink") as f32;
+            assert!((start - caret.x).abs() < 3.0, "{start} against {caret:?}");
+            assert!((row as f32 - (caret.y + caret.height)).abs() < 4.0);
+        }
+    }
+
+    /// `text-cursor` counts bytes, and a Japanese character is three: the
+    /// caret after two of them stood at the end of the text.
+    #[test]
+    fn a_caret_counts_bytes_not_characters() {
+        assert_eq!(clamp_char_offset("日本語", 6), 2);
+        assert_eq!(clamp_char_offset("日本語", 7), 2);
+        assert_eq!(clamp_char_offset("日本語", 99), 3);
+        assert_eq!(clamp_char_offset("hello", 3), 3);
+    }
+
+    /// The list of choices opens beside the word: further along for a later
+    /// character, on the next line for a word wrapped onto it.
+    #[test]
+    fn a_fields_caret_follows_its_text() {
+        let field = area("one two three four five six", 80.0, 200.0);
+        let (first, later) = (field_caret(&field, 0), field_caret(&field, 3));
+        assert!(later.x > first.x && later.y == first.y);
+        let last = field_caret(&field, 27);
+        assert!(last.y > first.y, "{last:?} wrapped below {first:?}");
+        let empty = field_caret(&area("", 80.0, 200.0), 0);
+        assert!(empty.height > 4.0 && empty.x < 10.0, "{empty:?}");
     }
 
     /// Count bands of text rows. A wrapped paragraph occupies several bands

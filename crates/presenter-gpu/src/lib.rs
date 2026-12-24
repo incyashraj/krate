@@ -334,6 +334,24 @@ pub fn build_scene(
                         py + (ph - layout.height()) / 2.0
                     };
                     draw_layout(&mut scene, &layout, COLOR_FIELD_TEXT, px + inset, ly);
+                    // A word still being composed is underlined (IC-1020).
+                    if let Some((start, end)) = placement.composing {
+                        use parley::{Affinity, Cursor, Selection};
+                        let word = Selection::new(
+                            Cursor::from_byte_index(&layout, start as usize, Affinity::Downstream),
+                            Cursor::from_byte_index(&layout, end as usize, Affinity::Upstream),
+                        );
+                        for (b, _) in word.geometry(&layout) {
+                            let rule = (
+                                px + inset + b.x0 as f32,
+                                // On a whole row, or one line blurs into two.
+                                (ly + b.y1 as f32 - scale).round(),
+                                (b.x1 - b.x0) as f32,
+                                scale.round().max(1.0),
+                            );
+                            fill_clipped(&mut scene, COLOR_FIELD_TEXT, rule, clip);
+                        }
+                    }
                 }
             }
             WidgetKind::Slider | WidgetKind::Progress => {

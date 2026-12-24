@@ -594,6 +594,23 @@ pub fn paint_placements_bitmap(
                     theme().field_text,
                     label,
                 );
+                if let Some((start, end)) = placement.composing {
+                    let cell = drawtext::text_width("x", text_scale).max(1) as f32;
+                    let chars = |to: u32| {
+                        label[..crate::composition::char_floor(label, to as usize)]
+                            .chars()
+                            .count() as f32
+                    };
+                    let rule = (
+                        px + 4.0 * scale + chars(start) * cell,
+                        py + (ph + th) / 2.0,
+                        (chars(end) - chars(start)) * cell,
+                        scale.max(1.0),
+                    );
+                    if let Some(clipped) = clip_fill(rule) {
+                        fill_rect(buffer, width, height, clipped, theme().field_text)
+                    };
+                }
             }
             WidgetKind::TextArea => {
                 if let Some(clipped) = clip_fill((px, py, pw, ph)) {
@@ -619,13 +636,31 @@ pub fn paint_placements_bitmap(
 
                 // Selection and caret ride on the same fixed-cell grid the text
                 // wraps on, so an offset in characters maps straight to a cell.
-                // The app reports byte offsets, which equal character offsets
-                // for the ASCII the drawn path accepts. Paint the selection wash
-                // first so the glyphs land on top of it.
+                // The app reports byte offsets; a character is one cell however
+                // many bytes it takes. Paint the selection wash first so the
+                // glyphs land on top of it.
+                let chars = |to: u32| {
+                    label[..crate::composition::char_floor(label, to as usize)]
+                        .chars()
+                        .count()
+                };
+                if let Some((start, end)) = placement.composing {
+                    for offset in chars(start)..chars(end) {
+                        let row = offset / per_line;
+                        let rule = (
+                            origin_x + (offset - row * per_line) as f32 * cell,
+                            origin_y + row as f32 * line_h + th,
+                            cell,
+                            scale.max(1.0),
+                        );
+                        if let Some(clipped) = clip_fill(rule) {
+                            fill_rect(buffer, width, height, clipped, theme().field_text)
+                        };
+                    }
+                }
                 if let Some((cursor, anchor)) = placement.text_cursor {
-                    let glyphs = label.chars().count();
-                    let cursor = (cursor as usize).min(glyphs);
-                    let anchor = (anchor as usize).min(glyphs);
+                    let cursor = chars(cursor);
+                    let anchor = chars(anchor);
                     let (sel_start, sel_end) = (cursor.min(anchor), cursor.max(anchor));
 
                     let cell_rect = |offset: usize| -> (f32, f32) {
@@ -1015,6 +1050,7 @@ mod tests {
             value: None,
             selection: None,
             text_cursor: None,
+            composing: None,
             clip: None,
             x,
             y,

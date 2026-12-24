@@ -81,6 +81,8 @@ mod real {
         fingers: BTreeMap<u64, krate_adapter_common::ui::FingerTracker>,
         pointer_samples: Vec<RawPointerSample>,
         key_samples: Vec<RawKeySample>,
+        /// The word an input method is composing, by Krate window (IC-1020).
+        composing: std::collections::BTreeMap<u64, krate_adapter_common::composition::Composing>,
         wheel_samples: Vec<RawWheelSample>,
         modifiers: Modifiers,
     }
@@ -819,9 +821,14 @@ mod real {
                     };
                     None
                 }
+                WindowEvent::Ime(ime) => {
+                    take_ime(&mut self.composing, &mut self.key_samples, krate, ime);
+                    None
+                }
                 WindowEvent::KeyboardInput { event, .. } => {
-                    if let Some(key) = key_name(&event.logical_key) {
-                        let pressed = event.state == winit::event::ElementState::Pressed;
+                    let pressed = event.state == winit::event::ElementState::Pressed;
+                    let kept = pressed && key_is_the_words(&self.composing, krate);
+                    if let Some(key) = key_name(&event.logical_key).filter(|_| !kept) {
                         // Text comes from the platform's layout processing;
                         // only presses produce it, and control characters
                         // (Enter, Backspace) travel as key names instead.
@@ -1135,6 +1142,106 @@ mod real {
         })
     }
 
+    /// Whether a key pressed now belongs to a word being composed: it picks,
+    /// extends or ends the word. The systems keep such keys already; this
+    /// holds for one that does not.
+    fn key_is_the_words(
+        composing: &std::collections::BTreeMap<u64, krate_adapter_common::composition::Composing>,
+        window: WindowId,
+    ) -> bool {
+        composing.contains_key(&window.get())
+    }
+
+    /// What an input method did: the word it is composing, or finished text.
+    ///
+    /// Finished text is typed like any other, in order with the keys around
+    /// it, and carries no key of its own (IC-1020).
+    fn take_ime(
+        composing: &mut std::collections::BTreeMap<
+            u64,
+            krate_adapter_common::composition::Composing,
+        >,
+        samples: &mut Vec<RawKeySample>,
+        window: WindowId,
+        ime: winit::event::Ime,
+    ) {
+        use krate_adapter_common::composition::Composing;
+        use winit::event::Ime;
+        let word = match ime {
+            Ime::Preedit(text, chosen) => {
+                let (start, end) = chosen.unwrap_or((text.len(), text.len()));
+                Composing::new(text, start, end)
+            }
+            Ime::Commit(text) => {
+                // Control characters travel as key names, never as text.
+                if !text.is_empty() && !text.chars().any(char::is_control) {
+                    samples.push(RawKeySample::text_only(window, text));
+                }
+                None
+            }
+            Ime::Enabled | Ime::Disabled => None,
+        };
+        match word {
+            Some(word) => composing.insert(window.get(), word),
+            None => composing.remove(&window.get()),
+        };
+    }
+
+    /// Let the input method compose in a window, with its list of choices at
+    /// the caret, or stop it. Off until asked: winit gives a window's keys to
+    /// the input method only while it is on.
+    pub fn set_typing(
+        id: WindowId,
+        spot: Option<krate_adapter_common::composition::TypingSpot>,
+    ) -> Result<(), UiAdapterError> {
+        with_tracked(id, |tracked| {
+            tracked.window.set_ime_allowed(spot.is_some());
+            if let Some(caret) = spot.and_then(|spot| spot.caret) {
+                tracked.window.set_ime_cursor_area(
+                    winit::dpi::LogicalPosition::new(f64::from(caret.x), f64::from(caret.y)),
+                    winit::dpi::LogicalSize::new(
+                        f64::from(caret.width.max(1.0)),
+                        f64::from(caret.height.max(1.0)),
+                    ),
+                );
+            }
+        })?;
+        if spot.is_none() {
+            forget_composing(id);
+        }
+        Ok(())
+    }
+
+    /// The word being composed in a window.
+    pub fn composing(id: WindowId) -> Option<krate_adapter_common::composition::Composing> {
+        WINIT_HOST.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .and_then(|host| host.app.composing.get(&id.get()).cloned())
+        })
+    }
+
+    /// Make the input method drop its word. Turning it off and on again is
+    /// the one way winit has.
+    pub fn end_composing(id: WindowId) {
+        if composing(id).is_none() {
+            return;
+        }
+        forget_composing(id);
+        let _ = with_tracked(id, |tracked| {
+            tracked.window.set_ime_allowed(false);
+            tracked.window.set_ime_allowed(true);
+        });
+    }
+
+    fn forget_composing(id: WindowId) {
+        WINIT_HOST.with(|slot| {
+            if let Some(host) = slot.borrow_mut().as_mut() {
+                host.app.composing.remove(&id.get());
+            }
+        });
+    }
+
     fn with_tracked<T>(
         krate: WindowId,
         f: impl FnOnce(&TrackedWindow) -> T,
@@ -1378,6 +1485,41 @@ mod real {
     #[cfg(test)]
     mod tests {
         use super::key_name;
+
+        /// IC-1020: a word being composed is not typed; the finished one is,
+        /// once, with no key; and an emptied one is gone.
+        #[test]
+        fn an_input_methods_word_is_composed_then_typed() {
+            use krate_adapter_common::ui::{DraftWindowRegistry, WindowOptions, WindowSize};
+            use winit::event::Ime;
+            let size = WindowSize::new(300, 200).expect("size");
+            let options = WindowOptions::new("Typing", size).expect("options");
+            let window = DraftWindowRegistry::default().create_window(options);
+            let mut composing = std::collections::BTreeMap::new();
+            let mut samples = Vec::new();
+            let mut ime = |event| {
+                super::take_ime(&mut composing, &mut samples, window, event);
+                let word = composing.get(&window.get()).cloned();
+                assert_eq!(super::key_is_the_words(&composing, window), word.is_some());
+                (word, samples.clone())
+            };
+            ime(Ime::Enabled);
+            let (word, typed) = ime(Ime::Preedit("にほ".into(), Some((3, 6))));
+            let word = word.expect("a word");
+            assert_eq!((word.text.as_str(), word.start, word.end), ("にほ", 3, 6));
+            assert!(typed.is_empty(), "a word being composed is not typed");
+            // winit empties the word before it gives the finished one.
+            assert_eq!(ime(Ime::Preedit(String::new(), None)).0, None);
+            let (word, typed) = ime(Ime::Commit("日本".into()));
+            assert_eq!(word, None);
+            assert_eq!(typed.len(), 1);
+            assert!(typed[0].is_text_only());
+            assert_eq!(typed[0].text.as_deref(), Some("日本"));
+            // Losing the input method drops the word, not the text before it.
+            ime(Ime::Preedit("x".into(), None));
+            let (word, typed) = ime(Ime::Disabled);
+            assert_eq!((word, typed.len()), (None, 1));
+        }
         use winit::keyboard::{Key, NamedKey, SmolStr};
 
         #[test]
@@ -1521,6 +1663,22 @@ mod stub {
             Ok(())
         }
     }
+
+    /// Winit windows are only available in Windows builds.
+    pub fn set_typing(
+        _id: WindowId,
+        _spot: Option<krate_adapter_common::composition::TypingSpot>,
+    ) -> Result<(), UiAdapterError> {
+        Ok(())
+    }
+
+    /// Winit windows are only available in Windows builds.
+    pub fn composing(_id: WindowId) -> Option<krate_adapter_common::composition::Composing> {
+        None
+    }
+
+    /// Winit windows are only available in Windows builds.
+    pub fn end_composing(_id: WindowId) {}
 
     /// Winit windows are only available in Windows builds.
     pub fn drain_key_samples() -> Vec<RawKeySample> {

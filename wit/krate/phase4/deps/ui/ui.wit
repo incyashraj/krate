@@ -1096,6 +1096,47 @@ interface text-entry {
   stop: func(window: u64);
 }
 
+/// Words typed through an input method, for apps that draw their own text.
+///
+/// Japanese, Chinese and Korean are typed in two steps: the person types the
+/// sound, sees the word underlined at the caret, and picks the characters. An
+/// accent typed before its letter works the same way. It happens only while
+/// `text-entry` is started. Say where the caret is with `set-caret`, ask for
+/// the word with `composing` after every event, and draw it underlined at the
+/// caret. The finished word arrives as `text-input`, like any typing.
+///
+/// There is no event for a word that changed: once the app has called
+/// `set-caret`, `events.wait` returns none early when it does. While a word
+/// is being composed its keys go to the input method, not to the app. An app
+/// built from the widget tree never needs this: its text fields show the word
+/// themselves. An app that starts `text-entry` and never calls `set-caret`
+/// still types these languages, with the word shown at the foot of its window.
+interface composition {
+  /// A word being composed. It is not in the text yet.
+  record composing-text {
+    /// The word as it stands, to draw underlined at the caret.
+    text: string,
+    /// Where the part being chosen starts, in bytes of `text`: draw that part
+    /// with a thicker line.
+    start: u32,
+    /// Where that part ends, in bytes. Equal to `start` when there is only a
+    /// caret.
+    end: u32,
+  }
+
+  /// Say where the caret is in a window the app owns, in the coordinates it
+  /// draws in: the system's list of choices opens there. It also says that
+  /// this app draws the word itself, until `text-entry.stop`.
+  set-caret: func(window: u64, x: f32, y: f32, width: f32, height: f32);
+  /// The word being composed now, or none.
+  composing: func(window: u64) -> option<composing-text>;
+  /// Take the word as it stands and end it: call it when the person clicks
+  /// somewhere else, and before `text-entry.stop`, and put what it returns
+  /// into the text at the caret. No `text-input` comes for it. Empty when no
+  /// word was being composed.
+  finish: func(window: u64) -> string;
+}
+
 /// The fingers on a touch screen, asked about the way a game asks about keys.
 ///
 /// A phone has no mouse and many fingers: a game moves with one thumb, aims

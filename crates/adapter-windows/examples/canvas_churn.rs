@@ -88,6 +88,7 @@ impl ApplicationHandler for App {
                     value: None,
                     selection: None,
                     text_cursor: None,
+                    composing: None,
                     text: None,
                     r#box: None,
                     clip: None,

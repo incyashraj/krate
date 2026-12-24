@@ -214,6 +214,12 @@ pub struct TaskStep {
     /// Type this text, one key per character, into whatever has focus.
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
     pub type_text: Option<String>,
+    /// The word an input method is composing where the person types, shown
+    /// underlined and not typed yet: "にほん" and then `type = "日本"` is a
+    /// Japanese word typed as a person types it (IC-1020). Empty drops the
+    /// word, as Escape does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compose: Option<String>,
     /// Let the app work for this long before the next step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_ms: Option<u64>,
@@ -296,6 +302,7 @@ impl TaskStep {
             self.paste.is_some(),
             self.pick.is_some(),
             self.type_text.is_some(),
+            self.compose.is_some(),
             self.wait_ms.is_some(),
             self.expect_text.is_some(),
             self.expect_no_text.is_some(),
@@ -352,7 +359,7 @@ impl TaskStep {
         }
         match set {
             1 => Ok(()),
-            0 => Err("a step must do one thing: click, click_at, double_click_at, drag, hold, scroll, pad, stick, look, key, paste, pick, type, wait_ms, shoot, expect_text, expect_no_text, expect_stored, expect_notified or expect_requested".to_string()),
+            0 => Err("a step must do one thing: click, click_at, double_click_at, drag, hold, scroll, pad, stick, look, key, paste, pick, type, compose, wait_ms, shoot, expect_text, expect_no_text, expect_stored, expect_notified or expect_requested".to_string()),
             _ => Err(format!("a step does one thing, this one does {set}: {}", self.describe())),
         }
     }
@@ -399,6 +406,9 @@ impl TaskStep {
         }
         if let Some(t) = &self.type_text {
             return format!("type {t:?}");
+        }
+        if let Some(t) = &self.compose {
+            return format!("compose {t:?}");
         }
         if let Some(ms) = self.wait_ms {
             return format!("wait {ms} ms");

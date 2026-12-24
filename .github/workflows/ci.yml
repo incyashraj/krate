@@ -1066,6 +1066,9 @@ jobs:
           # name apps hard-code. No accessibility permission: it is our own
           # queue, not synthesized global input.
           cargo run -p krate-adapter-macos --example key_capture_probe
+          # Words typed through an input method (IC-1020): composed, typed
+          # once, and plain typing, repeats and shortcuts unchanged.
+          cargo run -p krate-adapter-macos --example composition_probe
 
       - name: Run Windows winit native window proof
         if: matrix.os == 'windows-2022'

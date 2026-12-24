@@ -9,6 +9,7 @@
 //! The `gfx` and `menu` surfaces return honest `unsupported` errors until
 //! their runtimes exist.
 
+use krate_adapter_common::composition::{CaretArea, Composing, TypingSpot};
 use krate_adapter_common::ui::{
     ImagePixels, Modifiers, PointerButton, Theme, UiAdapterError, UiEvent, WidgetId, WidgetKind,
     WidgetNode, WidgetPlacement, WidgetStyle, WindowBackendKind, WindowId, WindowOptions,
@@ -61,6 +62,29 @@ fn float_size(width: u32, height: u32) -> (u32, u32) {
     }
     let h = (360.0 * height as f32 / width as f32).round() as u32;
     (360, h.clamp(120, 640))
+}
+
+/// Where typing goes in each window, and the word an input method is
+/// composing there (IC-1020).
+#[derive(Default)]
+struct Typing {
+    /// Windows whose app draws its own text and is typing now
+    /// (`text-entry.start`), with the widget focused when it began: the
+    /// typing is the app's until a field takes the focus after that.
+    on: std::collections::BTreeMap<WindowId, Option<WidgetId>>,
+    /// Where such an app says its caret is, in the window. An app that says
+    /// draws the composing word itself.
+    app_caret: std::collections::BTreeMap<WindowId, CaretArea>,
+    /// The focused text field Krate draws, and where its caret is.
+    field: std::collections::BTreeMap<WindowId, (WidgetId, CaretArea)>,
+    /// What the adapter was last told, so it is told only of changes.
+    told: std::collections::BTreeMap<WindowId, TypingSpot>,
+    /// The word last seen, so a change is noticed once.
+    seen: std::collections::BTreeMap<WindowId, Composing>,
+    /// A word a task step is composing: a headless run has no input method.
+    scripted: Option<(WindowId, Composing)>,
+    /// The word changed in a window whose app draws it: its `wait` returns.
+    wake: bool,
 }
 
 /// The largest rect of the picture's shape inside a `cw` x `ch` canvas,
@@ -427,6 +451,9 @@ pub struct Phase3GuiHost {
     /// the same drain as a real wheel: a scroll container under it moves
     /// host-side and the app gets its `Wheel` (K-1513).
     task_wheels: std::cell::RefCell<Vec<krate_adapter_common::ui::RawWheelSample>>,
+    /// What each window types into, and the word being composed there
+    /// (IC-1020).
+    typing: std::cell::RefCell<Typing>,
     /// When the person last pressed their own copy or cut keystroke: for a
     /// moment after it the app may put text on the clipboard once without
     /// `ui.clipboard:write`, as a browser allows during a keystroke (K-1190).
@@ -885,6 +912,7 @@ impl Phase3GuiHost {
             held_keys: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             task_keys: std::cell::RefCell::new(Vec::new()),
             task_wheels: std::cell::RefCell::new(Vec::new()),
+            typing: Default::default(),
             copy_keystroke: std::cell::Cell::new(None),
             scenes: std::cell::RefCell::new(std::collections::BTreeMap::new()),
             gpu: Default::default(),
@@ -3390,8 +3418,9 @@ impl Phase3GuiHost {
                 return;
             };
             [true, false].iter().all(|&pressed| {
-                dispatcher
-                    .route_pointer_event(crate::phase3_ui::PointerRouteRequest {
+                self.press(
+                    &dispatcher,
+                    crate::phase3_ui::PointerRouteRequest {
                         window,
                         viewport,
                         x,
@@ -3399,8 +3428,9 @@ impl Phase3GuiHost {
                         button: Some(press_button),
                         pressed,
                         modifiers: Default::default(),
-                    })
-                    .is_ok()
+                    },
+                )
+                .is_ok()
             })
         } else if let Some(Ok((fx, fy))) = step.click_point() {
             let Ok(Some(record)) = dispatcher.window(window) else {
@@ -3415,8 +3445,9 @@ impl Phase3GuiHost {
                 eprintln!("krate-check: task {name:?} step {number}: pressing the window at {x:.1},{y:.1}");
             }
             [true, false].iter().all(|&pressed| {
-                dispatcher
-                    .route_pointer_event(crate::phase3_ui::PointerRouteRequest {
+                self.press(
+                    &dispatcher,
+                    crate::phase3_ui::PointerRouteRequest {
                         window,
                         viewport,
                         x,
@@ -3424,8 +3455,9 @@ impl Phase3GuiHost {
                         button: Some(press_button),
                         pressed,
                         modifiers: Default::default(),
-                    })
-                    .is_ok()
+                    },
+                )
+                .is_ok()
             })
         } else if let Some(Ok((fx, fy))) = step.double_point() {
             // Two presses at one point with nothing between them: as fast
@@ -3442,8 +3474,9 @@ impl Phase3GuiHost {
                 eprintln!("krate-check: task {name:?} step {number}: double-pressing the window at {x:.1},{y:.1}");
             }
             [true, false, true, false].iter().all(|&pressed| {
-                dispatcher
-                    .route_pointer_event(crate::phase3_ui::PointerRouteRequest {
+                self.press(
+                    &dispatcher,
+                    crate::phase3_ui::PointerRouteRequest {
                         window,
                         viewport,
                         x,
@@ -3451,8 +3484,9 @@ impl Phase3GuiHost {
                         button: Some(press_button),
                         pressed,
                         modifiers: Default::default(),
-                    })
-                    .is_ok()
+                    },
+                )
+                .is_ok()
             })
         } else if let Some(Ok(((ax, ay), (bx, by)))) = step.drag_points() {
             // Press, move in steps with the button held, let go (K-1362).
@@ -3472,8 +3506,9 @@ impl Phase3GuiHost {
                          y: f32,
                          button: Option<krate_adapter_common::ui::PointerButton>,
                          pressed: bool| {
-                dispatcher
-                    .route_pointer_event(crate::phase3_ui::PointerRouteRequest {
+                self.press(
+                    &dispatcher,
+                    crate::phase3_ui::PointerRouteRequest {
                         window,
                         viewport,
                         x,
@@ -3481,8 +3516,9 @@ impl Phase3GuiHost {
                         button,
                         pressed,
                         modifiers: Default::default(),
-                    })
-                    .is_ok()
+                    },
+                )
+                .is_ok()
             };
             route(x0, y0, Some(press_button), true)
                 && (1..=STEPS).all(|i| {
@@ -3574,10 +3610,21 @@ impl Phase3GuiHost {
                 }
                 _ => false,
             }
+        } else if let Some(text) = &step.compose {
+            // An input method's word, not typed yet: only where something is
+            // being typed into, as on a real screen.
+            let typing_here = self.typing.borrow().told.contains_key(&window)
+                || self.typing.borrow().on.contains_key(&window)
+                || self.drawn_field(window).is_some();
+            let word = Composing::new(text.clone(), text.len(), text.len());
+            self.typing.borrow_mut().scripted = word.map(|word| (window, word));
+            typing_here
         } else if let Some(text) = &step.type_text {
             // Typed text is a text-input event, the way a host delivers it,
             // not one key event per character: an app reads its text field
-            // from `Event::TextInput`, and a key named "a" is a key.
+            // from `Event::TextInput`, and a key named "a" is a key. It takes
+            // the place of a word being composed, as the chosen word does.
+            self.typing.borrow_mut().scripted = None;
             dispatcher
                 .route_text_input(crate::phase3_ui::TextInputRouteRequest {
                     window,
@@ -3857,6 +3904,7 @@ impl Phase3GuiHost {
         };
         self.dispatcher()
             .lower_widget_placements(window, &placements)?;
+        self.note_field_caret(window, &placements);
         Ok(())
     }
 
@@ -3933,7 +3981,7 @@ impl Phase3GuiHost {
         // (krate-lowering, IC-956), so the two cannot drift.
         let offsets = self.scroll_offsets.borrow();
         let images = self.images.borrow();
-        let placements = krate_lowering::placements(
+        let mut placements = krate_lowering::placements(
             &tree,
             &layout,
             |scroll| offsets.get(&(window, scroll)).copied().unwrap_or(0.0),
@@ -3941,8 +3989,252 @@ impl Phase3GuiHost {
         );
         drop(images);
         drop(offsets);
+        self.show_composing(window, record.size, &mut placements);
 
         Ok(Some((record.size, placements)))
+    }
+
+    /// The word being composed in a window: the input method's, or a task
+    /// step's.
+    pub(crate) fn composing_word(&self, window: WindowId) -> Option<Composing> {
+        if let Some((at, word)) = &self.typing.borrow().scripted {
+            if *at == window {
+                return Some(word.clone());
+            }
+        }
+        self.dispatcher().composing(window)
+    }
+
+    /// The focused text field, where Krate draws it: a system control
+    /// composes by itself.
+    fn drawn_field(&self, window: WindowId) -> Option<WidgetId> {
+        let dispatcher = self.dispatcher();
+        if dispatcher.native_text_fields() {
+            return None;
+        }
+        let focused = dispatcher.focused_widget(window).ok().flatten()?;
+        if self.typing.borrow().on.get(&window) == Some(&Some(focused)) {
+            return None;
+        }
+        let tree = dispatcher.widget_tree(window).ok().flatten()?;
+        matches!(
+            tree.node(focused)?.kind,
+            WidgetKind::TextField | WidgetKind::TextArea
+        )
+        .then_some(focused)
+    }
+
+    /// Put the word being composed into what the window shows: inside the
+    /// focused field at its caret, or, for an app that types into its own
+    /// drawing and does not show the word, on a small field at the window's
+    /// foot. An app that asks for the word draws it and gets neither.
+    fn show_composing(
+        &self,
+        window: WindowId,
+        size: WindowSize,
+        placements: &mut Vec<WidgetPlacement>,
+    ) {
+        let Some(word) = self.composing_word(window) else {
+            return;
+        };
+        if let Some(field) = self.drawn_field(window) {
+            if let Some(shown) = placements.iter_mut().find(|p| p.widget == field) {
+                let label = shown.label.take().unwrap_or_default();
+                let caret = shown.text_cursor.map(|(caret, _)| caret);
+                let (text, range) = krate_adapter_common::composition::splice(&label, caret, &word);
+                shown.label = Some(text);
+                shown.composing = Some(range);
+                if shown.text_cursor.is_some() {
+                    let caret = range.0 + word.end;
+                    shown.text_cursor = Some((caret, caret));
+                }
+            }
+            return;
+        }
+        let drawn_elsewhere = {
+            let typing = self.typing.borrow();
+            !typing.on.contains_key(&window) || typing.app_caret.contains_key(&window)
+        };
+        let Ok(widget) = WidgetId::new(u64::MAX) else {
+            return;
+        };
+        if drawn_elsewhere || self.dispatcher().shows_composing() {
+            return;
+        }
+        let mut foot = WidgetPlacement {
+            widget,
+            kind: WidgetKind::TextField,
+            composing: Some((0, word.text.len() as u32)),
+            label: Some(word.text),
+            x: 12.0,
+            y: size.height as f32 - 44.0,
+            width: size.width as f32,
+            height: 32.0,
+            ..Default::default()
+        };
+        let end = foot.label.as_deref().unwrap_or("").len() as u32;
+        let text = krate_adapter_common::vector_text::field_caret(&foot, end);
+        foot.width = (text.x - foot.x + 8.0).min(size.width as f32 - 24.0);
+        placements.push(foot);
+    }
+
+    /// Remember where the focused field's caret is, for the input method's
+    /// list of choices.
+    fn note_field_caret(&self, window: WindowId, placements: &[WidgetPlacement]) {
+        let caret = self.drawn_field(window).and_then(|field| {
+            let shown = placements.iter().find(|p| p.widget == field)?;
+            let at = match (shown.composing, shown.text_cursor) {
+                (Some((start, _)), _) => start,
+                (None, Some((caret, _))) => caret,
+                (None, None) => shown.label.as_deref().unwrap_or("").len() as u32,
+            };
+            let caret = krate_adapter_common::vector_text::field_caret(shown, at);
+            Some((field, caret))
+        });
+        let mut typing = self.typing.borrow_mut();
+        match caret {
+            Some(caret) => typing.field.insert(window, caret),
+            None => typing.field.remove(&window),
+        };
+    }
+
+    /// Tell the adapter what each window types into, when that changed, and
+    /// notice a word that changed: a drawn field is lowered again with it,
+    /// and an app that draws it is woken.
+    fn follow_typing(&self, dispatcher: &Phase3UiDispatcher<'_>) {
+        for window in self.windows.iter().copied() {
+            let field = self.drawn_field(window);
+            if field != self.typing.borrow().field.get(&window).map(|(id, _)| *id) {
+                if let Ok(Some((_, placements))) = self.window_placements(window) {
+                    self.note_field_caret(window, &placements);
+                }
+            }
+            let spot = {
+                let typing = self.typing.borrow();
+                if field.is_some() {
+                    Some(TypingSpot {
+                        caret: typing.field.get(&window).map(|(_, caret)| *caret),
+                        drawn_by_app: false,
+                    })
+                } else if typing.on.contains_key(&window) {
+                    let caret = typing.app_caret.get(&window).copied();
+                    Some(TypingSpot {
+                        caret,
+                        drawn_by_app: caret.is_some(),
+                    })
+                } else {
+                    None
+                }
+            };
+            if spot != self.typing.borrow().told.get(&window).copied() {
+                dispatcher.set_typing(window, spot);
+                let mut typing = self.typing.borrow_mut();
+                match spot {
+                    Some(spot) => typing.told.insert(window, spot),
+                    None => typing.told.remove(&window),
+                };
+            }
+            let word = self.composing_word(window);
+            if word.as_ref() != self.typing.borrow().seen.get(&window) {
+                let app_draws = {
+                    let mut typing = self.typing.borrow_mut();
+                    match word {
+                        Some(word) => typing.seen.insert(window, word),
+                        None => typing.seen.remove(&window),
+                    };
+                    field.is_none() && typing.app_caret.contains_key(&window)
+                };
+                if app_draws {
+                    self.typing.borrow_mut().wake = true;
+                } else if !dispatcher.shows_composing() {
+                    self.tree_changed(window);
+                }
+            }
+        }
+    }
+
+    /// Whether a word an app draws changed since it last looked.
+    fn take_composing_wake(&self) -> bool {
+        std::mem::take(&mut self.typing.borrow_mut().wake)
+    }
+
+    /// Take the word being composed as it stands, and make the input method
+    /// forget it.
+    pub(crate) fn take_composing(&self, window: WindowId) -> Option<String> {
+        let word = self.composing_word(window)?;
+        self.typing.borrow_mut().scripted = None;
+        self.dispatcher().end_composing(window);
+        Some(word.text)
+    }
+
+    /// Type the word being composed as it stands, into what has focus: the
+    /// person pressed somewhere else. An app that draws the word takes it
+    /// itself.
+    fn type_composing(&self, window: WindowId) {
+        if self.typing.borrow().app_caret.contains_key(&window)
+            && self.drawn_field(window).is_none()
+        {
+            return;
+        }
+        let Some(word) = self.take_composing(window) else {
+            return;
+        };
+        let dispatcher = self.dispatcher();
+        let focused = dispatcher.focused_widget(window).ok().flatten();
+        if let Ok(event) = krate_adapter_common::ui::TextInputEvent::new(window, focused, word) {
+            let _ = dispatcher.queue_text_input(event);
+        }
+    }
+
+    /// Send the app a press or a release, for a person's pointer and for a
+    /// task's alike. A press ends the word being composed where it stands,
+    /// before the app hears of it and may move the caret; and a press on
+    /// something typed into moves the keyboard there (click to focus).
+    fn press(
+        &self,
+        dispatcher: &Phase3UiDispatcher<'_>,
+        request: crate::phase3_ui::PointerRouteRequest,
+    ) -> Result<(), UiDispatchError> {
+        let (window, pressed) = (request.window, request.pressed);
+        if pressed {
+            self.type_composing(window);
+        }
+        let Some(widget) = dispatcher.route_pointer_event(request)? else {
+            return Ok(());
+        };
+        let Some(tree) = dispatcher.widget_tree(window)? else {
+            return Ok(());
+        };
+        let focusable = tree
+            .node(widget)
+            .is_some_and(|node| press_focuses(node.kind));
+        if pressed && focusable && dispatcher.focused_widget(window)? != Some(widget) {
+            let _ = dispatcher.focus_node(window, widget);
+        }
+        Ok(())
+    }
+
+    /// Where an app that draws its own text says its caret is
+    /// (`krate:ui/composition`): in its own coordinates, which a design size
+    /// changes.
+    pub(crate) fn composition_caret(&self, window: WindowId, caret: CaretArea) {
+        let sane = |v: f32| if v.is_finite() { v } else { 0.0 };
+        let (k, ox, oy) = self.design_fit().unwrap_or((1.0, 0.0, 0.0));
+        let caret = CaretArea {
+            x: sane(caret.x * k + ox),
+            y: sane(caret.y * k + oy),
+            width: sane(caret.width * k).max(0.0),
+            height: sane(caret.height * k).max(0.0),
+        };
+        self.typing.borrow_mut().app_caret.insert(window, caret);
+    }
+
+    /// How the first canvas's design size is fitted into its window.
+    fn design_fit(&self) -> Option<(f32, f32, f32)> {
+        let canvases = self.canvases.borrow();
+        let (_, _, surface) = canvases.values().next()?;
+        surface.design_size()?;
+        surface.design_fit().filter(|(k, _, _)| *k > 0.0)
     }
 
     /// Paint a window's current frame to a PNG file, the way a headless
@@ -4412,13 +4704,15 @@ impl Phase3GuiHost {
         // Route raw native pointer input through layout hit testing so the
         // app-facing event carries a widget id. Raw samples never reach the
         // queue directly, so this cannot loop.
+        self.follow_typing(&dispatcher);
         for sample in dispatcher.drain_raw_pointer_input() {
             if let Some(record) = dispatcher.window(sample.window)? {
                 if let Ok(viewport) =
                     LayoutViewport::new(record.size.width as f32, record.size.height as f32)
                 {
-                    let routed =
-                        dispatcher.route_pointer_event(crate::phase3_ui::PointerRouteRequest {
+                    let _ = self.press(
+                        &dispatcher,
+                        crate::phase3_ui::PointerRouteRequest {
                             window: sample.window,
                             viewport,
                             x: sample.x,
@@ -4426,25 +4720,8 @@ impl Phase3GuiHost {
                             button: Some(PointerButton::Primary),
                             pressed: sample.pressed,
                             modifiers: Modifiers::default(),
-                        });
-                    // Click-to-focus: a press routed onto a text-entry
-                    // widget moves keyboard focus there (queues the
-                    // portable focus-changed event through the dispatcher).
-                    if sample.pressed {
-                        if let Ok(Some(widget)) = routed {
-                            if let Ok(Some(tree)) = dispatcher.widget_tree(sample.window) {
-                                let focusable = tree
-                                    .node(widget)
-                                    .is_some_and(|node| press_focuses(node.kind));
-                                if focusable
-                                    && dispatcher.focused_widget(sample.window).ok().flatten()
-                                        != Some(widget)
-                                {
-                                    let _ = dispatcher.focus_node(sample.window, widget);
-                                }
-                            }
-                        }
-                    }
+                        },
+                    );
                 }
             }
         }
@@ -4457,6 +4734,16 @@ impl Phase3GuiHost {
             .into_iter()
             .chain(task_keys)
         {
+            // A finished word or a picked emoji: text, and no key with it.
+            if sample.is_text_only() {
+                let focused = dispatcher.focused_widget(sample.window).ok().flatten();
+                if let Some(Ok(event)) = sample.text.as_deref().map(|text| {
+                    krate_adapter_common::ui::TextInputEvent::new(sample.window, focused, text)
+                }) {
+                    let _ = dispatcher.queue_text_input(event);
+                }
+                continue;
+            }
             // Held-key state updates from the raw sample rather than the
             // queued event, so a key is held the moment it goes down even if
             // the app never drains the queue -- a game polling `key-held` in a
@@ -5918,10 +6205,22 @@ impl Phase3GuiHost {
     /// The on-screen keyboard for a window the app owns; never for one it
     /// does not.
     pub(crate) fn text_entry(&self, window: u64, on: bool) -> bool {
-        match self.window_id(window) {
-            Ok(id) => self.dispatcher().set_text_entry(id, on),
-            Err(_) => false,
+        let Ok(id) = self.window_id(window) else {
+            return false;
+        };
+        if on {
+            let focused = self.dispatcher().focused_widget(id).ok().flatten();
+            self.typing.borrow_mut().on.insert(id, focused);
+        } else {
+            // What was being typed is typed, not lost -- unless the app draws
+            // the word itself, and then it took what it wanted with `finish`.
+            self.type_composing(id);
+            let _ = self.take_composing(id);
+            let mut typing = self.typing.borrow_mut();
+            typing.on.remove(&id);
+            typing.app_caret.remove(&id);
         }
+        self.dispatcher().set_text_entry(id, on)
     }
 
     pub(crate) fn pointer_take_motion(&self, window: u64) -> (f32, f32) {
@@ -6388,6 +6687,9 @@ impl ui::window::Host for Phase3GuiHost {
             Ok(id) => id,
             Err(err) => return Ok(Err(err)),
         };
+        // A window may only get its system half now: tell it again what it
+        // types into (IC-1020).
+        self.typing.borrow_mut().told.remove(&id);
         Ok(self
             .dispatcher()
             .show_window(id)
@@ -6408,6 +6710,16 @@ impl ui::window::Host for Phase3GuiHost {
         self.trees_changed
             .borrow_mut()
             .retain(|pending| *pending != id);
+        self.dispatcher().set_typing(id, None);
+        {
+            let mut typing = self.typing.borrow_mut();
+            typing.on.remove(&id);
+            typing.app_caret.remove(&id);
+            typing.field.remove(&id);
+            typing.told.remove(&id);
+            typing.seen.remove(&id);
+            typing.scripted.take_if(|(at, _)| *at == id);
+        }
         let result = self
             .dispatcher()
             .close_window(id)
@@ -6727,6 +7039,10 @@ impl ui::tree::Host for Phase3GuiHost {
         // Focus lands on the lowered control, so lower a pending change
         // first: an app that adds a field and focuses it straight away.
         self.sync_changed_trees();
+        // A word being composed belongs to the field it was typed into.
+        if self.dispatcher().focused_widget(id).ok().flatten() != Some(widget) {
+            self.type_composing(id);
+        }
         Ok(self
             .dispatcher()
             .focus_node(id, widget)
@@ -6928,6 +7244,12 @@ impl ui::events::Host for Phase3GuiHost {
                     }
                 }
                 return Ok(event);
+            }
+            // The word being composed changed, and this app draws it. There is
+            // no event for it (`krate:ui/composition`): the app looks.
+            if self.take_composing_wake() {
+                self.idle_waits.set(0);
+                return Ok(None);
             }
             if let Some(deadline) = deadline {
                 if std::time::Instant::now() >= deadline {
@@ -10066,6 +10388,7 @@ mod tests {
             "shoot" => s.shoot = Some(value.to_string()),
             "key" => s.key = Some(value.to_string()),
             "type" => s.type_text = Some(value.to_string()),
+            "compose" => s.compose = Some(value.to_string()),
             "expect_text" => s.expect_text = Some(value.to_string()),
             "expect_no_text" => s.expect_no_text = Some(value.to_string()),
             "expect_stored" => s.expect_stored = Some(value.to_string()),
@@ -11546,6 +11869,236 @@ mod tests {
         let direct = at(false);
         assert_eq!(direct, (50.0, 25.0), "the design's own centre");
         assert_eq!(at(true), direct);
+    }
+
+    /// All the app hears until `until` holds. The waits are short, so each
+    /// step of a task is looked at before the next one runs.
+    fn heard(
+        host: &mut Phase3GuiHost,
+        until: impl Fn(&Phase3GuiHost) -> bool,
+    ) -> Vec<Option<ui::types::Event>> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut out = Vec::new();
+        while !until(host) && std::time::Instant::now() < deadline {
+            out.push(ui::events::Host::wait(host, Some(20)).expect("wait"));
+        }
+        out
+    }
+
+    fn task(steps: Vec<crate::usability::TaskStep>) -> crate::usability::UsabilityPlan {
+        task_plan(crate::usability::Task {
+            name: "type a word".to_string(),
+            steps,
+        })
+    }
+
+    /// The label, underlined range and widget of everything on screen.
+    fn shown_words(host: &Phase3GuiHost) -> Vec<(String, Option<(u32, u32)>)> {
+        let window = host.windows[0];
+        let (_, placed) = host.window_placements(window).unwrap().unwrap();
+        placed
+            .into_iter()
+            .filter_map(|p| Some((p.label?, p.composing)))
+            .collect()
+    }
+
+    fn texts(events: &[Option<ui::types::Event>]) -> Vec<String> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                Some(ui::types::Event::TextInput(text)) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// IC-1020: a word being composed shows underlined in Krate's own text
+    /// field, at its caret, with no app code; the app hears only the word
+    /// that was chosen.
+    #[test]
+    fn a_text_field_shows_the_word_being_composed_and_the_app_hears_the_chosen_one() {
+        let plan = task(vec![
+            step("compose", "にほ"),
+            step("wait_ms", "300"),
+            step("type", "日本"),
+        ]);
+        let mut host = host_with_labelled_button("x", plan);
+        let window = host.windows[0];
+        let field = wit_node(ui::types::WidgetKind::TextField, Some((2, 2)));
+        ui::tree::Host::set_root(&mut host, window.get(), field)
+            .expect("call")
+            .expect("root");
+        ui::tree::Host::focus_node(&mut host, window.get(), 1)
+            .expect("call")
+            .expect("focus");
+        let before = heard(&mut host, |host| {
+            host.composing_word(host.windows[0]).is_some()
+        });
+        assert_eq!(texts(&before), Vec::<String>::new());
+        assert_eq!(
+            shown_words(&host),
+            [("heにほllo".to_string(), Some((2, 8)))],
+            "at the caret, underlined"
+        );
+        let after = heard(&mut host, |host| {
+            host.usability_report()
+                .is_some_and(|report| report.task_steps_done >= 3)
+                || host
+                    .usability_report()
+                    .is_some_and(|report| report.task.is_some())
+        });
+        assert_eq!(texts(&after), ["日本"]);
+        assert_eq!(shown_words(&host), [("hello".to_string(), None)]);
+    }
+
+    /// An app that draws its own text is woken when the word changes -- its
+    /// wait with no end comes back with nothing -- and reads the word. What
+    /// `finish` returns is not typed as well.
+    #[test]
+    fn an_app_that_draws_its_text_is_woken_and_reads_the_word() {
+        let plan = task(vec![step("compose", "にほ"), step("wait_ms", "60000")]);
+        let mut host = host_with_labelled_button("x", plan);
+        let window = host.windows[0];
+        let caret = CaretArea {
+            x: 5.0,
+            y: 6.0,
+            width: 1.0,
+            height: 20.0,
+        };
+        host.text_entry(window.get(), true);
+        host.composition_caret(window, caret);
+        let woken = ui::events::Host::wait(&mut host, None).expect("wait");
+        assert!(woken.is_none(), "there is no event for it: {woken:?}");
+        let word = host.composing_word(window).expect("the word");
+        assert_eq!((word.text.as_str(), word.start, word.end), ("にほ", 6, 6));
+        assert_eq!(
+            shown_words(&host).len(),
+            1,
+            "the app draws it, Krate does not"
+        );
+        assert_eq!(host.take_composing(window).as_deref(), Some("にほ"));
+        assert_eq!(host.take_composing(window), None);
+        // Stopping lets go of a word it did not take.
+        host.typing.borrow_mut().scripted = Composing::new("ご", 3, 3).map(|w| (window, w));
+        host.text_entry(window.get(), false);
+        assert!(host.composing_word(window).is_none());
+        let mut rest = Vec::new();
+        for _ in 0..4 {
+            rest.push(ui::events::Host::wait(&mut host, Some(30)).expect("wait"));
+        }
+        assert_eq!(texts(&rest), Vec::<String>::new());
+    }
+
+    /// An app that types into its own drawing and does not know of composing
+    /// still shows the word, at the foot of its window, and stopping types
+    /// it rather than losing it. Typing nowhere, nothing is composed.
+    #[test]
+    fn an_app_that_does_not_draw_the_word_has_it_shown() {
+        let mut host = host_with_labelled_button("x", task(vec![]));
+        let window = host.windows[0];
+        let word = Composing::new("にほ", 6, 6).expect("a word");
+        host.text_entry(window.get(), true);
+        host.typing.borrow_mut().scripted = Some((window, word));
+        assert_eq!(
+            shown_words(&host),
+            [("x".to_string(), None), ("にほ".to_string(), Some((0, 6)))]
+        );
+        host.text_entry(window.get(), false);
+        assert_eq!(shown_words(&host), [("x".to_string(), None)]);
+        let event = ui::events::Host::poll(&mut host).expect("poll");
+        assert_eq!(texts(&[event]), ["にほ"]);
+        let refused = task(vec![step("compose", "にほ")]);
+        let mut idle = host_with_labelled_button("x", refused);
+        let report = drive_until_task_reports(&mut idle);
+        assert!(
+            matches!(
+                report.task,
+                Some(crate::usability::Observation::Broke { .. })
+            ),
+            "{report:?}"
+        );
+    }
+
+    /// A press ends the word where it was composed, before the app hears of
+    /// the press and moves its caret.
+    #[test]
+    fn a_press_types_the_word_before_the_app_hears_of_the_press() {
+        let plan = task(vec![step("compose", "にほ"), step("click_at", "0.9,0.9")]);
+        let mut host = host_with_labelled_button("x", plan);
+        let window = host.windows[0];
+        host.text_entry(window.get(), true);
+        let events = heard(&mut host, |host| {
+            host.usability_report()
+                .is_some_and(|report| report.task.is_some())
+        });
+        let order: Vec<&str> = events
+            .iter()
+            .filter_map(|event| match event {
+                Some(ui::types::Event::TextInput(_)) => Some("text"),
+                Some(ui::types::Event::Pointer(p)) if p.pressed => Some("press"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(order, ["text", "press"]);
+    }
+
+    /// A finished word carries no key: nothing is held and no key event
+    /// comes, while a letter beside it is still a key and its text.
+    #[test]
+    fn a_finished_word_is_text_and_a_letter_is_still_a_key() {
+        use krate_adapter_common::ui::RawKeySample;
+        let mut host = host_with_labelled_button("x", task(vec![]));
+        let window = host.windows[0];
+        let letter = RawKeySample {
+            window,
+            key: "w".to_string(),
+            pressed: true,
+            modifiers: Default::default(),
+            text: Some("w".to_string()),
+        };
+        *host.task_keys.borrow_mut() = vec![RawKeySample::text_only(window, "日本"), letter];
+        let mut events = Vec::new();
+        for _ in 0..4 {
+            match ui::events::Host::poll(&mut host).expect("poll") {
+                Some(ui::types::Event::TextInput(text)) => events.push(text),
+                Some(ui::types::Event::Key(key)) => events.push(format!("<{}>", key.key)),
+                _ => {}
+            }
+        }
+        assert_eq!(events, ["日本", "<w>", "w"]);
+        let held: Vec<String> = host.held_keys.borrow().iter().cloned().collect();
+        assert_eq!(held, ["w"]);
+    }
+
+    /// An app that starts typing into its drawing while a field still has the
+    /// focus is typing into the drawing, until a field is focused after that.
+    #[test]
+    fn typing_goes_where_the_app_last_put_it() {
+        let mut host = host_with_labelled_button("x", task(vec![]));
+        let window = host.windows[0];
+        let field = wit_node(ui::types::WidgetKind::TextField, None);
+        ui::tree::Host::set_root(&mut host, window.get(), field)
+            .expect("call")
+            .expect("root");
+        ui::tree::Host::focus_node(&mut host, window.get(), 1)
+            .expect("call")
+            .expect("focus");
+        assert!(host.drawn_field(window).is_some());
+        host.text_entry(window.get(), true);
+        assert!(host.drawn_field(window).is_none(), "the drawing");
+        host.text_entry(window.get(), false);
+        assert!(host.drawn_field(window).is_some(), "the field again");
+
+        // A closed window leaves nothing behind, and no word.
+        host.text_entry(window.get(), true);
+        host.typing.borrow_mut().scripted = Composing::new("にほ", 6, 6).map(|w| (window, w));
+        let _ = ui::events::Host::poll(&mut host);
+        ui::window::Host::close(&mut host, window.get())
+            .expect("call")
+            .expect("closed");
+        assert!(host.composing_word(window).is_none());
+        let typing = host.typing.borrow();
+        assert!(typing.on.is_empty() && typing.told.is_empty() && typing.seen.is_empty());
     }
 
     #[test]

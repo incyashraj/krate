@@ -15,6 +15,7 @@ fn place(kind: WidgetKind, id: u64, x: f32, y: f32, w: f32, h: f32) -> WidgetPla
         value: None,
         selection: None,
         text_cursor: None,
+        composing: None,
         clip: None,
         role: None,
         pixels: None,
@@ -278,6 +279,66 @@ fn gpu_image_matches_cpu_painter() {
         assert!(
             d <= 8,
             "GPU quadrant at {x},{y}: want {want:?}, got {got:?}"
+        );
+    }
+}
+
+/// IC-1020: a word being composed is underlined on the GPU too, on the row
+/// the CPU painter rules and as wide.
+#[test]
+fn gpu_underlines_a_word_being_composed_where_the_cpu_painter_does() {
+    let Ok(mut gpu) = krate_presenter_gpu::OffscreenPresenter::new() else {
+        eprintln!("skipping: no GPU adapter for the offscreen presenter");
+        return;
+    };
+    let (w, h) = (300u32, 60u32);
+    // The longest run of one dark colour on a row, and the row it is on: a
+    // rule under a word is longer than any stroke of a letter.
+    let longest = |dark: &dyn Fn(usize) -> bool| {
+        let mut best = (0usize, 0usize);
+        for y in 0..h as usize {
+            let mut run = 0;
+            for x in 0..w as usize {
+                run = if dark(y * w as usize + x) { run + 1 } else { 0 };
+                best = best.max((run, y));
+            }
+        }
+        best
+    };
+    for kind in [WidgetKind::TextField, WidgetKind::TextArea] {
+        let mut field = place(kind, 1, 0.0, 0.0, 300.0, 60.0);
+        field.label = Some("note nihongo".to_string());
+        field.composing = Some((5, 12));
+        let still = PaintInteraction {
+            hovered: None,
+            pressed: None,
+        };
+        let mut cpu = vec![0u32; (w * h) as usize];
+        if !krate_adapter_common::vector_text::try_paint_placements(
+            &mut cpu,
+            w,
+            h,
+            1.0,
+            std::slice::from_ref(&field),
+            still,
+        ) {
+            eprintln!("skipping: no usable system fonts on this host");
+            return;
+        }
+        let mut cache = krate_presenter_gpu::SceneCache::new();
+        let scene =
+            krate_presenter_gpu::build_scene(&mut cache, std::slice::from_ref(&field), 1.0, still);
+        let px = gpu.render(&scene, w, h).expect("render");
+        let on_cpu = longest(&|i| (cpu[i] & 0xff) < 0x60);
+        let on_gpu = longest(&|i| px[i * 4 + 2] < 0x60);
+        assert!(
+            on_cpu.0 > 30,
+            "{kind:?}: the painter rules the word: {on_cpu:?}"
+        );
+        assert_eq!(on_gpu.1, on_cpu.1, "{kind:?}: on the same row");
+        assert!(
+            on_gpu.0.abs_diff(on_cpu.0) <= 2,
+            "{kind:?}: as wide: {on_gpu:?} against {on_cpu:?}"
         );
     }
 }

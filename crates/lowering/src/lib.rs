@@ -301,6 +301,7 @@ pub fn placements(
             value: node.value,
             selection,
             text_cursor: node.text_cursor,
+            composing: None,
             clip,
             x: rect.x,
             y,
