@@ -503,7 +503,7 @@ $('ask').onsubmit = async (e) => {
   if (res && res.ok) {
     report.asked = 'sent';
     try { localStorage.setItem(askKey(), 'sent'); } catch { /* nothing to remember it in */ }
-    $('askTitle').textContent = 'Thank you.';
+    $('askBarTitle').textContent = 'Thank you.';
     $('askHow').textContent = 'You can make it with Krate, in one sentence.';
     $('askRow').hidden = true;
     const make = $('askMake');

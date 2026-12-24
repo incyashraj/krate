@@ -122,9 +122,9 @@
 
 <!-- One question for someone who came from an ad (?via=ad-...), once, after
      they have used the app for a while: what they would make. -->
-<form class="ask" id="ask" hidden aria-labelledby="askTitle" novalidate>
+<form class="ask" id="ask" hidden aria-labelledby="askBarTitle" novalidate>
   <div class="kwords">
-    <b id="askTitle">What would you make with this?</b>
+    <b id="askBarTitle">What would you make with this?</b>
     <span id="askHow">One line is plenty. No account needed.</span>
   </div>
   <div class="askrow" id="askRow">
@@ -182,7 +182,7 @@
 <div class="sheet" id="askSheet" hidden>
   <div class="perm" role="dialog" aria-modal="true" aria-labelledby="askTitle" aria-describedby="askBody">
     <h1 id="askTitle"></h1>
-    <p class="lede ask" id="askBody"></p>
+    <p class="lede said" id="askBody"></p>
     <div class="row-acts">
       <button class="btn ghost" id="askNo" type="button">No</button>
       <button class="btn ghost" id="askAlt" type="button" hidden></button>

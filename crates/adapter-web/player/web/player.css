@@ -225,7 +225,7 @@ body.has-made #stage { padding-bottom: 4px; }
 .sheet textarea:focus { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
 .sheet .note:empty { display: none; }
 /* An app's own message: its words as written, line breaks kept. */
-.sheet .lede.ask { white-space: pre-line; overflow-wrap: anywhere; color: var(--ink-2); }
+.sheet .lede.said { white-space: pre-line; overflow-wrap: anywhere; color: var(--ink-2); }
 /* The file picker and the download link a dialog uses: never seen. */
 .pick { position: fixed; left: -10000px; top: 0; width: 1px; height: 1px; opacity: 0; }
 /* The camera's video, which the app reads frames from: on the screen and
