@@ -718,11 +718,28 @@ fn taffy_style_from_parts(
     // Painting order is child order, so the LAST child is on top. That matches
     // how every other container reads its children and how a person describes
     // an overlay: the thing on top is the thing you mention last.
+    //
+    // The cell is the overlay's own size, never its widest child's: a bare
+    // `1fr` grows to its content, so one line of help too long for a phone
+    // made the cell wider than the screen, and everything placed on the right
+    // went off the edge with it (K-1574). The same holds for the height when
+    // the overlay is the window. Inside another container its content still
+    // gives it its least height, or a full column would press it flat.
     if matches!(kind, WidgetKind::Overlay) {
+        let own_size = || {
+            taffy::style_helpers::minmax(
+                taffy::style_helpers::length(0.0),
+                taffy::style_helpers::fr(1.0),
+            )
+        };
         let mut style = Style {
             display: Display::Grid,
-            grid_template_rows: vec![taffy::style_helpers::fr(1.0)],
-            grid_template_columns: vec![taffy::style_helpers::fr(1.0)],
+            grid_template_rows: vec![if is_root {
+                own_size()
+            } else {
+                taffy::style_helpers::fr(1.0)
+            }],
+            grid_template_columns: vec![own_size()],
             size,
             ..Default::default()
         };
@@ -1266,6 +1283,79 @@ mod tests {
              middle: {foot:?} ends at {}, want {h}",
             foot.y + foot.height
         );
+    }
+
+    /// K-1574: a 3D app's help line, too long for a phone, widened the cell
+    /// every other child shares, so the buttons placed on the right were cut
+    /// off by the window's edge and the scene was wider than the screen.
+    #[test]
+    fn a_line_too_long_for_the_window_does_not_widen_an_overlay() {
+        use krate_adapter_common::ui::Placement;
+
+        let id = |n: u64| WidgetId::new(n).expect("id");
+        let mut tree = WidgetTree::new(WidgetNode::new(id(1), WidgetKind::Overlay)).expect("tree");
+        tree.upsert(WidgetNode::new(id(2), WidgetKind::Canvas).with_parent(id(1)))
+            .expect("scene");
+        // A stack of text at the foot, a stack of buttons on the right.
+        for (stack, place) in [(3, Placement::BottomLeft), (4, Placement::CentreRight)] {
+            tree.upsert(
+                WidgetNode::new(id(stack), WidgetKind::Stack)
+                    .with_parent(id(1))
+                    .with_style(WidgetStyle {
+                        padding: 18.0,
+                        place,
+                        ..WidgetStyle::default()
+                    })
+                    .expect("style"),
+            )
+            .expect("stack");
+        }
+        tree.upsert(
+            WidgetNode::new(id(5), WidgetKind::Text)
+                .with_parent(id(3))
+                .with_label("x".repeat(80))
+                .expect("label"),
+        )
+        .expect("help");
+        for button in 6..=10 {
+            tree.upsert(
+                WidgetNode::new(id(button), WidgetKind::Button)
+                    .with_parent(id(4))
+                    .with_style(WidgetStyle {
+                        width: Some(132.0),
+                        height: Some(90.0),
+                        ..WidgetStyle::default()
+                    })
+                    .expect("style"),
+            )
+            .expect("button");
+        }
+
+        // Upright, and turned, where the buttons are taller than the window.
+        for (w, h) in [(390.0, 844.0), (844.0, 390.0)] {
+            let layout = compute_layout_measured(
+                &tree,
+                LayoutViewport::new(w, h).expect("viewport"),
+                &|text, size| Some((text.len() as f32 * size, size * 1.2)),
+            )
+            .expect("layout");
+            let scene = layout.rect(id(2)).expect("scene");
+            assert_eq!(
+                (scene.x, scene.y, scene.width, scene.height),
+                (0.0, 0.0, w, h),
+                "the scene is the window at {w}x{h}"
+            );
+            let buttons = absolute_rect(&tree, &layout, id(6)).expect("button");
+            assert!(
+                (buttons.x + buttons.width - (w - 18.0)).abs() < 1.0,
+                "the buttons end 18 px inside the window's right edge: {buttons:?} in {w}x{h}"
+            );
+            let help = absolute_rect(&tree, &layout, id(5)).expect("help");
+            assert!(
+                help.x + help.width <= w && help.y + help.height <= h,
+                "the help line keeps to the window: {help:?} in {w}x{h}"
+            );
+        }
     }
 
     #[test]
