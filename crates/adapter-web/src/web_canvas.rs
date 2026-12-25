@@ -108,6 +108,36 @@ impl WebUi {
         Ok(())
     }
 
+    /// `ui.screen.facts`: asking is laying out from the screen, as asking the
+    /// canvas's size is. A design the host chose for this window's canvases
+    /// goes, and they are the size the app is about to hear. Without it an
+    /// app that uses `Screen::of` drew for the phone it was told about, and
+    /// that picture was then shrunk as if it had drawn for its desktop
+    /// window (K-1579).
+    pub fn screen_asked(&mut self, window: u64) {
+        let Ok(window) = self.window_id_of(window) else {
+            return;
+        };
+        self.canvas.screen_windows.insert(window);
+        for canvas in self.canvases_of(window) {
+            if self.canvas.implicit.remove(&canvas) {
+                if let Ok(surface) = self.surface(canvas) {
+                    surface.set_design_size(0.0, 0.0);
+                }
+            }
+            let _ = self.refit(canvas);
+        }
+    }
+
+    fn canvases_of(&self, window: WindowId) -> Vec<u64> {
+        self.canvas
+            .surfaces
+            .iter()
+            .filter(|(_, (w, _, _))| *w == window)
+            .map(|(canvas, _)| *canvas)
+            .collect()
+    }
+
     /// `canvas2d.canvas-size`: the design size if the app fixed one, else
     /// the canvas's laid-out size. An app that asks is responsive, so a
     /// design the host chose for it goes.
@@ -466,25 +496,17 @@ impl WebUi {
         Ok(())
     }
 
-    /// Re-fit every canvas of `window` that its app drew at a pinned design
-    /// size, when the window has changed size. Such an app never asks its
-    /// canvas's size, so nothing else re-fits it: kept at the size it was
-    /// bound at, its picture was drawn shrunk inside a window that grew --
-    /// on a phone, every window grows once, when the page goes edge to edge
-    /// after the app opens (white bands above and below, K-1455). Called as
-    /// the app is handed `Resized`, before it redraws, so no drawn frame is
-    /// thrown away.
-    pub(crate) fn refit_pinned(&mut self, window: WindowId) {
-        let pinned: Vec<u64> = self
-            .canvas
-            .surfaces
-            .iter()
-            .filter(|(c, (w, _, s))| {
-                *w == window && s.design_size().is_some() && !self.canvas.implicit.contains(c)
-            })
-            .map(|(c, _)| *c)
-            .collect();
-        for canvas in pinned {
+    /// Re-fit every canvas of `window` when the window has changed size, as
+    /// the desktop host does. An app that never asks its canvas's size has
+    /// nothing else to re-fit it before it draws: one with a pinned design
+    /// was drawn shrunk inside a window that grew (white bands above and
+    /// below, K-1455), and any other was re-fitted only as it presented,
+    /// which cleared the frame it had just drawn and showed a blank window
+    /// (K-1579). On a phone every window grows once, when the page goes edge
+    /// to edge after the app opens. Called as the app is handed `Resized`,
+    /// before it redraws, so no drawn frame is thrown away.
+    pub(crate) fn refit_canvases(&mut self, window: WindowId) {
+        for canvas in self.canvases_of(window) {
             let _ = self.refit(canvas);
         }
     }
@@ -498,7 +520,9 @@ impl WebUi {
             return;
         };
         let window = *window;
-        if surface.design_size().is_some() && !implicit {
+        if (surface.design_size().is_some() && !implicit)
+            || self.canvas.screen_windows.contains(&window)
+        {
             return;
         }
         let Some(requested) = self.requested_size(window) else {
@@ -542,6 +566,8 @@ pub struct Canvases {
     pub(crate) surfaces: std::collections::BTreeMap<u64, (WindowId, WidgetId, CanvasSurface)>,
     pub(crate) next: u64,
     pub(crate) asked: std::collections::BTreeSet<u64>,
+    /// Windows whose app asked for the screen it draws on (K-1579).
+    pub(crate) screen_windows: std::collections::BTreeSet<WindowId>,
     pub(crate) implicit: std::collections::BTreeSet<u64>,
     pub(crate) kept: std::collections::BTreeMap<(u64, u64), Arc<ImagePixels>>,
     pub(crate) next_image: u64,
@@ -650,6 +676,65 @@ mod tests {
         );
         // An app that asks is responsive: the host's design goes.
         assert_eq!(ui.canvas_size(canvas).unwrap(), (200.0, 150.0));
+    }
+
+    /// The colour the window shows at `(x, y)`, in its own points.
+    fn shown(ui: &mut WebUi, win: u64, x: u32, y: u32) -> [u8; 3] {
+        ui.render(win);
+        let (fw, _) = ui.frame_size(win).unwrap();
+        let k = fw / ui.logical_size(win).unwrap().0;
+        let i = ((y * k * fw + x * k) * 4) as usize;
+        let px = &ui.frame(win).unwrap()[i..i + 3];
+        [px[0], px[1], px[2]]
+    }
+
+    const RED: Rgba = Rgba(1.0, 0.0, 0.0, 1.0);
+
+    /// K-1579: an app that asks for the screen (`Screen::of`) in a tab
+    /// narrower than its window draws at the phone's own size, corner to
+    /// corner, and a finger lands where it touched -- and again when the
+    /// phone is turned.
+    #[test]
+    fn an_app_that_asks_for_the_screen_draws_at_the_tabs_size() {
+        let mut ui = WebUi::new(2.0, false);
+        let (win, canvas) = canvas_app(&mut ui, (820, 720), (390, 744));
+        for (w, h) in [(390u32, 744u32), (390, 844), (844, 390)] {
+            ui.set_size(win, w, h, true).unwrap();
+            while ui.next_event().is_some() {}
+            ui.screen_asked(win);
+            // A button in the far corner, where the app was told it is.
+            let button = (w as f32 - 40.0, h as f32 - 40.0, 40.0, 40.0);
+            ui.canvas_fill_rect(canvas, button, RED).unwrap();
+            ui.canvas_present(canvas).unwrap();
+            assert_eq!(shown(&mut ui, win, w - 5, h - 5), [255, 0, 0], "{w}x{h}");
+            assert_ne!(shown(&mut ui, win, w - 45, h - 45), [255, 0, 0], "{w}x{h}");
+            ui.pointer(win, w as f32 - 20.0, h as f32 - 20.0, 0, true, 0);
+            let event: Value = serde_json::from_str(&ui.next_event().unwrap()).unwrap();
+            assert_eq!(event["val"]["x"], w as f64 - 20.0, "{event}");
+            assert_eq!(event["val"]["y"], h as f64 - 20.0, "{event}");
+            ui.pointer(win, w as f32 - 20.0, h as f32 - 20.0, 0, false, 0);
+            while ui.next_event().is_some() {}
+        }
+    }
+
+    /// K-1579: an app that asked the screen once and lays out from `Resized`
+    /// after that keeps the frame it draws. The canvas used to take its new
+    /// size as the frame was presented, which cleared it: a blank window on
+    /// every phone, where the window grows as the app opens.
+    #[test]
+    fn a_frame_drawn_after_a_resize_is_not_cleared() {
+        let mut ui = WebUi::new(2.0, false);
+        let (win, canvas) = canvas_app(&mut ui, (820, 720), (390, 744));
+        ui.screen_asked(win);
+        ui.set_size(win, 390, 844, true).unwrap();
+        let heard: Vec<String> = std::iter::from_fn(|| ui.next_event()).collect();
+        assert!(heard.iter().any(|e| e.contains("resized")), "{heard:?}");
+        ui.canvas_fill_rect(canvas, (0.0, 0.0, 390.0, 844.0), RED)
+            .unwrap();
+        ui.canvas_present(canvas).unwrap();
+        for (x, y) in [(5, 5), (385, 5), (5, 839), (385, 839)] {
+            assert_eq!(shown(&mut ui, win, x, y), [255, 0, 0], "at {x},{y}");
+        }
     }
 
     /// Text measures with the bundled font the surface will draw with.

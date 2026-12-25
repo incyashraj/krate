@@ -412,6 +412,11 @@ impl Ui {
         answer(self.inner.canvas_size(canvas).map(|(w, h)| json!([w, h])))
     }
 
+    /// The app asked for the screen this window is on (`ui.screen.facts`).
+    pub fn screen_asked(&mut self, window: &str) {
+        self.inner.screen_asked(id(window));
+    }
+
     pub fn c_design(&mut self, canvas: u64, w: f32, h: f32) -> Option<String> {
         fail(self.inner.canvas_set_design(canvas, w, h))
     }

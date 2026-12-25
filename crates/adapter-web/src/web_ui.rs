@@ -824,6 +824,7 @@ impl WebUi {
         self.frames.remove(&id);
         self.requested.remove(&id);
         self.canvas.surfaces.retain(|_, (w, _, _)| *w != id);
+        self.canvas.screen_windows.remove(&id);
         self.scenes.forget_window(id);
         Ok(())
     }
@@ -1356,10 +1357,10 @@ impl WebUi {
             if let UiEvent::FocusChanged { window, .. } = &event {
                 self.mark(*window);
             }
-            // The window has its new size now: a canvas drawn at a design
-            // the app pinned takes it before the app redraws (K-1455).
+            // The window has its new size now: its canvases take it before
+            // the app redraws (K-1455, K-1579).
             if let UiEvent::Resized { id, .. } = &event {
-                self.refit_pinned(*id);
+                self.refit_canvases(*id);
             }
             // An app that fixed its canvas's coordinate system hears the
             // pointer in that system, as on desktop.
