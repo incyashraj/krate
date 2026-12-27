@@ -20000,10 +20000,15 @@ fn run_component_inner(request: RunRequest) -> Result<u8> {
             // asks in the terminal. The two paths fold the same grant set into
             // the same SessionPolicy, so enforcement downstream is identical.
             let before = policy.grants().clone();
+            // A run that shows no window has nobody at it to press a button.
+            let nobody = matches!(
+                request.ui_mode,
+                krate_runtime::phase3_ui::Phase3HostUiMode::HeadlessDraft
+            );
             let asked = if request.consent {
-                consent_for_session_grants(manifest, &policy, &declined)?
+                consent_for_session_grants(manifest, &policy, &declined, nobody)?
             } else {
-                prompt_for_session_grants(manifest, &policy, &declined)?
+                prompt_for_session_grants(manifest, &policy, &declined, nobody)?
             };
             match asked {
                 Asked::Answered(answered) => {
@@ -24139,6 +24144,7 @@ fn prompt_for_session_grants(
     manifest: &Manifest,
     policy: &SessionPolicy,
     declined: &[Capability],
+    nobody: bool,
 ) -> Result<Asked> {
     // What the organisation blocks is shown, and is never one of the
     // choices: nobody here can grant it (IC-949 P4).
@@ -24200,6 +24206,11 @@ fn prompt_for_session_grants(
     // a graphical dialog before giving up; elsewhere nobody answered, which
     // is not a no: nothing is kept, and the next open asks again.
     if read == 0 && input.is_empty() {
+        // A headless run asks in no window either: on Windows the dialog
+        // below waited for ever for somebody to press it (K-1583).
+        if nobody {
+            return Ok(Asked::Unanswered(policy.clone()));
+        }
         #[cfg(target_os = "linux")]
         {
             return Ok(match linux_graphical_consent(manifest, &prompt_caps)? {
@@ -24448,6 +24459,7 @@ fn consent_for_session_grants(
     manifest: &Manifest,
     policy: &SessionPolicy,
     declined: &[Capability],
+    nobody: bool,
 ) -> Result<Asked> {
     let consent_caps = capabilities_to_offer(manifest, policy, declined)?;
 
@@ -24499,7 +24511,9 @@ fn consent_for_session_grants(
         // (`printf 'A\n' | krate run ... --consent`, and CI) both work. Only
         // when the prompt gets no input at all — a double-clicked bundle with
         // no terminal — does it try a graphical dialog on Linux.
-        ConsentOutcome::Unsupported => prompt_for_session_grants(manifest, policy, declined),
+        ConsentOutcome::Unsupported => {
+            prompt_for_session_grants(manifest, policy, declined, nobody)
+        }
     }
 }
 
