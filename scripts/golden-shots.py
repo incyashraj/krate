@@ -276,6 +276,12 @@ def compare(golden_png, fresh_png, tolerance=None, diff_path=None):
 
 # ------------------------------------------------------- shoot and record ----
 
+# The folder every shot runs in. An app sees the folder it is started from, and
+# mdview draws the first page in its docs/: run from the repository, it drew
+# docs/build.md, so rewording that page read as a drawing bug on three systems.
+PAGE_DIR = Path(__file__).resolve().parents[1] / "evidence/golden/page"
+
+
 def shoot(krate, bundle, out_png, scale, after_ms, frame_step_ms=None):
     """Take one shot. `frame_step_ms` puts the run on a stepped clock: the app
     sees each drawn frame as exactly that many milliseconds long and the delay
@@ -291,8 +297,9 @@ def shoot(krate, bundle, out_png, scale, after_ms, frame_step_ms=None):
     env = dict(os.environ)
     if after_ms:
         env["KRATE_SHOOT_AFTER_MS"] = str(after_ms)
-    cmd = shoot_command(krate, bundle, out_png, scale, frame_step_ms)
-    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=300)
+    krate, bundle, out_png = (Path(p).resolve() for p in (krate, bundle, out_png))
+    cmd = shoot_command(str(krate), bundle, out_png, scale, frame_step_ms)
+    proc = subprocess.run(cmd, cwd=PAGE_DIR, env=env, capture_output=True, text=True, timeout=300)
     if not Path(out_png).is_file():
         raise RuntimeError(f"no shot was written by {' '.join(cmd)} (exit {proc.returncode}):\n{proc.stderr[-2000:]}")
     if not sidecar_of(out_png).is_file():
