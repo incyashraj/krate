@@ -247,6 +247,35 @@ fn setting_up(bytes: u64, started: Instant, last: Option<&Value>, first: bool) -
 mod tests {
     use super::*;
 
+    /// A stand-in krate at `dir`/krate, ready to run. Linux refuses to run a
+    /// file somebody still has open for writing, and another test starting a
+    /// program at that moment holds a copy of ours until its own program is
+    /// up ("Text file busy"; two of these tests failed on it at night). Once
+    /// it has run a single time nobody holds it any more.
+    #[cfg(unix)]
+    fn stand_in(dir: &std::path::Path, script: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = dir.join("krate");
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let deadline = Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            // The question `ensure` asks first; it changes nothing.
+            match Command::new(&bin).args(["a", "b", "--status"]).output() {
+                Err(why)
+                    if why.kind() == std::io::ErrorKind::ExecutableFileBusy
+                        && Instant::now() < deadline =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                answer => {
+                    answer.expect("the stand-in runs");
+                    return bin;
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_binary_that_cannot_answer_does_not_block_a_build() {
         let builder = Builder::new(PathBuf::from("/no/such/krate"));
@@ -279,13 +308,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn setup_runs_once_in_the_background_then_gets_out_of_the_way() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let done = dir.path().join("done");
-        let bin = dir.path().join("krate");
-        std::fs::write(
-            &bin,
-            format!(
+        let bin = stand_in(
+            dir.path(),
+            &format!(
                 "#!/bin/sh\n\
                  if [ \"$3\" = --status ]; then\n\
                    if [ -f '{done}' ]; then echo '{{\"ready\":true}}'; else echo '{{\"ready\":false,\"cargo_component\":\"/x\",\"can_set_up\":true,\"download_bytes\":126451384}}'; fi\n\
@@ -297,10 +324,7 @@ mod tests {
                  echo '{{\"step\":\"done\"}}'\n",
                 done = done.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-
+        );
         let builder = Builder::new(bin);
         let first = builder.ensure().expect_err("not ready on a fresh machine");
         assert_eq!(first["status"], "setting_up");
@@ -321,18 +345,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_failed_setup_says_why_and_the_next_call_tries_again() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        let bin = dir.path().join("krate");
-        std::fs::write(
-            &bin,
+        let bin = stand_in(
+            dir.path(),
             "#!/bin/sh\n\
              if [ \"$3\" = --status ]; then echo '{\"ready\":false,\"cargo_component\":\"/x\",\"can_set_up\":true,\"download_bytes\":5}'; exit 0; fi\n\
              echo 'Error: download https://static.rust-lang.org/x: connection reset' >&2\n\
              exit 1\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let builder = Builder::new(bin);
         assert!(builder.ensure().is_err());
         let deadline = Instant::now() + std::time::Duration::from_secs(20);
@@ -358,15 +378,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_krate_without_cargo_component_is_named_not_downloaded_around() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        let bin = dir.path().join("krate");
-        std::fs::write(
-            &bin,
+        let bin = stand_in(
+            dir.path(),
             "#!/bin/sh\necho '{\"ready\":false,\"cargo_component\":null,\"can_set_up\":true}'\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let answer = Builder::new(bin).ensure().expect_err("cannot build");
         assert_eq!(answer["status"], "incomplete_install");
         assert!(answer["next"].as_str().unwrap().contains("reinstall"));
