@@ -14,6 +14,7 @@ case "$target" in
     zl=$(zig env | sed -n 's/.*\.lib_dir = "\(.*\)",/\1/p')
     inc="$zl/libc/include"
     export CC_x86_64_unknown_linux_gnu="$here/linux-cc"
+    export CXX_x86_64_unknown_linux_gnu="$here/linux-cxx"
     export AR_x86_64_unknown_linux_gnu="$here/linux-ar"
     export BINDGEN_EXTRA_CLANG_ARGS_x86_64_unknown_linux_gnu="--target=$target -nostdinc -isystem $zl/include -isystem $inc/x86-linux-gnu -isystem $inc/generic-glibc -isystem $inc/x86-linux-any -isystem $inc/any-linux-any"
     export PKG_CONFIG_ALLOW_CROSS=1
@@ -22,6 +23,7 @@ case "$target" in
     ;;
   x86_64-pc-windows-msvc)
     export CC_x86_64_pc_windows_msvc="$here/windows-cc"
+    export CXX_x86_64_pc_windows_msvc="$here/windows-cxx"
     export AR_x86_64_pc_windows_msvc="$here/windows-ar"
     ;;
   *)
