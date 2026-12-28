@@ -17495,16 +17495,12 @@ fn component_build_command(app_dir: &Path) -> ProcessCommand {
     // shims (~/.cargo/bin) know the installed targets and honor the
     // person's chosen default, so they go first when they exist. This bit
     // both the CLI and the MCP server on the same machine.
-    if let Some(home) = home_dir() {
-        let shims = home.join(".cargo").join("bin");
-        let rustc = if cfg!(windows) { "rustc.exe" } else { "rustc" };
-        if shims.join(rustc).exists() {
-            let current = std::env::var_os("PATH").unwrap_or_default();
-            let joined =
-                std::env::join_paths(std::iter::once(shims).chain(std::env::split_paths(&current)));
-            if let Ok(path) = joined {
-                command.env("PATH", path);
-            }
+    if let Some(shims) = rustup_shims() {
+        let current = std::env::var_os("PATH").unwrap_or_default();
+        let joined =
+            std::env::join_paths(std::iter::once(shims).chain(std::env::split_paths(&current)));
+        if let Ok(path) = joined {
+            command.env("PATH", path);
         }
     }
     // One shared build cache for every generated app, keyed by SDK version.
@@ -17594,14 +17590,7 @@ fn component_build_command(app_dir: &Path) -> ProcessCommand {
     // (K-130), and a DLL is found through that PATH entry.
     let existing = std::env::var_os("PATH").unwrap_or_default();
     let mut prefix: Vec<PathBuf> = Vec::new();
-    let shims = home_dir()
-        .map(|home| home.join(".cargo").join("bin"))
-        .filter(|shims| {
-            shims
-                .join(if cfg!(windows) { "rustc.exe" } else { "rustc" })
-                .exists()
-        });
-    match shims {
+    match rustup_shims() {
         Some(shims) if !cfg!(windows) => prefix.push(shims),
         _ => {
             if let Some(bin) = rustup_toolchain_bin() {
@@ -18145,8 +18134,7 @@ fn build_threaded(app_dir: &Path) -> std::result::Result<PathBuf, String> {
     if let Some(sdk) = wasi_sdk::find() {
         wasi_sdk::apply(&mut command, &sdk, "wasm32-wasip1-threads");
     }
-    if let Some(home) = home_dir() {
-        let shims = home.join(".cargo").join("bin");
+    if let Some(shims) = rustup_shims() {
         let current = std::env::var_os("PATH").unwrap_or_default();
         if let Ok(path) =
             std::env::join_paths(std::iter::once(shims).chain(std::env::split_paths(&current)))
@@ -29006,17 +28994,14 @@ Studio Build Tools are not needed",
 /// wasm32-wasip1 target -- the build died mid-compile with the very
 /// message that warns about this trap (K-204, measured on a fresh HOME).
 fn prefer_cargo_bin() {
-    #[cfg(windows)]
-    let home_var = "USERPROFILE";
-    #[cfg(not(windows))]
-    let home_var = "HOME";
-    let Ok(home) = std::env::var(home_var) else {
+    // Without rustup the folder still holds what `cargo install` put there.
+    let Some(cargo_bin) = rustup_shims().or_else(|| {
+        cargo_home()
+            .map(|home| home.join("bin"))
+            .filter(|bin| bin.is_dir())
+    }) else {
         return;
     };
-    let cargo_bin = Path::new(&home).join(".cargo").join("bin");
-    if !cargo_bin.is_dir() {
-        return;
-    }
     let old = std::env::var_os("PATH").unwrap_or_default();
     let mut paths: Vec<PathBuf> = std::env::split_paths(&old).collect();
     if paths.first() == Some(&cargo_bin) {
@@ -29541,6 +29526,52 @@ fn cargo_home() -> Option<PathBuf> {
     }
 
     home_dir().map(|home| home.join(".cargo"))
+}
+
+/// The folder with rustup's own `rustc` and `cargo`, which pick the person's
+/// toolchain and set what it needs to link. Where `CARGO_HOME` says, else in
+/// `~/.cargo`: only the second was looked at, so somebody who keeps Cargo in
+/// another place built with a bare toolchain, and from Rust 1.99 that cannot
+/// link an app at all (K-1612). Both are tried because Krate's own Rust sets
+/// CARGO_HOME to a folder that has no programs in it.
+pub(crate) fn rustup_shims() -> Option<PathBuf> {
+    let named = std::env::var_os("CARGO_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from);
+    rustup_shims_in(named, home_dir().map(|home| home.join(".cargo")))
+}
+
+fn rustup_shims_in(named: Option<PathBuf>, usual: Option<PathBuf>) -> Option<PathBuf> {
+    let rustc = format!("rustc{}", std::env::consts::EXE_SUFFIX);
+    [named, usual]
+        .into_iter()
+        .flatten()
+        .map(|dir| dir.join("bin"))
+        .find(|bin| bin.join(&rustc).exists())
+}
+
+#[cfg(test)]
+#[test]
+fn rustups_programs_are_found_where_cargo_home_says() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = |name: &str, programs: bool| {
+        let home = dir.path().join(name);
+        std::fs::create_dir_all(home.join("bin")).unwrap();
+        if programs {
+            let rustc = format!("rustc{}", std::env::consts::EXE_SUFFIX);
+            std::fs::write(home.join("bin").join(rustc), "").unwrap();
+        }
+        home
+    };
+    let (moved, usual, empty) = (at("moved", true), at("usual", true), at("empty", false));
+    let found = |named: Option<&PathBuf>, usual: Option<&PathBuf>| {
+        rustup_shims_in(named.cloned(), usual.cloned())
+    };
+    assert_eq!(found(Some(&moved), None), Some(moved.join("bin")));
+    assert_eq!(found(Some(&moved), Some(&usual)), Some(moved.join("bin")));
+    assert_eq!(found(Some(&empty), Some(&usual)), Some(usual.join("bin")));
+    assert_eq!(found(None, Some(&usual)), Some(usual.join("bin")));
+    assert_eq!(found(Some(&empty), None), None);
 }
 
 /// The shell used to run an author or port command.

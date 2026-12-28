@@ -289,9 +289,7 @@ pub fn find() -> Option<Toolchain> {
 /// the wasm target installed.
 pub fn person_rust_ready() -> bool {
     let rustc_name = format!("rustc{}", std::env::consts::EXE_SUFFIX);
-    let shim = crate::home_dir()
-        .map(|home| home.join(".cargo").join("bin").join(&rustc_name))
-        .filter(|path| path.is_file());
+    let shim = crate::rustup_shims().map(|bin| bin.join(&rustc_name));
     let rustc = shim.or_else(|| {
         crate::rustup_toolchain_bin()
             .map(|bin| bin.join(&rustc_name))
