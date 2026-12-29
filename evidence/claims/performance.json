@@ -172,6 +172,20 @@
       "measured_on": "2026-10-16"
     },
     {
+      "id": "query-file-size",
+      "metric": "Query as one .krate",
+      "workload": "apps/krate-query as published on hub.krate.tech",
+      "them": "no comparison: a file size",
+      "us": "24.9 KB",
+      "source": "evidence/benchmarks/2026-12-30-query-size.md",
+      "source_row": "stat -f %z query.krate -> 24893",
+      "scope": "the file served at hub.krate.tech/a/vb86eea49e9a on 2026-12-30, sha256 d2cffc3c...5d60",
+      "confidence": "reproducible: public link, byte count and checksum retained",
+      "caveat": "the size of the published file; not a speed claim",
+      "owner": "lead",
+      "measured_on": "2026-12-30"
+    },
+    {
       "id": "template-app-size",
       "metric": "the template's compiled app",
       "workload": "krate-app-template (Tally)",
