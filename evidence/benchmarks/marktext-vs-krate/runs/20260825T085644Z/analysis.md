@@ -1,7 +1,7 @@
 # MarkText versus Krate benchmark analysis
 
-Generated only from the raw files in this run directory. This is an
-equivalent-workload comparison, not a claim of feature parity.
+Generated only from the raw files in this run directory. MarkText 0.17.1
+and the same app, rebuilt in Krate, with the same document on the same Mac.
 
 ## Artifact size
 

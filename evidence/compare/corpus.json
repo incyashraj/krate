@@ -50,7 +50,7 @@
     },
     {
      "feature": "Markdown preview and syntax rendering",
-     "krate": "absent",
+     "krate": "present",
      "comparator": "present"
     },
     {
@@ -99,5 +99,5 @@
    "historical_note": "The published notes figures come from the 2026-08-16 run against version 1, which carried no correctness cells; they stay labelled historical until a run against version 2 passes its audit."
   }
  ],
- "seal": "58b8f9134c15b6db5c3e9689d5ac92275f55ca0f5bc23895f8e925258a4c71c2"
+ "seal": "7676a4e727a7097600c5ddc25d0c3d5866ec1193e9b0a715910e99648aaea41e"
 }
