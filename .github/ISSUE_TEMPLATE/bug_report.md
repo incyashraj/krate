@@ -8,7 +8,7 @@ assignees: []
 
 ## Describe the bug
 
-A clear, concise description of what the bug is.
+What went wrong, in a sentence or two.
 
 ## Steps to reproduce
 
@@ -21,7 +21,7 @@ What you expected to happen.
 
 ## Actual behavior
 
-What actually happened. Include any error output (wrap in ` ```backtrace ``` ` if it's a Rust backtrace).
+What happened instead. Paste any error text, inside a code block.
 
 ## Environment
 

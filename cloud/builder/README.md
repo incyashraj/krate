@@ -33,17 +33,16 @@ which is shorter than a build.
 
 ## The switch
 
-The service ships **off**. With no AI key it is live and healthy and refuses
-builds with a sentence that says so, which is exactly what you want between
-"the machine exists" and "the machine is spending money".
+Without an AI key the service is up and answers, and refuses builds with a
+sentence that says so.
 
 ```bash
 curl https://build.krate.tech/health
-# "authoring":"off"  -> live, refusing builds, spending nothing
-# "authoring":"on"   -> making apps, spending on each one
+# "authoring":"off"  -> up, no AI key set
+# "authoring":"on"   -> making apps
 ```
 
-Turn it on when you mean to:
+Turn it on:
 
 ```bash
 flyctl secrets set ANTHROPIC_API_KEY=sk-... --app krate-builder
@@ -57,7 +56,7 @@ interactively signed in**. No server can do the second part.
 `--agent anthropic` runs the same authoring prompt against the model API with
 a key from the environment -- `krate` implements that loop itself, executing
 the tool calls that a CLI agent would otherwise execute for itself. It is the
-only authoring path that is honest on a headless machine.
+authoring path that works on a headless machine.
 
 ## Run it locally
 
@@ -186,19 +185,16 @@ every build compiles the SDK's crates and fetches its crates itself.
 
 ## The two guards that matter
 
-Every build is real inference we pay for, so:
+Every build uses real AI time, so:
 
 - **The wall is asked of the hub, never of the browser.** A counter the
   page owns is a counter anyone can edit.
-- **One build at a time per account.** Not politeness -- the difference
-  between a bill and a bankruptcy.
+- **One build at a time per account.** It keeps the queue fair.
 
 Only a build that produced a file counts against the free allowance. A
 failure the person did not cause never costs them one.
 
-## Three things the image gets right on purpose
-
-Each of these was a build failure before it was a comment:
+## Three things to keep in the image
 
 - **Trixie, not Bookworm.** The released Linux binary links GLIBC 2.38+;
   Bookworm ships 2.36, so the engine installs fine and then will not start.

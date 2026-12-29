@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 
 const RETRO_PATH: &str = "docs/book/src/phase2/retro.md";
-const KICKOFF_PATH: &str = "docs/governance/phase-3-kickoff-issue.md";
 
 const RETRO_REQUIRED: &[&str] = &[
     "# Phase 2 Retrospective Draft",
@@ -21,18 +20,6 @@ const RETRO_REQUIRED: &[&str] = &[
     "## Phase 3 Notes Before Start",
 ];
 
-const KICKOFF_REQUIRED: &[&str] = &[
-    "# Phase 3 Kickoff Issue Draft",
-    "Draft only. Do not open this issue until Phase 2 exit review passes.",
-    "## Objective",
-    "## Why This Starts After Phase 2",
-    "## Prerequisites",
-    "## Initial Task Slice",
-    "## Non-Goals",
-    "## Exit Signal",
-    "## References",
-];
-
 const FORBIDDEN_FINAL_CLAIMS: &[&str] = &[
     "Phase 2 is complete",
     "Phase 2 has exited",
@@ -43,11 +30,9 @@ const FORBIDDEN_FINAL_CLAIMS: &[&str] = &[
 fn main() -> Result<()> {
     let root = workspace_root();
     check_doc(&root, RETRO_PATH, RETRO_REQUIRED)?;
-    check_doc(&root, KICKOFF_PATH, KICKOFF_REQUIRED)?;
 
     println!("Krate Phase 2 closeout docs check passed");
     println!("- retro draft: {RETRO_PATH}");
-    println!("- Phase 3 kickoff draft: {KICKOFF_PATH}");
 
     Ok(())
 }
@@ -105,6 +90,5 @@ mod tests {
     fn current_closeout_docs_are_well_formed() {
         let root = workspace_root();
         check_doc(&root, RETRO_PATH, RETRO_REQUIRED).expect("retro draft");
-        check_doc(&root, KICKOFF_PATH, KICKOFF_REQUIRED).expect("kickoff draft");
     }
 }

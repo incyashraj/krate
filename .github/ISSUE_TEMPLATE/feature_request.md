@@ -24,7 +24,7 @@ Other ways to solve this; why this approach is better.
 Which of macOS, Windows, Linux, a browser tab, Android or iPhone do you
 need? Mention relevant requirements
 such as files, networking, UI, media or device access. The
-[current capability reference](https://krate.tech/docs/limits.html) may help.
+[list of what Krate can do](https://krate.tech/docs/limits.html) may help.
 
 ## Additional context
 

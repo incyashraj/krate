@@ -7,7 +7,8 @@ checksums for every version are on the
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 Krate uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-Pre-1.0: breaking changes may occur in any minor release.
+Until 1.0, a minor release can change the SDK or the file format. When one does,
+it is listed here.
 
 ---
 
@@ -17,6 +18,7 @@ Contributors: add a line here with your change.
 
 - Apps opened from a link on a phone fill the screen at their real size, upright and turned, and a tap lands where your finger is.
 - One long line of text no longer pushes an app's buttons off the side of a small window.
+
 ## [0.6.3] - 2026-12-22
 
 - Ask Studio a question, like how Krate works, and it answers you in your own language, then asks what you would like to make.
@@ -357,7 +359,11 @@ Everything below was built for 0.1.0, from the first commit in April 2026.
 
 ---
 
-[Unreleased]: https://github.com/incyashraj/krate/compare/v0.5.5-rc9...HEAD
+[Unreleased]: https://github.com/incyashraj/krate/compare/v0.6.3...HEAD
+[0.6.3]: https://github.com/incyashraj/krate/releases/tag/v0.6.3
+[0.6.2]: https://github.com/incyashraj/krate/releases/tag/v0.6.2
+[0.6.1]: https://github.com/incyashraj/krate/releases/tag/v0.6.1
+[0.6.0]: https://github.com/incyashraj/krate/releases/tag/v0.6.0
 [0.5.5]: https://github.com/incyashraj/krate/releases/tag/v0.5.5-rc9
 [0.5.4]: https://github.com/incyashraj/krate/releases/tag/v0.5.4
 [0.5.0]: https://github.com/incyashraj/krate/releases/tag/v0.5.0

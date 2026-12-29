@@ -4,8 +4,8 @@ This policy is adapted from the structure and enforcement expectations of
 Contributor Covenant 2.1.
 
 Krate is a technical community building an app runtime and file format that
-let one app open on every device. We want it to be rigorous, welcoming, and
-worth people's time.
+let one app open on every device. We want it to be welcoming and worth
+people's time.
 
 ## Expected behavior
 

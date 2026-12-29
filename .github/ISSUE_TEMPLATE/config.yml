@@ -1,5 +1,11 @@
 blank_issues_enabled: false
 contact_links:
-  - name: GitHub Discussions
+  - name: Ask a question
     url: https://github.com/incyashraj/krate/discussions
-    about: Long-form questions and design discussions.
+    about: Questions and ideas go in Discussions.
+  - name: Chat on Discord
+    url: https://discord.gg/XaEegAxDCb
+    about: Talk to people building with Krate.
+  - name: Report a security problem
+    url: https://github.com/incyashraj/krate/blob/main/SECURITY.md
+    about: Please report these by email. The policy says how.

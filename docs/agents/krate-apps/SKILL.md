@@ -5,8 +5,8 @@ description: Make, run and share real cross-platform apps with Krate. Use when s
 
 # Krate apps
 
-Krate (https://krate.tech) is an open-source app runtime and AI app maker. One small `.krate`
-file is the whole app: it runs natively on macOS, Windows and Linux with no browser or
+Krate (https://krate.tech) is an open-source app runtime. One small `.krate` file
+is the whole app: it runs natively on macOS, Windows and Linux with no browser or
 WebView inside, and the same file opens from a link in any modern browser, phones included,
 with nothing to install. Current release: Krate {{release}}.
 
@@ -18,8 +18,7 @@ with nothing to install. Current release: Krate {{release}}.
 
 {{compared}}
 
-Every number above comes from a recorded comparison whose protocol, raw samples and seal are
-public: {{analysis_url}}
+How these were measured, with every sample: {{analysis_url}}
 
 ## Make an app: through the Krate connector (Claude and other MCP clients)
 
@@ -70,5 +69,5 @@ sees that list in plain words and decides. Ask only for what the app's task need
 - Facts for AI readers: https://krate.tech/llms.txt
 - Make an app with Claude: https://krate.tech/docs/pages/make-an-app-with-claude.html
 - Developer quickstart: https://krate.tech/docs/quickstart.html
-- Current limits: https://krate.tech/docs/limits.html
+- What an app can do on each system: https://krate.tech/docs/limits.html
 - Source: https://github.com/incyashraj/krate

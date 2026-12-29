@@ -1,20 +1,17 @@
 # MarkText versus Krate: reproducible macOS benchmark
 
-This directory turns the 2026-08-16 notes comparison into an auditable test.
-It deliberately separates three things that were previously mixed together:
+How the numbers in the Krate README were measured, and how to measure them
+yourself. The published run is
+[25 August 2026 on an Apple M4](runs/20260825T085644Z/analysis.md): opening the
+same 50,000-line document, Krate used 178.5 MiB of memory where MarkText used
+2,299.4 MiB, and was on screen in 237.1 ms where MarkText took 611.5 ms.
 
-1. **Artifact size**, which anyone can verify without opening either app.
-2. **Equivalent-workload performance**, which requires the same document,
-   machine state, architecture, and external measurement tools.
-3. **Product scope**, which is not equivalent. MarkText is a mature editor with
-   more features. The Krate replica implements the workflow being measured.
+Both apps open the same file on the same Mac, both built for ARM64, timed by tools
+outside either app. MarkText is a full editor. The Krate app was written for this
+test and does the part being measured: list, open, edit, scroll and save. A run
+counts when `scripts/audit.py` prints `PASS`.
 
-The historical result notes are one directory above. They are useful lab notes,
-but they do not include the original raw samples or the window probe. This kit
-is the replacement. A result is publishable only when `scripts/audit.py` reports
-`PASS` and the complete run directory is committed unchanged.
-
-## What this kit proves
+## What is measured
 
 The controlled workload is:
 
@@ -24,9 +21,8 @@ The controlled workload is:
 - either 5,000 or 50,000 content lines;
 - warm launch, settled idle, memory footprint, and controlled scrolling.
 
-It does **not** claim that the two products have feature parity. It does not
-measure Windows or Linux. It does not convert a per-app Krate file size into the
-size of the shared Krate Studio/runtime installation.
+This is macOS only. The size of an app and the size of the runtime every app
+shares are reported separately.
 
 ## Required inputs
 

@@ -1,30 +1,11 @@
-# Krate fuzz targets
+# Fuzz targets
 
-This folder contains the first Phase 2 fuzz harness set.
+| Target | What it tests |
+|---|---|
+| `bundle_open` | Opening a `.krate` file |
+| `manifest_parse` | Reading a manifest |
+| `logical_path_parse` | Turning an app's file path into a safe one |
+| `policy_match` | Deciding whether a permission covers a call |
 
-## Current targets
-
-- `manifest_parse`: fuzzes `krate_manifest::Manifest::parse`
-- `logical_path_parse`: fuzzes `LogicalPath::parse` and filesystem operation intent checks
-- `policy_match`: fuzzes capability grant and requirement parsing plus session-policy matching
-
-## Run locally
-
-Install once:
-
-```bash
-cargo install cargo-fuzz --locked
-```
-
-Then from repo root:
-
-```bash
-cargo fuzz run manifest_parse -- -max_total_time=300
-cargo fuzz run logical_path_parse -- -max_total_time=300
-cargo fuzz run policy_match -- -max_total_time=300
-```
-
-## Notes
-
-- This is the first scaffold pass to satisfy Phase 2 fuzz target definition work.
-- Nightly multi-hour fuzz scheduling is still tracked as a separate remaining item.
+They run every night. To run them yourself, see
+[Fuzzing](../docs/book/src/contributing/fuzzing.md).

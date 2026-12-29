@@ -3,7 +3,7 @@
 # measure-demo-claims.sh -- reproduce the numbers behind the Krate demo video.
 #
 # Everything printed here is measured on the machine you run it on. Nothing is
-# recorded or guessed. Run it, and the claims in docs/demo-proof.md are the
+# recorded or guessed. Run it, and the numbers in the video are the
 # lines you get back.
 #
 #   sh scripts/measure-demo-claims.sh

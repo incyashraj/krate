@@ -1,70 +1,53 @@
 # krate
 
-Rust guest SDK for Krate UAPI components.
+The Rust SDK for Krate apps. A Krate app is a WebAssembly component in one small
+`.krate` file that runs natively on macOS, Windows and Linux and opens from a
+link in any browser.
 
-Krate apps are WebAssembly components that call Krate APIs instead of
-talking directly to one operating system. This crate gives Rust apps a small,
-stable front door for the current Phase 2 UAPI draft:
+Start from [krate-app-template](https://github.com/incyashraj/krate-app-template),
+which carries this SDK, or read the
+[Rust SDK guide](https://krate.tech/docs/uapi/rust-sdk.html).
 
-- `krate::io` for args, stdout, stderr, stdin, and logs
-- `krate::fs` for granted file access
-- `krate::net` for granted HTTP client access
-- `krate::time` for clock and sleep calls
-- `krate::locale` for locale, timezone, and formatting calls
-
-## Minimal app
+## The smallest app
 
 ```rust,ignore
+#![no_std]
+extern crate alloc;
+
 use krate::{io::stdio, Guest};
 
-struct Component;
+struct App;
 
-impl Guest for Component {
+impl Guest for App {
     fn run() -> i32 {
-        if stdio::println("Hello from Krate").is_err() {
-            return 20;
+        match stdio::println("Hello from Krate") {
+            Ok(()) => 0,
+            Err(_) => 1,
         }
-
-        0
     }
 }
 
-krate::export!(Component);
+krate::export!(App);
 ```
 
-## Common helpers
+## Everyday calls
 
 ```rust,ignore
 let args = krate::io::args::all();
-let text = krate::fs::read_to_string("input.txt")?;
-let body = krate::net::get_text("http://127.0.0.1:8080/data.txt")?;
-let response = krate::net::fetch(krate::net::Request {
-    method: krate::net::HttpMethod::Post,
-    url: "http://127.0.0.1:8080/submit".to_string(),
-    headers: Vec::new(),
-    body: b"hello".to_vec(),
-    timeout_millis: Some(1000),
-})?;
-let now = krate::time::now_millis();
-let locale = krate::locale::current();
+let text = krate::fs::read_to_string("notes/today.md")?;
+let body = krate::net::get_text("https://api.example.com/today")?;
+krate::store::set_text("theme", "dark")?;
+let now = krate::locale::local_now();
 ```
 
-## Status
+Files, the network and saved data are permissions. The app lists each one in its
+manifest with a reason, the person allows it, and the runtime checks every call.
 
-This crate is still pre-release. It is useful for the Rust sample apps in this
-repository, but UAPI v0.1 is not frozen yet and the crate is not published to
-crates.io yet.
+## Apps with windows: the `gui` feature
 
-The SDK does not bypass Krate permissions. File and network access still go
-through the runtime's UCap checks.
-
-## A windowed app: the `gui` feature
-
-The same crate carries both of Krate's worlds. A CLI app depends on it plain
-and gets the `cli` world; a windowed app turns on the `gui` feature and gets
-the `gui` world -- every Phase 2 helper unchanged, plus `krate::ui`,
-`krate::gfx`, `krate::audio`, `krate::camera` and `krate::speech`, one thin
-layer per interface with the exact WIT signatures and errors:
+A command-line app depends on the crate plain. An app with windows turns on
+`gui`, which adds `krate::ui`, `krate::gfx`, `krate::gpu`, `krate::audio`,
+`krate::camera` and `krate::speech`:
 
 ```toml
 [dependencies]
@@ -75,11 +58,12 @@ krate = { path = "<sdk>/crates/bindings-rust", features = ["gui"] }
 use krate::ui::{events, tree, types, window};
 
 let win = window::create("Hello", types::WindowSize { width: 480, height: 320 })?;
+window::show(win)?;
 tree::set_root(win, &root)?;
 while let Some(event) = events::wait(None) { /* ... */ }
 ```
 
-The feature decides which world the component declares, so a windowed app
-must have it and a CLI app must not. The raw bindings for either world stay
-reachable as `krate::bindings::krate::<package>::...` when a shape the
-helpers do not cover is needed.
+The feature decides which kind of app the component declares, so a windowed app
+must have it and a command-line app must not. When you need a shape the helpers
+do not cover, the generated bindings are at
+`krate::bindings::krate::<package>::...`.

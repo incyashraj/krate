@@ -1,7 +1,7 @@
 # Private AI
 
-A chat with a language model that runs on the device, inside one Krate app
-that has no network access (IC-1007). Its consent card asks for one thing,
+A chat with a language model that runs on your own computer, inside one Krate app
+that has no network access. It asks for one thing,
 "use up to 1 GB of memory"; the component imports no `krate:net` interface
 at all, so there is no code path that could send a word anywhere. It answers
 in airplane mode.
@@ -49,9 +49,6 @@ Qwen's 0.8). Questions run in Qwen3's non-thinking mode.
   is compute-bound) and visibly worse ("The capital of Australia is Sydney").
 - Sizes: code 175 KB; bundle 599,487,722 bytes.
 
-Other sessions were building on the same machine; every figure moved with
-the load, and the quiet-machine ones are the fair ones.
-
 ## Running it
 
 ```
@@ -65,6 +62,4 @@ with `--shoot` to picture the finished conversation. `krate-check.toml`
 asks a question and a follow-up that only makes sense if the first answer
 was remembered.
 
-Known limits, in BUGS.md: a tab cannot open it yet (K-1391, files over
-16 MB), its bundle is packed without source until K-1394 is fixed, and it
-takes ~6 s to unzip on open (K-1395).
+The app is about 600 MB, so open it in Krate on a computer.

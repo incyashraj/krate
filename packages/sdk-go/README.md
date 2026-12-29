@@ -1,11 +1,9 @@
-# Krate Go SDK
+# Krate Go SDK (early)
 
-This is the first Go/TinyGo shape for the Phase 2 UAPI. It is a draft facade,
-not the final generated binding proof.
-
-The package gives Go app authors stable names for the same `io`, `fs`, `net`,
-`time`, and `locale` modules used by the Rust and TypeScript tracks. The actual
-TinyGo component build still needs the Go toolchain and generated WIT bindings.
+A preview of writing Krate apps in Go: packages for `io`, `fs`, `net`, `time` and
+`locale`, with three example programs. The API is here to read and try. Go
+programs run on Krate once TinyGo's `wasi:*` calls are replaced with Krate's own
+interfaces, and until then the helpers return an error that says so.
 
 ```go
 package main
@@ -18,7 +16,7 @@ import (
 func main() {
     args := krateio.Args()
     if len(args) == 0 {
-        krateio.Eprintln("usage: krate-go-curl <url>")
+        krateio.Eprintln("usage: fetch <url>")
         return
     }
 
@@ -32,12 +30,6 @@ func main() {
 }
 ```
 
-Until TinyGo is wired, the host-call hooks fail with a clear setup error. That
-keeps this package useful for API review without hiding the missing runtime
-piece.
-
-Current sample sources:
-
-- `examples/krate-clock/main.go`
-- `examples/krate-cat/main.go`
-- `examples/krate-curl/main.go`
+The examples are in [`examples/`](examples). To help finish it, read
+[Work on the Go SDK](https://krate.tech/docs/uapi/first-go-cli.html). To ship an
+app today, use the [Rust SDK](https://krate.tech/docs/uapi/rust-sdk.html).

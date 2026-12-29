@@ -1,7 +1,7 @@
 {
   "name": "@krate/sdk",
   "version": "0.1.0-dev",
-  "description": "Experimental TypeScript helpers for Krate Phase 2 UAPI components.",
+  "description": "TypeScript SDK for Krate command-line apps.",
   "type": "module",
   "private": true,
   "sideEffects": false,

@@ -8,8 +8,8 @@ from trying the software are all useful contributions.
 ## Before you start
 
 1. Read the [Code of Conduct](CODE_OF_CONDUCT.md). We enforce it.
-2. Read the public [roadmap](docs/book/src/roadmap.md) and
-   [current capability limits](docs/book/src/limits.md).
+2. Read the [roadmap](docs/book/src/roadmap.md) and
+   [what Krate can do today](docs/book/src/limits.md).
 3. Check [open issues](https://github.com/incyashraj/krate/issues) -- especially
    those labelled `good first issue`.
 4. For anything bigger than a typo fix, open an issue or start a
@@ -62,7 +62,7 @@ Remove credentials and private paths from logs before sharing them.
 ### Branch naming
 
 Use a descriptive name, such as `docs/improve-quickstart` or
-`fix/manifest-error`. You do not need an internal plan or phase task ID.
+`fix/manifest-error`.
 
 ### Commit style
 
@@ -127,8 +127,8 @@ the next; it keeps reviews quick for everyone.
 5. Add an entry to `CHANGELOG.md` under `[Unreleased]`.
 6. If you changed the book, run `mdbook build docs/book`.
 7. If you changed WIT, follow the
-   [WIT style guide](docs/book/src/wit-style.md) and regenerate the UAPI
-   reference.
+   [WIT style guide](docs/book/src/wit-style.md) and regenerate the API
+   reference with `scripts/generate-uapi-reference.sh`.
 
 ---
 
@@ -172,7 +172,8 @@ There is no CLA.
 ## Where to ask for help
 
 - **GitHub Discussions** -- best place for design questions and early feedback.
-- **Discord** `#help` channel -- coming once the community server is live.
+- **[Discord](https://discord.gg/XaEegAxDCb)** -- quick questions, and people to
+  build with.
 - **Issue comments** -- on the specific issue you're working on.
 
 Please don't open issues just to ask questions -- use Discussions.

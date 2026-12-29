@@ -1,74 +1,47 @@
-# Security Policy
+# Security policy
+
+## Report a vulnerability
+
+Email `yashraj@krate.tech`. Please do not open a public issue.
+
+Say what is wrong, how to reproduce it, and what someone could do with it. A
+suggested fix is welcome too.
+
+You hear back within **72 hours**, and get a first assessment within **7 days**.
+We tell you when the fix ships, agree the disclosure date with you, and publish
+within 90 days of your report. You are credited unless you ask not to be. There
+is no paid bounty yet.
 
 ## Supported versions
 
-Krate is in public beta. Current release: 0.5.4; see the
-[releases page](https://github.com/incyashraj/krate/releases/latest).
+The [latest release](https://github.com/incyashraj/krate/releases/latest) gets
+security fixes. The installer always fetches it, and the app updates itself.
 
-Before 1.0, security fixes ship in the next release. The installer and the
-in-app updater always fetch the latest release, so updating is how you get
-a fix.
+From 1.0 on, an older minor version also gets fixes for 12 months after the next
+one ships.
 
-When v1.0 ships, we will maintain the latest minor version with security
-patches. Older minor versions will receive patches for 12 months after the
-next minor release.
+## What is covered
 
-## Reporting a vulnerability
+- the `krate` command line and runtime
+- the `.krate` format and the validator that checks it
+- permissions (`crates/policy`, `crates/runtime`)
+- the players for computers and browsers
+- Krate Studio
+- the installers and release files
+- `krate.tech` and `hub.krate.tech`
 
-**Do not open a public issue for security vulnerabilities.**
+Anything that lets an app reach something the person did not allow is the most
+important thing you can send us.
 
-Email `yashraj@krate.tech` with:
+A flaw in a library Krate uses should go to that library first. If it affects
+Krate, tell us too. Please leave out social engineering and denial of service.
 
-- A clear description of the vulnerability.
-- Steps to reproduce.
-- The potential impact.
-- Any suggested mitigations you have in mind.
+## How apps are contained
 
-If you prefer encrypted communication, PGP key details will be posted at
-`.github/security-pgp.asc` once a key is established.
+An app is a WebAssembly component. It imports only Krate's interfaces, and the
+runtime checks each protected call against what the person allowed before the
+call reaches the system. Each app runs in its own process.
 
-We will acknowledge receipt within **72 hours** and provide an initial
-assessment within **7 days**.
-
-## Disclosure timeline
-
-We follow coordinated disclosure:
-
-| Day | Action |
-|-----|--------|
-| 0   | Report received; acknowledgement sent. |
-| 7   | Initial assessment shared with reporter. |
-| 30  | Fix in active development if confirmed. |
-| 90  | Public disclosure, with or without fix (whichever comes first, unless exceptional circumstances). |
-
-Credit is given to reporters unless they request anonymity.
-
-## Bug bounty
-
-No monetary bounty yet. We plan to add one when there is funding to do so
-responsibly.
-
-## Scope
-
-In scope: the `krate` command line and runtime, the `.krate` format and its
-validator, the permission wall (`crates/policy`, `crates/runtime`), the
-desktop and browser players, Krate Studio, the release and install scripts,
-and the hub at `hub.krate.tech` and `krate.tech`.
-
-The sandbox is real: an app reaches only the capabilities the person
-granted, and imports no operating-system calls of its own. Krate is not yet
-adversarially hardened, so treat an app from someone you do not know with
-the care you would give any program, and report anything that gets past the
-wall.
-
-How the wall works, written from the source:
-[krate.tech/security](https://krate.tech/security/). The written threat
-models are in [docs/book/src/phase2/threat-model-v0-2.md](docs/book/src/phase2/threat-model-v0-2.md)
-and [docs/book/src/phase1/threat-model.md](docs/book/src/phase1/threat-model.md).
-
-## Out of scope
-
-- Vulnerabilities in third-party dependencies (report those upstream; if they
-  affect Krate we still want to know).
-- Social-engineering attacks against maintainers.
-- Denial-of-service against GitHub infrastructure.
+- [How the sandbox works](https://krate.tech/security/), in plain words
+- [Threat model](docs/book/src/threat-model.md): what is trusted, what is
+  checked, and what stays with the person

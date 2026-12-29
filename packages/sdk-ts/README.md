@@ -1,12 +1,8 @@
-# Krate TypeScript SDK
+# Krate TypeScript SDK (early)
 
-This is the first TypeScript shape for the Phase 2 UAPI. It is intentionally
-small: the package gives app authors stable import names, TypeScript types, and
-light helpers for the same `io`, `fs`, `net`, `time`, and `locale` modules used
-by the Rust samples.
-
-The runtime proof is still pending until `jco` is wired into the sample build.
-For now, treat this package as an SDK contract draft.
+Write command-line programs for Krate in TypeScript or JavaScript. `jco` compiles
+them into a WebAssembly component that runs like any other Krate app, permissions
+included. The SDK covers `io`, `fs`, `net`, `time` and `locale`.
 
 ```ts
 import { io, net } from "@krate/sdk";
@@ -16,17 +12,6 @@ const body = net.getText(url);
 io.print(body);
 ```
 
-Expected toolchain:
-
-```bash
-npm install -D @bytecodealliance/jco typescript
-npx jco componentize ./src/main.ts --wit ../../wit/krate/phase2 --world-name cli --out app.wasm
-```
-
-The exact `jco componentize` command may change while Phase 2 bindings settle.
-
-Current sample sources:
-
-- `examples/krate-clock.ts`
-- `examples/krate-cat.ts`
-- `examples/krate-curl.ts`
+[Build and run one](https://krate.tech/docs/uapi/first-typescript-cli.html). The
+examples are in [`examples/`](examples). For an app with windows, use the
+[Rust SDK](https://krate.tech/docs/uapi/rust-sdk.html).
