@@ -282,6 +282,12 @@ def compare(golden_png, fresh_png, tolerance=None, diff_path=None):
 PAGE_DIR = Path(__file__).resolve().parents[1] / "evidence/golden/page"
 
 
+# The data every shot opens: its own, filled by the app's own `quick` run just
+# before. savings draws the income it was last given, and a shot used to show
+# whatever the replay step before it had left in the runner's home.
+PROFILE = "golden"
+
+
 def shoot(krate, bundle, out_png, scale, after_ms, frame_step_ms=None):
     """Take one shot. `frame_step_ms` puts the run on a stepped clock: the app
     sees each drawn frame as exactly that many milliseconds long and the delay
@@ -298,6 +304,10 @@ def shoot(krate, bundle, out_png, scale, after_ms, frame_step_ms=None):
     if after_ms:
         env["KRATE_SHOOT_AFTER_MS"] = str(after_ms)
     krate, bundle, out_png = (Path(p).resolve() for p in (krate, bundle, out_png))
+    fill = [str(krate), "run", "--headless", "--profile", PROFILE, "--auto-grant", str(bundle), "--", "quick"]
+    filled = subprocess.run(fill, cwd=PAGE_DIR, env=env, capture_output=True, text=True, timeout=300)
+    if filled.returncode != 0:
+        raise RuntimeError(f"{' '.join(fill)} failed (exit {filled.returncode}):\n{filled.stderr[-2000:]}")
     cmd = shoot_command(str(krate), bundle, out_png, scale, frame_step_ms)
     proc = subprocess.run(cmd, cwd=PAGE_DIR, env=env, capture_output=True, text=True, timeout=300)
     if not Path(out_png).is_file():
@@ -312,7 +322,7 @@ def shoot_command(krate, bundle, out_png, scale, frame_step_ms=None):
     stepped clock actually reaches the runtime -- a shot that quietly fell back
     to the host clock would look reproducible in this tool and stay random in
     CI, which is K-721 coming back with nothing to show it had."""
-    cmd = [krate, "run", "--shoot", str(out_png), "--shoot-scale", str(scale), "--auto-grant", str(bundle)]
+    cmd = [krate, "run", "--shoot", str(out_png), "--shoot-scale", str(scale), "--profile", PROFILE, "--auto-grant", str(bundle)]
     if frame_step_ms:
         cmd[4:4] = ["--frame-step-millis", str(frame_step_ms)]
     return cmd
