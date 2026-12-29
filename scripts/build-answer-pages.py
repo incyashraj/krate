@@ -755,9 +755,9 @@ AP_NOTARY = "https://developer.apple.com/documentation/security/notarizing-macos
 PAGES += [
     {
         "slug": "electron-alternatives.html",
-        "title": "Electron alternatives in 2026, compared by what you ship",
+        "title": "6 Electron alternatives in 2026, compared side by side",
         "description": "Electron alternatives in 2026: Tauri, Wails, Neutralinojs, Flutter, Qt and Krate, compared by what you hand to users and what they have to install.",
-        "h1": "Electron alternatives in 2026, compared by what you ship",
+        "h1": "6 Electron alternatives in 2026, compared side by side",
         "lead": "The main Electron alternatives are Tauri, Wails, Neutralinojs, Flutter, Qt and Krate, and the biggest difference is what you hand to people: Krate ships one <code>.krate</code> file that runs natively on every desktop and opens from a link in any browser, while the others ship a build for each operating system. A Krate app starts with no file or network access until the person allows it.",
         "reviewed": REVIEWED,
         "entry_actions": [("See the table", "#the-short-list"), ("Krate vs Electron in detail", "/krate-vs-electron.html")],

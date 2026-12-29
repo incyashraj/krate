@@ -854,7 +854,7 @@ A: Yes. The runtime, the .krate format and the CLI are open source under MIT OR 
 Q: Can I bring an existing app to Krate?
 A: Yes. krate port (beta) brings a project over, and Krate Studio can do it with AI. Electron apps go from hundreds of megabytes to one small file; the porting guide (https://krate.tech/docs/porting.html) shows how.
 
-## Electron alternatives in 2026, compared by what you ship
+## 6 Electron alternatives in 2026, compared side by side
 
 URL: https://krate.tech/electron-alternatives.html
 Reviewed: 2026-10-27 against Krate 0.5.4
