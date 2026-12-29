@@ -1,7 +1,7 @@
 # Organisations
 
 Your team's apps, each one file that runs natively on Mac, Windows and
-Linux and opens in any browser. Against the same app on Electron a Krate
+Linux and opens in any browser. Against an Electron editor doing the same job, a Krate
 app uses 13x less memory, every call an app makes is checked against what
 the person allowed, and you approve the exact bytes of every version before
 anyone opens it.
