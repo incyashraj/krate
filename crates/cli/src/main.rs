@@ -30525,6 +30525,12 @@ fn adopt_id_keyed_data_here(
         )?;
     }
     if copy {
+        // On a new computer nothing has been saved yet, so the folder is not
+        // there either: without this, the first app opened from a link
+        // refused to start.
+        if let Some(parent) = record.parent() {
+            fs::create_dir_all(parent).map_err(said)?;
+        }
         fs::write(&record, b"").map_err(said)?;
     } else {
         let publisher = maker.unwrap_or_default();
@@ -35591,6 +35597,24 @@ mod storage_identity_tests {
             principal_store_path_in(home, &spelled),
             principal_store_path_in(home, &alice)
         );
+    }
+
+    /// A new computer: no app has run, so there is no store folder. The
+    /// first app somebody opens from a link still opens.
+    #[test]
+    fn a_hub_published_app_opens_on_a_computer_that_never_ran_krate() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join(".krate");
+        let app = StoragePrincipal::HubOwned {
+            tag: TAG.to_string(),
+            app_id: "dev.krate.notes".to_string(),
+        };
+        let machine = || Ok(vec![7u8; 32]);
+        assert!(!home.exists());
+        let first = adopt_id_keyed_data_here(&home, &app, None, &machine);
+        assert!(matches!(first, Ok(IdDataAdopted::Nothing)), "{first:?}");
+        let again = adopt_id_keyed_data_here(&home, &app, None, &machine);
+        assert!(matches!(again, Ok(IdDataAdopted::Settled)), "{again:?}");
     }
 
     /// The first open of a hub-published unsigned app gets a COPY of its
