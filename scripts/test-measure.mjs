@@ -42,7 +42,7 @@ assert.deepEqual(p.loads, [], 'nothing loads before the answer');
 
 // Yes: the tag loads once, with ads denied first.
 p.press('yes');
-assert.deepEqual(p.loads, ['https://www.googletagmanager.com/gtm.js?id=GTM-M7M4SZJ6']);
+assert.deepEqual(p.loads, ['https://www.googletagmanager.com/gtm.js?id=GTM-PG9Q3H8C']);
 assert.equal(p.box, null, 'the box goes away');
 assert.equal(p.store.get('krate-measure'), 'yes');
 const first = JSON.parse(JSON.stringify(p.layer()[0]));

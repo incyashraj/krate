@@ -12,7 +12,7 @@
    also skipped when its address carries anything but campaign tags, because
    Google Analytics records the whole address. */
 (() => {
-  const ID = 'GTM-M7M4SZJ6', KEY = 'krate-measure';
+  const ID = 'GTM-PG9Q3H8C', KEY = 'krate-measure';
   const PAGES = ['/', '/about/', '/answers/', '/claude/', '/cloud/', '/download/', '/facts/', '/faq/', '/publish/', '/progress/', '/reports/', '/security/', '/studio/'];
   const CAMPAIGN = /^(utm_[a-z_]+|gclid|gbraid|wbraid|via|ref)$/;
 
