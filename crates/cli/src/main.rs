@@ -223,7 +223,7 @@ enum Command {
     EngineBuild,
 
     /// An Android app: whether its signature holds and who signed it, and
-    /// proof that you hold its signing key (IC-800).
+    /// proof that you hold its signing key.
     Apk {
         #[command(subcommand)]
         action: ApkAction,
@@ -241,7 +241,7 @@ enum Command {
         /// Folder of read-only assets to give the app, as if it had been
         /// packed into a `.krate`. Without this, an app run from loose
         /// source can never see its own images or data files, because
-        /// assets otherwise only resolve out of a packed bundle (K-093).
+        /// assets otherwise only resolve out of a packed bundle.
         #[arg(long)]
         assets: Option<String>,
 
@@ -257,21 +257,21 @@ enum Command {
         #[arg(long)]
         mem_limit: Option<u64>,
 
-        /// Max bytes accepted for one Phase 2 HTTP response.
+        /// The largest HTTP response an app may receive, in bytes.
         #[arg(long, default_value_t = DEFAULT_MAX_HTTP_RESPONSE_BYTES)]
         max_http_response_bytes: usize,
 
-        /// Default timeout in milliseconds for helper Phase 2 HTTP GET calls (`0` disables).
+        /// How long an HTTP request may take, in milliseconds, when the app sets no limit of its own (`0` disables).
         #[arg(long, default_value_t = DEFAULT_HTTP_TIMEOUT_MILLIS)]
         http_timeout_millis: u32,
 
-        /// Root directory used for relative Phase 2 filesystem paths. Without
+        /// The folder an app's relative file paths start from. Without
         /// it, a `.krate` opened by a person (`--consent`) keeps its files in
-        /// its own folder (K-1222), and anything else in the current folder.
+        /// its own folder, and anything else in the current folder.
         #[arg(long)]
         sandbox_root: Option<PathBuf>,
 
-        /// Path to a Phase 2 manifest.toml. If omitted, Krate checks next to the .wasm file.
+        /// Path to a manifest.toml. If omitted, Krate checks next to the .wasm file.
         #[arg(long)]
         manifest: Option<PathBuf>,
 
@@ -287,7 +287,7 @@ enum Command {
         /// picture. Grants the ambient defaults plus saved-data and random
         /// bytes; refuses network, filesystem, media and secrets whatever the
         /// manifest declares. Krate uses this wherever it photographs an app
-        /// it was not asked to run (IC-219, IC-221).
+        /// it was not asked to run.
         #[arg(long)]
         for_screenshot: bool,
 
@@ -322,7 +322,7 @@ enum Command {
         /// `default` is the person's own data. Any other name keeps every
         /// store (files, database, secrets, shared) under
         /// ~/.krate/profiles/<name>/, so a preview, a test run or an analysis
-        /// never touches what a person keeps in the app (IC-245). Krate's own
+        /// never touches what a person keeps in the app. Krate's own
         /// verification runs use `analysis`; a screenshot run uses `preview`
         /// unless told otherwise. Letters, digits and dashes, up to 32.
         #[arg(long, default_value = "default", value_name = "NAME")]
@@ -363,7 +363,7 @@ enum Command {
         /// those frames. For screenshot comparisons: an animated app moves by
         /// however long the last frame really took, so on a real clock the
         /// captured frame depends on how fast the machine was, and two shots
-        /// of the same app disagree (K-721). Never use it for a real run --
+        /// of the same app disagree. Never use it for a real run --
         /// the app would animate at the host's speed, not the clock's.
         #[arg(long, hide = true, value_name = "MILLIS")]
         frame_step_millis: Option<u64>,
@@ -692,7 +692,7 @@ enum Command {
         format: OutputFormat,
     },
 
-    /// Inspect and validate Phase 2 app manifests.
+    /// Write, check and explain an app's manifest.
     Manifest {
         #[command(subcommand)]
         command: ManifestCommand,
@@ -785,8 +785,8 @@ enum Command {
         namespace: Option<String>,
 
         /// Mark the app as this organisation's private app, then sign it
-        /// (IC-948, Addendum 5): `ext/krate/org/private.json`, covered by the
-        /// signature, so the mark cannot be removed without breaking it.
+        /// (`ext/krate/org/private.json`). The mark is covered by the
+        /// signature, so it cannot be removed without breaking it.
         /// Only a marked app is taken by `krate publish --org`, and only a
         /// marked app checks in with the hub when it opens.
         #[arg(long, value_name = "SLUG")]
@@ -934,11 +934,10 @@ enum Command {
 
     /// Send a report file to Krate support.
     ///
-    /// No sign-in needed. It used to demand one, which put an
-    /// authentication wall in front of the one action a person takes
-    /// BECAUSE the product is failing them -- and an outside user could not
-    /// get through it (K-757). A signed-in sender is still named; it is
-    /// simply never a condition of sending.
+    /// No sign-in needed. If you are signed in, the report carries your name,
+    /// so we know who to answer.
+    // Sign-in is never a condition of sending: this is the one action a person
+    // takes because the product is failing them (K-757).
     #[command(name = "support-send")]
     SupportSend {
         /// The .krate-report file to send.
@@ -1090,7 +1089,7 @@ enum Command {
     },
 
     /// Organisations: members, invitations, a root key, two-person release
-    /// of private apps, and the audit (IC-946). Each command asks the hub
+    /// of private apps, and the audit. Each command asks the hub
     /// and says what happened, or why not and what to do next.
     Org {
         /// Hub to talk to. Overrides the KRATE_HUB_URL environment variable.
@@ -1167,7 +1166,7 @@ enum Command {
         icon: Option<PathBuf>,
 
         /// The app's exact source, as a .tar.zst, offered beside the listing
-        /// at /a/<id>/source -- what a GPL app must offer (IC-945).
+        /// at /a/<id>/source, which is what a GPL app must offer.
         #[arg(long)]
         source: Option<PathBuf>,
 
@@ -1175,7 +1174,7 @@ enum Command {
         #[arg(long)]
         notices: Option<PathBuf>,
 
-        /// Upload to this organisation as a candidate instead (IC-946). The
+        /// Upload to this organisation as a candidate instead. The
         /// bundle must be signed by the organisation's root key or a release
         /// key it delegated; it is released only when someone else with
         /// approve authority approves its digest, and never listed publicly.
@@ -1183,7 +1182,7 @@ enum Command {
         org: Option<String>,
 
         /// The app's declaration as the maker confirmed it on a publish
-        /// screen (IC-1015), JSON: age answers, category, one line, data
+        /// screen, as JSON: age answers, category, one line, data
         /// use. Without it the app's own listing.toml answers, prefilled
         /// from what the app asks for.
         #[arg(long, value_name = "JSON")]
@@ -1325,9 +1324,6 @@ enum Command {
         export: Option<PathBuf>,
     },
 
-    /// Analyze an existing source project and explain how it can become a
-    /// portable Krate app. This command is read-only: it does not build,
-    /// execute, or edit the source.
     /// Send us a port failure report, after showing you exactly what it says.
     ///
     /// Nothing is sent until you have seen the whole file and agreed. A report
@@ -1342,13 +1338,16 @@ enum Command {
         show: bool,
     },
 
+    /// Turn an app you already have into a Krate app.
+    ///
+    /// Given only a folder, it reads the project and says how it can become
+    /// one. With `--to app.krate --agent claude`, an AI makes the Krate app and
+    /// Krate checks it. Your source is never changed.
     Port {
         /// Source project directory to analyze.
         source: PathBuf,
 
-        /// Produce a porting plan. This is optional while planning is the only
-        /// port operation, so both `krate port app` and
-        /// `krate port app --plan` are accepted.
+        /// Print the porting plan. `krate port app` does the same on its own.
         #[arg(long)]
         plan: bool,
 
@@ -1421,7 +1420,7 @@ enum Command {
         /// Wrap a BUILT web app (a Vite, React or plain HTML dist/ folder) as
         /// a Krate app, with --to: it runs full-window in the system's web
         /// view, its localStorage kept in the app's own Krate store, and it
-        /// reaches only the hosts named with --allow (IC-1004).
+        /// reaches only the hosts named with --allow.
         #[arg(long)]
         web: bool,
 
@@ -1478,12 +1477,11 @@ enum Command {
     /// Open a .krate the way a person expects an app to open: with its own
     /// name and icon, activated on screen.
     ///
-    /// A bare `krate run` child spawned from a GUI gets no LaunchServices
-    /// activation: the window is created, the runtime even says so, and
-    /// nothing appears (K-110). This wraps the app under ~/.krate/launchers
-    /// exactly as `install` does -- which also moves every later file access
-    /// off guarded folders like Downloads -- and opens the wrapper through
-    /// LaunchServices, which is what makes a window actually show.
+    /// On a Mac it keeps a small launcher for the app under ~/.krate/launchers
+    /// and opens it through the system, so the window comes to the front.
+    // A bare `krate run` child spawned from a GUI gets no LaunchServices
+    // activation: the window is created and nothing appears (K-110). The
+    // wrapper also moves later file access off guarded folders like Downloads.
     Launch {
         /// The .krate to open.
         bundle: PathBuf,
@@ -1924,7 +1922,7 @@ enum ManifestCommand {
         #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
         format: OutputFormat,
     },
-    /// Create a starter Phase 2 manifest.toml.
+    /// Create a starter manifest.toml.
     Init {
         /// Reverse-DNS app id, for example com.example.notes.
         #[arg(long)]
@@ -1954,7 +1952,7 @@ enum ManifestCommand {
         #[arg(long)]
         force: bool,
     },
-    /// Print the Phase 2 capability strings understood by this runtime.
+    /// Print every permission this version of Krate knows.
     Capabilities {
         /// Output format.
         #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
@@ -20703,12 +20701,10 @@ fn validate_app_args(app_args: &[String]) -> Result<()> {
     let mut encoded_len = 0usize;
     for arg in app_args {
         if arg.is_empty() {
-            anyhow::bail!("app arguments cannot contain empty values in Phase 2 raw args");
+            anyhow::bail!("app arguments cannot contain empty values");
         }
         if arg.contains('\n') || arg.contains('\0') {
-            anyhow::bail!(
-                "app arguments cannot contain newline or NUL characters in Phase 2 raw args"
-            );
+            anyhow::bail!("app arguments cannot contain newline or NUL characters");
         }
         encoded_len += arg.len() + 1;
         if encoded_len > MAX_PHASE2_ARGS_RAW_BYTES {
@@ -25308,7 +25304,7 @@ fn doctor() -> Result<u8> {
     print_target_status("wasm32-wasip1")?;
     print_target_status("wasm32-wasip2")?;
     println!();
-    println!("Phase 2 language tools");
+    println!("App-building tools");
     print_tool_status("wasm-tools", &["--version"]);
     print_tool_status("tinygo", &["version"]);
     print_tool_status("go", &["version"]);
@@ -37162,5 +37158,97 @@ mod installed_app_lookup_tests {
             installed_app_under(root.path(), "Notes", "dev.acme.notes"),
             Some(root.path().join("Notes.app"))
         );
+    }
+}
+
+#[cfg(test)]
+mod help_text_tests {
+    use super::Cli;
+    use clap::CommandFactory;
+
+    /// The whole command tree takes more stack to build in a debug build than
+    /// a test thread has, so it is built and read on a bigger one.
+    fn with_the_commands<T: Send + 'static>(
+        read: impl FnOnce(&clap::Command) -> T + Send + 'static,
+    ) -> T {
+        std::thread::Builder::new()
+            .stack_size(32 * 1024 * 1024)
+            .spawn(move || read(&Cli::command()))
+            .expect("start the thread")
+            .join()
+            .expect("read the commands")
+    }
+
+    /// Everything `krate --help` can print, as "command | text".
+    fn visible(command: &clap::Command, path: &str, out: &mut Vec<(String, String)>) {
+        let mut push = |what: String, text: Option<&clap::builder::StyledStr>| {
+            if let Some(text) = text {
+                out.push((what, text.to_string()));
+            }
+        };
+        push(path.to_string(), command.get_about());
+        push(path.to_string(), command.get_long_about());
+        for arg in command.get_arguments().filter(|arg| !arg.is_hide_set()) {
+            push(format!("{path} {}", arg.get_id()), arg.get_help());
+            push(format!("{path} {}", arg.get_id()), arg.get_long_help());
+        }
+        for sub in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
+            visible(sub, &format!("{path} {}", sub.get_name()), out);
+        }
+    }
+
+    /// "K-110", "IC-946", "Phase 2": our own numbers, which mean nothing to
+    /// somebody reading the help.
+    fn internal_code(text: &str) -> Option<&str> {
+        text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .find(|word| {
+                ["K-", "IC-", "F-", "CP-", "PRT-", "MOB-", "STU-", "WS-"]
+                    .iter()
+                    .any(|prefix| {
+                        word.strip_prefix(prefix).is_some_and(|rest| {
+                            rest.len() >= 2 && rest.chars().all(|c| c.is_ascii_digit())
+                        })
+                    })
+            })
+            .or_else(|| text.contains("Phase ").then_some("Phase"))
+    }
+
+    #[test]
+    fn the_help_never_shows_our_internal_numbers() {
+        assert_eq!(internal_code("saved (K-110)."), Some("K-110"));
+        assert_eq!(internal_code("a UTF-8 file"), None);
+        let lines = with_the_commands(|cli| {
+            let mut lines = Vec::new();
+            visible(cli, "krate", &mut lines);
+            lines
+        });
+        assert!(lines.len() > 100, "the walk found only {}", lines.len());
+        let found: Vec<_> = lines
+            .iter()
+            .filter_map(|(at, text)| internal_code(text).map(|code| format!("{at}: {code}")))
+            .collect();
+        assert!(found.is_empty(), "{found:#?}");
+    }
+
+    #[test]
+    fn every_command_says_what_it_does() {
+        fn walk(command: &clap::Command, path: &str, missing: &mut Vec<String>) {
+            for sub in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
+                let at = format!("{path} {}", sub.get_name());
+                if sub
+                    .get_about()
+                    .is_none_or(|about| about.to_string().trim().is_empty())
+                {
+                    missing.push(at.clone());
+                }
+                walk(sub, &at, missing);
+            }
+        }
+        let missing = with_the_commands(|cli| {
+            let mut missing = Vec::new();
+            walk(cli, "krate", &mut missing);
+            missing
+        });
+        assert!(missing.is_empty(), "no help text: {missing:?}");
     }
 }

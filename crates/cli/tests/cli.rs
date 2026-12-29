@@ -1471,7 +1471,7 @@ fn doctor_lists_phase_1_tooling() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Krate doctor"));
     assert!(stdout.contains("Core tools"));
-    assert!(stdout.contains("Phase 2 language tools"));
+    assert!(stdout.contains("App-building tools"));
     assert!(stdout.contains("state dir"));
     assert!(stdout.contains("cargo-component"));
     assert!(stdout.contains("wasm32-wasip1"));
