@@ -28,7 +28,6 @@ on:
       - "scripts/build-store.sh"
       - "scripts/store-listing.py"
       - "scripts/build-answer-pages.py"
-      - "scripts/build-progress-page.py"
       - "scripts/build-reports-page.py"
       - "scripts/public_facts.py"
       - "scripts/test-public-facts.py"
@@ -434,10 +433,6 @@ jobs:
           cp docs/landing/contact/index.html _site/contact/index.html
           # Regenerated on every deploy so the published numbers are the
           # repository's, not whatever was true when someone last edited HTML.
-          python3 scripts/build-progress-page.py
-          mkdir -p _site/progress
-          cp docs/landing/progress.html _site/progress/index.html
-          cp docs/landing/progress.html _site/progress.html
           python3 scripts/build-reports-page.py
           mkdir -p _site/reports
           cp docs/landing/reports.html _site/reports/index.html

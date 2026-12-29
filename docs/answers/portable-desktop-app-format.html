@@ -20,7 +20,7 @@
 <link rel="icon" href="/krate-favicon.png">
 <meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#08080a" media="(prefers-color-scheme: dark)">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "@id": "https://krate.tech/portable-desktop-app-format.html#webpage", "url": "https://krate.tech/portable-desktop-app-format.html", "name": "The .krate format: one app file for every screen | Krate", "description": "One .krate file runs natively on macOS, Windows and Linux and opens from a link in any browser, phones included, with nothing to install.", "inLanguage": "en", "isPartOf": {"@type": "WebSite", "@id": "https://krate.tech/#website", "name": "Krate", "url": "https://krate.tech/"}, "publisher": {"@type": "Organization", "@id": "https://krate.tech/#organization", "name": "Krate Labs", "url": "https://krate.tech/"}, "about": {"@type": "SoftwareApplication", "@id": "https://krate.tech/#runtime", "name": "Krate", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux"}, "dateModified": "2026-10-27", "mainEntity": [{"@type": "Question", "name": "What does the person opening a .krate need?", "acceptedAnswer": {"@type": "Answer", "text": "Nothing, to open a link: the app runs in any modern browser, phones included, with no account. To run it natively, the Krate runtime, installed once. They never need Rust, your source or your build tools."}}, {"@type": "Question", "name": "Can a .krate file run on a phone?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Send it as a link and it opens in the phone's browser, with nothing to install and no account."}}, {"@type": "Question", "name": "Is a .krate the same as a Rust crate?", "acceptedAnswer": {"@type": "Answer", "text": "No. A crate is a Rust package on crates.io. A .krate file is a packaged application: a WebAssembly component, its manifest, and optional source and assets."}}, {"@type": "Question", "name": "How do I check that two copies are the same file?", "acceptedAnswer": {"@type": "Answer", "text": "Compare SHA-256 hashes: shasum -a 256 on macOS, sha256sum on Linux, Get-FileHash in Windows PowerShell. Matching hashes mean identical bytes."}}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "@id": "https://krate.tech/portable-desktop-app-format.html#webpage", "url": "https://krate.tech/portable-desktop-app-format.html", "name": "The .krate format: one app file for every screen | Krate", "description": "One .krate file runs natively on macOS, Windows and Linux and opens from a link in any browser, phones included, with nothing to install.", "inLanguage": "en", "isPartOf": {"@type": "WebSite", "@id": "https://krate.tech/#website", "name": "Krate", "url": "https://krate.tech/"}, "publisher": {"@type": "Organization", "@id": "https://krate.tech/#organization", "name": "Krate Labs", "url": "https://krate.tech/"}, "about": {"@type": "SoftwareApplication", "@id": "https://krate.tech/#runtime", "name": "Krate", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux"}, "dateModified": "2026-12-29", "mainEntity": [{"@type": "Question", "name": "What does the person opening a .krate need?", "acceptedAnswer": {"@type": "Answer", "text": "Nothing, to open a link: the app runs in any modern browser, phones included, with no account. To run it natively, the Krate runtime, installed once. They never need Rust, your source or your build tools."}}, {"@type": "Question", "name": "Can a .krate file run on a phone?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Send it as a link and it opens in the phone's browser, with nothing to install and no account."}}, {"@type": "Question", "name": "Is a .krate the same as a Rust crate?", "acceptedAnswer": {"@type": "Answer", "text": "No. A crate is a Rust package on crates.io. A .krate file is a packaged application: a WebAssembly component, its manifest, and optional source and assets."}}, {"@type": "Question", "name": "How do I check that two copies are the same file?", "acceptedAnswer": {"@type": "Answer", "text": "Compare SHA-256 hashes: shasum -a 256 on macOS, sha256sum on Linux, Get-FileHash in Windows PowerShell. Matching hashes mean identical bytes."}}]}</script>
 <script>(() => { const d = document.documentElement; d.classList.add('js'); let t = null; try { t = localStorage.getItem('krate-theme'); } catch (e) {} if (t !== 'light' && t !== 'dark') t = null; d.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); })();</script>
 <link rel="preload" href="/fonts/geist-var-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/kit/site.css">
@@ -89,7 +89,7 @@
     <a class="mi" href="/docs/" data-set="docs">Docs</a>
     <a class="mi" href="/download/">Download</a>
     <div class="drawer" id="drawer" role="menu">
-      <div class="set" data-set="product"><a href="/">Overview</a><a href="/reports/">Measurements</a><a href="/progress/">Progress</a><a href="/faq/">Questions</a><a href="https://github.com/incyashraj/krate/releases" target="_blank" rel="noopener">Changelog <span class="ext">↗</span></a></div>
+      <div class="set" data-set="product"><a href="/">Overview</a><a href="/reports/">Measurements</a><a href="/docs/roadmap.html">Roadmap</a><a href="/faq/">Questions</a><a href="https://github.com/incyashraj/krate/releases" target="_blank" rel="noopener">Changelog <span class="ext">↗</span></a></div>
       <div class="set" data-set="studio"><a href="/studio/">Krate Studio</a><a href="/app/">Make an app in your browser</a><a href="/download/">Download Studio</a></div>
       <div class="set" data-set="apps"><a href="/cloud/">Apps</a><a href="/open/">Received an app?</a><a href="/publish/">Publish an app</a><a href="/docs/organisations.html">For teams</a></div>
       <div class="set" data-set="docs"><a href="/docs/">Docs</a><a href="/docs/quickstart.html">Quickstart</a><a href="/docs/pages/make-an-app-with-ai.html">Make an app with AI</a><a href="https://github.com/incyashraj/krate" target="_blank" rel="noopener">GitHub <span class="ext">↗</span></a><a href="https://discord.gg/XaEegAxDCb" target="_blank" rel="noopener">Discord <span class="ext">↗</span></a></div>
@@ -109,10 +109,9 @@
 
 <main id="main">
 <section class="ph sm l art wrap">
-  <span class="eye">Answer</span>
   <h1>The .krate format: one app file for every screen</h1>
   <p class="lede">A <code>.krate</code> is one small app file for every screen: the same bytes run natively on macOS, Windows and Linux, and sent as a link, it opens in any modern browser, phones included, with nothing to install and no account. The app starts with no access to your files or the network and asks before it touches either.</p>
-  <p class="meta">Reviewed <time datetime="2026-10-27">27 October 2026</time> against Krate 0.5.4. 3 min read</p>
+  <p class="meta">Reviewed <time datetime="2026-12-29">29 December 2026</time> against Krate 0.6.3. 2 min read</p>
   <nav class="acts answer-actions" aria-label="Choose your next step">
     <a class="btn dark" href="/docs/quickstart.html">Try the same-file workflow <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></a>
     <a class="btn ghost" href="/docs/porting.html">Bring your project over</a>
@@ -124,10 +123,9 @@
     <nav class="toc" aria-label="On this page">
       <h6>On this page</h6>
       <a href="#one-file-every-screen">One file, every screen</a>
-      <a href="#try-one-file-tested-on-all-three-systems">Try one file tested on all three systems</a>
+      <a href="#try-one-file-on-all-three-systems">Try one file on all three systems</a>
       <a href="#what-is-inside-a-krate-file">What is inside a .krate file?</a>
       <a href="#small-by-design">Small by design</a>
-      <a href="#verify-a-shared-file-yourself">Verify a shared file yourself</a>
       <a href="#bring-your-project-over">Bring your project over</a>
       <a href="#questions">Questions</a>
       <a href="#more-answers">More answers</a>
@@ -138,39 +136,26 @@
 <p>You build the app once and get one <code>.krate</code> file. Send it as a link and it opens in any modern browser, phones included, with nothing to install and no account. On Mac, Windows and Linux, the Krate runtime runs the same file natively, as a real window with no browser or WebView inside. The runtime is installed once and every Krate app after that is just a file.</p>
 <p>There is no build per operating system, no build per processor and no package per platform to sign. Krate does the per-platform work in its runtimes, once, for every app. See <a href="/desktop-app-distribution.html">how that compares with Electron and Tauri</a>.</p>
       </section>
-      <section id="try-one-file-tested-on-all-three-systems">
-        <h2>Try one file tested on all three systems</h2>
-<p>Download <a href="https://raw.githubusercontent.com/incyashraj/krate/c46d29500f2b894c89285b04e1b5e2f75184e972/evidence/ported/chart.krate">chart.krate</a>, a bar chart of a week's rainfall. Follow the <a href="/docs/quickstart.html#try-the-chart-sample">sample instructions</a> to see what it asks for and run it. The <a href="https://github.com/incyashraj/krate/tree/c46d29500f2b894c89285b04e1b5e2f75184e972/apps/krate-chart">Rust source</a> is available separately.</p>
-<p>Full-file SHA-256: <code>3d290c48f74936d5cdb45ceb0ee945bd0f7b5b0b21f87f79917bced3b4ca73c3</code>.</p>
-<p>The same bundle passed headless replay and rendering checks on macOS, Windows and Linux in <a href="https://github.com/incyashraj/krate/actions/runs/35454102875">this CI run</a> with source-built runtimes. Each host checks its own reference image:</p>
-<ul>
-<li>macOS: <a href="https://github.com/incyashraj/krate/blob/7701ad231e841c219f8493ad402b3ea0ff503af4/evidence/golden/macos-latest/chart.png">reference image</a> and <a href="https://github.com/incyashraj/krate/blob/7701ad231e841c219f8493ad402b3ea0ff503af4/evidence/golden/macos-latest/chart.png.json">recorded bundle hash</a>.</li>
-<li>Windows: <a href="https://github.com/incyashraj/krate/blob/7701ad231e841c219f8493ad402b3ea0ff503af4/evidence/golden/windows-2022/chart.png">reference image</a> and <a href="https://github.com/incyashraj/krate/blob/7701ad231e841c219f8493ad402b3ea0ff503af4/evidence/golden/windows-2022/chart.png.json">recorded bundle hash</a>.</li>
-<li>Linux: <a href="https://github.com/incyashraj/krate/blob/7701ad231e841c219f8493ad402b3ea0ff503af4/evidence/golden/ubuntu-latest/chart.png">reference image</a> and <a href="https://github.com/incyashraj/krate/blob/7701ad231e841c219f8493ad402b3ea0ff503af4/evidence/golden/ubuntu-latest/chart.png.json">recorded bundle hash</a>.</li>
-</ul>
+      <section id="try-one-file-on-all-three-systems">
+        <h2>Try one file on all three systems</h2>
+<p>Install <a href="/docs/quickstart.html#get-krate">Krate</a> and run this on a Mac, a Windows PC or Linux:</p>
+<pre class="answer-cmd" tabindex="0" aria-label="Command example">krate run krate.tech/chart.krate</pre>
+<p>It is a bar chart of a week's rainfall in one 11,455-byte file. You can also <a href="https://raw.githubusercontent.com/incyashraj/krate/c46d29500f2b894c89285b04e1b5e2f75184e972/evidence/ported/chart.krate">download it</a> and read its <a href="https://github.com/incyashraj/krate/tree/c46d29500f2b894c89285b04e1b5e2f75184e972/apps/krate-chart">source</a>.</p>
+<p>Before each release, the same ten <code>.krate</code> files run on a Mac, a Windows PC and Ubuntu. For 0.6.3, all ten passed on each: <a href="https://github.com/incyashraj/krate/blob/f5643c9dc541bb7dd514b6d4b1797d318d90f312/evidence/e3/run-51021979836-replay-macos.tsv">Mac</a>, <a href="https://github.com/incyashraj/krate/blob/f5643c9dc541bb7dd514b6d4b1797d318d90f312/evidence/e3/run-51021979836-replay-windows.tsv">Windows</a>, <a href="https://github.com/incyashraj/krate/blob/f5643c9dc541bb7dd514b6d4b1797d318d90f312/evidence/e3/run-51021979836-replay-ubuntu.tsv">Ubuntu</a>. Krate itself is published for Apple silicon and Intel Macs, x64 and ARM64 Windows, and x86_64 and arm64 Linux.</p>
       </section>
       <section id="what-is-inside-a-krate-file">
         <h2>What is inside a .krate file?</h2>
-<p>The bundle is a ZIP-based application format. Its core entries are <code>manifest.toml</code> and <code>code.wasm</code>, and it can also carry assets, source and SDK material. Apps made in Studio carry their editable source, so you can keep changing them.</p>
-<p>The manifest names the app and the access it asks for. The component calls Krate interfaces described in WIT, and the runtime supplies them. Files, the network and other host resources go through the capability model, so the app reaches only what the person allowed.</p>
-<p>Read the <a href="https://github.com/incyashraj/krate/tree/main/crates/bundle">bundle implementation</a> and <a href="https://github.com/incyashraj/krate/tree/main/wit">interface definitions</a>. Both are open source.</p>
+<p>It is a ZIP file. <code>manifest.toml</code> names the app and what it asks for, and <code>code.wasm</code> is the app itself. It can also carry pictures, sounds and its own source. Apps made in Studio always carry their source, so you can keep changing them.</p>
+<p>For files, the network and anything else that is yours, the app has to ask Krate, and it gets only what you allowed. <a href="/docs/architecture.html">How the pieces fit</a>. The <a href="https://github.com/incyashraj/krate/tree/main/crates/bundle">code that reads the format</a> is open source.</p>
       </section>
       <section id="small-by-design">
         <h2>Small by design</h2>
 <p>Krate's Notes app is one 36.6 KiB file. Holding 50,000 lines, it used 178.5 MiB of memory against 2,299.4 MiB for MarkText, an Electron editor: 13x less. A warm open took 237.1 ms against 611.5 ms: 2.6x faster. MarkText takes 284.6 MiB installed; the Krate runtime is installed once and shared by every app.</p>
-<p>Measured on 25 August 2026 on an Apple M4: Krate's Notes app against MarkText 0.17.1 on the same 50,000-line notes workload, an equivalent workload. <a href="/reports/">Read the method</a>.</p>
-      </section>
-      <section id="verify-a-shared-file-yourself">
-        <h2>Verify a shared file yourself</h2>
-<p>Copy the <em>same</em> file to each machine, record <code>krate --version</code>, see what it asks for and run it:</p>
-<pre class="answer-cmd" tabindex="0" aria-label="Command example">krate --version
-krate run app.krate --dump-caps
-krate run app.krate --prompt</pre>
-<p>Compare the full-file SHA-256 on each host: <code>shasum -a 256 app.krate</code> on macOS, <code>sha256sum app.krate</code> on Linux, <code>Get-FileHash app.krate -Algorithm SHA256</code> in Windows PowerShell. Then use the app the same way on each: load data, save, close and reopen.</p>
+<p>Measured on 25 August 2026 on an Apple M4: Krate's Notes app against MarkText 0.17.1 doing the same job on the same 50,000-line document. <a href="/reports/">How we measured</a>.</p>
       </section>
       <section id="bring-your-project-over">
         <h2>Bring your project over</h2>
-<p>Krate is for real software, from small tools to editors, dashboards and games. Run <code>krate port</code> (beta) on an existing project to see how it maps to Krate's interfaces, or open it in Krate Studio and let the AI bring it over. Electron apps go from hundreds of megabytes to one small file. The <a href="/docs/porting.html">porting guide</a> walks through it, and the <a href="/docs/limits.html">capability reference</a> lists what apps can use today.</p>
+<p>Krate is for real software, from small tools to editors, dashboards and games. Run <code>krate port</code> on an existing project to see how it maps to Krate's interfaces, or open it in Krate Studio and let the AI bring it over. Electron apps go from hundreds of megabytes to one small file. The <a href="/docs/porting.html">porting guide</a> walks through it, and the <a href="/docs/limits.html">capability reference</a> lists what apps can use today.</p>
       </section>
     <section id="questions">
       <h2>Questions</h2>
@@ -195,7 +180,7 @@ krate run app.krate --prompt</pre>
         <li><a href="/krate-vs-tauri.html">Krate vs Tauri: one file for every desktop and every browser</a></li>
         <li><a href="/desktop-app-or-web-app.html">Desktop app or web app? Ship one file that is both</a></li>
         <li><a href="/desktop-app-code-signing.html">Ship a desktop app without code signing for every OS</a></li>
-        <li><a href="/desktop-app-shipping-faq.html">Shipping a desktop app in 2026: questions and straight answers</a></li>
+        <li><a href="/desktop-app-shipping-faq.html">Shipping a desktop app in 2026: questions and answers</a></li>
         <li><a href="/electron-alternatives.html">6 Electron alternatives in 2026, compared side by side</a></li>
         <li><a href="/tauri-alternatives.html">Tauri alternatives in 2026, compared by what you ship</a></li>
         <li><a href="/cross-platform-desktop-app-frameworks.html">Cross-platform desktop app frameworks in 2026, compared by what you ship</a></li>

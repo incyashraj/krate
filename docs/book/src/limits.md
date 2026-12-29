@@ -1,7 +1,7 @@
 # What Krate can do
 
 Everything an app can use on Krate, and where each part works. Checked against
-the code of Krate 0.6.3 on 29 December 2026.
+Krate 0.6.3 on 29 December 2026.
 
 "Computers" means the Krate player on macOS, Windows and Linux. "From a link"
 means the same app opened in a browser, on a phone or a computer, with nothing
@@ -78,8 +78,8 @@ a browser tab.
 | The system's own sign-in sheet for other services | macOS | In the player |
 | The computer's spell checker | Yes (on Linux, with a Hunspell dictionary) | In the player |
 
-An app asks before it uses anything of yours. Harmless things, like opening a
-window or playing a sound, need no question.
+An app asks before it uses anything of yours. Opening a window or
+playing a sound needs no question.
 
 ## Not yet
 
@@ -109,21 +109,16 @@ can. Krate says so and asks about each one by name.
 
 ## Safety
 
-Krate shows what an app asks for before it opens. The player checks those
-permissions as the app runs, and a protected call that was not granted never
-reaches your system.
-
-Krate is young. We do not claim it is hardened against code written to attack
-it, so open apps from people you know, from the gallery, or ones you made. The
-[threat model](phase2/threat-model-v0-2.md) says exactly what is covered.
+You see what an app asks for before it opens. Krate checks those permissions
+the whole time it runs, and a call you didn't allow never reaches your system.
+The [threat model](threat-model.md) has the details for security reviewers.
 
 ## Languages
 
 Rust is the main language, and the one Studio's AI writes. C and C++ programs
 run as Krate apps too, exceptions included. An app is a WebAssembly component,
-so other languages can follow. The [Go](uapi/go-sdk.md) and
-[TypeScript](uapi/typescript-sdk.md) SDKs are early and cover command-line
-programs.
+so other languages can follow. There are early [Go](uapi/go-sdk.md) and
+[TypeScript](uapi/typescript-sdk.md) SDKs for command-line programs.
 
 ## Systems
 
@@ -131,9 +126,8 @@ The Krate player is published for macOS, Windows and Linux, on Intel and ARM.
 On iPhone, Android and any other computer, the same app opens from its link in
 the browser.
 
-The release run of Krate 0.6.3 replayed ten `.krate` files on macOS (Apple
-silicon), Windows (x86_64) and Ubuntu (x86_64), and all ten passed on each. The
-records are public:
+For the 0.6.3 release we ran the same ten `.krate` files on a Mac, a Windows PC
+and Ubuntu, and all ten passed on each. The results are public:
 [macOS](https://github.com/incyashraj/krate/blob/f5643c9dc541bb7dd514b6d4b1797d318d90f312/evidence/e3/run-51021979836-replay-macos.tsv),
 [Windows](https://github.com/incyashraj/krate/blob/f5643c9dc541bb7dd514b6d4b1797d318d90f312/evidence/e3/run-51021979836-replay-windows.tsv),
 [Ubuntu](https://github.com/incyashraj/krate/blob/f5643c9dc541bb7dd514b6d4b1797d318d90f312/evidence/e3/run-51021979836-replay-ubuntu.tsv).
@@ -141,6 +135,6 @@ records are public:
 ## Check for yourself
 
 ```sh
-krate run app.krate --dump-caps     # what one app asks for
+krate inspect app.krate            # what one app asks for
 krate manifest capabilities         # every permission this version knows
 ```

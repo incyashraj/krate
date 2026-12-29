@@ -19,11 +19,41 @@
 // 5. An app's gallery page, /cloud/app/?id=<hash>: its own link card (the
 //    name, a line, its best picture), from the hub, written into the head.
 //
+// 6. Pages that were taken down send people, and search engines, to the page
+//    that answers the same question today (movedTo below).
+//
 // Only page addresses and those reach this code (run_worker_first in
 // wrangler.toml).
 
 import { checkInvite, unseal } from "./invite.js";
 import { SEALED as COFOUNDERS } from "./cofounders.sealed.js";
+
+const MOVED = {
+  "/progress": "/docs/roadmap.html",
+  "/progress.html": "/docs/roadmap.html",
+  "/docs/vision.html": "/docs/",
+  "/docs/build-log.html": "/docs/roadmap.html",
+  "/docs/progress-for-everyone.html": "/docs/roadmap.html",
+  "/docs/try-krate-notes.html": "/docs/quickstart.html",
+  "/docs/blog/0001-announcing-krate.html": "/docs/",
+  "/docs/blog/0008-make-a-desktop-app-without-being-a-programmer.html": "/docs/pages/make-an-app-with-ai.html",
+  "/docs/pages/krate-explained.html": "/docs/",
+  "/docs/pages/krate-live-proof.html": "/docs/",
+  "/docs/pages/krate-scripted-demo.html": "/docs/",
+  "/docs/phase1/threat-model.html": "/docs/threat-model.html",
+  "/docs/phase2/threat-model-v0-2.html": "/docs/threat-model.html",
+  "/docs/phase1/benchmarks.html": "/reports/",
+  "/docs/phase2/benchmarks.html": "/reports/",
+};
+
+/// Where a page that was taken down went, or null for an address that is
+/// served as usual. The build notes under /docs/phase... all moved together.
+export function movedTo(pathname) {
+  const path = pathname.length > 1 ? pathname.replace(/\/$/, "") : pathname;
+  if (Object.hasOwn(MOVED, path)) return MOVED[path];
+  if (/^\/docs\/(phases|phase[123])\/[^/]+\.html$/.test(path)) return "/docs/architecture.html";
+  return null;
+}
 
 /// What any address that does not exist answers, so a private page is not
 /// told apart from nothing.
@@ -190,6 +220,10 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/cofounders" || url.pathname === "/cofounders/") {
       return invitePage(request, env, url);
+    }
+    const moved = movedTo(url.pathname);
+    if (moved) {
+      return new Response(null, { status: 301, headers: { location: moved, "cache-control": "public, max-age=3600" } });
     }
     const download = desktopDownload(url.pathname);
     if (download) {

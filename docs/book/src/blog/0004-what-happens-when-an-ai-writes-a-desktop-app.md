@@ -90,6 +90,5 @@ do anything. On its first sweep it caught a shipped app closing itself after
 "It builds" and "it works" are different claims, and only one of them is worth
 making.
 
-You can [read what runs today](https://krate.tech/progress), including what
-still does not, or [try an app](https://krate.tech/cloud) and judge for
-yourself.
+You can [open an app](https://krate.tech/cloud/) in your browser, or
+[make one](https://krate.tech/app/) and click everything in it yourself.

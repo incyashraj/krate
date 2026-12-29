@@ -46,7 +46,6 @@ h1 .dim { display: block; color: var(--ink-3); }
 .shot picture img { width: 100%; height: auto; border-radius: 14px; box-shadow: 0 0 0 1px var(--hair); }
 code.k { font-size: .86em; }
 .card p code.k { white-space: nowrap; }
-.sh .eye { margin-bottom: 10px; }
 .grid-top { margin-top: 40px; }
 /* four steps, on one line */
 .loop { margin-top: 40px; padding: 48px 32px 40px; border-radius: 26px; background: var(--soft); }
@@ -94,7 +93,7 @@ code.k { font-size: .86em; }
     <a class="mi" href="/docs/" data-set="docs">Docs</a>
     <a class="mi" href="/download/">Download</a>
     <div class="drawer" id="drawer" role="menu">
-      <div class="set" data-set="product"><a href="/">Overview</a><a href="/reports/">Measurements</a><a href="/progress/">Progress</a><a href="/faq/">Questions</a><a href="https://github.com/incyashraj/krate/releases" target="_blank" rel="noopener">Changelog <span class="ext">↗</span></a></div>
+      <div class="set" data-set="product"><a href="/">Overview</a><a href="/reports/">Measurements</a><a href="/docs/roadmap.html">Roadmap</a><a href="/faq/">Questions</a><a href="https://github.com/incyashraj/krate/releases" target="_blank" rel="noopener">Changelog <span class="ext">↗</span></a></div>
       <div class="set" data-set="studio"><a href="/studio/">Krate Studio</a><a href="/app/">Make an app in your browser</a><a href="/download/">Download Studio</a></div>
       <div class="set" data-set="apps"><a href="/cloud/">Apps</a><a href="/open/">Received an app?</a><a href="/publish/">Publish an app</a><a href="/docs/organisations.html">For teams</a></div>
       <div class="set" data-set="docs"><a href="/docs/">Docs</a><a href="/docs/quickstart.html">Quickstart</a><a href="/docs/pages/make-an-app-with-ai.html">Make an app with AI</a><a href="https://github.com/incyashraj/krate" target="_blank" rel="noopener">GitHub <span class="ext">↗</span></a><a href="https://discord.gg/XaEegAxDCb" target="_blank" rel="noopener">Discord <span class="ext">↗</span></a></div>
@@ -118,29 +117,29 @@ code.k { font-size: .86em; }
   <h1>Krate Studio<span class="dim">Make an app. Send it like a picture.</span></h1>
   <p class="lede">Describe an app and Studio's AI writes it, builds it, opens it and fixes what it sees. Keep changing it by asking. Then send it: a link opens it in any browser, phones included, with nothing to install, and the same <code class="k">.krate</code> file runs natively on Mac, Windows and Linux.</p>
   <div class="acts">
-    <a class="btn dark" href="/#ctaSec" id="dlBtn">Download Studio</a>
+    <a class="btn dark" href="/download/" id="dlBtn">Download Studio</a>
     <a class="btn ghost" href="/app/" id="webBtn" hidden>Use it in your browser</a>
     <a class="btn link" href="https://github.com/incyashraj/krate">Read the source <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></a>
   </div>
-  <p class="meta">The runtime is free and <a href="https://github.com/incyashraj/krate">MIT or Apache-2.0 licensed</a>. Your AI provider and optional hosted services have separate terms.</p>
+  <p class="meta">Studio is free. The runtime your apps run on is open source, <a href="https://github.com/incyashraj/krate">MIT or Apache-2.0</a>.</p>
   <p class="meta" id="webLine">Not ready to install? <a href="/app/">Make an app in your browser</a>: your first one is on us, and with your own API key you can keep going. On your computer, Studio uses the AI you already have, as much as you like.</p>
   <!-- Studio, doing its job. Recaptured from the real app after the 2026-09 redesign (K-217). -->
   <div class="shot hero-shot">
-    <picture><source srcset="/app-shots/studio-home.webp" type="image/webp"><img src="/app-shots/studio-home.png" width="2536" height="1656" alt="Krate Studio home: describe an app and it builds it, with six apps made in Studio along the bottom"></picture>
+    <picture><source srcset="/app-shots/studio-home.webp" type="image/webp"><img src="/app-shots/studio-home.png" width="2536" height="1656" alt="Krate Studio home: describe an app and it builds it, with five apps made in Studio along the bottom"></picture>
   </div>
 </section>
 
 <section class="sec wrap" id="tools">
-  <div class="sh rv"><span class="eye">Inside Studio</span><h2>What is in it</h2></div>
+  <div class="sh rv"><h2>What's inside Studio</h2></div>
   <div class="g3 grid-top">
     <div class="card rv"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l-6-6 6-6M15 6l6 6-6 6"/></svg></span>
       <h3>The build, watched</h3><p>Compile, check, run and pack, with the engine's real output on screen.</p></div>
     <div class="card rv"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16M4 12h10M4 19h7"/></svg></span>
       <h3>Port what you have <span class="beta">Beta</span></h3><p>Open a project's folder and Studio shows the plan first: what maps cleanly and what needs a permission. Press Port it and the AI rewrites it as one .krate. Your folder is never touched.</p></div>
     <div class="card rv"><span class="ic" style="color:var(--violet);background:color-mix(in srgb,var(--violet) 12%,transparent)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
-      <h3>AI-assisted, source included</h3><p>Claude, Codex, Grok or Gemini on your computer, or Krate's own AI in your browser. Then read and change the source. Prefer your editor? The CLI does the build and packaging.</p></div>
+      <h3>AI-assisted, source included</h3><p>Claude, Codex, GitHub Copilot, Grok or Gemini on your computer, or Krate's own AI in your browser. Then read and change the source. Prefer your editor? The CLI does the build and packaging.</p></div>
     <div class="card rv"><span class="ic" style="color:var(--green);background:var(--green-soft)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V7z"/><path d="M9 12l2 2 4-4"/></svg></span>
-      <h3>The wall</h3><p>Read what any app declares without running it: <code class="k">krate run app.krate --dump-caps</code></p></div>
+      <h3>See what an app can touch</h3><p>Read what any app declares without running it: <code class="k">krate inspect app.krate</code></p></div>
     <div class="card rv"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg></span>
       <h3>See it render</h3><p>Every build paints a real frame. Screenshot your app in CI with no display attached.</p></div>
     <div class="card rv"><span class="ic" style="color:var(--orange);background:color-mix(in srgb,var(--orange) 13%,transparent)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 20h16"/></svg></span>
@@ -149,7 +148,7 @@ code.k { font-size: .86em; }
 </section>
 
 <section class="sec wrap" id="loop">
-  <div class="sh rv"><span class="eye">The loop</span><h2>Four steps</h2><p>Real timings on an M4.</p></div>
+  <div class="sh rv"><h2>Four steps from an idea to an app</h2><p>From a sentence to a file you can send.</p></div>
   <div class="loop rv">
     <ol class="rail">
       <li><span class="dot">1</span><b>Say what it is</b><span class="t tag">seconds</span></li>
@@ -161,7 +160,7 @@ code.k { font-size: .86em; }
 </section>
 
 <section class="sec wrap" id="apps">
-  <div class="sh rv"><span class="eye">Made in Studio</span><h2>Built with it</h2><p>Each one is a single file, around 110 KB: the same bytes run on Mac, Windows and Linux.</p></div>
+  <div class="sh rv"><h2>Apps made in Studio</h2><p>Each one is a single file, around 110 KB: the same bytes run on Mac, Windows and Linux.</p></div>
   <div class="g4 apps grid-top">
     <a class="card link app rv" href="/cloud/"><div class="frame"><img src="/app-shots/query.png" alt="Query, a SQL client made with Krate" loading="lazy"></div><div class="am"><b>Query</b><span>SQL client, 116 KB</span></div></a>
     <a class="card link app rv" href="/cloud/"><div class="frame"><img src="/app-shots/trace.png" alt="Trace, a log viewer made with Krate" loading="lazy"></div><div class="am"><b>Trace</b><span>logs and traces, 111 KB</span></div></a>
@@ -171,14 +170,14 @@ code.k { font-size: .86em; }
 </section>
 
 <section class="sec wrap n" id="faq">
-  <div class="sh rv"><span class="eye">Before you start</span><h2>Questions</h2></div>
+  <div class="sh rv"><h2>Questions before you start</h2></div>
   <div class="qa qa-wrap rv">
     <details><summary>What language do I write in?</summary><div class="ans"><p>You do not have to write anything: describe the app and Studio's AI writes it. Under the hood it is ordinary Rust compiled to a WebAssembly component that talks to the system only through Krate's <code class="k">krate:*</code> interfaces, so every protected call is checked. Writing it yourself? <code class="k">krate check-app</code> builds it, checks its imports, runs it and paints a real frame before you ship.</p></div></details>
-    <details><summary>Can I bring an app I already have?</summary><div class="ans"><p>That is what <code class="k">krate port</code> is for. It reads your project and reports what maps cleanly, what needs a capability, and what will not work at all. It only reads until you press Port it; then the AI rewrites the app against Krate's interfaces into a new .krate, and your project stays exactly as it is. Electron apps go from hundreds of megabytes to one small file.</p></div></details>
+    <details><summary>Can I bring an app I already have?</summary><div class="ans"><p>That is what <code class="k">krate port</code> is for. It reads your project and shows what maps cleanly, what needs a permission and what to swap. It only reads until you press Port it; then the AI rewrites the app against Krate's interfaces into a new .krate, and your project stays exactly as it is. Electron apps go from hundreds of megabytes to one small file.</p></div></details>
     <details><summary>What can a Krate app do?</summary><div class="ans"><p>Real app things: its own window, drawing and animation on the graphics card, sound, files, the network, its own database and secrets, the camera and the microphone. Each one that touches your data is behind a permission the person sees first. The <a href="/docs/limits.html">capability guide</a> lists every interface.</p></div></details>
     <details><summary>What do my users need to install?</summary><div class="ans"><p>Nothing, if you send a link: the app opens in their browser, on a phone or a computer, with its own database, files, live connections and sound, and the camera, microphone and location once they allow them. To run apps natively they install the Krate player once, and every app after that is just a file. The <a href="https://github.com/incyashraj/krate/releases/latest">current release</a> has the player for each system, and the <a href="/reports/">measurements</a> show what an app costs next to Electron.</p></div></details>
     <details><summary>What happens to my dependencies?</summary><div class="ans"><p>Libraries that do their own work, like parsing, maths and data formats, come along as they are. Anything that talks to the system goes through Krate's interfaces instead, and <code class="k">krate port</code> tells you which of your dependencies are ready and which need a swap.</p></div></details>
-    <details><summary>Do I have to use the AI?</summary><div class="ans"><p>No. You can write the source yourself and use the CLI to build, pack and run it. <code class="k">krate create</code> is the AI-assisted route and needs a configured provider. The <a href="/docs/quickstart.html">quickstart</a> explains the prerequisites.</p></div></details>
+    <details><summary>Do I have to use the AI?</summary><div class="ans"><p>No. Write the source yourself and use the <code class="k">krate</code> command line to build, pack and run it. If you want help, <code class="k">krate create</code> uses the AI you already have. The <a href="/docs/quickstart.html">quickstart</a> shows both.</p></div></details>
     <details><summary>Is my app locked to your servers?</summary><div class="ans"><p>No. Every app is a file you keep, with its source inside, and it runs on the open-source Krate runtime with or without Krate's hub. The hub is there when you want a link to send.</p></div></details>
   </div>
 </section>
@@ -186,7 +185,7 @@ code.k { font-size: .86em; }
 <div class="band rv">
   <div><h2>Make it once. Send it anywhere.</h2><p>Describe an app, watch Studio build it, and send it as a link or a file. The runtime is open source, and the hub is there when you want a link.</p></div>
   <div class="acts">
-    <a class="btn dark" href="/#ctaSec">Download Studio</a>
+    <a class="btn dark" href="/download/">Download Studio</a>
     <a class="btn ghost" href="/app/" id="webBtnClose" hidden>Use it in your browser</a>
     <a class="btn ghost" href="/docs/">Read the docs</a>
   </div>

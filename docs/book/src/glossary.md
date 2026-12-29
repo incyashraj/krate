@@ -1,21 +1,19 @@
 # Glossary
 
-| Term | Definition |
-|------|------------|
-| **ABI** | Application Binary Interface: the contract between caller and callee in compiled code. |
-| **ADR** | Architecture Decision Record: a short document capturing a decision and its context. |
-| **AOT** | Ahead-Of-Time compilation. |
-| **App Bundle** | The `.krate` distributable package. |
-| **Capability** | An unforgeable token granting the right to perform an operation on a resource. |
-| **Component Model** | WebAssembly specification adding typed interfaces and composition to WASM modules. |
-| **DID** | Decentralized Identifier: a W3C standard for self-sovereign identity. |
-| **Host Adapter** | The per-OS module inside the Krate runtime that maps UAPI calls to native OS calls. |
-| **JIT** | Just-In-Time compilation. |
-| **Manifest** | `manifest.toml`: describes a Krate app's metadata and required capabilities. |
-| **Krate** | The universal application platform described here. |
-| **UAPI** | Universal API: the standard library exposed to every Krate app. |
-| **UCap** | Universal Capabilities: the permission model. |
-| **UIR** | Universal Intermediate Representation: the bytecode every app compiles to (= WASM + Component Model). |
-| **WASI** | WebAssembly System Interface: a standard set of host interfaces for WASM. |
+| Term | Meaning |
+|---|---|
+| **Adapter** | The part of the player that does the work on one system: macOS, Windows, Linux or a browser. |
+| **ADR** | Architecture decision record: a short note on a decision and why it was made. |
+| **Bundle** | Another word for a `.krate` file. |
+| **Capability** | A permission, as the code names it: `net.connect:api.example.com:443`. |
+| **Component** | A WebAssembly program with typed interfaces. An app's code is one. |
+| **Digest** | A fingerprint of a file. Two files with the same digest are the same file. |
+| **Grant** | A yes to one permission. |
+| **Manifest** | `manifest.toml`: the app's name, version and the permissions it asks for. |
+| **Root key** | A publisher's main signing key. It can be kept offline and authorise release keys. |
+| **UAPI** | The name in the code for the set of `krate:` interfaces an app can call. |
+| **UCap** | The name in the code for the permission system. |
+| **WASI** | A standard set of system interfaces for WebAssembly. Krate apps use `krate:` interfaces in its place. |
 | **WASM** | WebAssembly. |
-| **WIT** | WebAssembly Interface Types: the IDL for Component Model interfaces. |
+| **Wasmtime** | The WebAssembly engine inside the player. |
+| **WIT** | The language those interfaces are written in. |

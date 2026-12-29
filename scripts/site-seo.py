@@ -19,21 +19,17 @@ import xml.etree.ElementTree as ET
 ORIGIN = "https://krate.tech"
 NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
 ALIASES = {"/docs/introduction.html": "/docs/", **{
-    f"/{name}.html": f"/{name}/" for name in ("faq", "reports", "progress")}}
+    f"/{name}.html": f"/{name}/" for name in ("faq", "reports")}}
 # These are interfaces, callbacks or authenticated shells, not help articles.
 # /support/ is the token-protected admin console (docs/support/index.html).
 UTILITY_ROOTS = {"app", "account", "login", "publish", "make", "support", "orgs", "org", "join", "fundraising"}
 UTILITY_PATHS = {"/cloud/app/", "/docs/print.html", "/404.html", "/docs/404.html"}
-# The "Phase Notes" part of the book is the project's engineering record
-# (phase plans, evidence logs, freeze packets). It stays public and linked,
-# but it is not an answer anyone searches for, and ~45 such pages left Google
-# judging most of the docs "crawled, not indexed". Keep them out of the index
-# so search weighs the guides. The threat models stay: security reviewers
-# look for them.
+# The project's own build notes (docs/book/src/phase*) are not in the book's
+# menu, so they are not built. If one ever is, it stays out of search: about 45
+# such pages once left Google judging most of the docs "crawled, not indexed".
 ARCHIVE_PREFIXES = ("/docs/phases/", "/docs/phase1/", "/docs/phase2/", "/docs/phase3/")
-ARCHIVE_KEEP = {"/docs/phase1/threat-model.html", "/docs/phase2/threat-model-v0-2.html"}
 PRIORITY_PATHS = {"/", "/studio/", "/download/", "/about/", "/faq/", "/docs/", "/docs/quickstart.html",
-                  "/docs/porting.html", "/docs/limits.html", "/reports/", "/progress/",
+                  "/docs/porting.html", "/docs/limits.html", "/docs/threat-model.html", "/reports/",
                   "/open/", "/cloud/", "/portable-desktop-app-format.html",
                   "/run-ai-generated-code-safely.html", "/share-an-app-made-with-ai.html",
                   "/desktop-app-distribution.html", "/how-to-distribute-a-desktop-app.html",
@@ -49,32 +45,20 @@ PRIORITY_PATHS = {"/", "/studio/", "/download/", "/about/", "/faq/", "/docs/", "
 # These are metadata only; dated articles and source instructions stay intact.
 EDITORIAL_DESCRIPTIONS = {
     "/docs/create-and-share.html": (
-        "Build a checklist app with Krate, package it as one .krate file, "
-        "review its permissions and share it with someone who has the Krate runtime."
+        "Make a checklist app by asking for it, get one .krate file, and send it as "
+        "a link that opens in any browser or a file that runs on every computer."
     ),
     "/docs/blog/0004-what-happens-when-an-ai-writes-a-desktop-app.html": (
         "An August 2026 test of eight AI-written Krate apps: what event-loop, "
         "input and layout failures taught us about testing beyond compilation."
     ),
-    "/docs/phases/phase-2.html": (
-        "Krate's Phase 2 design record covers typed WebAssembly interfaces, "
-        "file and network capabilities, host adapters, language bindings and exit checks."
-    ),
-    "/docs/try-krate-notes.html": (
-        "Walk through the notes-v0.1.0 Krate Notes example: inspect permissions, "
-        "run the app and save notes locally. Use the quickstart for current setup."
-    ),
     "/docs/blog/0003-why-sharing-a-desktop-app-is-still-hard.html": (
         "Why sharing desktop software involves per-platform packaging, runtime "
         "delivery and permissions, and how Krate's shared-file model approaches those costs."
     ),
-    "/docs/blog/0008-make-a-desktop-app-without-being-a-programmer.html": (
-        "An August 2026 walkthrough of AI-assisted app creation, editing and "
-        "sharing in Krate. Historical product framing; today's developer path is the quickstart."
-    ),
     "/docs/quickstart.html": (
-        "Install Krate on macOS, Windows or Linux, inspect an app's permissions, "
-        "then build with AI or the Rust SDK and share a .krate file."
+        "Install Krate on Mac, Windows or Linux, open an app with one command, "
+        "make your own by asking for it, and send it as a file or a link."
     ),
 }
 TAGS = re.compile(r"<(?:meta|link)\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*>", re.I)
@@ -170,7 +154,7 @@ def is_utility(path):
 
 
 def is_archive(path):
-    return path.startswith(ARCHIVE_PREFIXES) and path not in ARCHIVE_KEEP
+    return path.startswith(ARCHIVE_PREFIXES)
 
 
 def local_file(root, path):
@@ -238,7 +222,7 @@ def description_for(page, path):
     # mdBook duplicates the book-wide description on every chapter. Replace
     # only that known generic value; editorial descriptions remain untouched.
     existing = page.descriptions[0].strip() if page.descriptions else ""
-    generic_book = existing.startswith("Build a desktop app in Rust, compile it to a WebAssembly component")
+    generic_book = existing.startswith("Make an app once and send it to anyone.")
     if existing and not generic_book:
         return existing
     heading = next((h for h in page.headings if h), page.title)

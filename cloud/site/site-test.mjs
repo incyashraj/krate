@@ -3,7 +3,8 @@
 //
 //   node cloud/site/site-test.mjs
 import assert from "node:assert/strict";
-import site, { desktopDownload, invitePage, appCardTags, appPage } from "./site.js";
+import { readFileSync } from "node:fs";
+import site, { desktopDownload, movedTo, invitePage, appCardTags, appPage } from "./site.js";
 import { inviteFor, checkInvite, seal } from "./invite.js";
 
 assert.equal(desktopDownload("/claude/krate-mac.mcpb"), "https://hub.krate.tech/claude/krate-mac.mcpb");
@@ -15,6 +16,27 @@ const noAssets = { ASSETS: { fetch: () => { throw new Error("a download address 
 const r = await site.fetch(new Request("https://krate.tech/claude/krate-windows.mcpb"), noAssets);
 assert.equal(r.status, 302);
 assert.equal(r.headers.get("location"), "https://hub.krate.tech/claude/krate-windows.mcpb");
+
+// A page that was taken down sends its readers to the one that answers the
+// same question today, and never to another page that moved.
+for (const [from, to] of [
+  ["/progress/", "/docs/roadmap.html"], ["/progress", "/docs/roadmap.html"], ["/progress.html", "/docs/roadmap.html"],
+  ["/docs/phase2/threat-model-v0-2.html", "/docs/threat-model.html"],
+  ["/docs/phase2/exit-evidence.html", "/docs/architecture.html"], ["/docs/phases/phase-6.html", "/docs/architecture.html"],
+  ["/docs/vision.html", "/docs/"], ["/docs/try-krate-notes.html", "/docs/quickstart.html"],
+]) {
+  const r = await site.fetch(new Request("https://krate.tech" + from), noAssets);
+  assert.equal(r.status, 301, from);
+  assert.equal(r.headers.get("location"), to, from);
+  assert.equal(movedTo(to), null, `${to} is a live page`);
+}
+for (const live of ["/", "/docs/", "/docs/architecture.html", "/docs/threat-model.html", "/docs/roadmap.html", "/reports/",
+  "/docs/blog/0003-why-sharing-a-desktop-app-is-still-hard.html", "/docs/phase9/x.html", "/constructor"]) {
+  assert.equal(movedTo(live), null, live);
+}
+// Every docs page a redirect points at is in the book's menu.
+const menu = readFileSync(new URL("../../docs/book/src/SUMMARY.md", import.meta.url), "utf8");
+for (const page of ["architecture", "threat-model", "roadmap", "quickstart"]) assert.match(menu, new RegExp(`\\(${page}\\.md\\)`));
 
 // The page itself is still an asset.
 let asked = null;

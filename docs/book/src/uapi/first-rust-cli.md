@@ -1,238 +1,138 @@
-# Your First UAPI App In Rust
+# Your first command-line app
 
-This walkthrough is the shortest current path from "I know Rust" to "I ran a
-Krate Phase 2 app." It uses the real Rust SDK, the real manifest commands, and
-the current `krate run` path.
+You will build a small Rust program that prints a file, run it with and without
+permission, and see what Krate does each time. It takes a few minutes. For an app
+with a window, start from the
+[template](https://github.com/incyashraj/krate-app-template) instead.
 
-This guide was written during Phase 2 (2026) and uses the repo workspace directly.
-For the current way to start, see the [quickstart](../quickstart.md); current
-status and limits are at https://krate.tech/docs/limits.html.
+## Get ready
 
-## What You Build
+You need [Krate](../quickstart.md#get-krate), Rust, and two pieces for building
+WebAssembly components:
 
-A tiny CLI app that:
-
-- reads one file path from app arguments
-- reads that file through Krate `fs`
-- writes the text through Krate `stdout`
-- declares its permissions in `manifest.toml`
-
-That is enough to touch the core Phase 2 loop:
-
-```text
-Rust app -> Krate SDK -> UAPI import -> UCap check -> host adapter
-```
-
-## 1. Check Your Tools
-
-From the repo root:
-
-```bash
-cargo run -p krate-cli -- doctor
-```
-
-For this walkthrough, you need:
-
-- Rust installed
-- `wasm32-wasip1` installed
-- `cargo-component` installed
-
-If `cargo-component` is missing:
-
-```bash
+```sh
+rustup target add wasm32-wasip1
 cargo install cargo-component --locked --version 0.21.1
+krate doctor
 ```
 
-## 2. Start From The Cat Sample
+`krate doctor` checks the machine and says what is missing. Then get the sample:
 
-The current Rust SDK is local, so the easiest first app is the existing sample:
-
-```bash
-apps/krate-cat/
+```sh
+git clone https://github.com/incyashraj/krate.git
+cd krate/apps/krate-cat
 ```
 
-The core code is intentionally plain:
+## The code
+
+`src/lib.rs` reads each path it was given and prints the file. The heart of it:
 
 ```rust
-use krate::{
-    fs,
-    io::{args, stdio, streams::OutputStreamExt},
-    Guest,
-};
-
-struct Component;
-
-impl Guest for Component {
-    fn run() -> i32 {
-        let Some(path) = args::first() else {
-            let _ = stdio::stderr().write_line("usage: krate-cat <file>");
-            return 64;
-        };
-
-        match fs::read_to_string(&path) {
-            Ok(text) => {
-                let _ = stdio::stdout().write_text(&text);
-                0
-            }
-            Err(err) => {
-                let _ = stdio::stderr().write_line(&format!("{err:?}"));
-                5
-            }
-        }
+let file = match fs::open(path, OpenMode::Read) {
+    Ok(file) => file,
+    Err(FsError::PermissionDenied) => {
+        let _ = write_error(&stderr, "permission denied", path);
+        return 5;
     }
-}
-
-krate::export!(Component);
+    // other errors
+};
 ```
 
-The important part is what it does not do. It does not call `std::fs`, `std::env`,
-or direct WASI imports. It asks Krate for arguments, file access, stdout, and
-stderr.
+`fs`, `stderr` and the arguments all come from the `krate` crate. The program
+never calls `std::fs`, so the only files it can reach are the ones Krate hands
+it.
 
-## 3. Build The Component
+## What it asks for
 
-From the repo root:
+`manifest.toml` lists what the program wants:
 
-```bash
-cargo build -p krate-cli
-scripts/build-krate-cat-component.sh
+```toml
+[[capabilities]]
+cap = "fs.read:./fixtures/**"
+rationale = "Read test fixture files"
+required = true
 ```
 
-The script prints a component path like:
+Ask Krate to explain it:
 
-```text
-apps/krate-cat/target/wasm32-wasip1/release/krate_cat.wasm
+```sh
+krate manifest explain manifest.toml
 ```
 
-## 4. Generate A Manifest
+Printing and reading arguments are allowed by default. Reading the `fixtures`
+folder is not, so it says `launch grant needed  yes`.
 
-Use the CLI to create a starter manifest:
+## Build it
 
-```bash
-cargo run -p krate-cli -- manifest init \
-  --id dev.krate.cat \
-  --name krate-cat \
-  --entry target/wasm32-wasip1/release/krate_cat.wasm \
-  --cap io.args \
-  --cap io.stdout \
-  --cap io.stderr \
-  --cap 'fs.read:./fixtures/**' \
-  --output apps/krate-cat/manifest.toml \
-  --force
+```sh
+cargo component build --release --target wasm32-wasip1
 ```
 
-This writes valid TOML and checks every capability string before it writes.
+The result is `target/wasm32-wasip1/release/krate_cat.wasm`.
 
-## 5. Explain The Manifest
+## Run it
 
-Before running the app, inspect what it asks for:
-
-```bash
-cargo run -p krate-cli -- manifest explain apps/krate-cat/manifest.toml
+```sh
+mkdir -p fixtures
+echo "hello from Krate" > fixtures/hello.txt
+krate run --auto-grant --manifest manifest.toml \
+  target/wasm32-wasip1/release/krate_cat.wasm -- fixtures/hello.txt
 ```
-
-You should see that `io.args`, `io.stdout`, and `io.stderr` are default grants.
-You should also see that `fs.read:./fixtures/**` needs a launch grant.
-
-If you want the same explanation as structured data, use JSON:
-
-```bash
-cargo run -p krate-cli -- manifest explain \
-  --format json \
-  apps/krate-cat/manifest.toml
-```
-
-The check and capability table commands can print JSON too, which is useful
-when you start wiring your own CI scripts.
-
-That is the Phase 2 permission model in simple form:
-
-```text
-low-risk app plumbing -> default grant
-host file/network access -> explicit launch grant
-```
-
-If you want a local record of the grants used for a run, add:
-
-```bash
---log-grants krate-grants.log
-```
-
-For scripts, use JSON Lines. Krate writes one audit record per line:
-
-```bash
---log-grants krate-grants.jsonl --log-grants-format jsonl
-```
-
-If you want a script-readable preview before the component starts, use:
-
-```bash
---dump-caps --dump-caps-format json
-```
-
-## 6. Run It
-
-Create a test file:
-
-```bash
-mkdir -p apps/krate-cat/fixtures
-printf 'hello from Krate\n' > apps/krate-cat/fixtures/hello.txt
-```
-
-Run with the sample manifest:
-
-```bash
-cd apps/krate-cat
-../../target/debug/krate run \
-  --manifest manifest.toml \
-  --auto-grant \
-  target/wasm32-wasip1/release/krate_cat.wasm \
-  -- ./fixtures/hello.txt
-cd ../..
-```
-
-Expected output:
 
 ```text
 hello from Krate
 ```
 
-## 7. See The Denial Path
+`--auto-grant` allows everything the manifest lists. Use `--prompt` to be asked
+instead, or `--grant 'fs.read:fixtures/**'` to allow one thing.
 
-Run without granting the file capability:
+## Run it without permission
 
-```bash
-cd apps/krate-cat
-printf '' | ../../target/debug/krate run \
-  --manifest manifest.toml \
-  target/wasm32-wasip1/release/krate_cat.wasm \
-  -- ./fixtures/hello.txt
-cd ../..
+```sh
+krate run --manifest manifest.toml \
+  target/wasm32-wasip1/release/krate_cat.wasm -- fixtures/hello.txt < /dev/null
 ```
 
-In a non-interactive shell, Krate exits before starting the component and
-prints the missing required capability.
+```text
+This app needs permission it was not given, so it did not run.
+It needs to:
+  - read files in fixtures (fs.read:fixtures/**)
+```
 
-That is the behavior we want. The runtime should refuse the app before native
-file access happens.
+It stopped before the program started, with exit code 5.
 
-## 8. What To Change For Your Own App
+## Make it one file
 
-Start by changing:
+```sh
+krate pack target/wasm32-wasip1/release/krate_cat.wasm \
+  --manifest manifest.toml --output cat.krate
+krate inspect cat.krate
+```
 
-- `apps/krate-cat/src/lib.rs`
-- `apps/krate-cat/Cargo.toml`
-- `apps/krate-cat/manifest.toml`
+`cat.krate` is the whole app. It runs the same on macOS, Windows and Linux.
 
-Then rebuild and rerun. As the SDK gets published, this flow will move from a
-repo-local sample to a fresh project outside the Krate tree.
+## Check it
 
-## Current Limits
+`krate check-app .` builds an app folder and tests it the way Studio does. It
+stops at the first stage that fails and says how to fix it:
 
-- The SDK is local to the repo and still draft.
-- The manifest is unsigned.
-- Grants are session-only.
-- Cross-host sample proof is still running through CI, not through a released
-  installer.
+| Stage | Exit code | What it checks |
+|---|---|---|
+| layout | 10 | The folder has the files an app needs |
+| manifest | 11 | The manifest is valid |
+| build | 12 | It compiles |
+| imports | 13 | It imports only Krate's interfaces |
+| run | 14 | It runs |
+| shoot | 15 | A windowed app draws a real frame |
+| usability | 16 | It stays open, follows a resize and answers a click |
+| screens | 17 | It fits a phone, a tablet and a desktop window |
+| phone | 18 | It runs at a good speed on the engine a phone uses |
 
-Even with those limits, this is now the core shape of a Krate CLI app.
+`--json` prints the result for scripts, and `--shoot frame.png` saves the first
+frame as a picture.
+
+## Next
+
+- [Rust SDK](rust-sdk.md): everything the crate gives you
+- [Create and share an app](../create-and-share.md): publish it and get a link
+- [What Krate can do](../limits.md): what works on each system

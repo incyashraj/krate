@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Krate benchmark methodology: a scoped MarkText notes comparison, complete bundle sizes, code payload and shared runtime costs.">
+<meta name="description" content="A Krate app and an Electron app doing the same job on the same Mac: 237.1 ms against 611.5 ms to open, 178.5 MiB against 2,299.4 MiB of memory.">
 <link rel="canonical" href="https://krate.tech/reports/">
-<meta property="og:title" content="Krate: the measurements">
-<meta property="og:description" content="A measured notes workload, with methods and limitations. Full application bundles and shared runtime costs are shown separately.">
+<meta property="og:title" content="Krate next to Electron, measured">
+<meta property="og:description" content="The same job on the same Mac: 237.1 ms against 611.5 ms to open, and 13x less memory.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://krate.tech/reports/">
 <meta property="og:image" content="https://krate.tech/og-v2.png">
 <meta name="twitter:card" content="summary_large_image">
-<title>Krate: the measurements</title>
+<title>Krate next to Electron, measured</title>
 <link rel="icon" href="/krate-favicon.png">
 <link rel="apple-touch-icon" href="/krate-favicon.png">
 <meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
@@ -20,18 +20,10 @@
 <link rel="preload" href="/fonts/geist-var-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/kit/site.css">
 <style>
-.ph .meta { max-width: 560px; margin: 16px auto 0; line-height: 1.6; }
-.ph .meta code.k, .method code { font-size: .92em; }
 .rsec + .rsec { margin-top: 96px; }
-.prose > .eye { display: flex; }
-.prose .eye + h2 { margin-top: 8px; }
 .prose h2 { font-size: clamp(26px, 2.6vw, 32px); letter-spacing: -.035em; scroll-margin-top: calc(var(--hd) + 20px); }
-.prose .stats, .prose .tblw, .prose .call, .prose .ev, .prose .steps { margin-top: 24px; }
-.doc .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.prose .stat b { font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; }
-.stat .vs { margin-top: 2px; color: var(--ink-3); }
+.prose .tblw, .prose .ev { margin-top: 24px; }
 .method { font-size: 14px; line-height: 1.65; color: var(--ink-3); }
-.prose .tbl a { text-decoration: none; }
 .prose .tbl code { padding: 0; background: none; color: var(--accent); font-size: 12.5px; white-space: nowrap; }
 .prose .tbl td:first-child { white-space: nowrap; }
 .tbl.cmp td:first-child { white-space: normal; min-width: 180px; }
@@ -39,20 +31,11 @@
 .tbl.cmp th:first-child { width: 40%; }
 .prose .tbl th { white-space: nowrap; }
 .tbl.cmp td:nth-child(2) { color: var(--ink); }
-.tblw.tall { max-height: 560px; overflow-y: auto; }
-.tblw.tall thead th { position: sticky; top: 0; background: var(--s1); z-index: 1; }
-.prose .call b { font-weight: 600; }
 .ev { display: flex; flex-wrap: wrap; gap: 8px; }
 .prose a.btn { text-decoration: none; }
 .prose a.btn.ghost { color: var(--ink); }
-.prose ol.steps { list-style: none; padding: 0; counter-reset: s; display: grid; gap: 10px; }
-.steps li { counter-increment: s; position: relative; margin: 0; padding: 16px 18px 16px 58px; border-radius: 16px; background: var(--soft); color: var(--ink-2); line-height: 1.6; }
-.steps li::before { content: counter(s); position: absolute; left: 16px; top: 14px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 500; color: var(--accent); background: var(--accent-soft); }
-.prose .steps li + li { margin-top: 0; }
 .pl { margin-top: 56px; padding-top: 28px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; }
-.tbl .fn { white-space: nowrap; }
 @media (max-width: 680px) { .tbl.cmp { min-width: 0; font-size: 14px; } .tbl.cmp td:first-child { min-width: 0; } .tbl.cmp th, .tbl.cmp td { padding-left: 10px; padding-right: 10px; } }
-@media (max-width: 680px) { .doc .stats { gap: 10px; } .doc .stat { padding: 18px 16px 16px; } .doc .stat b { font-size: 25px; white-space: nowrap; } .doc .stat span { font-size: 14px; } .steps li { padding-left: 52px; } .steps li::before { left: 12px; } .tblw.tall { max-height: 480px; } }
 @media (max-width: 680px) { .prose .tbl:not(.cmp) { font-size: 14px; } .prose .tbl:not(.cmp) th { white-space: normal; padding: 10px 8px; } .prose .tbl:not(.cmp) td { padding: 12px 8px; } .prose .tbl:not(.cmp) th:first-child, .prose .tbl:not(.cmp) td:first-child { padding-left: 14px; } .prose .tbl:not(.cmp) td:first-child { white-space: normal; } .prose .tbl:not(.cmp) code { white-space: normal; overflow-wrap: anywhere; font-size: 13px; } }
 </style>
 </head>
@@ -66,7 +49,7 @@
     <a class="mi" href="/docs/" data-set="docs">Docs</a>
     <a class="mi" href="/download/">Download</a>
     <div class="drawer" id="drawer" role="menu">
-      <div class="set" data-set="product"><a href="/">Overview</a><a href="/reports/">Measurements</a><a href="/progress/">Progress</a><a href="/faq/">Questions</a><a href="https://github.com/incyashraj/krate/releases" target="_blank" rel="noopener">Changelog <span class="ext">↗</span></a></div>
+      <div class="set" data-set="product"><a href="/">Overview</a><a href="/reports/">Measurements</a><a href="/docs/roadmap.html">Roadmap</a><a href="/faq/">Questions</a><a href="https://github.com/incyashraj/krate/releases" target="_blank" rel="noopener">Changelog <span class="ext">↗</span></a></div>
       <div class="set" data-set="studio"><a href="/studio/">Krate Studio</a><a href="/app/">Make an app in your browser</a><a href="/download/">Download Studio</a></div>
       <div class="set" data-set="apps"><a href="/cloud/">Apps</a><a href="/open/">Received an app?</a><a href="/publish/">Publish an app</a><a href="/docs/organisations.html">For teams</a></div>
       <div class="set" data-set="docs"><a href="/docs/">Docs</a><a href="/docs/quickstart.html">Quickstart</a><a href="/docs/pages/make-an-app-with-ai.html">Make an app with AI</a><a href="https://github.com/incyashraj/krate" target="_blank" rel="noopener">GitHub <span class="ext">↗</span></a><a href="https://discord.gg/XaEegAxDCb" target="_blank" rel="noopener">Discord <span class="ext">↗</span></a></div>
@@ -86,110 +69,73 @@
 
 <main>
 <section class="ph wrap n">
-  <span class="eye">Reports</span>
-  <h1>Measurements you can inspect.</h1>
-  <p class="lede">The same 50,000-line notes workload, run on the same Apple M4 against an Electron editor: memory, time to open and the files themselves, with the raw method and a sealed run you can check.</p>
-  <p class="meta">Page generated 2026-11-07 from commit <code class="k">93d808222</code>. Benchmark measured 2026-08-25. Building this page does not run a new benchmark.</p>
+  <h1>The same job, on the same Mac.</h1>
+  <p class="lede">We opened a 50,000-line document in Krate's notes app and in MarkText, an editor built on Electron. Krate opened it in 237.1 ms and used 13x less memory.</p>
 </section>
 
 <div class="sec t wrap">
   <div class="doc">
-    <nav class="toc" aria-label="What is in this report">
-      <h6>What is in here</h6>
-      <a href="#krate-notes-and-marktext">Krate notes and MarkText</a>
-      <a href="#bundle-code-payload-and-runtime-are-different-co">Bundle, code payload and runtime are different costs</a>
-      <a href="#how-to-evaluate-your-application">How to evaluate your application</a>
+    <nav class="toc" aria-label="On this page">
+      <h6>On this page</h6>
+      <a href="#krate-and-electron">Krate and Electron</a>
+      <a href="#why-the-gap-is-this-big">Why the gap is this big</a>
+      <a href="#what-an-app-weighs">What an app weighs</a>
+      <a href="#try-it-on-your-own-app">Try it on your own app</a>
     </nav>
 
     <div>
       <section class="prose rsec">
-        <span class="eye">One matched workload</span>
-        <h2 id="krate-notes-and-marktext">Krate notes and MarkText.</h2>
-        <p>MarkText 0.17.1 ARM64 vs the Krate notes replica, Apple M4, macOS 27 (build 26A5388g), on AC power; equivalent-workload comparison, not feature parity. This does not establish full editor feature parity. Warm-open and memory rows refer to the same 50,000-line document, not different document sizes.</p>
-        <div class="stats">
-          <div class="stat"><b>237.1 ms</b><span>Warm open, 50,000 lines, median</span><span class="vs">MarkText: 611.5 ms median</span></div>
-          <div class="stat"><b>178.5 MiB</b><span>Memory, 50,000 lines, one process</span><span class="vs">MarkText: 2,299.4 MiB across four processes</span></div>
-          <div class="stat"><b>88.6 MiB</b><span>Shared Krate runtime, installed once</span><span class="vs">Per-app payload: 36.6 KiB</span></div>
-          <div class="stat"><b>3.21x</b><span>Less disk, first app</span><span class="vs">And almost nothing for every app after</span></div>
-        </div>
+        <h2 id="krate-and-electron">Krate and Electron.</h2>
         <div class="tblw">
           <table class="tbl cmp">
-            <thead><tr><th>Measurement</th><th>Krate</th><th>MarkText</th></tr></thead>
-            <tbody><tr><td>Historical app bundle versus installed application</td><td>36.6 KiB</td><td>284.6 MiB installed</td></tr>
-<tr><td>Memory, 50,000 lines</td><td>178.5 MiB, one process</td><td>2,299.4 MiB across four processes</td></tr>
-<tr><td>Warm open, 50,000 lines</td><td>237.1 ms median</td><td>611.5 ms median</td></tr></tbody>
+            <thead><tr><th></th><th>Krate</th><th>MarkText</th></tr></thead>
+            <tbody><tr><td>Opening a 50,000-line document</td><td>237.1 ms</td><td>611.5 ms</td></tr>
+<tr><td>Memory with it open</td><td>178.5 MiB</td><td>2,299.4 MiB</td></tr>
+<tr><td>Memory with 5,000 lines open</td><td>62.0 MiB</td><td>366.5 MiB</td></tr>
+<tr><td>The app itself</td><td>36.6 KiB</td><td>284.6 MiB</td></tr></tbody>
           </table>
         </div>
-        <p class="method">Warm open is time to a visible window, median of ten runs per app. Memory is settled footprint across the whole process tree. The historical app-bundle row excludes Krate's shared runtime and does not measure a current source-bearing bundle.</p>
-        <div class="call"><svg class="ci" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M10 9v4.5M10 6.4v.1"/></svg><span>Architecture-matched: both ARM64. The 37 KiB is the per-app payload; the shared Krate runtime is installed once at 88.6 MiB, making the first-app disk ratio 3.21x, not 7,961x.</span></div>
-        <p>Measured on this workload; your app's features and assets change the numbers, and the method below lets you run it on yours.</p>
+        <p class="method">Measured on 25 August 2026 on an Apple M4 Mac with MarkText 0.17.1. Opening time is the middle of ten runs, up to a window you can see. Memory counts every process the app started.</p>
         <div class="ev">
-          <a class="btn ghost sm" href="https://github.com/incyashraj/krate/blob/main/evidence/benchmarks/marktext-vs-krate/runs/20260825T085644Z/analysis.md">Read the run analysis <span class="ext">↗</span></a>
-          <a class="btn ghost sm" href="https://github.com/incyashraj/krate/blob/main/evidence/benchmarks/marktext-vs-krate/README.md">Protocol and reproduction scripts <span class="ext">↗</span></a>
-          <a class="btn ghost sm" href="https://github.com/incyashraj/krate/blob/main/evidence/benchmarks/marktext-vs-krate/runs/20260825T085644Z/audit.txt">Audit scope <span class="ext">↗</span></a>
-          <a class="btn ghost sm" href="https://github.com/incyashraj/krate/blob/main/evidence/benchmarks/marktext-vs-krate/runs/20260825T085644Z/seal.sha256">Run seal <span class="ext">↗</span></a>
+          <a class="btn ghost sm" href="https://github.com/incyashraj/krate/blob/main/evidence/benchmarks/marktext-vs-krate/README.md">How we measured it <span class="ext">↗</span></a>
+          <a class="btn ghost sm" href="https://github.com/incyashraj/krate/blob/main/evidence/benchmarks/marktext-vs-krate/runs/20260825T085644Z/analysis.md">Every number from the run <span class="ext">↗</span></a>
         </div>
-        <p class="method">The public checkout includes the protocol, analysis, machine summary and seal. It does not distribute every retained raw sample. A seal records file identity, not an independent review. Reproduction requires the documented apps, hardware and measurement setup; generating this website is not reproduction of the experiment.</p>
       </section>
 
       <section class="prose rsec">
-        <span class="eye">What the recipient downloads</span>
-        <h2 id="bundle-code-payload-and-runtime-are-different-co">Bundle, code payload and runtime are different costs.</h2>
-        <p>A .krate bundle contains a WebAssembly component and manifest, and can also carry source, SDK interfaces and assets. Full bundle bytes, uncompressed code payload, runtime download and installed runtime size are different measurements.</p>
-        <p>Nothing, to open a link: the app runs in any modern browser, phones included, with no account. To run apps natively, the recipient installs the Krate runtime once for macOS, Windows or Linux, and every .krate opens from its file after that.</p>
-        <div class="tblw tall">
+        <h2 id="why-the-gap-is-this-big">Why the gap is this big.</h2>
+        <p>An Electron app brings its own copy of Chromium and Node.js. Ten of them on a computer means ten browsers.</p>
+        <p>A Krate app brings only itself. The part every app needs is Krate, installed once at 88.6 MiB. With it counted, the first app still takes about a third of the disk space, and every app after that adds only its own file.</p>
+      </section>
+
+      <section class="prose rsec">
+        <h2 id="what-an-app-weighs">What an app weighs.</h2>
+        <p>These are whole apps, the file you would send. Each opens on Mac, Windows and Linux.</p>
+        <div class="tblw">
           <table class="tbl">
-            <thead><tr><th>Repository artifact</th><th class="num">Full bundle bytes</th><th class="num">Code payload bytes</th><th>Carries source</th></tr></thead>
+            <thead><tr><th>App</th><th class="num">File</th></tr></thead>
             <tbody>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/ported/grex.krate"><code>evidence/<wbr>ported/<wbr><span class="fn">grex.krate</span></code></a></td><td class="num">54,121</td><td class="num">145,016</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/ported/envelope.krate"><code>evidence/<wbr>ported/<wbr><span class="fn">envelope.krate</span></code></a></td><td class="num">19,495</td><td class="num">55,178</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/store/krate-mdview.krate"><code>evidence/<wbr>store/<wbr><span class="fn">krate-mdview.krate</span></code></a></td><td class="num">19,416</td><td class="num">43,917</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/ported/mdview.krate"><code>evidence/<wbr>ported/<wbr><span class="fn">mdview.krate</span></code></a></td><td class="num">18,965</td><td class="num">42,876</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/store/krate-eo2.krate"><code>evidence/<wbr>store/<wbr><span class="fn">krate-eo2.krate</span></code></a></td><td class="num">18,253</td><td class="num">41,261</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/store/krate-journal.krate"><code>evidence/<wbr>store/<wbr><span class="fn">krate-journal.krate</span></code></a></td><td class="num">18,128</td><td class="num">41,488</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/ported/rssfwd.krate"><code>evidence/<wbr>ported/<wbr><span class="fn">rssfwd.krate</span></code></a></td><td class="num">18,084</td><td class="num">42,484</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/ported/eo2.krate"><code>evidence/<wbr>ported/<wbr><span class="fn">eo2.krate</span></code></a></td><td class="num">18,021</td><td class="num">40,868</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/ported/ddh.krate"><code>evidence/<wbr>ported/<wbr><span class="fn">ddh.krate</span></code></a></td><td class="num">17,778</td><td class="num">44,399</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/store/krate-nova.krate"><code>evidence/<wbr>store/<wbr><span class="fn">krate-nova.krate</span></code></a></td><td class="num">16,881</td><td class="num">39,370</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/store/krate-notes.krate"><code>evidence/<wbr>store/<wbr><span class="fn">krate-notes.krate</span></code></a></td><td class="num">15,835</td><td class="num">36,882</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/ported/savings.krate"><code>evidence/<wbr>ported/<wbr><span class="fn">savings.krate</span></code></a></td><td class="num">15,227</td><td class="num">35,579</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/store/krate-fetch.krate"><code>evidence/<wbr>store/<wbr><span class="fn">krate-fetch.krate</span></code></a></td><td class="num">15,135</td><td class="num">35,875</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/ported/hexyl.krate"><code>evidence/<wbr>ported/<wbr><span class="fn">hexyl.krate</span></code></a></td><td class="num">14,872</td><td class="num">34,759</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/store/krate-contacts.krate"><code>evidence/<wbr>store/<wbr><span class="fn">krate-contacts.krate</span></code></a></td><td class="num">14,507</td><td class="num">34,561</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/store/krate-clip.krate"><code>evidence/<wbr>store/<wbr><span class="fn">krate-clip.krate</span></code></a></td><td class="num">14,467</td><td class="num">34,545</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/store/krate-pulse.krate"><code>evidence/<wbr>store/<wbr><span class="fn">krate-pulse.krate</span></code></a></td><td class="num">14,090</td><td class="num">33,607</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/store/krate-checklist.krate"><code>evidence/<wbr>store/<wbr><span class="fn">krate-checklist.krate</span></code></a></td><td class="num">13,739</td><td class="num">33,039</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/store/krate-savings.krate"><code>evidence/<wbr>store/<wbr><span class="fn">krate-savings.krate</span></code></a></td><td class="num">13,394</td><td class="num">32,549</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/store/krate-clocks.krate"><code>evidence/<wbr>store/<wbr><span class="fn">krate-clocks.krate</span></code></a></td><td class="num">13,200</td><td class="num">31,335</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/ported/bounce.krate"><code>evidence/<wbr>ported/<wbr><span class="fn">bounce.krate</span></code></a></td><td class="num">13,047</td><td class="num">30,923</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/ported/cubes.krate"><code>evidence/<wbr>ported/<wbr><span class="fn">cubes.krate</span></code></a></td><td class="num">12,880</td><td class="num">30,388</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/store/krate-focus.krate"><code>evidence/<wbr>store/<wbr><span class="fn">krate-focus.krate</span></code></a></td><td class="num">12,803</td><td class="num">30,347</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/store/krate-weather.krate"><code>evidence/<wbr>store/<wbr><span class="fn">krate-weather.krate</span></code></a></td><td class="num">12,114</td><td class="num">29,172</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/ported/chart.krate"><code>evidence/<wbr>ported/<wbr><span class="fn">chart.krate</span></code></a></td><td class="num">11,455</td><td class="num">26,696</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/store/krate-keyvault.krate"><code>evidence/<wbr>store/<wbr><span class="fn">krate-keyvault.krate</span></code></a></td><td class="num">11,260</td><td class="num">27,034</td><td>No</td></tr>
-<tr><td><a href="https://github.com/incyashraj/krate/blob/main/evidence/store/krate-paint.krate"><code>evidence/<wbr>store/<wbr><span class="fn">krate-paint.krate</span></code></a></td><td class="num">11,194</td><td class="num">25,970</td><td>No</td></tr>
+<tr><td>Krate Nova</td><td class="num">16.9 KB</td></tr>
+<tr><td>Fetch</td><td class="num">15.1 KB</td></tr>
+<tr><td>Contacts</td><td class="num">14.5 KB</td></tr>
+<tr><td>Clipboard</td><td class="num">14.5 KB</td></tr>
+<tr><td>Pulse</td><td class="num">14.1 KB</td></tr>
+<tr><td>World Clock</td><td class="num">13.2 KB</td></tr>
+<tr><td>Weather</td><td class="num">12.1 KB</td></tr>
+<tr><td>Paint</td><td class="num">11.2 KB</td></tr>
             </tbody>
           </table>
         </div>
-        <p class="method">27 artifacts in this checkout. Full bundle bytes are the actual archive length; code payload is the uncompressed <code>code.wasm</code> entry. Compression means payload bytes are not an additive part of the archive length. Equal app names on different shelves are retained as different artifacts. Older bundles without source do not establish the size of a newly packed, source-bearing app.</p>
-        <p>Runtime size varies by release, platform and packaging. Use the <a href="https://github.com/incyashraj/krate/releases/latest">published release assets</a> for download sizes; measure installed size separately. No game-versus-editor or game-versus-chat-client size ratio is used here.</p>
+        <p>An app with pictures, sounds or its source inside is bigger. Doom, with all its levels, is 2.8 MB. Every app's size is on its page in the <a href="/cloud/">gallery</a>.</p>
       </section>
 
       <section class="prose rsec">
-        <span class="eye">Reproduce the right thing</span>
-        <h2 id="how-to-evaluate-your-application">How to evaluate your application.</h2>
-        <ol class="steps">
-          <li>Choose equivalent user tasks and verify their outputs before timing.</li>
-          <li>Record machine, OS, architecture, app and runtime versions, input digests, dependencies and permission settings.</li>
-          <li>Separate full bundle, code payload, runtime download and installed footprint. Include the shared runtime when evaluating first install.</li>
-          <li>Measure cold and warm runs separately. Retain samples, process-tree accounting and failure cases rather than reporting only the best run.</li>
-          <li>Publish limits and reproduction steps beside any headline ratio.</li>
-        </ol>
-        <p>Repository inventory is not proof of current release compatibility. Consult <a href="/progress/">the inventory and test links</a>, <a href="/docs/limits.html">current limits</a> and <a href="/docs/porting.html">the porting guide</a> before choosing a workload.</p>
+        <h2 id="try-it-on-your-own-app">Try it on your own app.</h2>
+        <p>Bring one over with <a href="/docs/porting.html"><code>krate port</code></a>, or describe it to <a href="/studio/">Studio</a>, and compare the two on your own computer.</p>
         <div class="pl">
-          <a class="btn dark" href="/docs/quickstart.html">Build your first app</a>
-          <a class="btn ghost" href="https://github.com/incyashraj/krate">Source</a>
-          <a class="btn link" href="/">Back to krate.tech <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></a>
+          <a class="btn dark" href="/studio/">Make an app</a>
+          <a class="btn ghost" href="/docs/quickstart.html">Quickstart</a>
+          <a class="btn link" href="/krate-vs-electron.html">Krate and Electron side by side <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></a>
         </div>
       </section>
     </div>

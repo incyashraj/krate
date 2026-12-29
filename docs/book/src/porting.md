@@ -1,13 +1,18 @@
 # Porting an app you already have
 
-Porting is in beta: it works, and some apps still need hand changes after
-the port. The verdict below tells you which parts before anything changes.
+Already have an app? `krate port` reads it, tells you what would change, and
+then an AI rewrites it as a Krate app. You see the plan first, and your own
+project is never touched. Porting is in beta.
 
-`krate port` looks at a project you already wrote and tells you what it
-would take to run it as a Krate app. The default scan reads source without
-building or executing the project. It is an assessment, not a conversion of
-an existing native executable. Preparation and AI-assisted transformation are
-separate, explicit steps described below.
+Is it a web app you're happy with? Wrap it as it is. Build it, then:
+
+```sh
+krate port --web ./my-site/dist --to my-app.krate
+```
+
+It opens in its own window on macOS and Windows. Name the hosts it talks to
+with `--allow`. The rest of this page is about rewriting an app as a native
+one.
 
 ## Check the fit before porting
 
@@ -17,16 +22,14 @@ List the behavior users depend on, then map each dependency to a Krate API:
 |---|---|
 | Business logic, parsers, calculations | Can it compile to a WebAssembly component without OS-specific dependencies? |
 | User interface | Can you implement its interactions with Krate widgets/canvas rather than DOM, AppKit or Win32 calls? |
-| Files and saved state | Which paths need user approval, and which data belongs in app-scoped storage? |
+| Files and saved state | Which paths need user approval, and which data belongs in the app's own storage? |
 | Network | Which hosts/ports are needed, and are HTTP or WebSocket interfaces sufficient? |
 | Native libraries and subprocesses | Is there a portable replacement for each native library? A program already on the computer can be run with `process.run:<program>`, which the person allows by name. |
 | OS integration | Is every required feature in the [current capability list](limits.md)? |
 
-For Electron projects, inventory Node and browser/DOM dependencies. For Tauri
-projects, inventory Rust commands, plugins and WebView interactions. Neither
-project runs unchanged inside Krate. Pure logic may be reusable; UI and host
-integration often need adaptation. A missing essential API is a stop condition,
-not something a packaging flag can fix.
+From Electron, look at what uses Node and the page itself. From Tauri, look at
+your Rust commands, the plugins and what the web view does. Your logic usually
+moves across. The interface gets rebuilt with Krate's own.
 
 ## From Krate Studio
 
@@ -64,7 +67,7 @@ port rewrites it in Rust". One port carries about 120 KB of source text
 (around 3,000 lines). Past that the plan says the size and asks you to
 port it in pieces.
 
-What stays a wall: a native library with no Krate equivalent, and anything on
+What the plan stops on: a native library with no Krate equivalent, and anything on
 the ["not yet" list](limits.md#not-yet). PDF pages come from `krate:gfx/pdf`,
 and programs on the computer run through `krate:process`.
 
@@ -193,26 +196,17 @@ operating system, because that is what the capability wall governs.
 
 Ambient filesystem access becomes a scoped grant or a file picker.
 Running a program on the computer becomes `process.run:<program>`, allowed by
-name. Anything on the ["not yet" list](limits.md#not-yet) is a genuine blocker rather than a
-conversion.
+name. If it needs something on the ["not yet" list](limits.md#not-yet), the plan
+says so before you start.
 
 Read [What Krate can do](limits.md) before you start a port. It is
 the fastest way to find out if the thing you are porting is a fit.
 
-## Decide whether the port is ready to share
+## Try it before you send it
 
-A successful build is only the start. Use `JOURNEYS.md` to compare the original
-and port: open representative files, edit and save, restart, try invalid input,
-resize the UI and deny permissions. Check that the same `.krate` file completes
-those tasks on each target OS with a compatible runtime. Record changed or
-missing behavior rather than calling it feature parity prematurely.
+Use it the way your users do. `JOURNEYS.md` lists the things people did in the
+original: open real files, edit and save, restart, type something wrong, resize
+the window, say no to a permission. Try them side by side with the old app.
 
-Measure payload, complete bundle and runtime footprint separately. For speed
-or memory comparisons, use the same inputs and task, include the full process
-tree and distinguish cold from warm runs. See the
-[distribution comparison](https://krate.tech/desktop-app-distribution.html)
-for the architectural tradeoffs.
-
-If a required feature is missing, describe the operation, expected behavior
-and a minimal example in [GitHub Discussions](https://github.com/incyashraj/krate/discussions).
-Do not share private project source or credentials to demonstrate the need.
+Something missing? Tell us what you need it to do in
+[GitHub Discussions](https://github.com/incyashraj/krate/discussions).

@@ -98,23 +98,23 @@ impl Report {
         let mut out = String::new();
         out.push_str("# Interface parity\n\n");
         out.push_str(
-            "Generated from the runtime host, not written by hand. Run\n\
-             `cargo run -p krate-tools --bin check-interface-parity -- --write` to refresh it.\n\n",
+            "What each interface for windows, drawing, sound and devices offers. A tool\n\
+             writes this page from the runtime's code, so it always matches:\n\
+             `cargo run -p krate-tools --bin check-interface-parity -- --write`.\n\n",
         );
         out.push_str(&format!(
-            "**{working} of {} declared interfaces are fully implemented. {missing} are declared \
-             and do nothing yet.**\n\n",
-            self.interfaces.len()
+            "**{working} of {} interfaces work in full. {}**\n\n",
+            self.interfaces.len(),
+            if missing == 0 {
+                "The rest work except for the calls counted below.".to_string()
+            } else {
+                format!("{missing} are still to come.")
+            }
         ));
         out.push_str(
-            "An interface that is declared but not implemented refuses every call with\n\
-             `Unsupported`. That is the honest failure -- nothing pretends to work -- but a\n\
-             person only finds out after building on it, which is why this table exists.\n\n\
-             Read it alongside the widget table. They answer different questions: the\n\
-             widget table says a kind lays out and draws, this one says whether the calls\n\
-             behind an interface do anything. For a while `canvas` laid out everywhere\n\
-             while `gfx.canvas2d` refused every call -- a widget that existed and could\n\
-             not be drawn into. That pair reads `works` on both tables now.\n\n",
+            "A call that isn't there yet returns `Unsupported`, so an app can check for it.\n\
+             The [widget table](widget-parity.md) shows the same for buttons, lists and the\n\
+             rest.\n\n",
         );
 
         out.push_str("| Interface | Functions | State |\n");
@@ -126,7 +126,11 @@ impl Report {
                 // " -- ", not an em dash: the committed page uses it, and this
                 // generator is the thing that has to agree with the page
                 // rather than the other way round.
-                "partly" => format!("partly -- {} of {} refuse", iface.refusing, iface.functions),
+                "partly" => format!(
+                    "{} of {} calls work",
+                    iface.functions - iface.refusing,
+                    iface.functions
+                ),
                 other => other.to_string(),
             };
             out.push_str(&format!("| `{name}` | {} | {state} |\n", iface.functions));

@@ -1,10 +1,10 @@
-# UAPI Reference
+# API reference
 
-> Generated from `wit/krate/phase2`. Do not edit this page by hand.
+Every interface and function an app without a window can call. This page is written by a tool from the definitions in `wit/krate/phase2`, so it always matches the code. Windows, drawing and widgets are in the [Rust SDK](../../uapi/rust-sdk.md).
 
-Krate Phase 2 exposes the `cli` world from `krate:app@0.1.0`.
+The world is `cli`, from `krate:app@0.1.0`.
 
-The current world imports these interfaces:
+It gives an app these interfaces:
 
 - `krate:io/types@0.1.0`
 - `krate:io/streams@0.1.0`
@@ -42,11 +42,11 @@ The app exports:
 
 ## `krate:fs/files@0.1.0`
 
-Filesystem entry points. All host file access should pass through these functions and resource methods.
+Reading and writing files, in the folders the person allowed.
 
-### Capability Notes
+### Permissions
 
-Accepted capability strings for this module, generated from the runtime manifest table:
+What an app can ask for here, generated from the runtime manifest table:
 
 - `fs.read:<path-glob>` - manifest or session grant
 - `fs.write:<path-glob>` - manifest or session grant
@@ -54,10 +54,10 @@ Accepted capability strings for this module, generated from the runtime manifest
 - `fs.remove:<path-glob>` - manifest or session grant
 - `fs.mkdir:<path-glob>` - manifest or session grant
 
-- `open`, `stat`, and `list` require a matching `fs.read:PATH` grant for read-style access.
-- Write, mkdir, remove, and rename operations are part of the Phase 2 shape, but the first runtime slice focuses on read grants.
+- `open`, `stat` and `list` need a matching `fs.read:PATH` grant.
+- Writing, making a folder, removing and renaming need a matching `fs.write:PATH` grant.
 
-### Rust SDK Example
+### In Rust
 
 ```rust
 let text = krate::fs::read_to_string("notes.txt")?;
@@ -151,7 +151,7 @@ krate::io::stdio::println(&text)?;
 
 ## `krate:fs/types@0.1.0`
 
-Shared filesystem records, modes, and error shapes.
+The records, modes and errors the file calls share.
 
 ### Types
 
@@ -199,7 +199,7 @@ Shared filesystem records, modes, and error shapes.
 > The target already exists.
 
 - `already-exists`
-> Path text is not accepted by the Phase 2 path rules.
+> The path is not one an app may use.
 
 - `invalid-path`
 > Operation needed a directory but found something else.
@@ -215,9 +215,9 @@ Shared filesystem records, modes, and error shapes.
 
 ## `krate:fs/watch@0.1.0`
 
-### Capability Notes
+### Permissions
 
-Accepted capability strings for this module, generated from the runtime manifest table:
+What an app can ask for here, generated from the runtime manifest table:
 
 - `fs.read:<path-glob>` - manifest or session grant
 - `fs.write:<path-glob>` - manifest or session grant
@@ -276,11 +276,11 @@ Accepted capability strings for this module, generated from the runtime manifest
 
 ## `krate:io/args@0.1.0`
 
-Raw Krate app arguments. These are the arguments passed after `--` in `krate run`.
+The app's arguments: what comes after `--` in `krate run`.
 
-### Capability Notes
+### Permissions
 
-Accepted capability strings for this module, generated from the runtime manifest table:
+What an app can ask for here, generated from the runtime manifest table:
 
 - `io.stdin` - default grant
 - `io.stdout` - default grant
@@ -288,10 +288,10 @@ Accepted capability strings for this module, generated from the runtime manifest
 - `io.args` - default grant
 - `io.log` - default grant
 
-- `io.args` is granted by default for CLI apps.
-- The current draft encodes args as newline-separated text.
+- `io.args` is granted by default.
+- Arguments arrive as text, one per line.
 
-### Rust SDK Example
+### In Rust
 
 ```rust
 let raw = krate::io::args::raw();
@@ -300,23 +300,20 @@ let first = krate::io::args::first_raw(&raw);
 
 ### Functions
 
-> Raw argument payload for the current CLI slice.
-> 
-> The Phase 2 host encodes arguments as newline-separated text. SDKs should
-> expose friendlier argument helpers over this raw transport.
+> The app's arguments as text, one per line. The SDK splits them for you.
 
 - `raw() -> string`
   - Returns the app arguments passed after `--` in `krate run`.
-  - Current encoding is newline-separated text, so SDK helpers should parse it for app code.
+  - The text has one argument per line; the SDK splits it for you.
 
 
 ## `krate:io/log@0.1.0`
 
-Structured app logs. Hosts can route these to native logs, developer consoles, or test captures.
+Structured logs from the app.
 
-### Capability Notes
+### Permissions
 
-Accepted capability strings for this module, generated from the runtime manifest table:
+What an app can ask for here, generated from the runtime manifest table:
 
 - `io.stdin` - default grant
 - `io.stdout` - default grant
@@ -324,7 +321,7 @@ Accepted capability strings for this module, generated from the runtime manifest
 - `io.args` - default grant
 - `io.log` - default grant
 
-- `io.log` is a low-risk default grant.
+- `io.log` is granted by default.
 
 ### Functions
 
@@ -350,11 +347,11 @@ Accepted capability strings for this module, generated from the runtime manifest
 
 ## `krate:io/stdio@0.1.0`
 
-Standard input, output, and error streams for CLI-style apps.
+Standard input, output and error.
 
-### Capability Notes
+### Permissions
 
-Accepted capability strings for this module, generated from the runtime manifest table:
+What an app can ask for here, generated from the runtime manifest table:
 
 - `io.stdin` - default grant
 - `io.stdout` - default grant
@@ -362,9 +359,9 @@ Accepted capability strings for this module, generated from the runtime manifest
 - `io.args` - default grant
 - `io.log` - default grant
 
-- `io.stdin`, `io.stdout`, and `io.stderr` are low-risk default grants for CLI apps.
+- `io.stdin`, `io.stdout` and `io.stderr` are granted by default.
 
-### Rust SDK Example
+### In Rust
 
 ```rust
 krate::io::stdio::println("Hello from Krate")?;
@@ -377,7 +374,7 @@ krate::io::stdio::eprintln("debug line")?;
 
 - `stdin() -> own<input-stream>`
   - Returns an input stream connected to the host standard input.
-  - Granted by default for CLI apps.
+  - Granted by default.
 > Host standard output for normal app output.
 
 - `stdout() -> own<output-stream>`
@@ -392,11 +389,11 @@ krate::io::stdio::eprintln("debug line")?;
 
 ## `krate:io/streams@0.1.0`
 
-Byte streams used by stdio and other UAPI modules.
+The byte streams behind standard input and output.
 
-### Capability Notes
+### Permissions
 
-Accepted capability strings for this module, generated from the runtime manifest table:
+What an app can ask for here, generated from the runtime manifest table:
 
 - `io.stdin` - default grant
 - `io.stdout` - default grant
@@ -404,9 +401,9 @@ Accepted capability strings for this module, generated from the runtime manifest
 - `io.args` - default grant
 - `io.log` - default grant
 
-- `io.stdin`, `io.stdout`, and `io.stderr` are low-risk default grants for CLI apps.
+- `io.stdin`, `io.stdout` and `io.stderr` are granted by default.
 
-### Rust SDK Example
+### In Rust
 
 ```rust
 use krate::io::streams::OutputStreamExt;
@@ -450,7 +447,7 @@ out.flush()?;
 
 - `write-all(bytes: list<u8>) -> result<_, io-error>`
   - Writes the full byte buffer or returns an IO error.
-  - This is the right primitive for line-oriented CLI output.
+  - Use this one to print a line.
 > Flush host-side output buffers.
 
 - `flush() -> result<_, io-error>`
@@ -507,18 +504,18 @@ Shared IO log and error types.
 
 ## `krate:locale/format@0.1.0`
 
-Host-backed date and number formatting.
+Dates and numbers, written the way the person's system writes them.
 
-### Capability Notes
+### Permissions
 
-Accepted capability strings for this module, generated from the runtime manifest table:
+What an app can ask for here, generated from the runtime manifest table:
 
 - `locale.info` - default grant
 - `locale.format` - default grant
 
-- Locale reads and formatting are default grants for CLI apps.
+- Granted by default.
 
-### Rust SDK Example
+### In Rust
 
 ```rust
 let locale = krate::locale::current();
@@ -536,23 +533,23 @@ let text = krate::locale::format_number(42.0, krate::locale::NumberStyle::Decima
 
 - `format-number(value: f64, style: number-style, loc: locale-id) -> string`
   - Formats a number using a requested style and locale.
-  - Currency style is present in the shape, but richer currency-code handling remains future work.
+  - Currency uses the symbol of the person's locale.
 
 
 ## `krate:locale/info@0.1.0`
 
-The host user's current locale and timezone.
+The person's language, region and time zone.
 
-### Capability Notes
+### Permissions
 
-Accepted capability strings for this module, generated from the runtime manifest table:
+What an app can ask for here, generated from the runtime manifest table:
 
 - `locale.info` - default grant
 - `locale.format` - default grant
 
-- Locale reads and formatting are default grants for CLI apps.
+- Granted by default.
 
-### Rust SDK Example
+### In Rust
 
 ```rust
 let locale = krate::locale::current();
@@ -623,27 +620,27 @@ Locale and formatting type definitions.
 > Percent formatting.
 
 - `percent`
-> Currency formatting. Currency code selection remains future work.
+> Currency formatting, with the currency symbol of the person's locale.
 
 - `currency`
 
 
 ## `krate:net/http-client@0.1.0`
 
-HTTP client calls. Phase 2 starts with simple request and response bodies.
+HTTP and HTTPS requests, to the hosts the person allowed.
 
-### Capability Notes
+### Permissions
 
-Accepted capability strings for this module, generated from the runtime manifest table:
+What an app can ask for here, generated from the runtime manifest table:
 
 - `net.connect:<host>:<port>` - manifest or session grant
 - `net.listen:<port>` - manifest or session grant
 - `net.connection:<connection-name>` - manifest or session grant
 
-- `get` and `fetch` require a matching `net.connect:HOST:PORT` grant before the adapter opens a socket.
-- The current host adapter supports plain HTTP request framing first, with a 1 MiB full-response cap; HTTPS, redirects, streaming, and richer network behavior are still Phase 2 work.
+- `get` and `fetch` need a matching `net.connect:HOST:PORT` grant, checked before a connection is opened.
+- `http://` and `https://` both work. A response holds up to 1 MiB, and redirects are not followed: the app sees the redirect and decides.
 
-### Rust SDK Example
+### In Rust
 
 ```rust
 let body = krate::net::get_text("http://127.0.0.1:8080/data.txt")?;
@@ -656,12 +653,12 @@ krate::io::stdio::println(&body)?;
 
 - `get(url: string) -> result<list<u8>, net-error>`
   - Performs a simple HTTP GET and returns only the response body.
-  - Requires `net.connect:HOST:PORT`; Phase 2 currently supports the plain HTTP adapter path.
+  - Needs `net.connect:HOST:PORT` for that host.
 > Perform a buffered HTTP request and return status, headers, and body.
 
 - `fetch(req: request) -> result<response, net-error>`
   - Performs a lower-level HTTP request and returns status, headers, and body.
-  - The plain HTTP adapter now forwards the method, app headers, and buffered body while keeping `Host`, `Connection`, and `Content-Length` under host control.
+  - The app chooses the method, headers and body. Krate sets `Host`, `Connection` and `Content-Length` itself.
   - Timeouts, oversized bodies, malformed responses, and missing grants are typed as `net-error` cases.
 > Start a request and return immediately with a handle.
 > 
@@ -697,9 +694,9 @@ krate::io::stdio::println(&body)?;
 
 ## `krate:net/sockets@0.1.0`
 
-### Capability Notes
+### Permissions
 
-Accepted capability strings for this module, generated from the runtime manifest table:
+What an app can ask for here, generated from the runtime manifest table:
 
 - `net.connect:<host>:<port>` - manifest or session grant
 - `net.listen:<port>` - manifest or session grant
@@ -947,7 +944,7 @@ Shared network request, response, and error types.
 
 #### `http-method` enum
 
-> HTTP method for Phase 2 client requests.
+> The HTTP method.
 
 > HTTP GET.
 
@@ -1020,7 +1017,7 @@ Shared network request, response, and error types.
 
 > Network error shape returned by HTTP client calls.
 
-> URL syntax or unsupported Phase 2 URL shape.
+> The URL is not one Krate can read.
 
 - `invalid-url`
 > Hostname resolution failed.
@@ -1029,7 +1026,7 @@ Shared network request, response, and error types.
 > Socket connection failed.
 
 - `connect-failure`: `string`
-> TLS setup failed. HTTPS is not yet implemented in the first Phase 2 adapter slice.
+> The secure connection could not be set up.
 
 - `tls-failure`: `string`
 > Request timed out.
@@ -1074,9 +1071,9 @@ Shared network request, response, and error types.
 
 ## `krate:net/ws@0.1.0`
 
-### Capability Notes
+### Permissions
 
-Accepted capability strings for this module, generated from the runtime manifest table:
+What an app can ask for here, generated from the runtime manifest table:
 
 - `net.connect:<host>:<port>` - manifest or session grant
 - `net.listen:<port>` - manifest or session grant
@@ -2161,9 +2158,9 @@ Accepted capability strings for this module, generated from the runtime manifest
 
 Wall-clock and monotonic clock reads.
 
-### Capability Notes
+### Permissions
 
-Accepted capability strings for this module, generated from the runtime manifest table:
+What an app can ask for here, generated from the runtime manifest table:
 
 - `time.clock` - default grant
 - `time.monotonic` - default grant
@@ -2171,7 +2168,7 @@ Accepted capability strings for this module, generated from the runtime manifest
 
 - `time.clock` and `time.monotonic` are default grants.
 
-### Rust SDK Example
+### In Rust
 
 ```rust
 let now = krate::time::now_millis();
@@ -2195,11 +2192,11 @@ let tick = krate::time::monotonic_nanos();
 
 ## `krate:time/sleep@0.1.0`
 
-Blocking sleep for CLI-style components.
+Waiting for a set time.
 
-### Capability Notes
+### Permissions
 
-Accepted capability strings for this module, generated from the runtime manifest table:
+What an app can ask for here, generated from the runtime manifest table:
 
 - `time.clock` - default grant
 - `time.monotonic` - default grant
@@ -2207,7 +2204,7 @@ Accepted capability strings for this module, generated from the runtime manifest
 
 - `sleep-millis` requires `time.sleep`.
 
-### Rust SDK Example
+### In Rust
 
 ```rust
 krate::time::sleep_millis(100);

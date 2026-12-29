@@ -14,35 +14,27 @@ import public_facts as facts
 
 
 class PublicFactsTests(unittest.TestCase):
-    def test_sharing_guide_describes_permissions_without_blanket_assurances(self):
+    def test_sharing_guide_says_what_the_other_person_sees(self):
         guide = (facts.ROOT / "docs/book/src/create-and-share.md").read_text()
         normalized = " ".join(guide.split())
         for stale in ("does not need to trust you", "Nothing else on the machine is reachable",
                       "a broken app is caught, not shipped", "same file behaves identically"):
             self.assertNotIn(stale, normalized)
-        self.assertIn("permission review does not establish that an app is harmless", normalized)
-        self.assertIn("Test the app on each system", normalized)
+        # The person sending an app is told what the other person sees.
+        self.assertIn("Krate shows what the app asks for, in plain words, before the app starts", normalized)
 
-    def test_first_app_download_is_pinned_and_checksummed(self):
+    def test_the_first_app_opens_with_one_command(self):
+        # One command, the same in both places. The file krate.tech serves is
+        # the one below, so what it asks for is checked here.
         readme = (facts.ROOT / "README.md").read_text()
         quickstart = (facts.ROOT / "docs/book/src/quickstart.md").read_text()
-        revision = "c46d29500f2b894c89285b04e1b5e2f75184e972"
-        url = ("https://raw.githubusercontent.com/incyashraj/krate/"
-               + revision + "/evidence/ported/chart.krate")
         for text in (readme, quickstart):
-            self.assertIn(url, text)
-            self.assertIn(revision + "/apps/krate-chart", text)
-        # The quickstart downloads the file first; the README runs the pinned
-        # URL directly so its first sample works when pasted as written.
-        self.assertIn("krate run chart.krate --dump-caps", quickstart)
-        self.assertIn("CHART=" + url, readme)
-        self.assertIn('krate run "$CHART" --dump-caps', readme)
+            self.assertIn("krate run krate.tech/chart.krate", text)
+        self.assertIn("quickstart.html#open-an-app", readme)
+        self.assertIn("## Open an app", quickstart)
         expected = "3d290c48f74936d5cdb45ceb0ee945bd0f7b5b0b21f87f79917bced3b4ca73c3"
-        self.assertIn(expected, quickstart)
-        self.assertIn("### Try the Chart sample", quickstart)
-        self.assertIn("#try-the-chart-sample", readme)
-        # This test intentionally notices sample changes: update the pinned
-        # download and its documented verification together after retesting.
+        # A changed sample is noticed on purpose: open it by hand, then
+        # update the hash.
         bundle = facts.ROOT / "evidence/ported/chart.krate"
         self.assertEqual(hashlib.sha256(bundle.read_bytes()).hexdigest(), expected)
         with zipfile.ZipFile(bundle) as archive:
@@ -58,7 +50,7 @@ class PublicFactsTests(unittest.TestCase):
                       "actively\nworks against a capability model"):
             self.assertNotIn(stale, article)
         for required in ("DesignPrinciples.md", "237.1 ms", "88.6 MiB", "../quickstart.md#get-krate",
-                         "../porting.md", "2026-09-20"):
+                         "../porting.md", "2026-12-29"):
             self.assertIn(required, article)
 
     def test_llms_is_generated_and_scoped(self):
@@ -66,13 +58,16 @@ class PublicFactsTests(unittest.TestCase):
         self.assertEqual(rendered, (facts.ROOT / "docs/landing/llms.txt").read_text())
         # The founder's call (2026-10-06, P4 2026-11-07): the benchmark keeps
         # its numbers, its date and its machine line, without disclaimers.
-        for phrase in ("recipient installs", "The recorded 2026-08-25 notes comparison",
-                       "Apple M4", "Studio has separate licensing", "Source-bearing"):
+        for phrase in ("they install Krate once", "on 25 August 2026", "Apple M4",
+                       "Business Source License 1.1", "installed once and shared by every app",
+                       "docs/threat-model.html"):
             self.assertIn(phrase, rendered)
         for phrase in ("15-40 KB", "guarantees", "cannot do anything", "80-200 MB"):
             self.assertNotIn(phrase, rendered)
-        self.assertIn("Historical app bundle versus installed application", rendered)
-        self.assertNotIn("Historical code payload", rendered)
+        # Said the way a person would, since 2026-12-29.
+        for stiff in ("Historical", "Scoped", "Source-bearing", "does not establish", "feature parity",
+                      "/progress/", "app maker", "Grant only"):
+            self.assertNotIn(stiff, rendered)
 
     def test_published_claims_use_same_audited_run(self):
         claims = facts.benchmark_claims()
@@ -132,38 +127,29 @@ class PublicFactsTests(unittest.TestCase):
             self.assertTrue(all(r["code_bytes"] == 4096 for r in rows))
             self.assertTrue(all(r["bundle_bytes"] < r["code_bytes"] for r in rows))
 
-    def test_generated_pages_and_links(self):
+    def test_the_measurements_page_reads_its_numbers_from_the_claims(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for name in ("reports", "progress"):
-                output = Path(tmp) / f"{name}.html"
-                env = dict(os.environ, KRATE_PUBLIC_RELEASE="v0.5.0")
-                subprocess.run(["python3", str(facts.ROOT / f"scripts/build-{name}-page.py"),
-                                "--output", str(output)], check=True, env=env, capture_output=True)
-                html = output.read_text()
-                self.assertIn(f'<link rel="canonical" href="https://krate.tech/{name}/"', html)
-                self.assertIn("Full bundle bytes", html)
-                self.assertIn("Code payload bytes", html)
-                self.assertIn("/docs/limits.html", html)
-                for stale in ("vs Discord", "vs a Krate game", "The sandbox is free",
-                              "780", "All of them.", "no multiplayer", "Open sign-ups."):
-                    self.assertNotIn(stale, html)
-                for row in facts.bundle_inventory():
-                    self.assertIn(row["path"], html)
-                if name == "reports":
-                    self.assertIn("Historical app bundle versus installed application", html)
-                    self.assertNotIn("Historical code payload", html)
-                    self.assertIn("237.1 ms median", html)
-                    self.assertIn("2,299.4 MiB across four processes", html)
-                    self.assertIn("does not run a new benchmark", html)
-                else:
-                    self.assertIn("not a fresh cross-platform test run", html)
+            output = Path(tmp) / "reports.html"
+            subprocess.run(["python3", str(facts.ROOT / "scripts/build-reports-page.py"),
+                            "--output", str(output)], check=True, capture_output=True)
+            html = output.read_text()
+        self.assertIn('<link rel="canonical" href="https://krate.tech/reports/"', html)
+        for figure in ("237.1 ms", "611.5 ms", "178.5 MiB", "2,299.4 MiB", "36.6 KiB", "284.6 MiB",
+                       "88.6 MiB", "25 August 2026", "Apple M4", "MarkText 0.17.1"):
+            self.assertIn(figure, html)
+        self.assertIn("evidence/benchmarks/marktext-vs-krate/README.md", html)
+        for stiff in ("does not run a new benchmark", "Historical", "payload", "inventory", "feature parity",
+                      'class="eye"', "/progress/"):
+            self.assertNotIn(stiff, html)
 
     def test_introduction_has_no_retired_product_state(self):
         intro = (facts.ROOT / "docs/book/src/introduction.md").read_text()
         for stale in ("v0.1.0-rc1", "Mobile hosts, bundles", "- A `.krate` bundle format.",
                       "full GUI surface", "first drawn-widget"):
             self.assertNotIn(stale, intro)
-        self.assertIn("recipient installs a compatible runtime once", intro)
+        for stiff in ("not a promise", "nor production hardening", "harmless"):
+            self.assertNotIn(stiff, intro)
+        self.assertIn("it gets only what you allow", " ".join(intro.split()))
 
 
 if __name__ == "__main__":

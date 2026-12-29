@@ -1,6 +1,6 @@
 [book]
 title = "Krate docs"
-description = "Build a desktop app in Rust, compile it to a WebAssembly component, and ship it as one file that runs on macOS, Windows and Linux and reaches nothing it did not declare."
+description = "Make an app once and send it to anyone. The guides for building, running and sharing Krate apps, and the full API."
 authors = ["Krate contributors"]
 language = "en"
 multilingual = false

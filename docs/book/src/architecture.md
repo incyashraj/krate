@@ -1,144 +1,90 @@
 # Architecture
 
-> Written in August 2026, while Krate was being built. For Krate today, see the
-> [introduction](introduction.md) and [where Krate is](roadmap.md).
-
-Krate has one job: keep app code above the platform line.
-
-An app should not need to know whether it is running on Linux, Windows, macOS,
-Android, or iOS for common work. It should call Krate. The host adapter should
-do the platform work.
-
-## Full Shape Of The System
-
-```mermaid
-flowchart LR
-    SRC["App source<br/>Rust, Go, TS, C, etc."]
-    WASM["WASM component<br/>portable app code"]
-    MAN["Manifest<br/>name, version, permissions"]
-    BUNDLE[".krate bundle<br/>component, assets, signature"]
-    RT["Krate runtime"]
-    UAPI["UAPI<br/>io, files, net, time, locale"]
-    UCAP["UCap<br/>permission grants"]
-    ADAPT["Host adapter"]
-    OS["Native OS"]
-    HW["Hardware"]
-
-    SRC --> WASM
-    WASM --> BUNDLE
-    MAN --> BUNDLE
-    BUNDLE --> RT
-    RT --> UAPI
-    RT --> UCAP
-    UAPI --> ADAPT
-    UCAP --> ADAPT
-    ADAPT --> OS
-    OS --> HW
-
-    classDef done fill:#d9fbe3,stroke:#16833a,color:#102a17,stroke-width:2px;
-    classDef current fill:#fff3bf,stroke:#b7791f,color:#2d2100,stroke-width:2px;
-    classDef pending fill:#eeeeee,stroke:#999999,color:#777777,stroke-width:1px;
-
-    class SRC,WASM,MAN,RT,UAPI,UCAP,ADAPT current;
-    class BUNDLE,OS,HW pending;
-```
-
-Phase 2 has the yellow part: WebAssembly components, manifests, the runtime,
-UAPI slices, UCap checks, and early host adapter paths. The `.krate` bundle,
-GUI APIs, mobile hosts, signing, and distribution are later phases.
-
-## Runtime Flow Today
-
-```mermaid
-sequenceDiagram
-    participant User
-    participant CLI as krate CLI
-    participant Policy as UCap policy
-    participant Runtime
-    participant Wasmtime
-    participant Adapter as Host adapter
-    participant App as WASM component
-
-    User->>CLI: krate run --manifest app.toml --auto-grant app.wasm
-    CLI->>Policy: resolve manifest and launch grants
-    CLI->>Runtime: run_file(path, config, policy)
-    Runtime->>Wasmtime: load component and link Phase 2 UAPI
-    Wasmtime->>App: call run()
-    App->>Wasmtime: fs.read or net.connect through UAPI
-    Wasmtime->>Runtime: generated UAPI host call
-    Runtime->>Policy: check required capability
-    Policy-->>Runtime: grant or deny
-    Runtime->>Adapter: granted host operation
-    Adapter-->>Runtime: normalized result
-    Runtime-->>CLI: stdout/stderr and exit code
-```
-
-## What The Current Proof Shows
-
-Phase 1 proved that the loader works: one hello-world component can run through
-the Krate runtime. Phase 2 builds on that with useful app calls. The current
-proof shows:
-
-- `krate-clock` can use time, locale, timezone, and stdout.
-- `krate-cat` can read granted files and deny missing or out-of-scope file
-  grants.
-- `krate-curl` can fetch a granted local HTTP endpoint and deny missing
-  network grants.
-- sample and UCap evidence scripts can record repeatable reports for exit
-  review.
-
-That matters because the promise is not "three hosts can build similar source."
-The promise is "one app artifact can run under the same runtime model on
-different hosts."
-
-## Crates Today
+An app never talks to the operating system. It talks to Krate, and Krate talks
+to whichever system it is on. Everything else follows from that.
 
 ```mermaid
 flowchart TD
-    CLI["crates/cli"]
-    RT["crates/runtime"]
-    POL["crates/policy"]
-    MAN["crates/manifest"]
-    ADAPT["crates/adapter-*"]
-    SDK["crates/bindings-rust"]
-    APPS["apps/krate-*"]
-    WIT["wit/krate"]
-    TEST["test/integration"]
-
-    CLI --> RT
-    CLI --> POL
-    CLI --> MAN
-    RT --> POL
-    RT --> ADAPT
-    RT --> WIT
-    SDK --> WIT
-    APPS --> SDK
-    TEST --> WIT
+    SRC["Your code<br/>Rust, C or C++"] --> WASM["A WebAssembly component"]
+    WASM --> FILE["One .krate file"]
+    FILE --> PLAYER["The Krate player<br/>Mac, Windows, Linux"]
+    FILE --> TAB["A browser tab<br/>any phone or computer"]
+    PLAYER --> CHECK["Permission check"]
+    TAB --> CHECK
+    CHECK --> OS["Windows, files, network, devices"]
 ```
 
-`crates/runtime` owns loading, Wasmtime setup, generated UAPI host bindings,
-fuel, memory limits, resource tables, adapter calls, and runtime errors.
+## The app file
 
-`crates/cli` owns arguments, manifests, launch grants, output, exit codes, and
-developer diagnostics.
+A `.krate` is a zip archive. Inside:
 
-`crates/policy` owns UCap session policy and capability matching.
+| Entry | What it is |
+|---|---|
+| `manifest.toml` | The app's name, version, and every permission it asks for |
+| `code.wasm` | The app itself, as a WebAssembly component |
+| `assets/` | Images, sounds and data, if it has any |
+| `source/` | The code it was built from, so the app can be changed later |
+| A signature | Who published it, and proof that nothing changed since |
 
-`crates/adapter-*` owns OS-specific host behavior behind the shared runtime
-boundary.
+Only the first two are required. The same bytes run everywhere, so an app is
+built once, signed once and sent once.
 
-## Trust Boundary
+## The interfaces
 
-The WebAssembly component is untrusted. The runtime, policy, and host adapters
-are trusted project code. The operating system is outside the project boundary.
+Everything an app can do goes through interfaces whose names start with
+`krate:`. `krate:fs/files` opens files, `krate:net/http-client` makes web
+requests, `krate:ui` opens windows, `krate:gpu` draws with the graphics card.
+Each is written in WIT, the interface language of the WebAssembly component
+model, so the types are the same in every programming language.
 
-Phase 2 has real capability checks for the current UAPI slice, but it is not a
-production sandbox. Do not run untrusted third-party components yet. The current
-goal is to prove that host access can be declared, granted, denied, and recorded
-before Krate moves into GUI and distribution work.
+A component that imports anything else, such as the operating system's own
+calls, is refused when it is packed.
 
-## Later Phases
+The [API reference](reference/uapi/index.md) lists every function.
 
-Phase 3 adds desktop UI and graphics. Phase 4 adds mobile hosts. Later phases
-add SDK polish, app bundles, signing, identity, updates, marketplace behavior,
-and release hardening.
+## The player
+
+The player loads the component into
+[Wasmtime](https://wasmtime.dev/), which compiles it to machine code for the
+computer it is on. The result is cached, so the next start is quicker.
+
+Each app runs in its own process with its own memory. Between the app and the
+system sit three layers:
+
+1. **The host functions** receive each call the app makes.
+2. **The permission check** compares it with what the manifest declared and
+   what the person allowed. A call that isn't covered stops here.
+3. **The adapter** for macOS, Windows or Linux does the work with that system's
+   own windows, graphics, files and devices.
+
+An app drawn on a Mac and on Windows uses the same layout and drawing code. The
+adapters differ; the app can't tell.
+
+## In a browser
+
+When an app is published, Krate also prepares it for the browser, once. The
+link opens a page that loads those files, shows the same permission list, and
+gives the app the browser's version of each interface: a tab for a window, the
+browser's storage for the database, WebGPU for the graphics card.
+
+Before anything runs, the page checks that every module it was given is one of
+the modules inside the app that was published.
+
+[What Krate can do](limits.md) shows which parts work in a tab.
+
+## Where the code is
+
+| Folder | What it holds |
+|---|---|
+| [`crates/cli`](https://github.com/incyashraj/krate/tree/main/crates/cli) | The `krate` command |
+| [`crates/runtime`](https://github.com/incyashraj/krate/tree/main/crates/runtime) | Loading and running apps, and every host function |
+| [`crates/policy`](https://github.com/incyashraj/krate/tree/main/crates/policy) | Matching a call against what was allowed |
+| [`crates/bundle`](https://github.com/incyashraj/krate/tree/main/crates/bundle) | Reading, writing, checking and signing `.krate` files |
+| `crates/adapter-*` | macOS, Windows, Linux and the browser |
+| [`crates/bindings-rust`](https://github.com/incyashraj/krate/tree/main/crates/bindings-rust) | The Rust SDK |
+| [`wit/krate`](https://github.com/incyashraj/krate/tree/main/wit/krate) | The interfaces |
+| [`studio`](https://github.com/incyashraj/krate/tree/main/studio) | Krate Studio |
+| [`cloud`](https://github.com/incyashraj/krate/tree/main/cloud) | The hub, the build service and krate.tech |
+
+For what holds an app inside its permissions, and what each layer relies on,
+read the [threat model](threat-model.md).

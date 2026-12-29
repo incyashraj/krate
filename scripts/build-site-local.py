@@ -5,8 +5,8 @@ The deploy (.github/workflows/pages.yml) assembles the site in three `run:`
 blocks: "Build docs", "Assemble site" and "Finalize and verify crawl
 metadata". This script reads those blocks out of the workflow itself, so the
 local site cannot drift from the published one, and runs them in a scratch
-copy of the repository: several steps regenerate tracked files (the progress
-and reports pages), and a local check must not dirty the working tree.
+copy of the repository: one step regenerates a tracked file (the reports
+page), and a local check must not dirty the working tree.
 
     python3 scripts/build-site-local.py                 build into /tmp/krate-site
     python3 scripts/build-site-local.py --out DIR       build into DIR
@@ -110,8 +110,7 @@ def main() -> int:
     (work / "build.sh").write_text(script)
     env = dict(os.environ)
     env.setdefault("KRATE_PUBLIC_RELEASE", "")
-    # The progress and reports pages print the commit they were built from;
-    # point git at this checkout so they name the real one.
+    # The build reads git history (page dates); point it at this checkout.
     env["GIT_DIR"] = subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=ROOT,
                                     capture_output=True, text=True, check=True).stdout.strip()
     r = subprocess.run(["bash", "build.sh"], cwd=work, env=env)

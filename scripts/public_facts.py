@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared public identity and scoped evidence, not a second benchmark registry.
+"""What Krate is and how it measures, said once for every page and for llms.txt.
 
 Generate llms.txt with --output; --check verifies its checked-in copy.
 Page generation never runs applications or silently turns a git tag into a
@@ -111,9 +111,9 @@ def render_llms():
              facts["description"], "", "## Facts", "",
              f"- Current release: Krate {version} ({released}).",
              "- Runtimes: macOS (Apple silicon, Intel), Windows (x64, ARM64), Linux (x86_64, arm64).",
-             "- What the recipient installs: " + facts["prerequisite"],
+             "- What people install: " + facts["prerequisite"],
              "- Sandbox: " + facts["security"],
-             "- Licences: the Krate runtime, format and CLI are free and open source (MIT OR Apache-2.0). Studio has separate licensing (Business Source License 1.1); see the repository license details.",
+             "- Licences: the Krate runtime, format and CLI are free and open source (MIT OR Apache-2.0). Krate Studio is free to use, under the Business Source License 1.1.",
              "- Studio: " + facts["studio"],
              "- Make an app in Claude: " + facts["claude_connector"],
              "- When to choose Krate: " + facts["when_to_choose"],
@@ -128,17 +128,13 @@ def render_llms():
             if number not in sealed:
                 raise ValueError(f"'{number}' in the comparison is not a sealed measurement")
     lines += ["- " + line for line in facts["compared"]]
-    lines += ["", "## Not to be confused with", "", facts["disambiguation"],
-             "", "## Scoped benchmark", "",
-             "The recorded 2026-08-25 notes comparison.",
-             claims[0]["scope"] + ".", ""]
+    lines += ["", "## Measured next to an Electron app", "",
+              "The same job on the same Apple M4 Mac on 25 August 2026: Krate's notes app and MarkText 0.17.1, an Electron editor.", ""]
     for claim in claims:
-        label = "Historical app bundle versus installed application" if claim["id"] == "app-file-size" else claim["metric"]
-        lines.append(f"- {label}: Krate {claim['us']}; MarkText {claim['them']}.")
-    lines += ["", f"The historical Krate runtime was installed separately at {runtime_size[1]}. The {claims[0]['us']} app bundle is not the total first-install cost. Warm open is the median of ten runs per app; memory includes the whole process tree.",
-              "", "Source-bearing bundles can also include SDK interfaces and assets; the historical analysis does not establish the current full-bundle install ratio.",
-              "", f"Analysis: {source_url(claims[0]['source'])}",
-              "The public benchmark kit contains the protocol, analysis and seal.",
+        label = "the app itself" if claim["id"] == "app-file-size" else claim["metric"]
+        lines.append(f"- {label[0].upper() + label[1:]}: Krate {claim['us']}; MarkText {claim['them']}.")
+    lines += ["", f"Krate itself is {runtime_size[1]}, installed once and shared by every app. Opening time is the median of ten runs; memory counts every process the app started. Every number from the run: {source_url(claims[0]['source'])}",
+              "", "## The name", "", facts["disambiguation"],
               "", "## Main pages", "",
               "- [Website](https://krate.tech/)",
               "- [Why Krate, and when to choose it](https://krate.tech/why-krate.html)",
@@ -149,8 +145,9 @@ def render_llms():
               "- [Make an app with Claude: the Krate connector](https://krate.tech/docs/pages/make-an-app-with-claude.html)",
               "- [Organisations: private apps for a team](https://krate.tech/docs/organisations.html)",
               "- [Security model](https://krate.tech/security/)",
+              "- [Threat model, for security teams](https://krate.tech/docs/threat-model.html)",
               "- [Measurements](https://krate.tech/reports/)",
-              "- [Repository inventory](https://krate.tech/progress/)",
+              "- [Where Krate is, and what comes next](https://krate.tech/docs/roadmap.html)",
               "- [FAQ](https://krate.tech/faq/)",
               "- [Krate facts](https://krate.tech/facts/)",
               "- [All answers about making and sending apps](https://krate.tech/answers/)",

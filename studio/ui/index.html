@@ -1237,8 +1237,8 @@
   <div class="sheet-wrap hidden" id="reportSheet">
     <div class="sheet sheet-report">
       <h2>Report an issue</h2>
-      <p class="pub-sub">The real evidence tells us more than a screenshot.
-      This is exactly what is sent:</p>
+      <p class="pub-sub">This helps us see the problem the way you did.
+      Here is everything that is sent:</p>
       <ul class="rep-list" id="repList"></ul>
       <p class="rep-note" id="repSize"></p>
       <label class="pub-label">Anything you want to add
@@ -1264,10 +1264,7 @@
       <h2>Send this build to us</h2>
       <p class="sheet-sub">This sends what is already in this session,
       your words below, and any answers you gave, to the person who
-      makes Krate. There is no support team and no promised reply time:
-      it is one person reading these, and a build that cannot be helped
-      may get no answer at all. What it definitely does is show us the
-      request that failed, which is how the tool gets better.</p>
+      makes Krate. We read what failed, and it makes Krate better.</p>
       <p class="makeit-recap" id="makeitRecap"></p>
       <input class="makeit-email" id="makeitEmail" type="email"
         placeholder="you@example.com" autocomplete="email" />
@@ -1570,7 +1567,7 @@
         <ul id="infoAsks"></ul>
         <p class="info-note">The manifest declares these and the runtime
         enforces them. Check any app with
-        <code>krate run app.krate --dump-caps</code>.</p>
+        <code>krate inspect app.krate</code>.</p>
       </details>
       <details class="info-fold">
         <summary>Imported interfaces</summary>

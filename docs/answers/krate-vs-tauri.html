@@ -20,7 +20,7 @@
 <link rel="icon" href="/krate-favicon.png">
 <meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#08080a" media="(prefers-color-scheme: dark)">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "@id": "https://krate.tech/krate-vs-tauri.html#webpage", "url": "https://krate.tech/krate-vs-tauri.html", "name": "Krate vs Tauri: one file, every desktop | Krate", "description": "Tauri uses the system WebView and builds a bundle per OS. Krate ships one .krate file with no WebView that runs natively and opens from a link anywhere.", "inLanguage": "en", "isPartOf": {"@type": "WebSite", "@id": "https://krate.tech/#website", "name": "Krate", "url": "https://krate.tech/"}, "publisher": {"@type": "Organization", "@id": "https://krate.tech/#organization", "name": "Krate Labs", "url": "https://krate.tech/"}, "about": {"@type": "SoftwareApplication", "@id": "https://krate.tech/#runtime", "name": "Krate", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux"}, "dateModified": "2026-10-27", "mainEntity": [{"@type": "Question", "name": "Which one should a Rust developer pick?", "acceptedAnswer": {"@type": "Answer", "text": "Pick Krate when you want one file for every desktop and every browser, no WebView, and permissions the user approves before the app opens. Tauri suits a team that wants to keep a web frontend and ship a bundle per OS."}}, {"@type": "Question", "name": "What does the person I send it to install?", "acceptedAnswer": {"@type": "Answer", "text": "With Tauri, your app's own installer or bundle for their system. With Krate, nothing to open a link; to run it natively, the Krate runtime once, and then every .krate opens from the file."}}, {"@type": "Question", "name": "Is Krate built on Tauri?", "acceptedAnswer": {"@type": "Answer", "text": "No. Krate is its own runtime, built on Wasmtime. It does not use a WebView."}}, {"@type": "Question", "name": "How does a Tauri app move to Krate?", "acceptedAnswer": {"@type": "Answer", "text": "With a port. Rust logic often carries across, and krate port (beta) and Krate Studio's AI rewrite the WebView interface against Krate's interfaces."}}, {"@type": "Question", "name": "Which one makes smaller downloads?", "acceptedAnswer": {"@type": "Answer", "text": "Krate apps are tiny: Krate's Notes app is one 36.6 KiB file, and a link needs nothing installed. The native runtime is installed once and shared by every Krate app, so each new app is only its own file."}}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "@id": "https://krate.tech/krate-vs-tauri.html#webpage", "url": "https://krate.tech/krate-vs-tauri.html", "name": "Krate vs Tauri: one file, every desktop | Krate", "description": "Tauri uses the system WebView and builds a bundle per OS. Krate ships one .krate file with no WebView that runs natively and opens from a link anywhere.", "inLanguage": "en", "isPartOf": {"@type": "WebSite", "@id": "https://krate.tech/#website", "name": "Krate", "url": "https://krate.tech/"}, "publisher": {"@type": "Organization", "@id": "https://krate.tech/#organization", "name": "Krate Labs", "url": "https://krate.tech/"}, "about": {"@type": "SoftwareApplication", "@id": "https://krate.tech/#runtime", "name": "Krate", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux"}, "dateModified": "2026-12-29", "mainEntity": [{"@type": "Question", "name": "Which one should a Rust developer pick?", "acceptedAnswer": {"@type": "Answer", "text": "Pick Krate when you want one file for every desktop and every browser, no WebView, and permissions the user approves before the app opens. Tauri suits a team that wants to keep a web frontend and ship a bundle per OS."}}, {"@type": "Question", "name": "What does the person I send it to install?", "acceptedAnswer": {"@type": "Answer", "text": "With Tauri, your app's own installer or bundle for their system. With Krate, nothing to open a link; to run it natively, the Krate runtime once, and then every .krate opens from the file."}}, {"@type": "Question", "name": "Is Krate built on Tauri?", "acceptedAnswer": {"@type": "Answer", "text": "No. Krate is its own runtime, built on Wasmtime. It does not use a WebView."}}, {"@type": "Question", "name": "How does a Tauri app move to Krate?", "acceptedAnswer": {"@type": "Answer", "text": "With a port. Rust logic often carries across, and krate port and Krate Studio's AI rewrite the WebView interface against Krate's interfaces."}}, {"@type": "Question", "name": "Which one makes smaller downloads?", "acceptedAnswer": {"@type": "Answer", "text": "Krate apps are tiny: Krate's Notes app is one 36.6 KiB file, and a link needs nothing installed. The native runtime is installed once and shared by every Krate app, so each new app is only its own file."}}]}</script>
 <script>(() => { const d = document.documentElement; d.classList.add('js'); let t = null; try { t = localStorage.getItem('krate-theme'); } catch (e) {} if (t !== 'light' && t !== 'dark') t = null; d.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); })();</script>
 <link rel="preload" href="/fonts/geist-var-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/kit/site.css">
@@ -89,7 +89,7 @@
     <a class="mi" href="/docs/" data-set="docs">Docs</a>
     <a class="mi" href="/download/">Download</a>
     <div class="drawer" id="drawer" role="menu">
-      <div class="set" data-set="product"><a href="/">Overview</a><a href="/reports/">Measurements</a><a href="/progress/">Progress</a><a href="/faq/">Questions</a><a href="https://github.com/incyashraj/krate/releases" target="_blank" rel="noopener">Changelog <span class="ext">↗</span></a></div>
+      <div class="set" data-set="product"><a href="/">Overview</a><a href="/reports/">Measurements</a><a href="/docs/roadmap.html">Roadmap</a><a href="/faq/">Questions</a><a href="https://github.com/incyashraj/krate/releases" target="_blank" rel="noopener">Changelog <span class="ext">↗</span></a></div>
       <div class="set" data-set="studio"><a href="/studio/">Krate Studio</a><a href="/app/">Make an app in your browser</a><a href="/download/">Download Studio</a></div>
       <div class="set" data-set="apps"><a href="/cloud/">Apps</a><a href="/open/">Received an app?</a><a href="/publish/">Publish an app</a><a href="/docs/organisations.html">For teams</a></div>
       <div class="set" data-set="docs"><a href="/docs/">Docs</a><a href="/docs/quickstart.html">Quickstart</a><a href="/docs/pages/make-an-app-with-ai.html">Make an app with AI</a><a href="https://github.com/incyashraj/krate" target="_blank" rel="noopener">GitHub <span class="ext">↗</span></a><a href="https://discord.gg/XaEegAxDCb" target="_blank" rel="noopener">Discord <span class="ext">↗</span></a></div>
@@ -109,13 +109,12 @@
 
 <main id="main">
 <section class="ph sm l art wrap">
-  <span class="eye">Answer</span>
   <h1>Krate vs Tauri: one file for every desktop and every browser</h1>
   <p class="lede">Krate ships one <code>.krate</code> file with no WebView that runs natively on Mac, Windows and Linux and opens from a link in any browser, phones included; Tauri uses the system WebView and builds a separate bundle for each operating system. With Krate, the person running the app approves what it may touch before it opens.</p>
-  <p class="meta">Reviewed <time datetime="2026-10-27">27 October 2026</time> against Krate 0.5.4. 2 min read</p>
+  <p class="meta">Reviewed <time datetime="2026-12-29">29 December 2026</time> against Krate 0.6.3. 2 min read</p>
   <nav class="acts answer-actions" aria-label="Choose your next step">
     <a class="btn dark" href="#side-by-side">See the comparison <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></a>
-    <a class="btn ghost" href="/docs/quickstart.html#try-the-chart-sample">Try a .krate file</a>
+    <a class="btn ghost" href="/docs/quickstart.html#open-an-app">Try a .krate file</a>
   </nav>
 </section>
 
@@ -159,7 +158,7 @@
         <h2>Moving a Tauri app to Krate</h2>
 <p>Both are Rust, so a lot comes with you. Run the scan, which reads your source without building it:</p>
 <pre class="answer-cmd" tabindex="0" aria-label="Command example">krate port ./my-tauri-app</pre>
-<p><code>krate port</code> is in beta. Pure Rust logic often carries over as it is; the WebView interface moves to Krate's widgets, canvas and host interfaces, and Krate Studio's AI can do that part for you. See the <a href="/docs/porting.html">porting guide</a>.</p>
+<p>Pure Rust logic often carries over as it is; the WebView interface moves to Krate's widgets, canvas and host interfaces, and Krate Studio's AI can do that part for you. See the <a href="/docs/porting.html">porting guide</a>.</p>
       </section>
     <section id="questions">
       <h2>Questions</h2>
@@ -170,7 +169,7 @@
       <h3>Is Krate built on Tauri?</h3>
 <p>No. Krate is its own runtime, built on Wasmtime. It does not use a WebView.</p>
       <h3>How does a Tauri app move to Krate?</h3>
-<p>With a port. Rust logic often carries across, and <code>krate port</code> (beta) and Krate Studio's AI rewrite the WebView interface against Krate's interfaces.</p>
+<p>With a port. Rust logic often carries across, and <code>krate port</code> and Krate Studio's AI rewrite the WebView interface against Krate's interfaces.</p>
       <h3>Which one makes smaller downloads?</h3>
 <p>Krate apps are tiny: Krate's Notes app is one 36.6 KiB file, and a link needs nothing installed. The native runtime is installed once and shared by every Krate app, so each new app is only its own file.</p>
     </section>
@@ -186,7 +185,7 @@
         <li><a href="/krate-vs-electron.html">Krate vs Electron: one small native file with no browser inside</a></li>
         <li><a href="/desktop-app-or-web-app.html">Desktop app or web app? Ship one file that is both</a></li>
         <li><a href="/desktop-app-code-signing.html">Ship a desktop app without code signing for every OS</a></li>
-        <li><a href="/desktop-app-shipping-faq.html">Shipping a desktop app in 2026: questions and straight answers</a></li>
+        <li><a href="/desktop-app-shipping-faq.html">Shipping a desktop app in 2026: questions and answers</a></li>
         <li><a href="/electron-alternatives.html">6 Electron alternatives in 2026, compared side by side</a></li>
         <li><a href="/tauri-alternatives.html">Tauri alternatives in 2026, compared by what you ship</a></li>
         <li><a href="/cross-platform-desktop-app-frameworks.html">Cross-platform desktop app frameworks in 2026, compared by what you ship</a></li>

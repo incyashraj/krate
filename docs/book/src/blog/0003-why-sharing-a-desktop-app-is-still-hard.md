@@ -53,7 +53,7 @@ reading it is not on the table.
 For sharing an app to feel like sharing a document, four things have to hold at
 once:
 
-1. **One file, every system.** Not three builds. One artifact that runs
+1. **One file, every system.** Not three builds. One file that runs
    unmodified on Mac, Windows, and Linux.
 2. **No per-app install.** The recipient installs one runtime, once, and every
    app after that just opens.
@@ -69,9 +69,10 @@ windows and buttons, rather than for servers or plugins.
 
 ## What Krate does about it
 
-[Krate](https://krate.tech) is one answer. An app is a single `.krate` file,
-usually 15 to 40 KB, that runs on Mac, Windows, and Linux from the same bytes.
-The recipient installs Krate once and double-clicks the file.
+[Krate](https://krate.tech) is our answer. An app is a single `.krate` file that
+runs on Mac, Windows, and Linux from the same bytes. Send it as a link and it
+opens in any browser, phones included, with nothing to install. Or install
+Krate once and double-click the file.
 
 Before the app runs, Krate shows what it asks for, in the app's own words:
 "open a window", "save its own notes", "connect to hnrss.org". Anything not on
@@ -79,9 +80,8 @@ that list is unavailable -- not discouraged, unavailable. The app cannot read
 your documents because the capability was never granted, not because it chose
 not to.
 
-There is no signing certificate, because there is nothing to sign for: the
-sandbox is what makes an unknown app safe to open, rather than a signature
-saying who to blame afterwards.
+There is no certificate to buy from each system. You sign the one file with
+your own key, once, and Krate refuses an app that changed after it was signed.
 
 You can [see apps people have published](https://krate.tech/cloud) and open one
 yourself. Each listing shows exactly what that app asks for before you download

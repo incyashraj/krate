@@ -1,26 +1,27 @@
 # Contributing to Krate
 
-Thanks for your interest. Krate is young and every contribution compounds.
+Krate is open source, and people outside the team have already shipped code in
+it. Bug fixes, features, docs, examples and reports from using it all help.
 
 ## Where to start
 
-1. Read the [Code of Conduct](https://github.com/incyashraj/krate/blob/main/CODE_OF_CONDUCT.md). We enforce it.
-2. Skim the [vision](../vision.md) and [roadmap](../roadmap.md).
-3. Find a `good first issue`:
-   <https://github.com/incyashraj/krate/labels/good%20first%20issue>
-4. Read [your first PR](first-pr.md) for a complete walkthrough.
+1. Read the [Code of Conduct](https://github.com/incyashraj/krate/blob/main/CODE_OF_CONDUCT.md).
+2. Pick a [good first issue](https://github.com/incyashraj/krate/labels/good%20first%20issue).
+   Each one says what is wrong and where the code is.
+3. Follow [your first PR](first-pr.md) from a fresh clone to a merge.
 
 ## Guides
 
-- [Your first PR](first-pr.md): from zero to merged
-- [ADR process](adrs.md): when and how to write an Architecture Decision Record
 - [Setting up your environment](setup.md)
-- [WIT style guide](../wit-style.md): how we write WIT interfaces
+- [Your first PR](first-pr.md)
+- [WIT style guide](../wit-style.md): how Krate's interfaces are written
+- [ADR process](adrs.md): how bigger technical decisions are recorded
+- [CI and runners](ci-and-runners.md): what is tested, and when
+- [Fuzzing](fuzzing.md): finding crashes with random input
 
-## Quick links
+To see how the pieces fit together, read the [architecture](../architecture.md).
 
-- [GitHub Discussions](https://github.com/incyashraj/krate/discussions)
-- [Open issues](https://github.com/incyashraj/krate/issues)
+## Talk to us
 
-The Discord `#help` channel will be linked here once the community server is
-ready for public use.
+Ask in [GitHub Discussions](https://github.com/incyashraj/krate/discussions) or on
+[Discord](https://discord.gg/XaEegAxDCb).

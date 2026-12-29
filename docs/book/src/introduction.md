@@ -1,102 +1,57 @@
-# Introduction
+# Krate docs
 
-Krate is a way to make an app and send it as one file: it opens from a
-link in any browser, phones included, and runs natively on every desktop.
+Krate turns an app into one small file. Send it, and it opens from a link in
+any browser, phones included, or runs natively on Mac, Windows and Linux.
 
-You write Rust. It compiles to a WebAssembly component. Krate packs that
-component, its manifest and its own source into a single `.krate` file.
-A link opens it in any modern browser, phones included, with nothing to
-install and no account. To run it natively, the
-recipient installs a compatible runtime once; the same application bytes
-then run on macOS, Windows and Linux, and the app does not need a separate
-package for each operating system. Existing desktop binaries do not become
-portable without adapting them to supported Krate APIs.
+You make the app by asking an AI for it, or by writing it yourself in Rust, C
+or C++. Krate packs it into a single `.krate` file. That one file is what
+everybody gets, whichever computer or phone they have.
 
-Apps begin without file or network access. Capabilities are declared in the
-manifest and approved through the runtime, which checks them before many
-host calls; [What Krate can do](limits.md) lists what an app can ask for. This is not a promise
-of bug-free or harmless software. Read the [threat model](phase2/threat-model-v0-2.md)
-and only run apps you trust. You can inspect an app's requests without running it:
-
-```sh
-krate run app.krate --dump-caps
-```
+You see what an app asks for before it opens, and it gets only what you allow.
 
 ## Where to start
 
-- **[Quickstart](quickstart.md)** if you want a running app in a few minutes.
-- **[Porting](porting.md)** if you have a project already.
-- **[What Krate can do](limits.md)** to see everything an app can use, and which
-  systems each part works on.
+- **[Quickstart](quickstart.md)**: open an app, make one, send it. A few minutes.
+- **[Create and share an app](create-and-share.md)**: the same path, step by step.
+- **[What Krate can do](limits.md)**: everything an app can use, and on which
+  systems.
+- **[Porting](porting.md)**: bring an app you already have.
+- **[Organisations](organisations.md)**: private apps for a team, with approvals.
 
-## What is real today
+Would you rather not install anything? Open [Krate Studio](https://krate.tech/app/)
+in your browser and describe the app you want.
 
-Desktop: runtimes are published for macOS, Windows and Linux on Intel and
-ARM, and the same app files run on all three. The automated cross-platform
-replay checks cover macOS on Apple silicon and Windows and Ubuntu on x86_64.
-Components run through the CLI or the embedding API, GUI apps open real native
-windows, and the runtime checks capabilities before many host calls.
-Agents can drive the whole thing through `krate run --json` and an MCP server,
-receiving permission decisions as data.
+## How it works
 
-On phones and tablets, the same app opens from its link in the browser.
-Rust is the main language, and C and C++ programs run as Krate apps too.
-[What Krate can do](limits.md) has the full list.
-
-## The Core Idea
-
-An app compiles to WebAssembly. The app does not call macOS, Windows, or Linux
-directly. It calls Krate APIs. Each host then translates those calls into the
-native platform underneath.
+An app is compiled to WebAssembly. It never talks to macOS, Windows or Linux
+directly. It asks Krate, and Krate does the work on whichever system it is on.
 
 ```mermaid
 flowchart LR
-    A["App source"] --> B["WASM component"]
-    B --> C["Krate runtime"]
-    C --> D["Krate APIs"]
-    D --> E["Host adapter"]
-    E --> F["Native OS and hardware"]
-
+    A["Your app"] --> B["one .krate file"]
+    B --> C["Krate on Mac, Windows, Linux"]
+    B --> D["a link in any browser"]
+    C --> E["the system's own windows, files and devices"]
 ```
 
-## What ships
+That is why one file is enough. There is no separate build, installer or
+signature for each system, and no copy of a browser inside every app. In our
+[measured comparison](https://krate.tech/reports/), a Krate app opened a
+50,000-line document in 237.1 ms and held it in 178.5 MiB. The Electron app
+doing the same job on the same Mac took 611.5 ms and 2,299.4 MiB.
 
-- A Wasmtime-based runtime and native desktop host adapters.
-- A Rust SDK for applications, with typed host interfaces and capability checks.
-- `krate pack` and `krate run` for sharing and opening `.krate` bundles.
-  Downloading a bundle does not grant its requested capabilities.
-- Krate Studio for AI-assisted app creation and revision, alongside the CLI
-  and embedding interfaces.
-- A gallery, examples, capability reference and automated checks.
-- Krate's hub: the gallery, publishing, and links that open an app in any
-  browser.
-- Organisations: private apps for a team, with end-to-end encrypted team
-  data ([Organisations](organisations.md)).
+[Architecture](architecture.md) goes through each part, and the
+[threat model](threat-model.md) covers how an app is kept inside its
+permissions.
 
-The [latest published release](https://github.com/incyashraj/krate/releases/latest)
-lists downloadable artifacts and release notes. This documentation tracks the
-repository; an older installed runtime may not support a newer bundle profile
-or interface. Check `krate version` and the relevant release notes.
+## What you get
 
-## Boundaries and measurements
-
-[What Krate can do](limits.md), [interface coverage](reference/interface-parity.md)
-and [widget coverage](reference/widget-parity.md) describe the supported surface.
-No release carries a phone build yet: on phones and tablets an app opens
-from its link in the browser. Krate is under active development; neither
-universal compatibility nor production hardening against hostile code is implied.
-
-The file you share is not just its code payload: source, SDK interfaces and
-assets can add to its size. The runtime is a separate, platform-specific
-installation. The [measurement report](https://krate.tech/reports/) separates
-those costs and scopes performance results to the workload, machine and version
-that were actually tested.
-
-## Why WebAssembly?
-
-WebAssembly gives Krate a portable, compact, sandboxed program format. The
-Component Model gives it typed interfaces between app code and host code. WIT
-lets us describe those interfaces in a language neutral way.
-
-Krate is the missing product layer around those pieces: APIs, permissions,
-host adapters, tools, packaging, and distribution.
+- **Krate Studio** makes and changes apps with AI, on Mac, Windows, Linux and
+  in the browser.
+- **The `krate` command** creates, runs, checks, packs, signs and publishes
+  apps from a terminal.
+- **The Krate player** opens `.krate` files on macOS, Windows and Linux.
+- **Krate Cloud** gives every published app a link and a page. Publish an
+  update, and the link people already have opens the new version.
+- **A [Claude connector](https://krate.tech/claude/)** makes an app right inside
+  a Claude chat, and an MCP server does the same for other AI tools.

@@ -1,168 +1,151 @@
 # Rust SDK
 
-The Rust SDK lives in `crates/bindings-rust` and builds as the package
-`krate`.
+The Rust SDK is the `krate` crate in
+[`crates/bindings-rust`](https://github.com/incyashraj/krate/tree/main/crates/bindings-rust).
+It gives Rust code short names for everything a Krate app can use, and it is what
+Studio's AI writes with.
 
-It is still small. That is intentional. Phase 2 is where the UAPI shape is
-settling, so the SDK gives Rust apps a clean front door without hiding the
-actual platform contract.
+## Start a project
 
-The crate now has publish-facing metadata and a crate README. We still do not
-publish it to crates.io while UAPI v0.1 is moving, but `cargo package -p
-krate` is part of CI so packaging problems show up early. CI also runs
-`scripts/smoke-rust-sdk.sh`, which creates a temporary app outside the
-workspace and checks that the packaged SDK can compile a tiny Krate component.
-The smoke path now has a matching Phase 2 evidence recorder:
-[Rust SDK Evidence](../phase2/rust-sdk-evidence.md). Normal hosted CI uploads
-that report as the `rust-sdk-evidence` artifact.
+Press **Use this template** on
+[krate-app-template](https://github.com/incyashraj/krate-app-template). It is a
+small windowed app that carries the SDK in its `sdk/` folder, so it builds with
+nothing else checked out.
 
-## What It Gives You
+To add the SDK to your own crate, point at a copy of the repository:
 
-Instead of importing generated WIT paths directly, app code can use short
-Krate modules:
-
-```rust
-use krate::{
-    fs::{self, OpenMode},
-    io::{args, stdio, streams::OutputStreamExt},
-    net, time,
-    Guest,
-};
+```toml
+[dependencies]
+krate = { path = "../krate/crates/bindings-rust", features = ["gui"] }
 ```
 
-The current modules are:
+Use the path or the template. The crate called `krate` on crates.io is somebody
+else's project.
 
-| Module | Use it for |
-|---|---|
-| `krate::io` | app arguments, stdin, stdout, stderr, logging |
-| `krate::fs` | opening, reading, writing, and checking files |
-| `krate::net` | HTTP client calls |
-| `krate::time` | wall clock, monotonic clock, sleep |
-| `krate::locale` | locale, timezone, date and number formatting |
+The `gui` feature is for apps with windows. Leave it out for a command-line
+program.
 
-## A Minimal App
-
-Every Phase 2 CLI app exports a `run` function through the `Guest` trait:
+## The smallest app
 
 ```rust
-use krate::{io::stdio, io::streams::OutputStreamExt, Guest};
+#![no_std]
+extern crate alloc;
 
-struct Component;
+use krate::{io::stdio, Guest};
 
-impl Guest for Component {
+struct App;
+
+impl Guest for App {
     fn run() -> i32 {
-        let out = stdio::stdout();
-        if out.write_line("Hello from Krate").is_err() {
-            return 20;
+        match stdio::println("Hello from Krate") {
+            Ok(()) => 0,
+            Err(_) => 1,
         }
-        0
     }
 }
 
-krate::export!(Component);
+krate::export!(App);
 ```
 
-That `krate::export!` line is the bridge between normal Rust code and the
-WASM component export that the runtime calls.
+`run` is where the app starts, and the number it returns is its exit code.
+`no_std` keeps Rust's standard library from importing the operating system. The
+SDK brings the allocator, so `alloc` types such as `String` and `Vec` work.
 
-## Reading Arguments
+## What is in it
 
-Krate app arguments are passed after `--`:
+| Module | Use it for |
+|---|---|
+| `krate::io` | Arguments, input, output, logging |
+| `krate::fs` | Files and folders, and files the person picked |
+| `krate::net` | HTTP, WebSockets, serving on the local network |
+| `krate::store`, `krate::sql`, `krate::secret` | Settings, a database, secrets |
+| `krate::shared`, `krate::group`, `krate::org` | Data shared by invite code, between your own apps, or across a team |
+| `krate::assets` | Pictures and data packed with the app |
+| `krate::time`, `krate::locale`, `krate::random` | Clock, language and local time, random bytes |
+| `krate::print`, `krate::serial`, `krate::usb` | Printers, serial devices, USB devices |
+| `krate::modbus`, `krate::mqtt` | Two protocols industrial devices speak |
+| `krate::sheets` | Read and write `.xlsx`, `.ods` and `.csv` |
+| `krate::process` | Run a program the person allowed |
+| `krate::ui`, `krate::gfx`, `krate::gpu` | Windows, widgets, drawing, 3D (with `gui`) |
+| `krate::audio`, `krate::camera`, `krate::speech` | Sound, microphone, camera, speech to text (with `gui`) |
 
-```bash
-krate run app.wasm -- notes.txt
-```
-
-Inside the component:
+## A window
 
 ```rust
-let raw = krate::io::args::raw();
-let first = krate::io::args::first_raw(&raw);
+use krate::ui::{events, tree, types, window};
+
+let size = types::WindowSize { width: 480, height: 320 };
+let win = window::create("Field Notes", size)?;
+window::show(win)?;
+tree::set_root(win, &root)?;
+while let Some(event) = events::wait(None) {
+    // react to clicks, keys and resizes
+}
 ```
 
-For normal apps, use the owned helpers:
+The template has a complete one, with buttons and saved data.
+
+## Arguments
+
+Arguments go after `--`:
+
+```sh
+krate run app.krate -- notes.txt
+```
 
 ```rust
 let args = krate::io::args::all();
 let first = krate::io::args::first();
 ```
 
-The current draft stores arguments as newline separated text under the hood.
-Use `raw` when you need exact control, `split_raw` when you already have the raw
-string, and `all` or `first` for app code.
-
-The small argument helpers are marked inline on purpose. That keeps guest
-components from pulling in WASI environment imports. Krate apps should depend
-on Krate UAPI, not host WASI argument APIs.
-
-## Writing Output
-
-The generated stream type already has `write_all`. The SDK adds text helpers:
-
-```rust
-use krate::io::{stdio, streams::OutputStreamExt};
-
-let out = stdio::stdout();
-out.write_text("status: ")?;
-out.write_line("ok")?;
-out.flush()?;
-```
-
-The sample apps use this pattern for stdout and stderr.
-
 ## Files
 
-For low level control:
-
 ```rust
-use krate::fs::{self, OpenMode};
-
-let file = fs::open("input.txt", OpenMode::Read)?;
-let bytes = file.read(8192)?;
+let text = krate::fs::read_to_string("notes/today.md")?;
+krate::fs::write("notes/today.md", text.as_bytes())?;
 ```
 
-For common cases:
-
-```rust
-let text = krate::fs::read_to_string("input.txt")?;
-krate::fs::write("out.txt", text.as_bytes())?;
-```
-
-The runtime still checks capabilities before file access. The SDK does not
-skip UCap.
+These need `fs.read:notes/**` and `fs.write:notes/**` in the manifest. A file the
+person picks in a dialog needs neither: read it with `krate::fs::read_chosen` and
+save with `krate::fs::write_chosen`.
 
 ## Network
 
-The first network helper is deliberately narrow:
-
 ```rust
-let body = krate::net::get("http://127.0.0.1:8080/data.txt")?;
+let body = krate::net::get_text("https://api.example.com/today")?;
 ```
 
-The runtime checks a `net.connect:HOST:PORT` grant before opening the socket.
-For lower-level work, `krate::net::fetch(req)` sends the request method, app
-headers, and a buffered body, then returns status, headers, and body. The host
-still owns transport headers such as `Host`, `Connection`, and
-`Content-Length`. The current plain HTTP adapter caps the full response at 1
-MiB by default, with `krate run --max-http-response-bytes` available for test
-runs that need a different limit. Helper `krate::net::get` calls use a default
-timeout of 5000 ms, configurable with `krate run --http-timeout-millis` (`0`
-disables the default timeout). HTTPS, redirects, and streaming bodies are still
-Phase 2 work.
+This needs `net.connect:api.example.com:443`. `krate::net::fetch` sends any
+method with headers and a body and returns the status, headers and body. In an
+app with a window, use `krate::net::begin` and `poll`, so a slow server never
+holds up a frame.
 
-## Current Limits
+## Saved data
 
-This is not a finished SDK yet.
+```rust
+krate::store::set_text("theme", "dark")?;
+let theme = krate::store::get_text("theme")?;
+```
 
-- It is package-checked, but not published to crates.io.
-- A fresh outside-workspace smoke app now checks the packaged crate.
-- Its public helper layer now has rustdoc comments and a local doc build check.
-- It wraps the generated Phase 2 guest bindings, which are still draft.
-- It has enough helpers for the Rust samples, not a full developer experience.
-- Go and TypeScript SDK work is still pending.
+This needs `store.kv`. For tables and queries use `krate::sql` with `store.sql`.
+Each app has its own.
 
-That is fine for now. The important part is that app code now points at
-`krate::fs`, `krate::net`, and friends. That is the layer we can keep
-improving without making app authors learn the generated binding layout.
+## Check it
 
-For the end-to-end app flow, read [Your First UAPI App In Rust](first-rust-cli.md).
+```sh
+krate check-app .
+```
+
+It builds the app, checks its imports, runs it, and drives its window the way a
+person would. If something fails it says what to fix. The stages are listed in
+[Your first command-line app](first-rust-cli.md#check-it).
+
+## Crates from crates.io
+
+Crates that do not reach for the operating system work in a Krate app as they
+are. One that opens files or sockets through `std` brings in `wasi:*` imports,
+and `check-app` names them. The [porting guide](../porting.md) says what to use
+in their place.
+
+Every function is documented in the
+[API reference](../reference/uapi/index.md).

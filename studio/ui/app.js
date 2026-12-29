@@ -4806,9 +4806,9 @@ function plainWords(err) {
   if (/error\[E\d+\]|cannot find|mismatched types|borrow|does not live long enough/i.test(text))
     return "The generated code did not compile. Press Details for the compiler output.";
   if (/wasi:/i.test(text))
-    return "The app reached a wasi: import, which the capability wall rejects. Details has the failing import.";
+    return "The app tried to reach part of the computer that Krate keeps closed. Press Details to see which.";
   if (/check-app|component|componentize/i.test(text))
-    return "check-app rejected the build. Details has the verdict.";
+    return "The app did not pass Krate's check. Press Details to see why.";
   if (/timed out|did not finish/i.test(text))
     return "The agent ran out of time. Details shows how far it got; a retry resumes from the code already written.";
   // The last resort still says where to look rather than to shrug.
@@ -10087,8 +10087,7 @@ $("makeitSend")?.addEventListener("click", async () => {
     // behind it -- one person reads these (IC-425). Say what is true:
     // it arrived, somebody will read it, and nothing is promised back.
     $("makeitNote").textContent =
-      "Sent. One person reads these, so there is no promised reply, but " +
-      "seeing what failed is how Krate gets better.";
+      "Sent. We read what failed, and it makes Krate better.";
   } catch (err) {
     $("makeitSend").disabled = false;
     $("makeitSend").textContent = "Send the request";

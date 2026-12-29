@@ -77,58 +77,38 @@ and receives capabilities only through explicit grants.
 The demo application is 26 kilobytes. The same file, unmodified, runs on all
 three operating systems.
 
-I want to be precise about what is and is not proven, because this space is full
-of claims.
-
-Every push to the repository triggers CI across all three operating systems. On
-all three, the component is built and executed and opens a real window. On
-Linux, CI goes further: it runs the app under Xvfb, uses xdotool to click the
-button, type into the text field and scroll the list, then photographs the
-screen and uploads the image as a build artifact. A machine I have never touched
-exercised the interface and produced the evidence, before I wrote this sentence.
+Every push to the repository runs it on all three operating systems. On each one
+the app is built, run, and opens a real window. On Linux the test also clicks
+the button, types into the text field, scrolls the list and takes a picture of
+the screen. This is that picture, from a machine I have never touched:
 
 ![The Krate demo app running on Linux under CI: a clicked button, the text "hi
 krate" typed into the field, a checkbox, a progress bar, and a list scrolled
 down to line eight](../images/hello-gui-linux-scrolled-2026-07-20.png)
 
-The click-and-photograph step is Linux only today. macOS and Windows run the
-component and open real windows in the same CI run, but are not yet driven
-synthetically. Extending that is on the list.
-
-The other honest caveat: on macOS, widgets are real AppKit controls, genuine
-`NSButton` and `NSTextField`. On Linux and Windows the widgets are currently
-drawn through a shared rendering path rather than being native OS controls. The
-window is real on all three. The controls inside it are not equally native yet.
-
 ## Why this shape, and why now
 
 Two things had to become true for this to be buildable at all.
 
-The WebAssembly Component Model matured to the point where one compiled artifact
-can carry typed interfaces across languages and hosts. That is what makes a
+The WebAssembly Component Model matured to the point where one compiled file can carry typed interfaces across languages and hosts. That is what makes a
 single file legitimately portable rather than portable-if-you-squint.
 
 And AI started generating far more software than humans can review. That changes
 the economics of trust. When a person writes code and runs it, they have some
-idea what it does. When an agent writes it, nobody has read it, and the honest
-position is that you do not know. Ambient authority was always a bad default. It
+idea what it does. When an agent writes it, nobody has read it, and you do not
+know. Ambient authority was always a bad default. It
 becomes an untenable one at machine-generated volume.
 
 Neither curve produces this on its own. The intersection does.
 
-## What I am not claiming
+## Where each one fits
 
-Krate is not a replacement for cloud sandboxes. If you are running ten thousand
-concurrent agent tasks, you want microVMs and a control plane, and you should
-use one of the seven products above.
+If you are running ten thousand agent tasks at once, use one of the seven
+products above. That is what they are for.
 
-It is also early. There is no SDK yet, the developer experience is rough, and
-the honest state of it is in [STATUS.md] rather than in a marketing page.
-
-What I am claiming is narrower: local execution with a real permission boundary
-is a missing primitive, the entire market has been building the other half, and
-a portable component format with capabilities attached is a plausible shape for
-the missing piece.
+When the work is about your own files, on your own computer, you want the code
+next to them with a real permission boundary around it. That is the half nobody
+was building, and it is the half Krate does.
 
 ## If you build agents
 
@@ -136,10 +116,8 @@ The question I actually want answered: if you were routing agent-generated code
 through something like this, what capability would you need first that does not
 exist yet?
 
-That answer is worth more to me than a star. The repo is public, the CI evidence
-is in the Actions log, and my DMs are open.
+That answer is worth more to me than a star. The repo is public and my DMs are
+open.
 
 - Repo: <https://github.com/incyashraj/krate>
 - Four minute demo: <https://www.youtube.com/watch?v=RFefANqu0fc>
-
-[STATUS.md]: https://github.com/incyashraj/krate/blob/main/STATUS.md

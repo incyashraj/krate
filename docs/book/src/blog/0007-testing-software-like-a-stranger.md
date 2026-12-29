@@ -4,7 +4,7 @@
 
 We had six stages of automated checking. An app had to compile, import only
 permitted interfaces, run headless, paint a frame, declare its permissions
-honestly, and pass a capability audit.
+correctly, and pass a capability audit.
 
 An app passed all six and could not be used at all. Not "was awkward" -- every
 button in it was dead.
@@ -62,7 +62,7 @@ it, does resizing change the app's own canvas, does pressing a control change
 anything. It caught a shipped app closing itself after 1.5 seconds on its first
 sweep.
 
-**Screenshots as evidence.** Every app renders its window to a PNG headlessly,
+**Screenshots, looked at.** Every app renders its window to a PNG headlessly,
 and somebody looks at the picture. That is how we found buttons overlapping
 text, a chess board with seven columns, and a control drawn underneath another
 control. No automated check was going to report those, and every one is obvious
@@ -76,6 +76,5 @@ someone who is not you try.
 "Building is not passing" is now written at the top of our contributor
 documentation, because six stages of green checks taught us that the hard way.
 
-If you want to see how this turned out, [what runs
-today](https://krate.tech/progress) lists every app along with what still does
-not work. The failures are on the same page as the successes, deliberately.
+Want to see how it turned out? [Open an app](https://krate.tech/cloud/) and
+click everything.

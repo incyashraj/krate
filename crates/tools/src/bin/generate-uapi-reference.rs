@@ -48,20 +48,16 @@ fn render_reference(resolve: &Resolve, world_id: wit_parser::WorldId) -> Result<
         .unwrap_or_else(|| "unknown".to_string());
 
     let mut out = String::new();
-    writeln!(out, "# UAPI Reference")?;
+    writeln!(out, "# API reference")?;
     writeln!(out)?;
     writeln!(
         out,
-        "> Generated from `wit/krate/phase2`. Do not edit this page by hand."
+        "Every interface and function an app without a window can call. This page is written by a tool from the definitions in `wit/krate/phase2`, so it always matches the code. Windows, drawing and widgets are in the [Rust SDK](../../uapi/rust-sdk.md)."
     )?;
     writeln!(out)?;
-    writeln!(
-        out,
-        "Krate Phase 2 exposes the `{}` world from `{}`.",
-        world.name, package
-    )?;
+    writeln!(out, "The world is `{}`, from `{}`.", world.name, package)?;
     writeln!(out)?;
-    writeln!(out, "The current world imports these interfaces:")?;
+    writeln!(out, "It gives an app these interfaces:")?;
     writeln!(out)?;
 
     for (key, item) in &world.imports {
@@ -123,13 +119,13 @@ fn render_interface(
     let capability_patterns = capability_patterns_for_interface(&name);
     let notes = capability_notes(&name);
     if !capability_patterns.is_empty() || !notes.is_empty() {
-        writeln!(out, "### Capability Notes")?;
+        writeln!(out, "### Permissions")?;
         writeln!(out)?;
 
         if !capability_patterns.is_empty() {
             writeln!(
                 out,
-                "Accepted capability strings for this module, generated from the runtime manifest table:"
+                "What an app can ask for here, generated from the runtime manifest table:"
             )?;
             writeln!(out)?;
             for pattern in capability_patterns {
@@ -147,7 +143,7 @@ fn render_interface(
     }
 
     if let Some(example) = rust_example(&name) {
-        writeln!(out, "### Rust SDK Example")?;
+        writeln!(out, "### In Rust")?;
         writeln!(out)?;
         writeln!(out, "```rust")?;
         write!(out, "{example}")?;
@@ -392,50 +388,73 @@ fn write_docs(docs: &wit_parser::Docs, out: &mut String) -> Result<()> {
         return Ok(());
     }
 
-    for line in trimmed.lines() {
-        writeln!(out, "> {}", line.trim())?;
+    let mut text = trimmed
+        .lines()
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join("\n");
+    for (old, now) in OUTGROWN_DOCS {
+        text = text.replace(old, now);
+    }
+    for line in text.lines() {
+        writeln!(out, "> {line}")?;
     }
     writeln!(out)?;
 
     Ok(())
 }
 
+/// Comments in the WIT that describe the first runtime, and what is true now.
+///
+/// The WIT keeps its words: they are copied into every app's generated
+/// bindings, so editing one there rewrites every app. A reader of the
+/// reference gets today's answer.
+const OUTGROWN_DOCS: &[(&str, &str)] = &[
+    (
+        "Path text is not accepted by the Phase 2 path rules.",
+        "The path is not one an app may use.",
+    ),
+    (
+        "Raw argument payload for the current CLI slice.\n\nThe Phase 2 host encodes arguments as newline-separated text. SDKs should\nexpose friendlier argument helpers over this raw transport.",
+        "The app's arguments as text, one per line. The SDK splits them for you.",
+    ),
+    (
+        "Currency formatting. Currency code selection remains future work.",
+        "Currency formatting, with the currency symbol of the person's locale.",
+    ),
+    ("HTTP method for Phase 2 client requests.", "The HTTP method."),
+    (
+        "URL syntax or unsupported Phase 2 URL shape.",
+        "The URL is not one Krate can read.",
+    ),
+    (
+        "TLS setup failed. HTTPS is not yet implemented in the first Phase 2 adapter slice.",
+        "The secure connection could not be set up.",
+    ),
+];
+
 fn interface_summary(interface: &str) -> Option<&'static str> {
     match interface {
-        "krate:fs/files@0.1.0" => Some(
-            "Filesystem entry points. All host file access should pass through these functions and resource methods.",
-        ),
-        "krate:fs/types@0.1.0" => {
-            Some("Shared filesystem records, modes, and error shapes.")
+        "krate:fs/files@0.1.0" => {
+            Some("Reading and writing files, in the folders the person allowed.")
         }
-        "krate:io/args@0.1.0" => Some(
-            "Raw Krate app arguments. These are the arguments passed after `--` in `krate run`.",
-        ),
-        "krate:io/log@0.1.0" => Some(
-            "Structured app logs. Hosts can route these to native logs, developer consoles, or test captures.",
-        ),
-        "krate:io/stdio@0.1.0" => {
-            Some("Standard input, output, and error streams for CLI-style apps.")
-        }
-        "krate:io/streams@0.1.0" => {
-            Some("Byte streams used by stdio and other UAPI modules.")
-        }
+        "krate:fs/types@0.1.0" => Some("The records, modes and errors the file calls share."),
+        "krate:io/args@0.1.0" => Some("The app's arguments: what comes after `--` in `krate run`."),
+        "krate:io/log@0.1.0" => Some("Structured logs from the app."),
+        "krate:io/stdio@0.1.0" => Some("Standard input, output and error."),
+        "krate:io/streams@0.1.0" => Some("The byte streams behind standard input and output."),
         "krate:io/types@0.1.0" => Some("Shared IO log and error types."),
         "krate:locale/format@0.1.0" => {
-            Some("Host-backed date and number formatting.")
+            Some("Dates and numbers, written the way the person's system writes them.")
         }
-        "krate:locale/info@0.1.0" => {
-            Some("The host user's current locale and timezone.")
-        }
+        "krate:locale/info@0.1.0" => Some("The person's language, region and time zone."),
         "krate:locale/types@0.1.0" => Some("Locale and formatting type definitions."),
         "krate:net/http-client@0.1.0" => {
-            Some("HTTP client calls. Phase 2 starts with simple request and response bodies.")
+            Some("HTTP and HTTPS requests, to the hosts the person allowed.")
         }
         "krate:net/types@0.1.0" => Some("Shared network request, response, and error types."),
-        "krate:time/clock@0.1.0" => {
-            Some("Wall-clock and monotonic clock reads.")
-        }
-        "krate:time/sleep@0.1.0" => Some("Blocking sleep for CLI-style components."),
+        "krate:time/clock@0.1.0" => Some("Wall-clock and monotonic clock reads."),
+        "krate:time/sleep@0.1.0" => Some("Waiting for a set time."),
         _ => None,
     }
 }
@@ -443,27 +462,27 @@ fn interface_summary(interface: &str) -> Option<&'static str> {
 fn capability_notes(interface: &str) -> &'static [&'static str] {
     match interface {
         "krate:fs/files@0.1.0" => &[
-            "`open`, `stat`, and `list` require a matching `fs.read:PATH` grant for read-style access.",
-            "Write, mkdir, remove, and rename operations are part of the Phase 2 shape, but the first runtime slice focuses on read grants.",
+            "`open`, `stat` and `list` need a matching `fs.read:PATH` grant.",
+            "Writing, making a folder, removing and renaming need a matching `fs.write:PATH` grant.",
         ],
         "krate:io/args@0.1.0" => &[
-            "`io.args` is granted by default for CLI apps.",
-            "The current draft encodes args as newline-separated text.",
+            "`io.args` is granted by default.",
+            "Arguments arrive as text, one per line.",
         ],
         "krate:io/stdio@0.1.0" | "krate:io/streams@0.1.0" => &[
-            "`io.stdin`, `io.stdout`, and `io.stderr` are low-risk default grants for CLI apps.",
+            "`io.stdin`, `io.stdout` and `io.stderr` are granted by default.",
         ],
-        "krate:io/log@0.1.0" => &["`io.log` is a low-risk default grant."],
+        "krate:io/log@0.1.0" => &["`io.log` is granted by default."],
         "krate:net/http-client@0.1.0" => &[
-            "`get` and `fetch` require a matching `net.connect:HOST:PORT` grant before the adapter opens a socket.",
-            "The current host adapter supports plain HTTP request framing first, with a 1 MiB full-response cap; HTTPS, redirects, streaming, and richer network behavior are still Phase 2 work.",
+            "`get` and `fetch` need a matching `net.connect:HOST:PORT` grant, checked before a connection is opened.",
+            "`http://` and `https://` both work. A response holds up to 1 MiB, and redirects are not followed: the app sees the redirect and decides.",
         ],
         "krate:time/clock@0.1.0" => {
             &["`time.clock` and `time.monotonic` are default grants."]
         }
         "krate:time/sleep@0.1.0" => &["`sleep-millis` requires `time.sleep`."],
         "krate:locale/info@0.1.0" | "krate:locale/format@0.1.0" => &[
-            "Locale reads and formatting are default grants for CLI apps.",
+            "Granted by default.",
         ],
         _ => &[],
     }
@@ -592,7 +611,7 @@ fn function_notes(interface: &str, function: &str) -> &'static [&'static str] {
         ],
         ("krate:io/args@0.1.0", "raw") => &[
             "Returns the app arguments passed after `--` in `krate run`.",
-            "Current encoding is newline-separated text, so SDK helpers should parse it for app code.",
+            "The text has one argument per line; the SDK splits it for you.",
         ],
         ("krate:io/log@0.1.0", "emit") => &[
             "Sends one structured log event to the host.",
@@ -600,7 +619,7 @@ fn function_notes(interface: &str, function: &str) -> &'static [&'static str] {
         ],
         ("krate:io/stdio@0.1.0", "stdin") => &[
             "Returns an input stream connected to the host standard input.",
-            "Granted by default for CLI apps.",
+            "Granted by default.",
         ],
         ("krate:io/stdio@0.1.0", "stdout") => &[
             "Returns an output stream connected to host standard output.",
@@ -624,7 +643,7 @@ fn function_notes(interface: &str, function: &str) -> &'static [&'static str] {
         ],
         ("krate:io/streams@0.1.0", "output-stream.write-all") => &[
             "Writes the full byte buffer or returns an IO error.",
-            "This is the right primitive for line-oriented CLI output.",
+            "Use this one to print a line.",
         ],
         ("krate:io/streams@0.1.0", "output-stream.flush") => &[
             "Asks the host to push buffered output through.",
@@ -632,11 +651,11 @@ fn function_notes(interface: &str, function: &str) -> &'static [&'static str] {
         ],
         ("krate:net/http-client@0.1.0", "get") => &[
             "Performs a simple HTTP GET and returns only the response body.",
-            "Requires `net.connect:HOST:PORT`; Phase 2 currently supports the plain HTTP adapter path.",
+            "Needs `net.connect:HOST:PORT` for that host.",
         ],
         ("krate:net/http-client@0.1.0", "fetch") => &[
             "Performs a lower-level HTTP request and returns status, headers, and body.",
-            "The plain HTTP adapter now forwards the method, app headers, and buffered body while keeping `Host`, `Connection`, and `Content-Length` under host control.",
+            "The app chooses the method, headers and body. Krate sets `Host`, `Connection` and `Content-Length` itself.",
             "Timeouts, oversized bodies, malformed responses, and missing grants are typed as `net-error` cases.",
         ],
         ("krate:time/clock@0.1.0", "now-millis") => &[
@@ -669,7 +688,7 @@ fn function_notes(interface: &str, function: &str) -> &'static [&'static str] {
         ],
         ("krate:locale/format@0.1.0", "format-number") => &[
             "Formats a number using a requested style and locale.",
-            "Currency style is present in the shape, but richer currency-code handling remains future work.",
+            "Currency uses the symbol of the person's locale.",
         ],
         _ => &[],
     }
@@ -752,20 +771,27 @@ mod tests {
         let mut resolve = Resolve::default();
         let (app_package, _) = resolve
             .push_dir(root.join("wit/krate/phase2"))
-            .expect("parse Phase 2 WIT");
+            .expect("parse the WIT");
         let world_id = resolve
             .select_world(&[app_package], Some("cli"))
             .expect("select cli world");
 
         let reference = render_reference(&resolve, world_id).expect("render reference");
 
-        assert!(reference.contains("### Capability Notes"));
-        assert!(reference.contains("### Rust SDK Example"));
+        assert!(reference.contains("### Permissions"));
+        assert!(reference.contains("### In Rust"));
         assert!(reference.contains("`net.connect:<host>:<port>`"));
         assert!(reference.contains("generated from the runtime manifest table"));
         assert!(reference.contains("let text = krate::fs::read_to_string"));
         assert!(reference.contains("Opens a host file through Krate"));
         assert!(reference.contains("Timeouts, oversized bodies, malformed responses"));
         assert!(reference.contains("> Milliseconds since Unix epoch."));
+        // The page describes the Krate people have, not the first one.
+        for outgrown in ["Phase 2", "future work", "not yet implemented"] {
+            assert!(
+                !reference.contains(outgrown),
+                "the reference says {outgrown:?}"
+            );
+        }
     }
 }

@@ -1,11 +1,9 @@
 # WIT Style Guide
 
-Krate UAPI is written in WIT because WIT is the contract between an app and
-every host we support. Once a module is frozen, app authors build against it and
-host adapters must keep honoring it. This guide keeps that contract boring,
-small, and portable.
-
-Phase 2 uses this guide for `io`, `fs`, `net`, `time`, and `locale`.
+Krate's interfaces are written in WIT, the interface language of WebAssembly
+components. They are the contract between an app and every system Krate runs on:
+people build apps against them, and each system has to keep the promise. This
+guide keeps that contract small, clear and portable.
 
 ## The Rule
 
@@ -14,12 +12,12 @@ Every WIT change should pass this sentence:
 > A Rust, Go, or TypeScript app can call this API, and Linux, macOS, and Windows
 > can implement it without guessing what the words mean.
 
-If a type only makes sense on one host, it is not ready for UAPI. Put it behind
-an adapter detail, defer it, or write an ADR.
+If a type only makes sense on one host, it does not belong in a shared interface yet. Keep
+it inside that adapter, or write an ADR.
 
 ## Package Names
 
-Use one package per UAPI module:
+Use one package per module:
 
 ```wit
 package krate:fs@0.1.0;
@@ -173,7 +171,7 @@ Choose a function when:
 
 ## Error Style
 
-Most UAPI calls should return `result<T, module-error>`.
+Most calls should return `result<T, module-error>`.
 
 ```wit
 read: func(n: u32) -> result<list<u8>, io-error>;
@@ -206,22 +204,22 @@ For example, a missing file is not a trap. It is `fs-error.not-found`.
 Capabilities are not WIT syntax, but every protected WIT call needs a matching
 capability shape.
 
-Current Phase 2 examples:
+Examples:
 
 | WIT call | Capability |
 |---|---|
 | `fs.files.open(path, read)` | `fs.read:<path-or-glob>` |
 | `fs.files.open(path, write)` | `fs.write:<path-or-glob>` |
 | `net.http-client.get(url)` | `net.connect:<host>:<port>` |
-| `time.clock.now-millis()` | `time.now` |
+| `time.clock.now-millis()` | `time.clock` |
 | `io.stdio.stdout()` | `io.stdout` |
 
 Rules:
 
 - The capability name should describe the permission, not the function name.
 - Resource scopes should be human-readable: paths, host:port pairs, device IDs.
-- Default grants must stay low risk: stdout, stderr, args, locale, and clock are
-  acceptable in Phase 2; filesystem and network are not.
+- Only harmless things are allowed without asking: printing, arguments, locale,
+  the clock, a window. Files, network and devices always ask.
 - If a WIT call reaches the host OS, decide its capability before merging it.
 
 ## Comments
@@ -239,33 +237,27 @@ Rules:
   functions.
 - Say what the API means, not how the current Rust adapter happens to work.
 - Mention units, ordering, encoding, and limits.
-- Keep comments stable. The generated UAPI reference publishes them.
+- Keep comments stable. The generated API reference publishes them.
 
 ## Versioning
 
-Phase 2 is still draft, but the versioning rule is already strict:
+Apps already in people's hands were built against these files, so:
 
-- Additive changes can stay in the same minor draft while the module is not
-  frozen.
-- Removing a function, changing a field type, or renaming a case is breaking.
-- After v0.1.0 is frozen, breaking changes need a new module version.
-- A frozen app world should import exact module versions.
+- Add new abilities as a new interface beside the old ones. An app built before
+  it existed keeps working.
+- Removing a function, changing a field type, or renaming a case is breaking. It
+  needs an ADR and a new module version.
+- An app's world imports exact module versions.
 
-Before freezing a module, run through every sample app and ask whether the names
-would still make sense in Phase 3 GUI, Phase 4 mobile, and Phase 6 packaged
-apps. If not, fix the name before the freeze.
+Before merging a new interface, read it as someone writing an app for a phone and
+for a desktop. The names should make sense for both.
 
-## The Native Three Test
+## The Three Systems Test
 
-Before adding a UAPI type, write down how it maps to Linux, macOS, and Windows.
-
-For Phase 4 mobile-facing types, use the native three of five test: the type
-must map naturally to at least three of Windows, Linux, macOS, Android, and iOS.
-If it only maps cleanly to one platform, it is probably an adapter detail or a
-higher-level convenience API.
-
-This test is not about lowest common denominator design. It is about avoiding
-fake portability.
+Before adding a type, write down how it maps to Linux, macOS and Windows. If it
+is also for phones, it should map naturally to at least three of Windows, Linux,
+macOS, Android and iOS. A type that only fits one system belongs in that
+system's adapter.
 
 ## Review Checklist
 
@@ -277,7 +269,7 @@ Before a WIT PR merges:
 - Errors are typed and include `permission-denied` where needed.
 - Resources are used only for host-owned state.
 - Units are named in fields and docs.
-- The generated UAPI reference is updated.
+- The generated API reference is updated.
 - The relevant sample app still reads naturally through the Rust SDK.
 - Any hard-to-reverse choice has an ADR.
 

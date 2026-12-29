@@ -13,9 +13,7 @@ Two things to know first:
 - **A policy that cannot be read refuses to open apps**, and says why. A typo
   in a security setting never reads as "allowed".
 
-The policy, the open record, corporate network support and release control
-arrive in the Krate release after 0.5.5. `krate policy` on a computer says
-whether its Krate has them.
+`krate policy` on a computer shows the policy in force there.
 
 For what Krate itself enforces on every computer, policy or not, see the
 [security model](https://krate.tech/security/).
@@ -24,7 +22,7 @@ For what Krate itself enforces on every computer, policy or not, see the
 
 Every release on
 [GitHub](https://github.com/incyashraj/krate/releases) carries installers
-for fleets. Below, `$V` is the version, for example `0.5.6`.
+for fleets. Below, `$V` is the version, for example `0.6.3`.
 
 | System | File | Installs |
 |---|---|---|
@@ -90,7 +88,7 @@ with your deployment tool, for example as an Intune Win32 app, running this
 PowerShell as the system:
 
 ```powershell
-$V = "0.5.6"
+$V = "0.6.3"
 $name = "krate-$V-x86_64-pc-windows-msvc"
 $dest = Join-Path $env:ProgramFiles "Krate"
 Expand-Archive -Path ".\$name.zip" -DestinationPath $env:TEMP -Force
@@ -296,7 +294,7 @@ to `~/.krate/logs/opens.jsonl` instead and `krate policy` says so.
 Each line:
 
 ```json
-{"v":1,"at":"2026-10-14T09:12:03Z","event":"opened","app":"com.acme.expenses","name":"Expenses","version":"1.3.0","digest":"sha256:...","signer":"<hex or null>","root":"<hex or null>","org":"acme","door":"window","granted":["net.connect:api.acme.com:443"],"denied":["camera.capture"],"user":"dana","krate":"0.5.6"}
+{"v":1,"at":"2026-10-14T09:12:03Z","event":"opened","app":"com.acme.expenses","name":"Expenses","version":"1.3.0","digest":"sha256:...","signer":"<hex or null>","root":"<hex or null>","org":"acme","door":"window","granted":["net.connect:api.acme.com:443"],"denied":["camera.capture"],"user":"dana","krate":"0.6.3"}
 ```
 
 - `event` is `opened` or `refused`. (`granted` and `revoked` are kept for a

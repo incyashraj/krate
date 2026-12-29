@@ -29,7 +29,7 @@ OUT = ROOT / "docs" / "answers"
 LLMS_FULL = ROOT / "docs" / "landing" / "llms-full.txt"
 ANSWERS_HEADING = "# Answers about shipping desktop apps with Krate"
 # The release the reviewed pages were checked against.
-REVIEWED_VERSION = "0.5.4"
+REVIEWED_VERSION = "0.6.3"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import site_kit as K  # noqa: E402  the header, phone menu and footer every kit page shares
 
@@ -171,8 +171,8 @@ def reviewed_line(page):
     if not page.get("reviewed"):
         return ""
     day = date.fromisoformat(page["reviewed"])
-    # Inline, at the start of the page's meta line: "Reviewed 6 October 2026
-    # against Krate 0.5.4. 6 min read".
+    # Inline, at the start of the page's meta line: "Reviewed 29 December 2026
+    # against Krate 0.6.3. 6 min read".
     return (f'Reviewed <time datetime="{day.isoformat()}">'
             f'{day.day} {day:%B %Y}</time> against Krate {REVIEWED_VERSION}. ')
 
@@ -288,7 +288,6 @@ def render(page):
 
 <main id="main">
 <section class="ph sm l art wrap">
-  <span class="eye">{html.escape(page.get("eyebrow", "Answer"))}</span>
   <h1>{heading_html(page["h1"])}</h1>
   <p class="lede">{page["lead"]}</p>
   <p class="meta">{reviewed_line(page)}{read_minutes(page)} min read</p>
@@ -327,8 +326,8 @@ def render(page):
 """
 
 
-PIN = "59aeeebc8dafa5ec1700e01a44f8fe8fe7ab980e"
-E3 = "https://github.com/incyashraj/krate/blob/" + PIN + "/evidence/e3/run-36557127592-replay-"
+PIN = "f5643c9dc541bb7dd514b6d4b1797d318d90f312"
+E3 = "https://github.com/incyashraj/krate/blob/" + PIN + "/evidence/e3/run-51021979836-replay-"
 CHART = "https://raw.githubusercontent.com/incyashraj/krate/c46d29500f2b894c89285b04e1b5e2f75184e972/evidence/ported/chart.krate"
 EL_SIGN = "https://www.electronjs.org/docs/latest/tutorial/code-signing"
 EL_SANDBOX = "https://www.electronjs.org/docs/latest/tutorial/sandbox"
@@ -343,15 +342,15 @@ MDN_FSA = "https://developer.mozilla.org/en-US/docs/Web/API/Window/showOpenFileP
 # The date this copy was last checked against the release named in
 # REVIEWED_VERSION. Competitor facts keep the date they were read, in each
 # table's caption.
-REVIEWED = "2026-10-27"
+REVIEWED = "2026-12-29"
 
-THREE_OS_REPLAY = f"""<p>Ten ported apps, as the same committed <code>.krate</code> files, passed their headless replay checks on macOS (Apple silicon), Ubuntu (x86_64) and Windows (x86_64) GitHub runners with runtime 0.5.4 on 29 September 2026. Records: <a href="{E3}macos.tsv">macOS</a>, <a href="{E3}ubuntu.tsv">Ubuntu</a>, <a href="{E3}windows.tsv">Windows</a>. Native runtimes are published for Apple silicon and Intel Macs, x64 and ARM64 Windows, and x86_64 and arm64 Linux.</p>"""
+THREE_OS_REPLAY = f"""<p>Before each release, the same ten <code>.krate</code> files run on a Mac, a Windows PC and Ubuntu. For 0.6.3, all ten passed on each: <a href="{E3}macos.tsv">Mac</a>, <a href="{E3}windows.tsv">Windows</a>, <a href="{E3}ubuntu.tsv">Ubuntu</a>. Krate itself is published for Apple silicon and Intel Macs, x64 and ARM64 Windows, and x86_64 and arm64 Linux.</p>"""
 
 # The measured comparison, in the exact figures evidence/claims/performance.json
 # vouches for (scripts/check-claims.py holds every page to them), always with
 # its date, machine and workload.
 MEASURED = """<p>Krate's Notes app is one 36.6 KiB file. Holding 50,000 lines, it used 178.5 MiB of memory against 2,299.4 MiB for MarkText, an Electron editor: 13x less. A warm open took 237.1 ms against 611.5 ms: 2.6x faster. MarkText takes 284.6 MiB installed; the Krate runtime is installed once and shared by every app.</p>
-<p>Measured on 25 August 2026 on an Apple M4: Krate's Notes app against MarkText 0.17.1 on the same 50,000-line notes workload, an equivalent workload. <a href="/reports/">Read the method</a>.</p>"""
+<p>Measured on 25 August 2026 on an Apple M4: Krate's Notes app against MarkText 0.17.1 doing the same job on the same 50,000-line document. <a href="/reports/">How we measured</a>.</p>"""
 
 # How a link opens, said the same way everywhere.
 LINK_OPENS = "it opens in any modern browser, phones included, with nothing to install and no account"
@@ -384,24 +383,14 @@ PAGES = [
         "sections": [
             ("One file, every screen", f"""<p>You build the app once and get one <code>.krate</code> file. Send it as a link and {LINK_OPENS}. On Mac, Windows and Linux, the Krate runtime runs the same file natively, as a real window with no browser or WebView inside. The runtime is installed once and every Krate app after that is just a file.</p>
 <p>There is no build per operating system, no build per processor and no package per platform to sign. Krate does the per-platform work in its runtimes, once, for every app. See <a href="/desktop-app-distribution.html">how that compares with Electron and Tauri</a>.</p>"""),
-            ("Try one file tested on all three systems", """<p>Download <a href="https://raw.githubusercontent.com/incyashraj/krate/c46d29500f2b894c89285b04e1b5e2f75184e972/evidence/ported/chart.krate">chart.krate</a>, a bar chart of a week's rainfall. Follow the <a href="/docs/quickstart.html#try-the-chart-sample">sample instructions</a> to see what it asks for and run it. The <a href="https://github.com/incyashraj/krate/tree/c46d29500f2b894c89285b04e1b5e2f75184e972/apps/krate-chart">Rust source</a> is available separately.</p>
-<p>Full-file SHA-256: <code>3d290c48f74936d5cdb45ceb0ee945bd0f7b5b0b21f87f79917bced3b4ca73c3</code>.</p>
-<p>The same bundle passed headless replay and rendering checks on macOS, Windows and Linux in <a href="https://github.com/incyashraj/krate/actions/runs/35454102875">this CI run</a> with source-built runtimes. Each host checks its own reference image:</p>
-<ul>
-<li>macOS: <a href="https://github.com/incyashraj/krate/blob/7701ad231e841c219f8493ad402b3ea0ff503af4/evidence/golden/macos-latest/chart.png">reference image</a> and <a href="https://github.com/incyashraj/krate/blob/7701ad231e841c219f8493ad402b3ea0ff503af4/evidence/golden/macos-latest/chart.png.json">recorded bundle hash</a>.</li>
-<li>Windows: <a href="https://github.com/incyashraj/krate/blob/7701ad231e841c219f8493ad402b3ea0ff503af4/evidence/golden/windows-2022/chart.png">reference image</a> and <a href="https://github.com/incyashraj/krate/blob/7701ad231e841c219f8493ad402b3ea0ff503af4/evidence/golden/windows-2022/chart.png.json">recorded bundle hash</a>.</li>
-<li>Linux: <a href="https://github.com/incyashraj/krate/blob/7701ad231e841c219f8493ad402b3ea0ff503af4/evidence/golden/ubuntu-latest/chart.png">reference image</a> and <a href="https://github.com/incyashraj/krate/blob/7701ad231e841c219f8493ad402b3ea0ff503af4/evidence/golden/ubuntu-latest/chart.png.json">recorded bundle hash</a>.</li>
-</ul>"""),
-            ("What is inside a .krate file?", """<p>The bundle is a ZIP-based application format. Its core entries are <code>manifest.toml</code> and <code>code.wasm</code>, and it can also carry assets, source and SDK material. Apps made in Studio carry their editable source, so you can keep changing them.</p>
-<p>The manifest names the app and the access it asks for. The component calls Krate interfaces described in WIT, and the runtime supplies them. Files, the network and other host resources go through the capability model, so the app reaches only what the person allowed.</p>
-<p>Read the <a href="https://github.com/incyashraj/krate/tree/main/crates/bundle">bundle implementation</a> and <a href="https://github.com/incyashraj/krate/tree/main/wit">interface definitions</a>. Both are open source.</p>"""),
+            ("Try one file on all three systems", f"""<p>Install <a href="/docs/quickstart.html#get-krate">Krate</a> and run this on a Mac, a Windows PC or Linux:</p>
+<pre class="answer-cmd">krate run krate.tech/chart.krate</pre>
+<p>It is a bar chart of a week's rainfall in one 11,455-byte file. You can also <a href="{CHART}">download it</a> and read its <a href="https://github.com/incyashraj/krate/tree/c46d29500f2b894c89285b04e1b5e2f75184e972/apps/krate-chart">source</a>.</p>
+{THREE_OS_REPLAY}"""),
+            ("What is inside a .krate file?", """<p>It is a ZIP file. <code>manifest.toml</code> names the app and what it asks for, and <code>code.wasm</code> is the app itself. It can also carry pictures, sounds and its own source. Apps made in Studio always carry their source, so you can keep changing them.</p>
+<p>For files, the network and anything else that is yours, the app has to ask Krate, and it gets only what you allowed. <a href="/docs/architecture.html">How the pieces fit</a>. The <a href="https://github.com/incyashraj/krate/tree/main/crates/bundle">code that reads the format</a> is open source.</p>"""),
             ("Small by design", MEASURED),
-            ("Verify a shared file yourself", """<p>Copy the <em>same</em> file to each machine, record <code>krate --version</code>, see what it asks for and run it:</p>
-<pre class="answer-cmd">krate --version
-krate run app.krate --dump-caps
-krate run app.krate --prompt</pre>
-<p>Compare the full-file SHA-256 on each host: <code>shasum -a 256 app.krate</code> on macOS, <code>sha256sum app.krate</code> on Linux, <code>Get-FileHash app.krate -Algorithm SHA256</code> in Windows PowerShell. Then use the app the same way on each: load data, save, close and reopen.</p>"""),
-            ("Bring your project over", """<p>Krate is for real software, from small tools to editors, dashboards and games. Run <code>krate port</code> (beta) on an existing project to see how it maps to Krate's interfaces, or open it in Krate Studio and let the AI bring it over. Electron apps go from hundreds of megabytes to one small file. The <a href="/docs/porting.html">porting guide</a> walks through it, and the <a href="/docs/limits.html">capability reference</a> lists what apps can use today.</p>"""),
+            ("Bring your project over", """<p>Krate is for real software, from small tools to editors, dashboards and games. Run <code>krate port</code> on an existing project to see how it maps to Krate's interfaces, or open it in Krate Studio and let the AI bring it over. Electron apps go from hundreds of megabytes to one small file. The <a href="/docs/porting.html">porting guide</a> walks through it, and the <a href="/docs/limits.html">capability reference</a> lists what apps can use today.</p>"""),
         ],
     },
     {
@@ -414,24 +403,24 @@ krate run app.krate --prompt</pre>
         "faq": [
             ("Can I change the app after I send it?", "<p>Yes. Ask Studio for the change and publish the update: the link you already sent opens the new version, with everything people saved in it still there. Each version keeps its own link, and you can make an earlier one current again if a change goes wrong.</p>"),
             ("Does the person I send it to need my AI tool or an account?", "<p>No. A link opens in their browser with nothing to install and no account. You need a Krate account only to publish a link; opening one never needs one.</p>"),
-            ("Which AI tools can make a .krate?", "<p>Krate Studio on your computer works with Claude, Codex, Grok or Gemini. In the browser, Krate's own AI makes your first app.</p>"),
+            ("Which AI tools can make a .krate?", "<p>Krate Studio on your computer works with Claude, Codex, Gemini, Copilot or Grok. In the browser, Krate's own AI makes your first app.</p>"),
             ("Do I need to know how to code?", "<p>No. You describe the app in plain words and the AI writes the Rust, checks it and packs it. Developers can still open the source and change it by hand.</p>"),
             ("Can I send it by email or chat?", "<p>Yes. A link or a <code>.krate</code> goes anywhere a picture goes: an email, a chat, a shared drive.</p>"),
             ("What if my app needs the internet?", "<p>It declares each host it talks to, and the person opening it sees that list and approves it before the app runs. Hosts it did not declare stay unreachable.</p>"),
         ],
         "entry_actions": [("Make one in Studio", "/studio/"),
                           ("Send a .krate you already have", "#send-it-as-a-link-or-a-file")],
-        "entry_note": "Already have a <code>.krate</code> file? Jump to <a href=\"#send-it-as-a-link-or-a-file\">sending it</a>. Made a website or a script with another AI tool? <code>krate port</code> (beta) and the <a href=\"/docs/porting.html\">porting guide</a> bring it over.",
+        "entry_note": "Already have a <code>.krate</code> file? Jump to <a href=\"#send-it-as-a-link-or-a-file\">sending it</a>. Made a website or a script with another AI tool? <code>krate port</code> and the <a href=\"/docs/porting.html\">porting guide</a> bring it over.",
         "sections": [
             ("Make it by describing it", """<p>Open <a href="/studio/">Krate Studio</a> on Mac, Windows or Linux, or <a href="/app/">in your browser</a>, and say what you want in plain words. The AI builds the app, checks it and packs it into one <code>.krate</code>. Then keep changing it by asking: a new button, a dark mode, a CSV export.</p>
-<p>Desktop Studio works with Claude, Codex, Grok or Gemini. In the browser, Krate's own AI makes your first app. You do not need to know Rust; the AI writes it.</p>
+<p>Desktop Studio works with Claude, Codex, Gemini, Copilot or Grok. In the browser, Krate's own AI makes your first app. You do not need to know Rust; the AI writes it.</p>
 <p>Developers can do the same from the command line with their own AI agent:</p>
 <pre class="answer-cmd">krate doctor
 krate ai
 krate create "a regex tester with a pattern box and live matches" --agent claude --output regex.krate</pre>
 <p><code>krate create --help</code> lists every option.</p>"""),
             ("Test before you send it", """<p>Studio checks every build and opens the app for you to try. Click through it, resize the window, type a bad input. From the command line, see what it asks for and run it:</p>
-<pre class="answer-cmd">krate run regex.krate --dump-caps
+<pre class="answer-cmd">krate inspect regex.krate
 krate run regex.krate --prompt</pre>
 <p>The first command shows the permission request without running anything. The second opens the app after you review it.</p>"""),
             ("Send it as a link or a file", f"""<p><strong>As a link.</strong> Publish the app and you get a link like <code>https://hub.krate.tech/a/v&lt;id&gt;</code>. Paste it into a chat or an email; {LINK_OPENS}. Publish the app again and that same link opens the new version, so nobody has to be sent a second one. Publishing needs a Krate account; opening never does.</p>
@@ -449,23 +438,23 @@ krate run regex.krate --prompt</pre>
         "reviewed": REVIEWED,
         "faq": [
             ("Where does an app keep its data?", "<p>In storage of its own, kept per app, which it declares in its permission request. It gets no folder on your disk unless you grant one or pick a file for it.</p>"),
-            ("What can a Krate app do without asking?", "<p>Only harmless things: open its window, draw, play sound, read the clock and language settings, and show a dialog. Files, the network, the camera, the microphone and its own storage must be declared and approved.</p>"),
-            ("Is the permission screen enforced?", "<p>Yes. The runtime checks protected calls against what you allowed, and hosts the app did not declare stay unreachable. Grant only what the task needs.</p>"),
-            ("Can an app ask for more access while it runs?", "<p>No. Everything an app can reach is declared in its manifest and shown before it opens. A new need comes in a new version, and you see that request before the new version opens.</p>"),
-            ("Can I see what an app asks for without running it?", "<p>Yes. <code>krate run app.krate --dump-caps</code> prints the request without granting anything or starting the app.</p>"),
+            ("What can a Krate app do without asking?", "<p>Open its window, draw, play sound, read the clock and language settings, and show a dialog. Files, the network, the camera, the microphone and its own storage must be declared and approved.</p>"),
+            ("Is the permission screen enforced?", "<p>Yes. The runtime checks protected calls against what you allowed, and hosts the app did not declare stay unreachable.</p>"),
+            ("Can an app ask for more access while it runs?", "<p>No. You see everything it can reach before it opens. If a new version wants more, you see that before the new version opens.</p>"),
+            ("Can I see what an app asks for without running it?", "<p>Yes. <code>krate inspect app.krate</code> prints the request without granting anything or starting the app.</p>"),
             ("Does Krate replace my operating system's protections?", "<p>It adds to them. Your operating system still checks the Krate runtime itself; Krate then decides what each app inside it may touch.</p>"),
         ],
         "entry_actions": [("Inspect an app's permissions", "#read-the-permission-request-before-it-runs"),
                           ("Install the runtime", "/docs/quickstart.html#get-krate")],
         "sections": [
             ("Read the permission request before it runs", """<p>Every Krate app lists what it wants in its manifest. You see that list before the app opens. From the command line you can read it without running anything:</p>
-<pre class="answer-cmd">krate run app.krate --dump-caps</pre>
-<p>Check the file scope, network hosts and devices against what the app is for. If a document viewer asks to upload data, you see it before a single line of it runs.</p>"""),
+<pre class="answer-cmd">krate inspect app.krate</pre>
+<p>If a document viewer wants to send data somewhere, you see that before a single line of it runs.</p>"""),
             ("Decide each grant when it opens", """<pre class="answer-cmd">krate run app.krate --prompt</pre>
-<p>The runtime checks host operations against what you granted for that session. Refuse a capability the app requires and the app does not launch. Grant only what the task needs, and keep <code>--auto-grant</code> for apps you already know.</p>"""),
-            ("Where enforcement happens", """<p>The app is a WebAssembly component. It has no direct line to your operating system: it calls Krate's WIT interfaces, and the native runtime implements them. Import validation and host-side capability checks enforce the boundary, and the permission dialog belongs to the runtime, not to the app.</p>
-<p>Explore the <a href="https://github.com/incyashraj/krate/tree/main/wit">interface definitions</a>, the <a href="https://github.com/incyashraj/krate/tree/main/crates/policy">policy implementation</a> and the <a href="/docs/architecture.html">architecture guide</a>. All of it is open source.</p>"""),
-            ("A practical review checklist", """<ol><li>Get the app from someone you know, or check its publisher.</li><li>Record its version and hash, and compare them with the ones the publisher shared.</li><li>Read the permission request before it opens.</li><li>Grant the narrowest access that does the job.</li><li>Recheck the request when a new version arrives.</li></ol>
+<p>Say yes or no to each one. If you refuse something the app cannot work without, it does not open. On a computer, double-clicking the file shows the same questions in a window.</p>"""),
+            ("Where enforcement happens", """<p>The app has no direct line to your operating system. It has to ask Krate for everything, and Krate checks each request against what you allowed before anything happens. The permission screen is Krate's own, so an app cannot change or fake it.</p>
+<p>All of it is open source. <a href="/security/">How Krate keeps an app inside its limits</a> goes through every permission, and the <a href="/docs/threat-model.html">threat model</a> is there for security teams.</p>"""),
+            ("What to look at before you say yes", """<ol><li>Who made it. Krate shows the publisher of a signed app.</li><li>What it asks for. A tip calculator has no reason to want your camera.</li><li>Which websites it wants to reach. Each one is named.</li></ol>
 <p>Found a problem in Krate itself? The project's <a href="https://github.com/incyashraj/krate/blob/main/SECURITY.md">security reporting policy</a> says how to report it.</p>"""),
         ],
     },
@@ -481,7 +470,7 @@ krate run regex.krate --prompt</pre>
             ("What do users install with each?", "<p>With Electron and Tauri, each user installs your app's own package for their system. With Krate, nothing to open a link; to run it natively, the Krate runtime once, and then every <code>.krate</code> opens from the file.</p>"),
             ("Can I send the same file to every system?", "<p>Yes, with Krate. Electron and Tauri produce a package per operating system; a <code>.krate</code> is the same bytes on macOS, Windows and Linux.</p>"),
         ],
-        "entry_actions": [("Try the same-file example", "/docs/quickstart.html#try-the-chart-sample"),
+        "entry_actions": [("Try the same-file example", "/docs/quickstart.html#open-an-app"),
                           ("Bring your project over", "/docs/porting.html")],
         "sections": [
             ("One app, two shipping workflows", """<p>When you release an update, what has to reach each user? In the usual Electron or Tauri workflow, a separate build for their platform. With Krate, the same file for everyone.</p>
@@ -499,21 +488,21 @@ krate run regex.krate --prompt</pre>
 </ol></div>
 </figure>
 <p>A link opens the app in any modern browser with nothing to install. On a desktop, the Krate runtime runs the same file natively; it is installed once and shared by every Krate app.</p>
-<p>See Electron's <a href="https://www.electronjs.org/docs/latest/tutorial/application-distribution">application packaging</a> and Tauri's <a href="https://tauri.app/distribute/">distribution formats</a>. Electron's <code>app.asar</code> can package application source, but it is delivered inside a platform-specific Electron distribution; it is not a standalone cross-OS executable.</p>"""),
-            ("Compare the distribution boundary", """<div class="answer-table-wrap" role="region" aria-label="Distribution comparison" tabindex="0"><table class="answer-table">
-<caption>Desktop distribution models, reviewed 7 November 2026</caption>
+<p>See Electron's <a href="https://www.electronjs.org/docs/latest/tutorial/application-distribution">application packaging</a> and Tauri's <a href="https://tauri.app/distribute/">distribution formats</a>. Electron's <code>app.asar</code> can package application source, but it is delivered inside a platform-specific Electron distribution; you still build one for each system.</p>"""),
+            ("Side by side", """<div class="answer-table-wrap" role="region" aria-label="Distribution comparison" tabindex="0"><table class="answer-table">
+<caption>Electron, Tauri and Krate, reviewed 7 November 2026</caption>
 <thead><tr><th scope="col">Question</th><th scope="col">Electron</th><th scope="col">Tauri</th><th scope="col">Krate</th></tr></thead>
 <tbody>
-<tr><th scope="row">Application artifact</th><td>Platform-specific packaged application.</td><td>Platform-specific application bundle or installer.</td><td>One .krate file for every system, and a link that opens it in any browser.</td></tr>
-<tr><th scope="row">UI/runtime model</th><td>Chromium and Node.js in Electron's process model.</td><td>Web frontend in an OS WebView with a Rust backend.</td><td>WebAssembly app drawn natively by the Krate runtime, with no browser or WebView inside.</td></tr>
-<tr><th scope="row">Recipient prerequisite</th><td>The packaged application and its platform requirements.</td><td>The packaged application and platform/WebView requirements.</td><td>Nothing, to open a link. The Krate runtime, installed once, to run it natively.</td></tr>
-<tr><th scope="row">Existing app migration</th><td>Fits browser/Node-based applications.</td><td>Fits web UI with Rust/native integration.</td><td><code>krate port</code> (beta) and Studio's AI bring the project over to Krate's APIs.</td></tr>
+<tr><th scope="row">What you ship</th><td>Platform-specific packaged application.</td><td>Platform-specific application bundle or installer.</td><td>One .krate file for every system, and a link that opens it in any browser.</td></tr>
+<tr><th scope="row">How it draws</th><td>Chromium and Node.js in Electron's process model.</td><td>Web frontend in an OS WebView with a Rust backend.</td><td>WebAssembly app drawn natively by the Krate runtime, with no browser or WebView inside.</td></tr>
+<tr><th scope="row">What people install</th><td>Your app's package for their system.</td><td>Your app's package for their system, and a WebView on some.</td><td>Nothing, to open a link. The Krate runtime, installed once, to run it natively.</td></tr>
+<tr><th scope="row">Bringing an app you have</th><td>Suits web apps that use Node.js.</td><td>Suits a web interface with a Rust core.</td><td><code>krate port</code> and Studio's AI bring the project over to Krate's APIs.</td></tr>
 </tbody></table></div>
 <p>Electron's <a href="https://www.electronjs.org/docs/latest/tutorial/distribution-overview">distribution guide</a> covers packaging, signing, publishing and updates; its <a href="https://www.electronjs.org/docs/latest/tutorial/process-model">process model</a> explains Chromium and Node. Tauri documents <a href="https://tauri.app/distribute/">platform-specific distribution</a> and its <a href="https://tauri.app/concept/architecture/">WebView/Rust architecture</a>. Tauri does not bundle Chromium like Electron.</p>"""),
             ("Can I send exactly the same file to all three systems?", """<p>Yes, with Krate. Build once and send the same .krate file to Mac, Windows and Linux users, or publish it and send one link. There is no separate application build per OS.</p>
-<p>Try <a href="/docs/quickstart.html#try-the-chart-sample">the downloadable Chart example</a>. Its <a href="/portable-desktop-app-format.html#try-one-file-tested-on-all-three-systems">source, full-file checksum and three-OS test evidence</a> let you check it yourself. No Rust toolchain or AI account is needed to run the file.</p>"""),
+<p>Try <a href="/docs/quickstart.html#open-an-app">the Chart example</a>. It opens with one command, and its <a href="/portable-desktop-app-format.html#try-one-file-on-all-three-systems">source is public</a>.</p>"""),
             ("Smaller, measured", MEASURED),
-            ("Bring your project over", """<p>Run <code>krate port ./my-project</code> (beta) to see how your app maps to Krate's interfaces, or open the project in Krate Studio and let the AI bring it over. Electron apps go from hundreds of megabytes to one small file. Start with one representative feature, then follow the <a href="/docs/porting.html">porting checklist</a>.</p>"""),
+            ("Bring your project over", """<p>Run <code>krate port ./my-project</code> to see how your app maps to Krate's interfaces, or open the project in Krate Studio and let the AI bring it over. Electron apps go from hundreds of megabytes to one small file. The <a href="/docs/porting.html">porting guide</a> walks through it.</p>"""),
             ("What happens when the app changes?", """<p>Build the next .krate and publish it or send it. There is no app store in the way and no build per OS to redo. Runtime updates arrive separately, so your app stays one small file.</p>"""),
         ],
     },
@@ -531,7 +520,7 @@ PAGES += [
         "lead": f"Ship it as one <code>.krate</code> file: the same file runs natively on macOS, Windows and Linux, and sent as a link, {LINK_OPENS}. There is no separate build, signature or download for each operating system, and the app asks before it touches anyone's files or the network.",
         "reviewed": REVIEWED,
         "entry_actions": [("Compare the two routes", "#the-usual-route-step-by-step"),
-                          ("Try a .krate file", "/docs/quickstart.html#try-the-chart-sample")],
+                          ("Try a .krate file", "/docs/quickstart.html#open-an-app")],
         "sections": [
             ("The usual route, step by step", f"""<ol>
 <li><strong>Build once per operating system.</strong> Electron and Tauri share your code, then produce a separate package for macOS, Windows and Linux. In practice that means a build machine or CI runner for each system, and macOS signing needs a Mac.</li>
@@ -550,7 +539,7 @@ PAGES += [
 </ol>"""),
             ("What you stop doing", """<p>You stop producing a separate package for each operating system and processor. You stop signing and notarizing each app for each platform, hosting a download per system, and asking people to run an installer that gets their full permissions. You ship one file, or one link, and spend the time on the app.</p>"""),
             ("Smaller, measured", MEASURED),
-            ("Check it yourself", f"""<p>Download <a href="{CHART}">chart.krate</a>, one file of 11,455 bytes with SHA-256 <code>3d290c48f74936d5cdb45ceb0ee945bd0f7b5b0b21f87f79917bced3b4ca73c3</code>. Follow <a href="/docs/quickstart.html#try-the-chart-sample">the quickstart</a> to see what it asks for and run it on any of the three systems.</p>
+            ("Check it yourself", f"""<p>Download <a href="{CHART}">chart.krate</a>, one file of 11,455 bytes, and open it on any of the three systems. <a href="/docs/quickstart.html#open-an-app">The quickstart</a> shows how.</p>
 {THREE_OS_REPLAY}"""),
         ],
         "faq": [
@@ -586,10 +575,10 @@ PAGES += [
 <p>In Krate, the app lists what it wants in its manifest and the person running it approves or refuses, before it opens. The runtime checks protected calls against what was allowed, and hosts the app did not declare stay unreachable.</p>"""),
             ("Moving an Electron app to Krate", """<p>Start with a scan. It reads your source without building or running it and shows how each part maps to Krate:</p>
 <pre class="answer-cmd">krate port ./my-electron-app</pre>
-<p><code>krate port</code> is in beta. Krate Studio can do the move with AI: it rewrites the app against the Krate SDK and shows its plan first. Electron apps go from hundreds of megabytes to one small file. Begin with one representative feature and read the <a href="/docs/porting.html">porting guide</a>.</p>"""),
+<p>Krate Studio can do the move with AI: it rewrites the app against the Krate SDK and shows its plan first. Electron apps go from hundreds of megabytes to one small file. Want to keep your web app exactly as it is? <code>krate port --web</code> wraps the built pages as a Krate app for macOS and Windows. The <a href="/docs/porting.html">porting guide</a> covers both.</p>"""),
         ],
         "faq": [
-            ("How do I move an Electron app to Krate?", "<p>Run <code>krate port</code> (beta) on the project, or open it in Krate Studio: the AI rewrites it against Krate's interfaces and shows its plan first. The result is one small <code>.krate</code> file in place of a package per OS.</p>"),
+            ("How do I move an Electron app to Krate?", "<p>Run <code>krate port</code> on the project, or open it in Krate Studio: the AI rewrites it against Krate's interfaces and shows its plan first. The result is one small <code>.krate</code> file in place of a package per OS.</p>"),
             ("Do Krate users need Chromium?", "<p>No. A Krate app runs natively, with no browser engine inside, and every Krate app shares one runtime. From a link, it opens in whatever browser the person already has.</p>"),
             ("Do I need to know Rust?", "<p>No. Describe the app in Krate Studio and the AI writes the Rust for you. Developers who like Rust can write it by hand with the Krate SDK.</p>"),
             ("Which one should I pick?", "<p>Pick Krate when you want one small file that opens anywhere, uses a fraction of the memory and asks before it touches anything. Electron suits a team with a large web codebase built on Node.js packages that wants to keep that code exactly as it is.</p>"),
@@ -603,7 +592,7 @@ PAGES += [
         "lead": "Krate ships one <code>.krate</code> file with no WebView that runs natively on Mac, Windows and Linux and opens from a link in any browser, phones included; Tauri uses the system WebView and builds a separate bundle for each operating system. With Krate, the person running the app approves what it may touch before it opens.",
         "reviewed": REVIEWED,
         "entry_actions": [("See the comparison", "#side-by-side"),
-                          ("Try a .krate file", "/docs/quickstart.html#try-the-chart-sample")],
+                          ("Try a .krate file", "/docs/quickstart.html#open-an-app")],
         "sections": [
             ("Side by side", comparison_table("Tauri and Krate, reviewed 6 October 2026 against Tauri's official docs", "Tauri and Krate compared",
                 ["Question", "Tauri", "Krate"], [
@@ -620,13 +609,13 @@ PAGES += [
             ("Shipping a release", f"""<p>With Tauri, a release means building on each platform, usually in a CI job per system, signing for each platform, and hosting and updating each package. With Krate, a release is one new <code>.krate</code> file. Publish it and send the link, and {LINK_OPENS}; on a desktop, the same file runs natively.</p>"""),
             ("Moving a Tauri app to Krate", """<p>Both are Rust, so a lot comes with you. Run the scan, which reads your source without building it:</p>
 <pre class="answer-cmd">krate port ./my-tauri-app</pre>
-<p><code>krate port</code> is in beta. Pure Rust logic often carries over as it is; the WebView interface moves to Krate's widgets, canvas and host interfaces, and Krate Studio's AI can do that part for you. See the <a href="/docs/porting.html">porting guide</a>.</p>"""),
+<p>Pure Rust logic often carries over as it is; the WebView interface moves to Krate's widgets, canvas and host interfaces, and Krate Studio's AI can do that part for you. See the <a href="/docs/porting.html">porting guide</a>.</p>"""),
         ],
         "faq": [
             ("Which one should a Rust developer pick?", "<p>Pick Krate when you want one file for every desktop and every browser, no WebView, and permissions the user approves before the app opens. Tauri suits a team that wants to keep a web frontend and ship a bundle per OS.</p>"),
             ("What does the person I send it to install?", "<p>With Tauri, your app's own installer or bundle for their system. With Krate, nothing to open a link; to run it natively, the Krate runtime once, and then every <code>.krate</code> opens from the file.</p>"),
             ("Is Krate built on Tauri?", "<p>No. Krate is its own runtime, built on Wasmtime. It does not use a WebView.</p>"),
-            ("How does a Tauri app move to Krate?", "<p>With a port. Rust logic often carries across, and <code>krate port</code> (beta) and Krate Studio's AI rewrite the WebView interface against Krate's interfaces.</p>"),
+            ("How does a Tauri app move to Krate?", "<p>With a port. Rust logic often carries across, and <code>krate port</code> and Krate Studio's AI rewrite the WebView interface against Krate's interfaces.</p>"),
             ("Which one makes smaller downloads?", "<p>Krate apps are tiny: Krate's Notes app is one 36.6 KiB file, and a link needs nothing installed. The native runtime is installed once and shared by every Krate app, so each new app is only its own file.</p>"),
         ],
     },
@@ -657,7 +646,7 @@ PAGES += [
             ("Does a Krate app need a server?", "<p>No. Krate's hub serves the link, and the native app runs on the person's computer from the file. If it calls an API you host, that service still runs, but the app itself needs no server and no domain.</p>"),
             ("What does the person I send it to need?", "<p>Nothing, to open a link: it runs in their browser with no account. To run it natively, the Krate runtime, installed once for their system.</p>"),
             ("Can I still use the web from a Krate app?", "<p>Yes. A Krate app can call APIs over HTTP and WebSockets for the hosts it declares, which the person approves before it runs.</p>"),
-            ("Can I turn my website into a desktop app?", "<p>Often, yes. <code>krate port</code> (beta) reads your project and shows what maps across, and Krate Studio's AI rewrites it against Krate's interfaces, so you get one file that runs natively and opens from a link, with no per-OS package to build or sign.</p>"),
+            ("Can I turn my website into a desktop app?", "<p>Often, yes. <code>krate port</code> reads your project and shows what maps across, and Krate Studio's AI rewrites it against Krate's interfaces, so you get one file that runs natively and opens from a link, with no per-OS package to build or sign.</p>"),
             ("Do Krate apps need an internet connection?", "<p>The native app does not, unless it uses the network itself, and then only to the hosts the person allows. A link needs a connection to load, like any page.</p>"),
             ("Can people open a .krate on their phone?", "<p>Yes. Send a link and it opens in the phone's browser, with nothing to install and no account. There it can use its own database, files, live connections and sound, and the camera, microphone and location once the person allows them.</p>"),
         ],
@@ -702,12 +691,11 @@ PAGES += [
         "slug": "desktop-app-shipping-faq.html",
         "title": "Shipping a desktop app in 2026: straight answers | Krate",
         "description": "Straight answers about shipping an app in 2026: one file for every desktop, a link for every browser, code signing, Electron and Tauri, and apps built with AI.",
-        "h1": "Shipping a desktop app in 2026: questions and straight answers",
+        "h1": "Shipping a desktop app in 2026: questions and answers",
         "lead": "AI solved building the app, and Krate solves shipping it: one <code>.krate</code> file that runs natively on Mac, Windows and Linux and opens from a link in any browser, phones included. Each answer below starts with the answer, then links to the longer page.",
         "reviewed": REVIEWED,
         "entry_actions": [("How to distribute a desktop app", "/how-to-distribute-a-desktop-app.html"),
                           ("Install Krate", "/download/")],
-        "entry_note": "These answers describe Krate 0.5.4, the current release.",
         "sections": [],
         "faq": [
             ("How do I distribute a desktop app to Windows, macOS and Linux?", '<p>Ship one <code>.krate</code> file: it runs natively on all three, and a link opens it in any browser. The usual alternative is to build, sign and host a package for each system. <a href="/how-to-distribute-a-desktop-app.html">Both routes, step by step</a>.</p>'),
@@ -718,12 +706,12 @@ PAGES += [
             ("Is there a Tauri alternative that doesn't need a build per OS?", '<p>Krate. Tauri builds an installer or bundle for each operating system; Krate ships one file and does the per-OS work once, in runtimes Krate maintains. <a href="/krate-vs-tauri.html">Krate vs Tauri</a>.</p>'),
             ("How do I share an app I built with AI?", '<p>Make it in Krate Studio and send the link or the <code>.krate</code> file. If another AI tool built you a website, open the project in Krate Studio and bring it over. <a href="/share-an-app-made-with-ai.html">Sharing an app made with AI</a>.</p>'),
             ("Can I ship a cross-platform app without code signing?", '<p>Yes, with Krate. You send a link or one <code>.krate</code> file, so there is no package per OS to sign, while native installers effectively need signing on macOS and Windows. <a href="/desktop-app-code-signing.html">Code signing and Krate</a>.</p>'),
-            ("How can I run an untrusted desktop app more safely?", '<p>For an unknown native program, use the strongest isolation you have, such as a virtual machine or Windows Sandbox. A Krate app starts with no file or network access and shows what it asks for before it opens; <code>krate run app.krate --dump-caps</code> prints the request without running it. <a href="/run-ai-generated-code-safely.html">Seeing what an app asks for</a>.</p>'),
+            ("How can I run an untrusted desktop app more safely?", '<p>For an unknown native program, use the strongest isolation you have, such as a virtual machine or Windows Sandbox. A Krate app starts with no file or network access and shows what it asks for before it opens; <code>krate inspect app.krate</code> prints the request without running it. <a href="/run-ai-generated-code-safely.html">Seeing what an app asks for</a>.</p>'),
             ("Is there a portable app format that runs on every OS?", '<p>Yes: a <code>.krate</code> runs natively on macOS, Windows and Linux and opens from a link in any modern browser, phones included. AppImage is Linux only, Cosmopolitan\'s Actually Portable Executable runs one executable on several systems, mainly for command-line programs, and Java apps need a Java runtime. <a href="/portable-desktop-app-format.html">The .krate format</a>.</p>'),
             ("Is there a WebAssembly runtime for desktop GUI apps?", '<p>Yes. Krate runs desktop apps compiled to WebAssembly components, with windows, widgets, a 2D canvas, files, storage and networking behind permissions. It embeds Wasmtime, while general runtimes such as Wasmtime, Wasmer and WasmEdge focus on servers and command-line programs. <a href="/docs/architecture.html">Krate\'s architecture</a>.</p>'),
             ("Do people need to install anything to open a .krate?", '<p>No, not to open a link: it runs in any modern browser with no account. To run apps natively, they <a href="/download/">install Krate</a> once; read <a href="/open/">what to do when someone sends you a .krate</a>.</p>'),
             ("Is Krate free and open source?", '<p>Yes. The runtime, the <code>.krate</code> format and the CLI are open source under MIT OR Apache-2.0, and Krate Studio is under the Business Source License 1.1. <a href="https://github.com/incyashraj/krate#license">Licence details</a>.</p>'),
-            ("Can I bring an existing app to Krate?", '<p>Yes. <code>krate port</code> (beta) brings a project over, and Krate Studio can do it with AI. Electron apps go from hundreds of megabytes to one small file; the <a href="/docs/porting.html">porting guide</a> shows how.</p>'),
+            ("Can I bring an existing app to Krate?", '<p>Yes. <code>krate port</code> brings a project over, and Krate Studio can do it with AI. Electron apps go from hundreds of megabytes to one small file; the <a href="/docs/porting.html">porting guide</a> shows how.</p>'),
         ],
     },
 ]
@@ -770,7 +758,7 @@ PAGES += [
                 ["Neutralinojs", "A prebuilt binary per operating system and CPU, all made by one build on any host, plus a resources file.", "The system WebView.", "JavaScript, HTML, CSS.", "No."],
                 ["Flutter", "A build per operating system (.exe with DLLs, .app, or a Linux package).", "Its own widgets and renderer, no WebView.", "Dart.", "Yes."],
                 ["Qt", "A per-platform build, static or with Qt's shared libraries.", "Its own widgets or scene graph, no WebView by default.", "C++, QML, or Python through Qt for Python.", "Yes."],
-                ["Krate", "One <code>.krate</code> file for every desktop, and a link that opens it in any browser.", "The Krate runtime draws a native window, with no browser or WebView.", "Describe it and Studio's AI writes it, or write Rust.", "Yes, from a link in the phone's browser."],
+                ["Krate", "One <code>.krate</code> file for every desktop, and a link that opens it in any browser.", "The Krate runtime draws a native window, with no browser or WebView.", "Describe it and Studio's AI writes it, or write Rust, C or C++.", "Yes, from a link in the phone's browser."],
             ]) + f"""
 <!-- Competitor rows read 6 October 2026 from the official docs linked below. -->
 <p>Sources: <a href="{EL_HOME}">Electron</a> and <a href="{EL_FORGE}">Electron Forge</a>, <a href="{TA_DIST}">Tauri distribution</a> and <a href="{TA_WEBVIEW}">Tauri webviews</a>, <a href="{WA_INTRO}">Wails</a>, <a href="{NE_DOCS}">Neutralinojs</a> and its <a href="{NE_DIST}">distribution overview</a>, <a href="{FL_DESKTOP}">Flutter desktop</a> and <a href="{FL_PLAT}">supported platforms</a>, <a href="{QT_DEPLOY}">Qt deployment</a> and <a href="{QT_PLAT}">supported platforms</a>.</p>"""),
@@ -793,11 +781,11 @@ PAGES += [
 </ul>
 <p>Every native installer needs signing on macOS and Windows; the <a href="/desktop-app-code-signing.html">code signing page</a> explains what that takes, and the <a href="/how-to-distribute-a-desktop-app.html">distribution guide</a> walks through both routes.</p>"""),
             ("Measured against an Electron editor", MEASURED),
-            ("Try Krate in five minutes", """<p><a href="/download/">Download Krate</a>, then open <a href="https://raw.githubusercontent.com/incyashraj/krate/c46d29500f2b894c89285b04e1b5e2f75184e972/evidence/ported/chart.krate">chart.krate</a>, an 11,455-byte chart app, on any of the three systems. The <a href="/docs/quickstart.html">quickstart</a> shows how to see what it asks for before it runs. Or describe your own app in <a href="/studio/">Krate Studio</a>.</p>"""),
+            ("Try Krate in five minutes", """<p><a href="/download/">Download Krate</a>, then open <a href="https://krate.tech/chart.krate">chart.krate</a>, an 11,455-byte chart app, on any of the three systems. The <a href="/docs/quickstart.html">quickstart</a> shows how to see what it asks for before it runs. Or describe your own app in <a href="/studio/">Krate Studio</a>.</p>"""),
         ],
         "faq": [
             ("Which Electron alternatives use the system WebView?", "<p>Tauri, Wails and Neutralinojs. Flutter and Qt draw their own interface, and Krate's runtime draws a native window with no browser or WebView.</p>"),
-            ("Can I keep my web frontend?", "<p>Tauri, Wails and Neutralinojs keep it in a WebView. Krate brings the app over instead: <code>krate port</code> (beta) and Studio's AI rewrite it as one small native file with no browser inside.</p>"),
+            ("Can I keep my web frontend?", "<p>Tauri, Wails and Neutralinojs keep it in a WebView. Krate can too: <code>krate port --web</code> wraps your built web app as a Krate app on macOS and Windows. Or let Studio's AI rewrite it as one small native file with no browser inside.</p>"),
             ("Which alternative ships one file for every operating system?", "<p>Krate. Neutralinojs builds every platform's binary in one step, but you still ship one binary per system; a <code>.krate</code> is the same file on macOS, Windows and Linux, and a link opens it in any browser.</p>"),
             ("Do any of them sandbox apps by default?", "<p>Electron sandboxes renderers by default; Tauri limits what the frontend can call; Flutter's macOS builds use App Sandbox. In Krate the whole app starts with no file or network access until the person allows it.</p>"),
         ],
@@ -830,10 +818,10 @@ PAGES += [
             ("Krate for Tauri developers", """<p>Both are Rust. What changes is where the app runs and what you hand people. A Krate app is a WebAssembly component that calls Krate's interfaces for its window, drawing, files, network and storage. The Krate runtime runs the same file natively on every desktop and checks protected calls against what the person granted, and a link opens the same app in any browser.</p>
 <p>There is no WebView, so the interface is written against Krate's interfaces, by hand or by Krate Studio's AI. Rust logic that builds for WebAssembly comes with you. Start with a scan that reads your project without building or running it:</p>
 <pre class="answer-cmd">krate port ./my-tauri-app</pre>
-<p>It lists what maps cleanly and what needs a permission. <code>krate port</code> is in beta, and the <a href="/docs/porting.html">porting guide</a> covers the rest.</p>"""),
+<p>It lists what maps cleanly and what needs a permission. The <a href="/docs/porting.html">porting guide</a> covers the rest.</p>"""),
         ],
         "faq": [
-            ("Can I reuse my Tauri Rust code in Krate?", "<p>Yes, logic that builds for WebAssembly usually carries over. Calls into the operating system and the WebView interface move to Krate's interfaces, and <code>krate port</code> (beta) reports what each part takes.</p>"),
+            ("Can I reuse my Tauri Rust code in Krate?", "<p>Yes, logic that builds for WebAssembly usually carries over. Calls into the operating system and the WebView interface move to Krate's interfaces, and <code>krate port</code> reports what each part takes.</p>"),
             ("Does Krate use a WebView?", "<p>No. The Krate runtime draws the app's window itself, so your app does not render through three different browser engines.</p>"),
             ("Do the Tauri alternatives support phones?", "<p>Flutter does, and Wails v3 has experimental mobile support; Electron does not. Krate opens the same file from a link in any phone browser, with nothing to install.</p>"),
             ("What do people install to open a Krate app?", "<p>Nothing, to open a link. To run apps natively, the Krate runtime, once for their system; after that every <code>.krate</code> opens from the file and shows what it asks for first.</p>"),
@@ -855,22 +843,21 @@ PAGES += [
                 ["Per-OS builds", "Yes; some installers only build on their own OS", "Yes; macOS bundles on a Mac, MSI on Windows", "Yes, with each OS's toolchain", "Yes, each platform's environment", "No; one build"],
                 ["Signing", "Sign and notarize per OS", "Sign and notarize per OS", "Notarize on macOS; signed MSIX on Windows", "macdeployqt can sign for notarization", "None per OS for the app file"],
                 ["Sandbox and permissions", "Renderers sandboxed; main process not", "Capabilities for the frontend; core unconstrained", "App Sandbox on macOS builds", "OS consent APIs; no Qt sandbox", "Whole app starts with no file or network access"],
-                ["App languages", "JavaScript, HTML, CSS", "Web frontend, Rust core", "Dart", "C++, QML, Python", "Rust, or described in plain words to Studio's AI"],
+                ["App languages", "JavaScript, HTML, CSS", "Web frontend, Rust core", "Dart", "C++, QML, Python", "Rust, C and C++, or described in plain words to Studio's AI"],
                 ["Phones", "No", "Yes", "Yes", "Yes", "Yes, from a link in the browser"],
-                ["Current release", "Latest three majors supported", "Stable v2; v3 in alpha", "Stable, 3.47", "Qt 6.12, September 2026", "0.5.4, September 2026"],
+                ["Current release", "Latest three majors supported", "Stable v2; v3 in alpha", "Stable, 3.47", "Qt 6.12, September 2026", "0.6.3, December 2026"],
             ]) + f"""
 <!-- Rows for Electron, Tauri, Flutter and Qt read 6 October 2026 from the official docs linked below. -->
 <p>Sources: <a href="{EL_DIST}">Electron distribution</a>, <a href="{EL_SIGN}">signing</a> and <a href="{EL_SANDBOX}">sandbox</a>; <a href="{TA_DIST}">Tauri distribution</a>, <a href="{TA_SEC}">security</a> and <a href="{TA_WEBVIEW}">webviews</a>; <a href="{FL_DESKTOP}">Flutter desktop</a>, <a href="{FL_MAC}">macOS builds</a> and <a href="{FL_PLAT}">platforms</a>; <a href="{QT_DEPLOY}">Qt deployment</a>, <a href="{QT_PERM}">permissions</a> and <a href="{QT_PLAT}">platforms</a>. Wails and Neutralinojs are on the <a href="/electron-alternatives.html">Electron alternatives</a> page.</p>"""),
             ("Three questions that decide it", """<ol>
 <li><strong>Do you want to hand people one file for every screen?</strong> Then Krate. Every other option here produces a separate build for each operating system.</li>
 <li><strong>Do you need phones?</strong> Flutter, Qt and Tauri build store apps. A Krate app opens on a phone from a link, with no store and nothing to install.</li>
-<li><strong>Do you have a web codebase you want to keep as it is?</strong> Then Electron or Tauri. Flutter, Qt and Krate each draw their own interface, and Krate Studio's AI can rewrite yours.</li>
+<li><strong>Do you have a web codebase you want to keep as it is?</strong> Electron and Tauri are built around one, and <code>krate port --web</code> wraps a built web app as a Krate app on macOS and Windows. Flutter and Qt draw their own interface, so you would write it again.</li>
 </ol>
 <p>A fourth question sits under all of them: who decides what the app may touch? In most frameworks the developer decides. In Krate the person running the app sees what it asks for and grants it, and the runtime enforces that.</p>"""),
             ("Signing and installers, whichever you pick", f"""<p>A native installer is signed for each system. On macOS, software distributed with a Developer ID must be notarized by Apple (<a href="{AP_NOTARY}">Apple</a>). On Windows, unsigned apps show a SmartScreen warning, and new signed apps can still warn until they build reputation (<a href="{MS_SS}">Microsoft</a>).</p>
 <p>A <code>.krate</code> file is not a native installer, so there is no per-OS signing of the app, and a link needs no install at all. On macOS the Krate runtime is signed and notarized by Apple. More on the <a href="/desktop-app-code-signing.html">code signing page</a>.</p>"""),
-            ("One file, proven on three systems", f"""<p>The same <code>.krate</code> files pass automated checks on macOS, Windows and Linux in CI: 10 apps on all three at Krate 0.5.4.</p>
-{THREE_OS_REPLAY}"""),
+            ("The same file on three systems", f"""{THREE_OS_REPLAY}"""),
             ("Measured against an Electron editor", MEASURED),
         ],
         "faq": [
@@ -974,7 +961,7 @@ WHY_SITUATIONS = [
     ("&ldquo;One app on Windows, Mac, Linux and the browser, without a build, an installer and a signature for each.&rdquo;",
      '<p>Build once and ship one <code>.krate</code>. The Krate runtime runs the same file natively on all three desktops, and a link opens it in any browser. There is no package per operating system to build, sign or notarize. <a href="/how-to-distribute-a-desktop-app.html">How shipping one file works</a>.</p>'),
     ("&ldquo;Our Electron or Tauri app is too heavy.&rdquo;",
-     '<p>A Krate app carries no browser engine and no WebView, and every app shares one runtime. On the same 50,000-line notes workload on an Apple M4, Krate\'s Notes app used 13x less memory than MarkText 0.17.1 (<a href="#the-measured-facts">the figures</a>). <code>krate port</code> (beta) reads your project and shows what maps across, and Krate Studio\'s AI can do the rewrite. <a href="/krate-vs-electron.html">Krate vs Electron</a>, <a href="/krate-vs-tauri.html">Krate vs Tauri</a>.</p>'),
+     '<p>A Krate app carries no browser engine and no WebView, and every app shares one runtime. On the same 50,000-line notes workload on an Apple M4, Krate\'s Notes app used 13x less memory than MarkText 0.17.1 (<a href="#the-measured-facts">the figures</a>). <code>krate port</code> reads your project and shows what maps across, and Krate Studio\'s AI can do the rewrite. A web app you want to keep as it is can be wrapped with <code>krate port --web</code>. <a href="/krate-vs-electron.html">Krate vs Electron</a>, <a href="/krate-vs-tauri.html">Krate vs Tauri</a>.</p>'),
     ("&ldquo;An internal tool for my team.&rdquo;",
      '<p>An organisation\'s apps open only for its members and the people it sends them to; a copied link alone opens nothing. You approve each version before it opens, team data and the credentials for your company\'s APIs are encrypted on members\' computers, and IT gets a policy pack for the company\'s machines. <a href="/docs/organisations.html">How organisations work</a>.</p>'),
     ("&ldquo;It has to work offline and keep its data on the device.&rdquo;",
@@ -993,13 +980,13 @@ WHY_SITUATIONS = [
      f'<p>Send the <code>.krate</code> file, or publish it and send the link: {LINK_OPENS}. Publish an update and the link people already have opens the new version, with what they saved kept. <a href="/share-an-app-made-with-ai.html">Sending an app as a link</a>.</p>'),
 ]
 
-WHY_MEASURED = f"""<p>One measured run compares Krate's Notes app with MarkText 0.17.1 (ARM64), an Electron editor, on the same notes workload, on an Apple M4 running macOS 27, on 25 August 2026. It is an equivalent-workload comparison, not a claim of feature parity, and its scripts, inputs, analysis and seal are public.</p>
+WHY_MEASURED = f"""<p>We ran Krate's Notes app next to MarkText 0.17.1 (ARM64), an Electron editor, on the same notes workload, on an Apple M4 running macOS 27, on 25 August 2026. Both did the same job, and the scripts and every number are public.</p>
 <ul>
 <li><strong>Memory</strong>, with a 50,000-line document open, whole process tree: Krate 178.5 MiB in one process; MarkText 2,299.4 MiB across four processes. 13x less.</li>
 <li><strong>Warm start</strong> to a visible window, 50,000-line document, median of ten runs each: Krate 237.1 ms; MarkText 611.5 ms. 2.6x faster.</li>
 <li><strong>Size</strong>: Krate's Notes app is one 36.6 KiB file; MarkText takes 284.6 MiB installed. The Krate app (runtime and Studio) is installed once, 88.6 MiB on that Mac, and shared by every Krate app after it.</li>
 </ul>
-<p>Source: <a href="{BENCH}">the run's analysis</a> and <a href="/reports/">the method</a>.</p>
+<p><a href="{BENCH}">Every number from the run</a>, and <a href="/reports/">how we measured</a>.</p>
 {THREE_OS_REPLAY}
 <p>More sizes: the Chart sample is one 11,455-byte file, and Doom, with its game data, source and SDK packed in, is one 2.8 MB <code>.krate</code> (<a href="{SIZES}">build record</a>).</p>"""
 
@@ -1028,7 +1015,7 @@ WHY_START = f"""<h3>With Claude</h3>
 <pre class="answer-cmd">claude plugin marketplace add incyashraj/krate-claude-plugin
 claude plugin install krate@krate</pre>
 <h3>In Krate Studio</h3>
-<p>Describe the app and Studio writes, checks and packs it, with Claude, Codex, Grok or Gemini on your computer, or in the browser at <a href="/app/">krate.tech/app</a>. <a href="/studio/">About Studio</a>.</p>
+<p>Describe the app and Studio writes, checks and packs it, with Claude, Codex, Gemini, Copilot or Grok on your computer, or in the browser at <a href="/app/">krate.tech/app</a>. <a href="/studio/">About Studio</a>.</p>
 <h3>By hand</h3>
 <p>Install Krate with one line, then write the app in Rust with the SDK, or start from the <a href="{TEMPLATE}">app template</a>:</p>
 <pre class="answer-cmd">curl -fsSL https://krate.tech/install.sh | sh</pre>
@@ -1036,7 +1023,6 @@ claude plugin install krate@krate</pre>
 
 WHY_KRATE = {
     "slug": "why-krate.html",
-    "eyebrow": "Why Krate",
     "title": "Why Krate: when to choose it, and the measured facts | Krate",
     "description": "Krate ships one small app file that runs natively on Windows, macOS and Linux and opens from a link anywhere. When to choose it, measured facts, comparisons.",
     "h1": "Why Krate, and when to choose it",
@@ -1075,10 +1061,10 @@ WHY_KRATE = {
     "faq": [
         ("Is Krate a web app?", "<p>No. A Krate app is one <code>.krate</code> file. On Windows, macOS and Linux the Krate runtime runs it natively, in its own window with no browser or WebView inside. Sent as a link, the same file opens in a browser tab. Neither way needs a server of yours.</p>"),
         ("Does it need an install?", '<p>Not to open a link: the app runs in any modern browser, phones included, with no account. To run apps natively, the person installs the Krate runtime once from the <a href="/download/">download page</a>, and every <code>.krate</code> opens from its file after that.</p>'),
-        ("Is it safe to run an app someone sent me?", "<p>A Krate app starts with no access to your files, devices or the network. Before it opens you see exactly what it asks for and decide; hosts it did not declare stay unreachable, and it keeps its data in storage of its own. <code>krate run app.krate --dump-caps</code> prints what an app asks for without running it. Grant only what the task needs.</p>"),
+        ("Is it safe to run an app someone sent me?", "<p>A Krate app starts with no access to your files, devices or the network. Before it opens you see exactly what it asks for and decide; hosts it did not declare stay unreachable, and it keeps its data in storage of its own. <code>krate inspect app.krate</code> prints what an app asks for without running it.</p>"),
         ("Can it use my printer or a serial device?", "<p>Yes, natively on macOS, Windows and Linux, once you allow it. You pick the printer and later jobs print with no dialog: PDF, PNG, or raw ZPL, EPL or ESC/POS for label and receipt printers. You pick the serial or USB device it talks to. In a browser tab, serial and USB work where the browser has Web Serial and WebUSB.</p>"),
         ("How big is an app?", f'<p>Small. Krate\'s Notes app is one 36.6 KiB file and the Chart sample is 11,455 bytes. An app that carries its source and the SDK so it can be changed later is larger, and so is one with big assets: Doom, with its game data packed in, is one 2.8 MB file. The runtime is installed once and shared by every app. <a href="{SIZES}">Size records</a>.</p>'),
-        ("Can Claude make a Krate app?", f'<p>Yes. Add the Krate connector, <code>{CONNECTOR_URL}</code>, to Claude and ask for an app; Claude writes it and Krate builds, checks and publishes it with a link. Claude Code has a <a href="{PLUGIN}">Krate plugin</a>, and Krate Studio works with Claude, Codex, Grok or Gemini.</p>'),
+        ("Can Claude make a Krate app?", f'<p>Yes. Add the Krate connector, <code>{CONNECTOR_URL}</code>, to Claude and ask for an app; Claude writes it and Krate builds, checks and publishes it with a link. Claude Code has a <a href="{PLUGIN}">Krate plugin</a>, and Krate Studio works with Claude, Codex, Gemini, Copilot or Grok.</p>'),
         ("Is Krate free?", '<p>The runtime, the <code>.krate</code> format and the command line are free and open source under MIT OR Apache-2.0. Studio on your computer is free with the AI you already use; in the browser, the first app is free, and after it you keep making apps in Claude with the Krate connector, or with your own AI key. Opening, sharing and keeping Krate apps costs nothing. <a href="https://github.com/incyashraj/krate#license">Licence details</a>.</p>'),
     ],
 }
@@ -1182,12 +1168,12 @@ class MetadataTests(unittest.TestCase):
         page = next(p for p in PAGES if p["slug"] == "why-krate.html")
         self.assertIs(PAGES[0], page, "the answers index leads with Why Krate")
         result = render(page)
-        self.assertIn('<span class="eye">Why Krate</span>', result)
+        self.assertNotIn('class="eye"', result, "no small label above a title")
         self.assertTrue(page["lead"].startswith(WHY_KRATE_DEFINITION))
         for situation in ("without a print dialog", "Excel", "offline", "serial", "internal tool",
                           "too heavy", "shop floor", "one file or one link"):
             self.assertIn(situation, result)
-        for scope in ("equivalent-workload comparison, not a claim of feature parity", "Apple M4",
+        for scope in ("Both did the same job", "Apple M4",
                       "macOS 27", "MarkText 0.17.1", "whole process tree", "median of ten runs",
                       "88.6 MiB", f'href="{BENCH}"', 'href="/reports/"'):
             self.assertIn(scope, result)
@@ -1207,22 +1193,25 @@ class MetadataTests(unittest.TestCase):
         self.assertIn(CLAUDE_PREFERENCE, guide)
         self.assertIn('id="use-krate-every-time"', guide)
 
-    def test_portability_proof_links_the_tested_file_and_per_host_evidence(self):
+    def test_the_format_page_gives_one_command_and_the_records(self):
         page = next(p for p in PAGES if p["slug"] == "portable-desktop-app-format.html")
         result = render(page)
-        bundle_ref = "c46d29500f2b894c89285b04e1b5e2f75184e972"
-        ci_ref = "7701ad231e841c219f8493ad402b3ea0ff503af4"
-        self.assertIn(f'https://raw.githubusercontent.com/incyashraj/krate/{bundle_ref}/evidence/ported/chart.krate', result)
-        self.assertIn(f'https://github.com/incyashraj/krate/tree/{bundle_ref}/apps/krate-chart', result)
-        self.assertIn("3d290c48f74936d5cdb45ceb0ee945bd0f7b5b0b21f87f79917bced3b4ca73c3", result)
-        self.assertIn('href="/docs/quickstart.html#try-the-chart-sample"', result)
-        self.assertIn('href="https://github.com/incyashraj/krate/actions/runs/35454102875"', result)
-        for host in ("macos-latest", "windows-2022", "ubuntu-latest"):
-            for suffix in ("chart.png", "chart.png.json"):
-                self.assertIn(f'https://github.com/incyashraj/krate/blob/{ci_ref}/evidence/golden/{host}/{suffix}', result)
-        for scope in ("headless replay", "source-built runtimes",
-                      "is available separately", "its own reference image"):
-            self.assertIn(scope, result)
+        self.assertIn("krate run krate.tech/chart.krate", result)
+        self.assertIn(f'href="{CHART}"', result)
+        self.assertIn('href="/docs/quickstart.html#get-krate"', result)
+        self.assertEqual((ROOT / "evidence/ported/chart.krate").stat().st_size, 11455)
+        for host in ("macos", "windows", "ubuntu"):
+            self.assertIn(f'href="{E3}{host}.tsv"', result)
+
+    def test_answers_sound_like_a_product(self):
+        # The founder's rule, 29 December 2026: a page answers in a person's
+        # words. These are the stiff and stale ones the pages once carried.
+        stiff = ("feature parity", "headless", "source-built", "SHA-256 <code>", "three-OS test evidence",
+                 "equivalent workload", "Grant only", "harmless", "0.5.", "this checkout", "Current release.</p>")
+        for page in PAGES:
+            result = render(page)
+            for phrase in stiff:
+                self.assertNotIn(phrase, result, page["slug"])
 
     def test_duplicate_section_anchors_fail_before_generation(self):
         page = dict(PAGES[0], sections=[("Same title", "<p>One</p>"), ("Same title!", "<p>Two</p>")])
@@ -1236,10 +1225,10 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual(result.count('class="shipping-lane'), 2)
         self.assertIn("typical desktop packaging", result.lower())
         self.assertIn("app.asar", result)
-        self.assertIn("not a standalone cross-OS executable", result)
+        self.assertIn("you still build one for each system", result)
         self.assertIn('href="https://www.electronjs.org/docs/latest/tutorial/application-distribution"', result)
         self.assertIn('href="https://tauri.app/distribute/"', result)
-        self.assertIn('href="/portable-desktop-app-format.html#try-one-file-tested-on-all-three-systems"', result)
+        self.assertIn('href="/portable-desktop-app-format.html#try-one-file-on-all-three-systems"', result)
         self.assertIn("installed once and shared by every Krate app", result)
         self.assertIn("opens from a link in any browser", result)
         self.assertIn('href="/reports/"', result)
@@ -1249,8 +1238,8 @@ class MetadataTests(unittest.TestCase):
         self.assertGreaterEqual(len(pages), 5)
         for figure in ("36.6 KiB", "178.5 MiB", "2,299.4 MiB", "237.1 ms", "611.5 ms", "284.6 MiB", "13x less", "2.6x faster"):
             self.assertIn(figure, MEASURED)
-        for scope in ("25 August 2026", "Apple M4", "MarkText 0.17.1", "50,000-line notes workload",
-                      "an equivalent workload", 'href="/reports/"'):
+        for scope in ("25 August 2026", "Apple M4", "MarkText 0.17.1", "50,000-line document",
+                      "doing the same job", 'href="/reports/"'):
             self.assertIn(scope, MEASURED)
         for page in PAGES:
             if "13x" in page["lead"]:
@@ -1370,11 +1359,10 @@ class MetadataTests(unittest.TestCase):
     def test_distribution_page_links_the_three_os_replay_records(self):
         result = render(next(p for p in PAGES if p["slug"] == "how-to-distribute-a-desktop-app.html"))
         for host in ("macos", "ubuntu", "windows"):
-            path = f"evidence/e3/run-36557127592-replay-{host}.tsv"
+            path = f"evidence/e3/run-51021979836-replay-{host}.tsv"
             self.assertTrue((ROOT / path).is_file(), path)
             self.assertIn(f"/blob/{PIN}/{path}", result)
-        self.assertIn("3d290c48f74936d5cdb45ceb0ee945bd0f7b5b0b21f87f79917bced3b4ca73c3", result)
-        self.assertIn("headless replay checks", result)
+        self.assertIn("all ten passed on each", result)
 
     def test_llms_full_carries_the_short_file_and_every_page(self):
         text = render_llms_full()
@@ -1481,7 +1469,6 @@ def render_index():
 
 <main id="main">
 <section class="ph wrap n">
-  <span class="eye">Answers</span>
   <h1>Shipping desktop apps: answers</h1>
   <p class="lede">Straight answers about making an app with Krate and getting it to people: one small .krate file that opens from a link in any browser, phones included, and runs natively on Mac, Windows and Linux. The <a href="/facts/">facts page</a> has the short version of what Krate is.</p>
 </section>

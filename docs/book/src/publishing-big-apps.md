@@ -7,20 +7,15 @@ travel. This page is the whole path: the size tiers, what publishing looks
 like, what happens when an upload is cut off, how a big app opens from a
 link, and where debugging info goes.
 
-Every number here is the number the code enforces. The ceilings live in
-`crates/bundle/src/lib.rs` (`LOCAL_LIMITS`, `HUB_LIMITS`, `HUB_BIG_LIMITS`)
-and the publish flow in `crates/cli/src/main.rs` (search for `publish/big`).
-If this page and the code ever disagree, the code is right.
-
 ## The size tiers
 
 "The size" is the `.krate` file as it sits on disk.
 
-| What | Size | Decided by |
-|---|---|---|
-| Opening a file on a desktop | up to 2 GiB | `LOCAL_LIMITS` |
-| One ordinary publish request | up to 5 MiB | the publish door (`MAX_UPLOAD_BYTES`) |
-| Krate Cloud's big-file path | up to 1 GiB | `HUB_BIG_LIMITS` |
+| What | Size |
+|---|---|
+| Opening a file on a desktop | up to 2 GiB |
+| An ordinary publish | up to 5 MiB |
+| A big publish | up to 1 GiB |
 
 - **A file on a desktop opens up to 2 GiB.** `krate run app.krate`, a
   double-click, the Player: one game with everything packed inside opens
@@ -195,5 +190,4 @@ size is checked from the file first, so a file past the ceiling is refused
 without being read. Exit code 0 means accepted, 1 means refused.
 
 Related: [Create and Share an App](create-and-share.md) for the small-file
-flow, and [What Krate can do](limits.md) for everything else about
-where Krate stands today.
+flow, and [What Krate can do](limits.md) for everything an app can use.

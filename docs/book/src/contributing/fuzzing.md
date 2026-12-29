@@ -1,41 +1,32 @@
 # Fuzzing
 
-Krate now has a first Phase 2 fuzz harness set in:
+Fuzzing feeds random input to the code that reads things from strangers, looking
+for a crash. Krate fuzzes four places:
 
-```text
-fuzz/
-```
+| Target | What it tests |
+|---|---|
+| `bundle_open` | Opening a `.krate` file |
+| `manifest_parse` | Reading a manifest |
+| `logical_path_parse` | Turning an app's file path into a safe one |
+| `policy_match` | Deciding whether a permission covers a call |
 
-Current targets:
+They run every night on GitHub, and each night starts from the inputs earlier
+ones found.
 
-- `manifest_parse` for `Manifest::parse`
-- `logical_path_parse` for shared path normalization and operation intent checks
-- `policy_match` for capability parse and session-policy matching behavior
+## Run them yourself
 
-## Install
-
-```bash
+```sh
 cargo install cargo-fuzz --locked
 rustup toolchain install nightly --profile minimal
-```
-
-## Run a short smoke
-
-From repo root:
-
-```bash
 scripts/run-phase2-fuzz-smoke.sh
 ```
 
-This runs each target for a short window to catch immediate crashes.
+That gives each target 30 seconds. To stay on one for longer:
 
-## Run longer sessions
-
-```bash
-cargo fuzz run manifest_parse -- -max_total_time=300
-cargo fuzz run logical_path_parse -- -max_total_time=300
-cargo fuzz run policy_match -- -max_total_time=300
+```sh
+cargo +nightly fuzz run bundle_open -- -max_total_time=300
 ```
 
-For full Phase 2 exit work, we still need nightly multi-hour runs and trend
-tracking. This page covers the first harness setup only.
+A crash is saved under `fuzz/artifacts/`. If it could let an app past its
+permissions, [report it privately](https://github.com/incyashraj/krate/blob/main/SECURITY.md).
+Otherwise open an issue and attach the file.

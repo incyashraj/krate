@@ -32,7 +32,7 @@ class SeoTests(unittest.TestCase):
             self.page(path, "Introduction")
         for path in ("faq.html", "faq/index.html"):
             self.page(path, "Frequently asked questions")
-        for path in ("docs/porting.html", "docs/limits.html", "docs/phase2/threat-model-v0-2.html",
+        for path in ("docs/porting.html", "docs/limits.html", "docs/threat-model.html",
                      "desktop-app-distribution.html"):
             self.page(path, path)
         seo.finalize(self.root)
@@ -42,7 +42,7 @@ class SeoTests(unittest.TestCase):
         self.assertNotIn("faq.html", sitemap)
         self.assertNotIn("lastmod", sitemap)
         self.assertIn("https://krate.tech/docs/</loc>", sitemap)
-        for path in ("docs/porting.html", "docs/limits.html", "docs/phase2/threat-model-v0-2.html",
+        for path in ("docs/porting.html", "docs/limits.html", "docs/threat-model.html",
                      "desktop-app-distribution.html"):
             self.assertIn(path, sitemap)
 
@@ -60,11 +60,10 @@ class SeoTests(unittest.TestCase):
             self.assertFalse(seo.Page((self.root / path).read_text()).noindex, path)
         self.assertTrue(seo.check(self.root))
 
-    def test_engineering_record_is_noindex_but_threat_models_stay(self):
+    def test_build_notes_stay_out_of_search_and_the_threat_model_is_in(self):
         record = ("docs/phases/phase-6.html", "docs/phase1/retro.html",
                   "docs/phase2/exit-evidence.html", "docs/phase3/layout.html")
-        kept = ("docs/phase1/threat-model.html", "docs/phase2/threat-model-v0-2.html",
-                "docs/architecture.html", "docs/blog/0007-testing-software-like-a-stranger.html")
+        kept = ("docs/threat-model.html", "docs/architecture.html", "docs/blog/0007-testing-software-like-a-stranger.html")
         for path in record + kept:
             self.page(path, path)
         seo.finalize(self.root)
@@ -90,17 +89,17 @@ class SeoTests(unittest.TestCase):
         self.assertEqual(page.jsonld, ['{"@type":"SoftwareApplication","name":"Krate"}'])
 
     def test_description_uses_main_content_not_navigation(self):
-        file = self.page("docs/porting.html", "Porting", head='<meta name="description" content="Build a desktop app in Rust, compile it to a WebAssembly component.">')
+        file = self.page("docs/porting.html", "Porting", head='<meta name="description" content="Make an app once and send it to anyone. The guides for building, running and sharing Krate apps, and the full API.">')
         seo.finalize(self.root)
         description = seo.Page(file.read_text()).descriptions[0]
         self.assertIn("Porting", description)
         self.assertNotIn("navigation", description)
         self.assertNotIn("Build a desktop", description)
 
-    def test_seven_editorial_descriptions_are_unique_and_page_specific(self):
+    def test_editorial_descriptions_are_unique_and_page_specific(self):
         descriptions = seo.EDITORIAL_DESCRIPTIONS
-        self.assertEqual(len(descriptions), 7)
-        self.assertEqual(len(set(descriptions.values())), 7)
+        self.assertEqual(len(descriptions), 4)
+        self.assertEqual(len(set(descriptions.values())), 4)
         for path, description in descriptions.items():
             with self.subTest(path=path):
                 self.assertGreaterEqual(len(description), 100)
@@ -125,12 +124,8 @@ class SeoTests(unittest.TestCase):
         seo.finalize(self.root)
         self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob("*.html")})
 
-    def test_historical_summaries_do_not_reframe_current_quickstart_as_archive(self):
+    def test_quickstart_summary_is_about_starting(self):
         descriptions = seo.EDITORIAL_DESCRIPTIONS
-        self.assertIn("Historical product framing", descriptions[
-            "/docs/blog/0008-make-a-desktop-app-without-being-a-programmer.html"])
-        self.assertIn("notes-v0.1.0", descriptions["/docs/try-krate-notes.html"])
-        self.assertIn("Phase 2 design record", descriptions["/docs/phases/phase-2.html"])
         self.assertIn("Install Krate", descriptions["/docs/quickstart.html"])
         self.assertNotIn("Historical", descriptions["/docs/quickstart.html"])
 

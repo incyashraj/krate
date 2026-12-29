@@ -13,7 +13,7 @@
    Google Analytics records the whole address. */
 (() => {
   const ID = 'GTM-PG9Q3H8C', KEY = 'krate-measure';
-  const PAGES = ['/', '/about/', '/answers/', '/claude/', '/cloud/', '/download/', '/facts/', '/faq/', '/publish/', '/progress/', '/reports/', '/security/', '/studio/'];
+  const PAGES = ['/', '/about/', '/answers/', '/claude/', '/cloud/', '/download/', '/facts/', '/faq/', '/publish/', '/reports/', '/security/', '/studio/'];
   const CAMPAIGN = /^(utm_[a-z_]+|gclid|gbraid|wbraid|via|ref)$/;
 
   const path = location.pathname.replace(/index\.html$/, '');

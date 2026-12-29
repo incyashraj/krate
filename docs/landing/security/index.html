@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="How Krate runs an app: what a .krate can and cannot do, how it is checked, how apps are kept apart, what the network allows, what is stored and what Krate's hub sees. Written from the source code." />
+  <meta name="description" content="How Krate runs an app: what a .krate can and cannot do, how it is checked, how apps are kept apart, what the network allows, what is stored and what Krate's hub sees. " />
   <link rel="canonical" href="https://krate.tech/security/" />
   <meta property="og:title" content="Krate: security model" />
   <meta property="og:description" content="How Krate runs an app: what a .krate can and cannot do, how it is checked, how apps are kept apart, what the network allows, what is stored and what Krate's hub sees." />
@@ -42,7 +42,7 @@
     <a class="mi" href="/docs/" data-set="docs">Docs</a>
     <a class="mi" href="/download/">Download</a>
     <div class="drawer" id="drawer" role="menu">
-      <div class="set" data-set="product"><a href="/">Overview</a><a href="/reports/">Measurements</a><a href="/progress/">Progress</a><a href="/faq/">Questions</a><a href="https://github.com/incyashraj/krate/releases" target="_blank" rel="noopener">Changelog <span class="ext">↗</span></a></div>
+      <div class="set" data-set="product"><a href="/">Overview</a><a href="/reports/">Measurements</a><a href="/docs/roadmap.html">Roadmap</a><a href="/faq/">Questions</a><a href="https://github.com/incyashraj/krate/releases" target="_blank" rel="noopener">Changelog <span class="ext">↗</span></a></div>
       <div class="set" data-set="studio"><a href="/studio/">Krate Studio</a><a href="/app/">Make an app in your browser</a><a href="/download/">Download Studio</a></div>
       <div class="set" data-set="apps"><a href="/cloud/">Apps</a><a href="/open/">Received an app?</a><a href="/publish/">Publish an app</a><a href="/docs/organisations.html">For teams</a></div>
       <div class="set" data-set="docs"><a href="/docs/">Docs</a><a href="/docs/quickstart.html">Quickstart</a><a href="/docs/pages/make-an-app-with-ai.html">Make an app with AI</a><a href="https://github.com/incyashraj/krate" target="_blank" rel="noopener">GitHub <span class="ext">↗</span></a><a href="https://discord.gg/XaEegAxDCb" target="_blank" rel="noopener">Discord <span class="ext">↗</span></a></div>
@@ -62,10 +62,9 @@
 
 <main>
 <section class="ph sm l wrap">
-  <span class="eye">Security</span>
   <h1>How Krate keeps an app inside its limits.</h1>
-  <p class="lede">For the security team deciding whether Krate may run on your computers. Every line is written from the source code, which is public, so each one can be checked.</p>
-  <span class="updated">Last updated 2026-11-07</span>
+  <p class="lede">For the security team deciding whether Krate may run on your computers. Krate's source code is public, so you can check any line here against it.</p>
+  <span class="updated">Last updated 2026-12-29</span>
 </section>
 
 <div class="wrap doc lg">
@@ -118,6 +117,10 @@
     runs and decides. A call to anything the manifest did not declare is
     refused even if it was granted, and anything declared but not granted is
     refused.</p>
+    <p>Krate controls what an app can reach. What an app does with access you
+    gave it is up to its maker, so allow only what that app needs. The
+    <a href="/docs/threat-model.html">threat model</a> says what Krate defends
+    against and what it leaves to you.</p>
     <p>An answer is remembered only for a signed app, under its publisher's
     key, and a newer release reuses it only for the same or a narrower list:
     a wider request is asked again. An unsigned app is asked every time it
@@ -199,7 +202,8 @@
     count came from a home or a cloud network. Off with <code>krate telemetry off</code>,
     <code>KRATE_NO_USAGE=1</code> or <code>DO_NOT_TRACK=1</code>.</p>
     <p><strong>Only when someone asks.</strong> Publishing uploads the app.
-    Signing in with GitHub asks only to read the person's profile. An organisation's private app checks in with the hub, by the
+    Signing in reads only the person's name, email and picture; with
+    GitHub, only their public profile. An organisation's private app checks in with the hub, by the
     app's fingerprint and the person's sign-in, to confirm the person may
     still open it; it can then work offline for a time the organisation sets,
     30 days at most. Krate sends no crash reports: a support report is

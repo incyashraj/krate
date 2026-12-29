@@ -20,7 +20,7 @@
 <link rel="icon" href="/krate-favicon.png">
 <meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#08080a" media="(prefers-color-scheme: dark)">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "@id": "https://krate.tech/tauri-alternatives.html#webpage", "url": "https://krate.tech/tauri-alternatives.html", "name": "Tauri alternatives in 2026, compared by what you ship", "description": "Tauri alternatives in 2026: Krate ships one .krate file for every desktop and a link for every browser; Electron, Wails and Flutter ship a build per OS.", "inLanguage": "en", "isPartOf": {"@type": "WebSite", "@id": "https://krate.tech/#website", "name": "Krate", "url": "https://krate.tech/"}, "publisher": {"@type": "Organization", "@id": "https://krate.tech/#organization", "name": "Krate Labs", "url": "https://krate.tech/"}, "about": {"@type": "SoftwareApplication", "@id": "https://krate.tech/#runtime", "name": "Krate", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux"}, "dateModified": "2026-10-27", "mainEntity": [{"@type": "Question", "name": "Can I reuse my Tauri Rust code in Krate?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, logic that builds for WebAssembly usually carries over. Calls into the operating system and the WebView interface move to Krate's interfaces, and krate port (beta) reports what each part takes."}}, {"@type": "Question", "name": "Does Krate use a WebView?", "acceptedAnswer": {"@type": "Answer", "text": "No. The Krate runtime draws the app's window itself, so your app does not render through three different browser engines."}}, {"@type": "Question", "name": "Do the Tauri alternatives support phones?", "acceptedAnswer": {"@type": "Answer", "text": "Flutter does, and Wails v3 has experimental mobile support; Electron does not. Krate opens the same file from a link in any phone browser, with nothing to install."}}, {"@type": "Question", "name": "What do people install to open a Krate app?", "acceptedAnswer": {"@type": "Answer", "text": "Nothing, to open a link. To run apps natively, the Krate runtime, once for their system; after that every .krate opens from the file and shows what it asks for first."}}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "@id": "https://krate.tech/tauri-alternatives.html#webpage", "url": "https://krate.tech/tauri-alternatives.html", "name": "Tauri alternatives in 2026, compared by what you ship", "description": "Tauri alternatives in 2026: Krate ships one .krate file for every desktop and a link for every browser; Electron, Wails and Flutter ship a build per OS.", "inLanguage": "en", "isPartOf": {"@type": "WebSite", "@id": "https://krate.tech/#website", "name": "Krate", "url": "https://krate.tech/"}, "publisher": {"@type": "Organization", "@id": "https://krate.tech/#organization", "name": "Krate Labs", "url": "https://krate.tech/"}, "about": {"@type": "SoftwareApplication", "@id": "https://krate.tech/#runtime", "name": "Krate", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux"}, "dateModified": "2026-12-29", "mainEntity": [{"@type": "Question", "name": "Can I reuse my Tauri Rust code in Krate?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, logic that builds for WebAssembly usually carries over. Calls into the operating system and the WebView interface move to Krate's interfaces, and krate port reports what each part takes."}}, {"@type": "Question", "name": "Does Krate use a WebView?", "acceptedAnswer": {"@type": "Answer", "text": "No. The Krate runtime draws the app's window itself, so your app does not render through three different browser engines."}}, {"@type": "Question", "name": "Do the Tauri alternatives support phones?", "acceptedAnswer": {"@type": "Answer", "text": "Flutter does, and Wails v3 has experimental mobile support; Electron does not. Krate opens the same file from a link in any phone browser, with nothing to install."}}, {"@type": "Question", "name": "What do people install to open a Krate app?", "acceptedAnswer": {"@type": "Answer", "text": "Nothing, to open a link. To run apps natively, the Krate runtime, once for their system; after that every .krate opens from the file and shows what it asks for first."}}]}</script>
 <script>(() => { const d = document.documentElement; d.classList.add('js'); let t = null; try { t = localStorage.getItem('krate-theme'); } catch (e) {} if (t !== 'light' && t !== 'dark') t = null; d.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); })();</script>
 <link rel="preload" href="/fonts/geist-var-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/kit/site.css">
@@ -89,7 +89,7 @@
     <a class="mi" href="/docs/" data-set="docs">Docs</a>
     <a class="mi" href="/download/">Download</a>
     <div class="drawer" id="drawer" role="menu">
-      <div class="set" data-set="product"><a href="/">Overview</a><a href="/reports/">Measurements</a><a href="/progress/">Progress</a><a href="/faq/">Questions</a><a href="https://github.com/incyashraj/krate/releases" target="_blank" rel="noopener">Changelog <span class="ext">↗</span></a></div>
+      <div class="set" data-set="product"><a href="/">Overview</a><a href="/reports/">Measurements</a><a href="/docs/roadmap.html">Roadmap</a><a href="/faq/">Questions</a><a href="https://github.com/incyashraj/krate/releases" target="_blank" rel="noopener">Changelog <span class="ext">↗</span></a></div>
       <div class="set" data-set="studio"><a href="/studio/">Krate Studio</a><a href="/app/">Make an app in your browser</a><a href="/download/">Download Studio</a></div>
       <div class="set" data-set="apps"><a href="/cloud/">Apps</a><a href="/open/">Received an app?</a><a href="/publish/">Publish an app</a><a href="/docs/organisations.html">For teams</a></div>
       <div class="set" data-set="docs"><a href="/docs/">Docs</a><a href="/docs/quickstart.html">Quickstart</a><a href="/docs/pages/make-an-app-with-ai.html">Make an app with AI</a><a href="https://github.com/incyashraj/krate" target="_blank" rel="noopener">GitHub <span class="ext">↗</span></a><a href="https://discord.gg/XaEegAxDCb" target="_blank" rel="noopener">Discord <span class="ext">↗</span></a></div>
@@ -109,10 +109,9 @@
 
 <main id="main">
 <section class="ph sm l art wrap">
-  <span class="eye">Answer</span>
   <h1>Tauri alternatives in 2026, compared by what you ship</h1>
   <p class="lede">If you like Tauri's small apps but want to stop building, signing and hosting a bundle for each operating system, Krate ships one <code>.krate</code> file that runs natively on every desktop and opens from a link in any browser, phones included. Electron, Wails and Flutter are the other common choices, each with a build per OS.</p>
-  <p class="meta">Reviewed <time datetime="2026-10-27">27 October 2026</time> against Krate 0.5.4. 2 min read</p>
+  <p class="meta">Reviewed <time datetime="2026-12-29">29 December 2026</time> against Krate 0.6.3. 2 min read</p>
   <nav class="acts answer-actions" aria-label="Choose your next step">
     <a class="btn dark" href="#side-by-side">See the table <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></a>
     <a class="btn ghost" href="/krate-vs-tauri.html">Krate vs Tauri in detail</a>
@@ -159,12 +158,12 @@
 <p>Both are Rust. What changes is where the app runs and what you hand people. A Krate app is a WebAssembly component that calls Krate's interfaces for its window, drawing, files, network and storage. The Krate runtime runs the same file natively on every desktop and checks protected calls against what the person granted, and a link opens the same app in any browser.</p>
 <p>There is no WebView, so the interface is written against Krate's interfaces, by hand or by Krate Studio's AI. Rust logic that builds for WebAssembly comes with you. Start with a scan that reads your project without building or running it:</p>
 <pre class="answer-cmd" tabindex="0" aria-label="Command example">krate port ./my-tauri-app</pre>
-<p>It lists what maps cleanly and what needs a permission. <code>krate port</code> is in beta, and the <a href="/docs/porting.html">porting guide</a> covers the rest.</p>
+<p>It lists what maps cleanly and what needs a permission. The <a href="/docs/porting.html">porting guide</a> covers the rest.</p>
       </section>
     <section id="questions">
       <h2>Questions</h2>
       <h3>Can I reuse my Tauri Rust code in Krate?</h3>
-<p>Yes, logic that builds for WebAssembly usually carries over. Calls into the operating system and the WebView interface move to Krate's interfaces, and <code>krate port</code> (beta) reports what each part takes.</p>
+<p>Yes, logic that builds for WebAssembly usually carries over. Calls into the operating system and the WebView interface move to Krate's interfaces, and <code>krate port</code> reports what each part takes.</p>
       <h3>Does Krate use a WebView?</h3>
 <p>No. The Krate runtime draws the app's window itself, so your app does not render through three different browser engines.</p>
       <h3>Do the Tauri alternatives support phones?</h3>
@@ -185,7 +184,7 @@
         <li><a href="/krate-vs-tauri.html">Krate vs Tauri: one file for every desktop and every browser</a></li>
         <li><a href="/desktop-app-or-web-app.html">Desktop app or web app? Ship one file that is both</a></li>
         <li><a href="/desktop-app-code-signing.html">Ship a desktop app without code signing for every OS</a></li>
-        <li><a href="/desktop-app-shipping-faq.html">Shipping a desktop app in 2026: questions and straight answers</a></li>
+        <li><a href="/desktop-app-shipping-faq.html">Shipping a desktop app in 2026: questions and answers</a></li>
         <li><a href="/electron-alternatives.html">6 Electron alternatives in 2026, compared side by side</a></li>
         <li><a href="/cross-platform-desktop-app-frameworks.html">Cross-platform desktop app frameworks in 2026, compared by what you ship</a></li>
         <li><a href="/claude-app-phone-and-computer.html">Can Claude make an app that runs on my phone and computer?</a></li>

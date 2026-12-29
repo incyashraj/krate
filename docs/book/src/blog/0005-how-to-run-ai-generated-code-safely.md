@@ -5,10 +5,9 @@
 An AI writes you a script. It is four hundred lines. You did not read it, and
 you are not going to.
 
-This is now the normal case, and the honest advice people give -- "always
-review AI-generated code" -- is advice almost nobody follows for a small tool
-they asked for in one sentence. Worth taking seriously instead: what protects
-you when review does not happen?
+This is now the normal case. People say "always review AI-generated code", and
+almost nobody does it for a small tool they asked for in one sentence. So what
+protects you when nobody reads it?
 
 ## Why "trust the author" stopped working
 
@@ -52,9 +51,9 @@ io.stdout                     Report article counts for automated checks
 net.connect:hnrss.org:443     Live open-source headlines via HN RSS
 ```
 
-Four things, one of them a specific host on a specific port. That app cannot
-read your documents. Not "should not" -- cannot. There is no filesystem handle
-in its world to read them with.
+Three things, one of them a specific host on a specific port. That app cannot
+read your documents. There is no filesystem handle in its world to read them
+with.
 
 This is checkable before you run anything. The declaration ships inside the
 file, so you can inspect it without executing a single instruction.
@@ -81,8 +80,8 @@ runtime hands it, and the runtime hands it exactly what you approved.
 
 The permission list is shown before anything runs, in the app's own plain
 words. Anything the app did not ask for is unreachable rather than discouraged.
-And it is one file, so inspecting what an app wants is `krate run app.krate
---dump-caps` -- which reads the declaration without executing anything.
+And it is one file, so inspecting what an app wants is `krate inspect
+app.krate` -- which reads the declaration without executing anything.
 
-None of this makes reading the code pointless. It makes not reading it
-survivable, which is the situation almost everyone is actually in.
+Reading the code is still a good idea. With this, you're covered on the days
+you don't.

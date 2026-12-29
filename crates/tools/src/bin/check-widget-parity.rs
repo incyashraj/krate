@@ -170,20 +170,15 @@ impl Report {
 
         out.push_str("# Widget parity\n\n");
         out.push_str(
-            "Generated from the code that renders, not written by hand. Run\n\
-             `cargo run -p krate-tools --bin check-widget-parity -- --write` to refresh it.\n\n",
+            "Which widgets draw on which system. A tool writes this page from the drawing\n\
+             code, so it always matches:\n\
+             `cargo run -p krate-tools --bin check-widget-parity -- --write`.\n\n",
         );
         out.push_str(&format!(
-            "**{} of {} declared widgets work on all three systems.**\n\n",
+            "**{} of {} widgets work on all three systems.**\n\n",
             everywhere.len(),
             self.declared.len()
         ));
-        out.push_str(
-            "A widget that renders on one system and not another is the failure this\n\
-             table exists to make visible: an app built on the machine that supports it\n\
-             will not work when it is shared with someone on another.\n\n",
-        );
-
         out.push_str("| Widget | macOS | Windows | Linux | Everywhere |\n");
         out.push_str("| --- | --- | --- | --- | --- |\n");
         for widget in &self.declared {

@@ -1,13 +1,10 @@
 # Widget parity
 
-Generated from the code that renders, not written by hand. Run
-`cargo run -p krate-tools --bin check-widget-parity -- --write` to refresh it.
+Which widgets draw on which system. A tool writes this page from the drawing
+code, so it always matches:
+`cargo run -p krate-tools --bin check-widget-parity -- --write`.
 
-**17 of 17 declared widgets work on all three systems.**
-
-A widget that renders on one system and not another is the failure this
-table exists to make visible: an app built on the machine that supports it
-will not work when it is shared with someone on another.
+**17 of 17 widgets work on all three systems.**
 
 | Widget | macOS | Windows | Linux | Everywhere |
 | --- | --- | --- | --- | --- |

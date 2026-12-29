@@ -1,88 +1,45 @@
-# Go SDK
+# Go SDK (early)
 
-> **Not ready to ship an app with.** There are no UI bindings here, so you
-> cannot open a window from this SDK today. Rust is the main language
-> for apps with windows. See [What Krate can do](../limits.md).
+The Go SDK is a preview of what writing Krate apps in Go will look like. It has
+packages for `io`, `fs`, `net`, `time` and `locale`, and three example programs.
+You can read it and try the API today. Go programs do not run on Krate yet,
+because the TinyGo compiler still adds `wasi:*` imports that Krate refuses.
 
-The Go SDK is now started at `packages/sdk-go`. This is the first Go/TinyGo
-shape for Phase 2, not the final component proof.
+To ship an app now, use the [Rust SDK](rust-sdk.md). C and C++ run too.
 
-## Current Status
-
-What exists now:
-
-- A Go module at `packages/sdk-go`.
-- Public packages for `io`, `fs`, `net`, `time`, and `locale`.
-- Example source files for Go clock, cat, and curl-style CLI apps.
-- A dependency-free shape check that guards the package layout.
-
-What still needs proof:
-
-- Install Go and TinyGo.
-- Generate or wire WIT bindings behind the public helpers.
-- Build a real Go component.
-- Run that component through `krate run`.
-- Add fixture-backed tests like the Rust samples.
-
-## Example
+## What the code looks like
 
 ```go
 package main
 
 import (
-    l36io "github.com/incyashraj/krate/packages/sdk-go/krate/io"
-    l36net "github.com/incyashraj/krate/packages/sdk-go/krate/net"
+    krateio "github.com/incyashraj/krate/packages/sdk-go/krate/io"
+    kratenet "github.com/incyashraj/krate/packages/sdk-go/krate/net"
 )
 
 func main() {
-    args := l36io.Args()
+    args := krateio.Args()
     if len(args) == 0 {
-        _ = l36io.Eprintln("usage: krate-go-curl <url>")
+        _ = krateio.Eprintln("usage: fetch <url>")
         return
     }
 
-    body, err := l36net.GetText(args[0])
+    body, err := kratenet.GetText(args[0])
     if err != nil {
-        _ = l36io.Eprintln(err.Error())
+        _ = krateio.Eprintln(err.Error())
         return
     }
 
-    _ = l36io.Print(body)
+    _ = krateio.Print(body)
 }
 ```
 
-The longer examples live here:
+The SDK and its examples are in
+[`packages/sdk-go`](https://github.com/incyashraj/krate/tree/main/packages/sdk-go).
 
-- `packages/sdk-go/examples/krate-clock/main.go`
-- `packages/sdk-go/examples/krate-cat/main.go`
-- `packages/sdk-go/examples/krate-curl/main.go`
+## Help finish it
 
-## Tooling
-
-Run:
-
-```bash
-krate doctor
-```
-
-For this track, these lines should be present:
-
-```text
-tinygo          ...
-go              ...
-```
-
-If either is missing, the Go runtime proof is blocked. The rest of Krate can
-continue without them.
-
-## Current Check
-
-The normal CI path runs a small package shape check:
-
-```bash
-node packages/sdk-go/scripts/check-shape.mjs
-```
-
-This does not compile a component. It catches simple mistakes such as missing
-helper packages, wrong module path, accidental `wasi:*` imports, or missing
-public helper names.
+What is left is replacing TinyGo's `wasi:*` calls with Krate's own interfaces.
+[Try the build](first-go-cli.md) to see where it stands, and say hello in
+[Discussions](https://github.com/incyashraj/krate/discussions) if you want to
+take it on.
