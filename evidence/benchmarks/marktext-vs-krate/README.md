@@ -101,7 +101,8 @@ Before quoting a result publicly:
 - [ ] Raw outputs are committed with the analysis.
 - [ ] Any rejected sample remains visible with a rejection reason.
 - [ ] The shared Krate Studio/runtime size is disclosed beside per-app size.
-- [ ] The comparison is described as equivalent workload, not feature parity.
+- [ ] The comparison says what was built: the same app, rebuilt in Krate to the
+      same spec, doing the same work on the same document.
 - [ ] A second person reproduces the run on a different Apple-silicon Mac.
 
 ## Independent reproduction
