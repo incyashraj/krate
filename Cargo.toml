@@ -136,3 +136,7 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.adler2]
 opt-level = 3
+
+# The video decoder: unoptimised it cannot keep twice the speed (K-1613).
+[profile.dev.package.openh264-sys2]
+opt-level = 3

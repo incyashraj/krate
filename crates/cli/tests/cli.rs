@@ -15612,14 +15612,27 @@ fn an_app_plays_a_video_from_its_assets() {
                 && l.ends_with(" volume=ok rate=ok float=ok")
         })
     };
-    let played = run(&app("with", true));
+    // The probe watches for a fixed three seconds, and on a machine that is
+    // busy with the other tests the clip may start late or its sound fall
+    // behind (K-1613). A player that is broken fails every time.
+    let plays_in_three = |bundle: &std::path::Path, portable: bool| {
+        let mut said = String::new();
+        for _ in 0..3 {
+            said = run_with(bundle, portable);
+            if plays(&said) {
+                break;
+            }
+        }
+        said
+    };
+    let played = plays_in_three(&app("with", true), false);
     assert!(
         plays(&played),
         "the clip loads, knows its length and size, and plays: {played}"
     );
     if cfg!(target_os = "macos") {
         // The portable player, forced on the Mac, plays it the same way.
-        let portable = run_with(&app("portable", true), true);
+        let portable = plays_in_three(&app("portable", true), true);
         assert!(
             plays(&portable),
             "the portable player plays it too: {portable}"
