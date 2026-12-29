@@ -73,6 +73,7 @@ ANSWER_CSS = """<style>
 .answer-table tbody th { text-align: left; vertical-align: top; padding: 13px 14px; border-bottom: 1px solid var(--line); font-weight: 500; color: var(--ink); line-height: 1.5; }
 .answer-table td { padding: 13px 14px; border-bottom: 1px solid var(--line); color: var(--ink-2); vertical-align: top; line-height: 1.5; }
 .answer-table tbody tr:last-child > * { border-bottom: 0; }
+.answer-table-wrap + p { margin-top: 22px; }
 /* the two shipping workflows, side by side */
 .prose .shipping-flow { margin-top: 26px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .prose .shipping-flow figcaption { grid-column: 1 / -1; font-size: 13.5px; line-height: 1.55; color: var(--ink-3); }
@@ -91,6 +92,14 @@ ANSWER_CSS = """<style>
 .band p a { color: var(--accent); }
 @media (max-width: 680px) {
   .art-body { padding-top: 44px; }
+  .answer-table.stack { min-width: 0; }
+  .answer-table.stack thead { display: none; }
+  .answer-table.stack :is(caption, tbody, tr, th, td) { display: block; }
+  .answer-table.stack tr { padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .answer-table.stack tbody tr:last-child { border-bottom: 0; }
+  .answer-table.stack tbody :is(th, td) { padding: 3px 14px; border-bottom: 0; }
+  .answer-table.stack tbody th { font-size: 16px; }
+  .answer-table.stack td::before { content: attr(data-col); display: block; margin-top: 6px; font-size: 12.5px; color: var(--ink-3); }
   .prose .shipping-flow { grid-template-columns: 1fr; }
   .prose pre.answer-cmd { font-size: 12.5px; }
   .ph.art .acts, .band.st .acts { flex-direction: column; align-items: stretch; width: 100%; }
@@ -346,6 +355,20 @@ MDN_FSA = "https://developer.mozilla.org/en-US/docs/Web/API/Window/showOpenFileP
 # REVIEWED_VERSION. Competitor facts keep the date they were read, in each
 # table's caption.
 REVIEWED = "2026-12-29"
+AP_TESTFLIGHT = "https://developer.apple.com/testflight/"
+AP_PROGRAM = "https://developer.apple.com/programs/"
+AP_OPEN = "https://support.apple.com/en-us/102445"
+AP_SANDBOX = "https://developer.apple.com/documentation/security/app-sandbox"
+AN_LIMITED = "https://developer.android.com/developer-verification/guides/limited-distribution"
+AN_VERIFY = "https://developer.android.com/developer-verification"
+NETLIFY_DROP = "https://docs.netlify.com/site-deploys/create-deploys/"
+VERCEL_HOBBY = "https://vercel.com/docs/plans/hobby"
+MS_SANDBOX = "https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/"
+UTM = "https://getutm.app/"
+COSMO = "https://justine.lol/cosmopolitan/"
+HACKADAY_SNAKE = "https://hackaday.com/2026/01/15/windows-linux-browser-same-executable"
+APPIMAGE = "https://docs.appimage.org/introduction/index.html"
+CLAUDE_ARTIFACT = "https://support.claude.com/en/articles/9547008-share-artifacts"
 
 THREE_OS_REPLAY = f"""<p>Before each release, the same ten <code>.krate</code> files run on a Mac, a Windows PC and Ubuntu. For 0.6.3, all ten passed on each: <a href="{E3}macos.tsv">Mac</a>, <a href="{E3}windows.tsv">Windows</a>, <a href="{E3}ubuntu.tsv">Ubuntu</a>. Krate itself is published for Apple silicon and Intel Macs, x64 and ARM64 Windows, and x86_64 and arm64 Linux.</p>"""
 
@@ -361,8 +384,12 @@ LINK_OPENS = "it opens in any modern browser, phones included, with nothing to i
 
 def comparison_table(caption, label, head, rows, wide=False):
     h = "".join(f'<th scope="col">{c}</th>' for c in head)
-    body = "\n".join("<tr>" + f'<th scope="row">{r[0]}</th>' + "".join(f"<td>{c}</td>" for c in r[1:]) + "</tr>" for r in rows)
-    table = "answer-table wide" if wide else "answer-table"
+    # Three columns stack on a phone, each cell under its own column name; a
+    # wider table keeps its columns and scrolls sideways.
+    stack = len(head) == 3
+    cell = (lambda i, c: f'<td data-col="{head[i]}">{c}</td>') if stack else (lambda i, c: f"<td>{c}</td>")
+    body = "\n".join("<tr>" + f'<th scope="row">{r[0]}</th>' + "".join(cell(i, c) for i, c in enumerate(r[1:], 1)) + "</tr>" for r in rows)
+    table = "answer-table" + (" stack" if stack else " wide" if wide else "")
     return (f'<div class="answer-table-wrap" role="region" aria-label="{label}" tabindex="0"><table class="{table}">\n'
             f"<caption>{caption}</caption>\n<thead><tr>{h}</tr></thead>\n<tbody>\n{body}\n</tbody></table></div>")
 
@@ -370,11 +397,11 @@ def comparison_table(caption, label, head, rows, wide=False):
 PAGES = [
     {
         "slug": "portable-desktop-app-format.html",
-        "title": "The .krate format: one app file for every screen | Krate",
-        "description": "One .krate file runs natively on macOS, Windows and Linux and opens from a link in any browser, phones included, with nothing to install.",
-        "h1": "The .krate format: one app file for every screen",
+        "title": "Single-file apps that run on Mac, Windows and Linux | Krate",
+        "description": "One app file for Mac, Windows, Linux and the browser. How .krate works, next to Cosmopolitan's portable executables, AppImage and a single HTML file.",
+        "h1": "The .krate format: one app file for Mac, Windows, Linux and the browser",
         "lead": f"A <code>.krate</code> is one small app file for every screen: the same bytes run natively on macOS, Windows and Linux, and sent as a link, {LINK_OPENS}. The app starts with no access to your files or the network and asks before it touches either.",
-        "reviewed": REVIEWED,
+        "reviewed": "2026-12-30",
         "faq": [
             ("What does the person opening a .krate need?", "<p>Nothing, to open a link: the app runs in any modern browser, phones included, with no account. To run it natively, the Krate runtime, installed once. They never need Rust, your source or your build tools.</p>"),
             ("Can a .krate file run on a phone?", "<p>Yes. Send it as a link and it opens in the phone's browser, with nothing to install and no account.</p>"),
@@ -386,6 +413,15 @@ PAGES = [
         "sections": [
             ("One file, every screen", f"""<p>You build the app once and get one <code>.krate</code> file. Send it as a link and {LINK_OPENS}. On Mac, Windows and Linux, the Krate runtime runs the same file natively, as a real window with no browser or WebView inside. The runtime is installed once and every Krate app after that is just a file.</p>
 <p>There is no build per operating system, no build per processor and no package per platform to sign. Krate does the per-platform work in its runtimes, once, for every app. See <a href="/desktop-app-distribution.html">how that compares with Electron and Tauri</a>.</p>"""),
+            ("Single-file app formats, compared", comparison_table(
+                "What one file runs on, checked on 30 December 2026", "Single-file app formats",
+                ["Format", "One file runs on", "Made for"],
+                [("<code>.krate</code>", "Mac, Windows and Linux in its own window, and any modern browser from a link, phones included", "Apps with a window, graphics, sound and their own data. Written in Rust, C or C++, or by AI from a description"),
+                 (f'Actually Portable Executable, from <a href="{COSMO}">Cosmopolitan</a>', "Linux, Mac, Windows, FreeBSD, OpenBSD and NetBSD", "C and C++ programs, mostly command line tools and small servers"),
+                 (f'<a href="{HACKADAY_SNAKE}">A polyglot executable</a>', "Windows, Linux and a browser", "A 13K snake game, with a version for each system joined into one file"),
+                 (f'<a href="{APPIMAGE}">AppImage</a>', "Most Linux distributions", "Linux desktop apps"),
+                 ("One HTML file", "Any browser", "Small pages and tools")]) + """
+<p>With a <code>.krate</code>, the Krate runtime does the part that differs on each system. That is why the app inside is one program instead of several joined together. <a href="/docs/blog/0008-one-app-file-for-every-computer-and-the-browser.html">How we got one file to behave the same everywhere</a>.</p>"""),
             ("Try one file on all three systems", f"""<p>Install <a href="/docs/quickstart.html#get-krate">Krate</a> and run this on a Mac, a Windows PC or Linux:</p>
 <pre class="answer-cmd">krate run hub.krate.tech/a/v5bb680ba590</pre>
 <p>It is Long Light, a 3D hang gliding game in one file under 1 MB. The same file opens <a href="{LONG_LIGHT}">in your browser</a>, and its <a href="https://github.com/incyashraj/krate/tree/main/apps/krate-longlight">source</a> is there to read.</p>
@@ -398,12 +434,14 @@ PAGES = [
     },
     {
         "slug": "share-an-app-made-with-ai.html",
-        "title": "Share an app made with AI as one link | Krate",
-        "description": "Describe an app and Krate Studio makes it. Send it as a link and it opens in any browser, phones included, with nothing to install and no account.",
-        "h1": "Share an app made with AI as one link",
-        "lead": f"Describe your app in Krate Studio, then send it as a link: {LINK_OPENS}. On Mac, Windows and Linux the same <code>.krate</code> file also runs natively, and every app shows what it asks for before it opens.",
-        "reviewed": REVIEWED,
+        "title": "How to share an app you made with AI: send one link | Krate",
+        "description": "How to send an app you made with AI to a friend without an app store: a link, web hosting, TestFlight, an APK or an installer, compared by what each one takes.",
+        "h1": "How to share an app you made with AI",
+        "lead": f"Send it as a link your friend can tap, with no app store and no installer. Make the app in Krate Studio, publish it, and {LINK_OPENS}. On Mac, Windows and Linux the same <code>.krate</code> file also runs natively, and every app shows what it asks for before it opens.",
+        "reviewed": "2026-12-30",
         "faq": [
+            ("Can I put my app on someone's iPhone without the App Store?", f'<p>Yes. Send a Krate link and it opens in the browser on their iPhone. Apple\'s own way to share an app before it is in the App Store is <a href="{AP_TESTFLIGHT}">TestFlight</a>, which comes with the Apple Developer Program at <a href="{AP_PROGRAM}">$99 a year</a>.</p>'),
+            ("I already made a website with Lovable, Bolt or Claude Code. What now?", f'<p>You can host it: <a href="{NETLIFY_DROP}">Netlify Drop</a> takes a folder and gives you a link. To make it an app that also runs in its own window on Mac, Windows and Linux, open the project in Krate Studio and the AI brings it over.</p>'),
             ("Can I change the app after I send it?", "<p>Yes. Ask Studio for the change and publish the update: the link you already sent opens the new version, with everything people saved in it still there. Each version keeps its own link, and you can make an earlier one current again if a change goes wrong.</p>"),
             ("Does the person I send it to need my AI tool or an account?", "<p>No. A link opens in their browser with nothing to install and no account. You need a Krate account only to publish a link; opening one never needs one.</p>"),
             ("Which AI tools can make a .krate?", "<p>Krate Studio on your computer works with Claude, Codex, Gemini, Copilot or Grok. In the browser, Krate's own AI makes your first app.</p>"),
@@ -415,6 +453,16 @@ PAGES = [
                           ("Send a .krate you already have", "#send-it-as-a-link-or-a-file")],
         "entry_note": "Already have a <code>.krate</code> file? Jump to <a href=\"#send-it-as-a-link-or-a-file\">sending it</a>. Made a website or a script with another AI tool? <code>krate port</code> and the <a href=\"/docs/porting.html\">porting guide</a> bring it over.",
         "sections": [
+            ("Every way to send someone an app, compared", comparison_table(
+                "What each way takes, checked on 30 December 2026", "Ways to share an app",
+                ["Way", "What you need", "What your friend does"],
+                [("A Krate link", "A free Krate account. Works for an app you describe to the AI or one you bring over.", "Taps the link. The app opens in their browser, on a phone or a computer."),
+                 ("A web host", f'A website or web app, and a host such as <a href="{NETLIFY_DROP}">Netlify</a> or <a href="{VERCEL_HOBBY}">Vercel</a>.', "Opens the web address."),
+                 ("TestFlight, for iPhone", f'The <a href="{AP_PROGRAM}">Apple Developer Program</a>, $99 a year. Apple <a href="{AP_TESTFLIGHT}">reviews</a> the first build you send to people outside your team.', "Installs the TestFlight app, then yours."),
+                 ("An APK, for Android", f'An Android build. A free <a href="{AN_LIMITED}">limited account</a> covers up to 50 devices. Android\'s <a href="{AN_VERIFY}">developer verification</a> goes worldwide in 2027.', "Downloads the APK and installs it by hand."),
+                 ("An installer for each computer", "A build for Mac, one for Windows and one for Linux, with the Mac and Windows ones signed.", f'Runs the installer. If it isn\'t signed, <a href="{MS_SS}">Windows</a> says it protected the PC, and on a <a href="{AP_OPEN}">Mac</a> they allow it in System Settings.')],
+                wide=True) + """
+<p>If the app is something you made with AI for a friend, a customer or your team, the link is the short way: you publish it once and they tap it. Here's how to do that.</p>"""),
             ("Make it by describing it", """<p>Open <a href="/studio/">Krate Studio</a> on Mac, Windows or Linux, or <a href="/app/">in your browser</a>, and say what you want in plain words. The AI builds the app, checks it and packs it into one <code>.krate</code>. Then keep changing it by asking: a new button, a dark mode, a CSV export.</p>
 <p>Desktop Studio works with Claude, Codex, Gemini, Copilot or Grok. In the browser, Krate's own AI makes your first app. You do not need to know Rust; the AI writes it.</p>
 <p>Developers can do the same from the command line with their own AI agent:</p>
@@ -434,11 +482,11 @@ krate run repairs.krate --prompt</pre>
     },
     {
         "slug": "run-ai-generated-code-safely.html",
-        "title": "Run an AI-built app safely: see what it can touch | Krate",
-        "description": "A Krate app starts with no access to your files or the network. Before it opens, you see exactly what it asks for and decide.",
-        "h1": "Run an AI-built app safely: see what it can touch first",
-        "lead": "A Krate app starts with no access to your files or the network, and before it opens, from a link or from the file, you see exactly what it asks for and decide. An AI-built app reaches only what you allow: hosts it did not declare stay unreachable, and each app keeps its own storage.",
-        "reviewed": REVIEWED,
+        "title": "How to run an app you don't trust, or one AI made | Krate",
+        "description": "How to run an AI-made or unknown app safely: a virtual machine, Windows Sandbox, App Sandbox, or an app that asks before it touches your files.",
+        "h1": "How to run an AI-made app safely",
+        "lead": "Run it somewhere it can only reach what you allow. A Krate app starts with no access to your files or the network, and before it opens, from a link or from the file, you see exactly what it asks for and decide. An AI-built app reaches only what you allow: hosts it did not declare stay unreachable, and each app keeps its own storage.",
+        "reviewed": "2026-12-30",
         "faq": [
             ("Where does an app keep its data?", "<p>In storage of its own, kept per app, which it declares in its permission request. It gets no folder on your disk unless you grant one or pick a file for it.</p>"),
             ("What can a Krate app do without asking?", "<p>Open its window, draw, play sound, read the clock and language settings, and show a dialog. Files, the network, the camera, the microphone and its own storage must be declared and approved.</p>"),
@@ -450,6 +498,14 @@ krate run repairs.krate --prompt</pre>
         "entry_actions": [("Inspect an app's permissions", "#read-the-permission-request-before-it-runs"),
                           ("Install the runtime", "/docs/quickstart.html#get-krate")],
         "sections": [
+            ("Ways to run an app you don't trust, compared", comparison_table(
+                "What keeps the app away from your things, checked on 30 December 2026", "Ways to run an app safely",
+                ["Way", "What it does", "Works for"],
+                [("A Krate app", "Starts with no access to your files or the network. You see each thing it asks for and decide before it opens.", "Apps made for Krate, on Mac, Windows, Linux and in a browser"),
+                 ("A virtual machine", f'Runs a whole second computer inside yours. <a href="{UTM}">UTM</a> is a free one for the Mac.', "Any program that runs on the system you put in it"),
+                 (f'<a href="{MS_SANDBOX}">Windows Sandbox</a>', "Opens a clean Windows desktop and deletes everything in it when you close it. The network is on unless you turn it off.", "Windows programs, on the Pro, Enterprise and Education editions"),
+                 (f'<a href="{AP_SANDBOX}">App Sandbox</a> on a Mac', "Limits an app to what it requested. The app's developer turns it on, and the Mac App Store requires it.", "Mac apps built with it")]) + """
+<p>For an unknown program that already exists, use a virtual machine or Windows Sandbox. For an app you're about to have AI make, make it a Krate app and that protection comes with it, for you and for anyone you send it to.</p>"""),
             ("Read the permission request before it runs", """<p>Every Krate app lists what it wants in its manifest. You see that list before the app opens. From the command line you can read it without running anything:</p>
 <pre class="answer-cmd">krate inspect app.krate</pre>
 <p>If a document viewer wants to send data somewhere, you see that before a single line of it runs.</p>"""),
@@ -503,7 +559,7 @@ krate run repairs.krate --prompt</pre>
 </tbody></table></div>
 <p>Electron's <a href="https://www.electronjs.org/docs/latest/tutorial/distribution-overview">distribution guide</a> covers packaging, signing, publishing and updates; its <a href="https://www.electronjs.org/docs/latest/tutorial/process-model">process model</a> explains Chromium and Node. Tauri documents <a href="https://tauri.app/distribute/">platform-specific distribution</a> and its <a href="https://tauri.app/concept/architecture/">WebView/Rust architecture</a>. Tauri does not bundle Chromium like Electron.</p>"""),
             ("Can I send exactly the same file to all three systems?", """<p>Yes, with Krate. Build once and send the same .krate file to Mac, Windows and Linux users, or publish it and send one link. There is no separate application build per OS.</p>
-<p>Try <a href="/docs/quickstart.html#open-an-app">the Chart example</a>. It opens with one command, and its <a href="/portable-desktop-app-format.html#try-one-file-on-all-three-systems">source is public</a>.</p>"""),
+<p>Try <a href="/docs/quickstart.html#open-an-app">Long Light</a>, a 3D hang gliding game. It opens with one command, and its <a href="/portable-desktop-app-format.html#try-one-file-on-all-three-systems">source is public</a>.</p>"""),
             ("Smaller, measured", MEASURED),
             ("Bring your project over", """<p>Run <code>krate port ./my-project</code> to see how your app maps to Krate's interfaces, or open the project in Krate Studio and let the AI bring it over. Electron apps go from hundreds of megabytes to one small file. The <a href="/docs/porting.html">porting guide</a> walks through it.</p>"""),
             ("What happens when the app changes?", """<p>Build the next .krate and publish it or send it. There is no app store in the way and no build per OS to redo. Runtime updates arrive separately, so your app stays one small file.</p>"""),
@@ -889,9 +945,9 @@ ADD_CONNECTOR = f"""<ol>
 PAGES += [
     {
         "slug": "claude-app-phone-and-computer.html",
-        "title": "Can Claude make an app for my phone and computer? | Krate",
-        "description": "Yes. Add the Krate connector to Claude and ask for an app. You get a link that opens it in any browser, phones included, and it runs natively on Mac, Windows and Linux.",
-        "h1": "Can Claude make an app that runs on my phone and computer?",
+        "title": "Can Claude build a desktop app with a link? Yes | Krate",
+        "description": "Yes. Add the Krate connector and ask in the chat. You get a desktop app for Mac, Windows and Linux, and a link that opens it on any phone.",
+        "h1": "Can Claude build a desktop app from a chat and give me a link to share?",
         "lead": f"Yes. Add the Krate connector to Claude, ask for the app in plain words, and Claude gives you a link: {LINK_OPENS}. With the Krate runtime installed, the same app also runs natively on Mac, Windows and Linux.",
         "faq": [
             ("Do I need to know how to code?", "<p>No. Claude writes the code, and Krate builds and checks it before you get a link.</p>"),
@@ -908,6 +964,13 @@ PAGES += [
 <p>Claude reads Krate's guide and writes the app. Krate compiles it, confirms it uses only Krate's API and runs it once. If the check fails, Claude gets Krate's own words on what to fix and builds again. A build usually takes one to five minutes.</p>"""),
             ("What you get back", f"""<p>A link that opens the app in any modern browser, on your phone and on your laptop, with nothing to install and no account. Claude also gives you the app's own link, which opens it natively in the <a href="/download/">Krate runtime</a> on Mac, Windows and Linux, as a real window with no browser inside.</p>
 <p>The app is unlisted on your Krate account: only people with the link can open it. See <a href="/share-an-app-claude-made.html">how to share it</a>.</p>"""),
+            ("A Krate app next to a Claude artifact", comparison_table(
+                "Two things Claude can make in a chat, checked on 30 December 2026", "Krate app and Claude artifact",
+                ["Question", "Krate app", "Claude artifact"],
+                [("What it is", "An app in one <code>.krate</code> file", "A page Claude makes in the chat"),
+                 ("Where it opens", "In its own window on Mac, Windows and Linux, and in any modern browser from a link", "In Claude, and from a link you share"),
+                 ("What the other person needs", "A browser. To run it as a desktop app, the Krate runtime, installed once", f'A browser for <a href="{CLAUDE_ARTIFACT}">most artifacts shared by link</a>')]) + """
+<p>Ask Claude for a Krate app when you want something people keep and use like any other program. <a href="/why-krate.html">What a Krate app can do on a computer</a>.</p>"""),
             ("Why one app opens on every screen", """<p>A Krate app is one small <code>.krate</code> file. Krate's browser Player opens it from a link, and the Krate runtime opens the same file natively on each desktop, so there is no separate build for phones, Mac, Windows or Linux. The app starts with no access to files or the network and asks before it touches anything. <a href="/portable-desktop-app-format.html">More on the format</a>.</p>"""),
         ],
     },
