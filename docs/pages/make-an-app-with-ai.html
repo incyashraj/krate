@@ -197,22 +197,24 @@
         <li>
           <h3>Say what you want</h3>
           <p>Plain words. Krate checks which AI tools actually work on your machine and asks which should write it. One that is installed but not signed in is shown with the command that fixes it, so you cannot pick one that will fail.</p>
-          <pre>a checklist that saves my todos</pre>
+          <pre>a job board for my repair shop: customers, jobs, who is on each one, and what is owed</pre>
         </li>
         <li>
           <h3>Watch it build</h3>
-          <p>It reads Krate's API reference, writes the code, compiles it, and checks the app runs and paints a window. Two to five minutes, with each stage and its elapsed time on screen.</p>
-          <pre>&#10003; wrote the app's code        1m 12s
-&#10003; checked it builds and runs    38s
+          <p>It reads Krate's API reference, writes the code, compiles it, and checks the app runs and paints a window. It usually takes five to twelve minutes, and you see each stage as it happens.</p>
+          <pre>1. writing the app's code
+2. checking it builds, runs, and only uses what it declared
+3. opening your app to see it
+4. looking at how your app turned out
 
-Created checklist.krate  (14 KB)</pre>
+Created repairs.krate</pre>
         </li>
         <li>
           <h3>Open it, change it, or publish it</h3>
           <p>Krate offers all three when it finishes. Changing it means saying what should be different. The app carries its own source, so the AI edits what is there instead of starting over.</p>
         </li>
       </ol>
-      <p class="aside">Prefer one line with no prompts? <code>krate create "a checklist" --output checklist.krate</code> does the same thing, for scripts and CI.</p>
+      <p class="aside">Prefer one line with no prompts? <code>krate create "a job board for my repair shop" --output repairs.krate --agent claude</code> does the same thing, for scripts and CI.</p>
 
       <p class="lbl">Connect your AI</p>
       <h2 id="connect-your-ai">Use the AI you already have.</h2>
@@ -266,7 +268,7 @@ Created checklist.krate  (14 KB)</pre>
         <div class="fld">
           <label for="b-request">What do you want the app to do?</label>
           <p class="hint">Plain words. Say what it is for and what it should show first.</p>
-          <textarea id="b-request" name="request" rows="3" spellcheck="true" autocomplete="off" placeholder="a habit tracker that saves my streaks"></textarea>
+          <textarea id="b-request" name="request" rows="3" spellcheck="true" autocomplete="off" placeholder="a job board for my repair shop: customers, jobs, who is on each one, and what is owed"></textarea>
         </div>
         <fieldset class="fld">
           <legend>Which AI should write it?</legend>
@@ -309,7 +311,7 @@ Created checklist.krate  (14 KB)</pre>
         <div class="builder-out">
           <p class="field-label" id="b-out-label">Your command</p>
           <div class="cmd">
-            <pre id="b-command" aria-labelledby="b-out-label" aria-live="polite" tabindex="0">krate create "a habit tracker that saves my streaks" --output habit-tracker.krate --agent claude</pre>
+            <pre id="b-command" aria-labelledby="b-out-label" aria-live="polite" tabindex="0">krate create "a job board for my repair shop: customers, jobs, who is on each one, and what is owed" --output repairs.krate --agent claude</pre>
             <button class="cp copy-button" type="button" data-target="b-command" id="b-copy" aria-label="Copy the built command">Copy</button>
           </div>
           <p class="builder-status" id="b-status">Run this in your terminal, in the folder where you want the file to land.</p>
@@ -319,34 +321,36 @@ Created checklist.krate  (14 KB)</pre>
       <p class="lbl">What to expect</p>
       <h2 id="what-to-expect">It writes real apps, and checks its own work.</h2>
       <p>Krate gives the AI a full reference to what an app can do. The AI writes the code, Krate checks it, and the AI fixes what failed. It keeps going until the app builds, uses only what it declared, and runs.</p>
-      <p>Each of these was built from one plain-English line:</p>
+      <p>This job board was made from one sentence, "a job board for my repair shop: customers, jobs, who is on each one, and what is owed". Book a job in, put someone on it, and take the money. It is 65 KB, and it keeps everything in its own database.</p>
+      <p><img src="/showcase/repairs.webp" width="1600" height="1033" alt="A repair shop job board: open jobs on the left with what each one owes, and the chosen job on the right with its customer, phone, status and buttons" loading="lazy" style="width:100%;height:auto;border-radius:14px;box-shadow:var(--sh-1)" /></p>
+      <p>More Krate apps. The first four open right from their names, and the last two come ready for <a href="/docs/organisations.html">teams</a>:</p>
       <div class="gal">
         <figure>
-          <img src="/app-shots/calc.png" alt="A calculator app with a grid of number and operator buttons and a display showing 33" loading="lazy" />
-          <figcaption><span class="req">a calculator with buttons</span><p class="made">a full clickable keypad that evaluates what you type</p></figcaption>
+          <img src="/showcase/longlight.webp" alt="Long Light, a hang glider flying over green islands at sunset" loading="lazy" />
+          <figcaption><span class="req"><a href="https://hub.krate.tech/run/v5bb680ba590">Long Light</a></span><p class="made">a 3D game with its own sky, clouds and sun</p></figcaption>
         </figure>
         <figure>
-          <img src="/app-shots/pomodoro.png" alt="A pomodoro timer with a circular orange progress ring and a large countdown" loading="lazy" />
-          <figcaption><span class="req">a pomodoro timer with a ring</span><p class="made">a circular countdown drawn on a canvas</p></figcaption>
+          <img src="/showcase/query.webp" alt="Query, a SQL client with a table list, a statement and its results" loading="lazy" />
+          <figcaption><span class="req"><a href="https://hub.krate.tech/run/vb86eea49e9a">Query</a></span><p class="made">a SQL client with its own database</p></figcaption>
         </figure>
         <figure>
-          <img src="/app-shots/maze.png" alt="A randomly generated maze with a player dot and a green exit square" loading="lazy" />
-          <figcaption><span class="req">a maze you can walk with arrow keys</span><p class="made">a generated maze, a player, an exit</p></figcaption>
+          <img src="/showcase/trace.webp" alt="Trace, a log viewer with request volume and expandable errors" loading="lazy" />
+          <figcaption><span class="req"><a href="https://hub.krate.tech/run/vfa289b2c48e">Trace</a></span><p class="made">a log and trace viewer</p></figcaption>
         </figure>
         <figure>
-          <img src="/app-shots/todo.png" alt="A todo list app with a text field, checkboxes, and an add-task button" loading="lazy" />
-          <figcaption><span class="req">a todo list that saves</span><p class="made">checkboxes that are still there next time</p></figcaption>
+          <img src="/showcase/diff.webp" alt="Diff, a code review with the old and new lines side by side" loading="lazy" />
+          <figcaption><span class="req"><a href="https://hub.krate.tech/run/v77afe137d54">Diff</a></span><p class="made">a side by side code review</p></figcaption>
         </figure>
         <figure>
-          <img src="/app-shots/converter.png" alt="A miles to kilometers converter showing 26.2 miles equals 42.164 km" loading="lazy" />
-          <figcaption><span class="req">a miles to kilometers converter</span><p class="made">live conversion as you type</p></figcaption>
+          <img src="/orgs/starters/help-desk.webp" alt="Help Desk, open tickets sorted by how urgent they are" loading="lazy" />
+          <figcaption><span class="req">Help Desk</span><p class="made">tickets for a team, shared and encrypted</p></figcaption>
         </figure>
         <figure>
-          <img src="/app-shots/imgview.png" alt="An image viewer window with a button to pick a PNG file" loading="lazy" />
-          <figcaption><span class="req">an image viewer</span><p class="made">pick a PNG through a dialog and show it</p></figcaption>
+          <img src="/orgs/starters/inspections.webp" alt="Inspections, a list of site checks with what passed and failed" loading="lazy" />
+          <figcaption><span class="req">Inspections</span><p class="made">site checks, and what failed</p></figcaption>
         </figure>
       </div>
-      <p>Making something bigger? Start with its main screen, then ask for the rest one change at a time. A build takes a few minutes, and Krate shows you each stage as it goes. If one stops early, run the same command again and it usually finishes.</p>
+      <p>Making something bigger? Start with its main screen, then ask for the rest one change at a time. A build takes five to twelve minutes, and Krate shows you each stage as it goes. If one stops early, run the same command again and it usually finishes.</p>
       <p>You can also skip the AI and start from a built-in template offline, then edit it:</p>
       <div class="cmd">
         <pre id="cmd-4"><span class="p">krate</span> create <span class="s">"a checklist"</span> --output ./mytodo --kind checklist</pre>
@@ -369,7 +373,7 @@ Created checklist.krate  (14 KB)</pre>
         <details>
           <summary>The AI run hangs or takes forever</summary>
           <div class="ans">
-            <p>While it works, Krate prints a dot every few seconds so you can see it is alive. A few minutes is normal. If it stops, Krate tells you how far it got, and running the same command again usually finishes it. If it keeps stalling, start from a template instead: add <code>--kind checklist</code> and edit what it gives you. You can also give it more time with <code>KRATE_AUTHOR_TIMEOUT_SECS</code>.</p>
+            <p>While it works, Krate prints a dot every few seconds so you can see it is alive. Five to twelve minutes is normal. If it stops, Krate tells you how far it got, and running the same command again usually finishes it. If it keeps stalling, start from a template instead: add <code>--kind checklist</code> and edit what it gives you. You can also give it more time with <code>KRATE_AUTHOR_TIMEOUT_SECS</code>.</p>
           </div>
         </details>
         <details>

@@ -125,23 +125,23 @@ Or [download the app](https://krate.tech/download/). Krate runs on macOS (Apple
 silicon and Intel), Windows (x64 and ARM64) and Linux (x86_64 and arm64).
 
 Now [open an app](https://krate.tech/docs/quickstart.html#open-an-app). This one
-is a rainfall chart:
+is Long Light, a 3D hang gliding game:
 
 ```sh
-krate run krate.tech/chart.krate
+krate run hub.krate.tech/a/v5bb680ba590
 ```
 
 Then make your own, see what it asks for, run it and send it:
 
 ```sh
-krate create "a regex tester with a pattern box and live matches" --agent claude --output regex.krate
-krate inspect regex.krate
-krate run regex.krate
-krate publish regex.krate
+krate create "a job board for my repair shop: customers, jobs, who is on each one, and what is owed" --agent claude --output repairs.krate
+krate inspect repairs.krate
+krate run repairs.krate
+krate publish repairs.krate
 ```
 
 `krate publish` gives you a link. Publish again and the same link opens the
-update. Change an app with `krate revise regex.krate "add a list of common patterns"`:
+update. Change an app with `krate revise repairs.krate "add a search box that finds jobs and customers"`:
 a `.krate` can carry its own source, so the AI edits the app you have.
 
 ## How it works

@@ -138,20 +138,20 @@
 <p>Developers can do the same from the command line with their own AI agent:</p>
 <pre class="answer-cmd" tabindex="0" aria-label="Command example">krate doctor
 krate ai
-krate create "a regex tester with a pattern box and live matches" --agent claude --output regex.krate</pre>
+krate create "a job board for my repair shop: customers, jobs, who is on each one, and what is owed" --agent claude --output repairs.krate</pre>
 <p><code>krate create --help</code> lists every option.</p>
       </section>
       <section id="test-before-you-send-it">
         <h2>Test before you send it</h2>
 <p>Studio checks every build and opens the app for you to try. Click through it, resize the window, type a bad input. From the command line, see what it asks for and run it:</p>
-<pre class="answer-cmd" tabindex="0" aria-label="Command example">krate inspect regex.krate
-krate run regex.krate --prompt</pre>
+<pre class="answer-cmd" tabindex="0" aria-label="Command example">krate inspect repairs.krate
+krate run repairs.krate --prompt</pre>
 <p>The first command shows the permission request without running anything. The second opens the app after you review it.</p>
       </section>
       <section id="send-it-as-a-link-or-a-file">
         <h2>Send it as a link or a file</h2>
 <p><strong>As a link.</strong> Publish the app and you get a link like <code>https://hub.krate.tech/a/v&lt;id&gt;</code>. Paste it into a chat or an email; it opens in any modern browser, phones included, with nothing to install and no account. Publish the app again and that same link opens the new version, so nobody has to be sent a second one. Publishing needs a Krate account; opening never does.</p>
-<pre class="answer-cmd" tabindex="0" aria-label="Command example">krate publish regex.krate</pre>
+<pre class="answer-cmd" tabindex="0" aria-label="Command example">krate publish repairs.krate</pre>
 <p><strong>As a file.</strong> Once you have <a href="#test-before-you-send-it">tried the app</a>, send the <code>.krate</code> itself by email, chat or a shared drive. One file, from 37 KB. On Mac, Windows and Linux, the Krate runtime opens it natively; <a href="/open/">here is what the person receiving it does</a>. They never need your AI account, your source or a Rust toolchain.</p>
       </section>
       <section id="what-the-person-you-send-it-to-sees">

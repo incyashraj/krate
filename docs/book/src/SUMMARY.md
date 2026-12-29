@@ -52,6 +52,7 @@
 - [How to run AI-generated code without reading it](blog/0005-how-to-run-ai-generated-code-safely.md)
 - [WebAssembly for desktop apps: what actually works in 2026](blog/0006-webassembly-outside-the-browser.md)
 - [Six automated checks passed an app that could not be clicked](blog/0007-testing-software-like-a-stranger.md)
+- [One app file for Mac, Windows, Linux and the browser](blog/0008-one-app-file-for-every-computer-and-the-browser.md)
 
 # Appendix
 

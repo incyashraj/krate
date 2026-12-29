@@ -46,9 +46,7 @@ permission checks. An app that imports `wasi:*` is refused when it is packed.
 
 Keeping those imports out takes work, because the Rust standard library can
 introduce WASI dependencies through paths that look unrelated to filesystem
-access. Even allocation and error-handling paths need checking. Our
-[chart sample](https://github.com/incyashraj/krate/tree/main/apps/krate-chart)
-documents one such allocation path.
+access. Even allocation and error-handling paths need checking.
 
 Krate's Rust guest setup uses `#![no_std]` with an allocator and panic handler.
 The [developer quickstart](../quickstart.md) provides the build path; the

@@ -1199,7 +1199,7 @@ enum Command {
     /// APIs, pack it, and verify its permission wall before writing the file.
     Create {
         /// What to build, in plain words, e.g.
-        /// "Make a checklist app that saves locally".
+        /// "a job board for my repair shop: customers, jobs and what is owed".
         request: String,
 
         /// Where to write the finished .krate.
@@ -12791,7 +12791,8 @@ fn validate_create_request(request: &str) -> std::result::Result<(), String> {
     let trimmed = request.trim();
     if trimmed.is_empty() {
         return Err("please say what the app should do, for example: \
-                    krate create \"a checklist\" --output checklist.krate"
+                    krate create \"a job board for my repair shop\" --agent claude \
+                    --output repairs.krate"
             .to_string());
     }
     if trimmed.chars().count() < MIN_CREATE_REQUEST_CHARS {
@@ -16110,7 +16111,7 @@ fn connect(app: Option<&str>, yes: bool, dry_run: bool) -> Result<u8> {
                     println!("right now without either:");
                     println!();
                     println!(
-                        "  krate create \"a habit tracker\" --output habit.krate --agent claude"
+                        "  krate create \"a job board for my repair shop\" --output repairs.krate --agent claude"
                     );
                     return Ok(0);
                 }
@@ -16157,7 +16158,9 @@ fn connect(app: Option<&str>, yes: bool, dry_run: bool) -> Result<u8> {
         println!("{} is already set up.", chosen.label);
         println!();
         println!("{}", chosen.restart);
-        println!("Then ask it: \"build me a habit tracker and package it as a .krate\".");
+        println!(
+            "Then ask it: \"build me a job board for my repair shop and package it as a .krate\"."
+        );
         return Ok(0);
     }
 
@@ -16216,7 +16219,7 @@ fn connect(app: Option<&str>, yes: bool, dry_run: bool) -> Result<u8> {
     println!("Done. Two more steps:");
     println!();
     println!("  1. {}", chosen.restart);
-    println!("  2. Ask it: \"build me a habit tracker and package it as a .krate\"");
+    println!("  2. Ask it: \"build me a job board for my repair shop and package it as a .krate\"");
     println!();
     println!("It will take a few minutes and hand you a file you can send to anyone.");
     Ok(0)
@@ -16576,7 +16579,9 @@ fn ai_status(json: bool) -> Result<u8> {
         return Ok(0);
     };
     println!("Make an app:");
-    println!("  krate create \"a habit tracker\" --output habit.krate --agent {first}");
+    println!(
+        "  krate create \"a job board for my repair shop\" --output repairs.krate --agent {first}"
+    );
     Ok(0)
 }
 

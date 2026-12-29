@@ -2,6 +2,7 @@
 """Regression tests for public fact scope, bundle accounting and generation."""
 import os
 import hashlib
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -24,12 +25,11 @@ class PublicFactsTests(unittest.TestCase):
         self.assertIn("Krate shows what the app asks for, in plain words, before the app starts", normalized)
 
     def test_the_first_app_opens_with_one_command(self):
-        # One command, the same in both places. The file krate.tech serves is
-        # the one below, so what it asks for is checked here.
+        # One command, the same in both places, and it opens a real app.
         readme = (facts.ROOT / "README.md").read_text()
         quickstart = (facts.ROOT / "docs/book/src/quickstart.md").read_text()
         for text in (readme, quickstart):
-            self.assertIn("krate run krate.tech/chart.krate", text)
+            self.assertIn("krate run hub.krate.tech/a/v5bb680ba590", text)
         self.assertIn("quickstart.html#open-an-app", readme)
         self.assertIn("## Open an app", quickstart)
         expected = "3d290c48f74936d5cdb45ceb0ee945bd0f7b5b0b21f87f79917bced3b4ca73c3"
@@ -43,6 +43,30 @@ class PublicFactsTests(unittest.TestCase):
             capabilities = {row["cap"] for row in manifest["capabilities"]}
             self.assertEqual(capabilities, {"ui.window:create", "io.stdout", "io.args"})
             self.assertFalse(any(cap.startswith(("fs.", "net.")) for cap in capabilities))
+
+    def test_people_are_shown_real_apps(self):
+        # An app built to test one thing (a rainfall chart, a calculator) or
+        # to be the smallest thing that works (a checklist, a habit tracker)
+        # tells a stranger that is all Krate can do. The chart had become the
+        # first app in the README and on five pages this way. Show Query,
+        # Trace, Diff, Long Light or a team app.
+        root = facts.ROOT
+        pages = [root / "README.md", root / "docs/mcp-setup.md", root / "docs/landing/llms-full.txt",
+                 *(root / "docs/pages").glob("*.html"), *(root / "docs/answers").glob("*.html"),
+                 *(root / "docs/landing").glob("*.html"), *(root / "docs/landing").glob("*/index.html"),
+                 *(root / "docs/book/src").glob("*.md"), *(root / "docs/book/src/blog").glob("*.md")]
+        # The story of one early experiment names the apps it was about.
+        pages = [p for p in pages if p.name != "0004-what-happens-when-an-ai-writes-a-desktop-app.md"]
+        self.assertGreater(len(pages), 40)
+        toy = re.compile(r"chart\.krate|krate-chart|Chart sample|rainfall|habit tracker|tip calculator"
+                         r"|regex tester|a checklist app|checklist\.krate|pomodoro|todo list|unit converter"
+                         r"|calculator with|app-shots/(?:calc|todo|converter|pomodoro|maze|chart)\.")
+        found = []
+        self.maxDiff = None
+        for page in pages:
+            text = re.sub(r"(?m)^\s*//.*$", "", page.read_text())
+            found += [f"{page.relative_to(root)}: {m.group(0)}" for m in toy.finditer(text)]
+        self.assertEqual(found, [], "use a real app here")
 
     def test_search_entry_article_keeps_measured_claim_scope(self):
         article = (facts.ROOT / "docs/book/src/blog/0006-webassembly-outside-the-browser.md").read_text()

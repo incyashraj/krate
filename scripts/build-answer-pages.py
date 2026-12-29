@@ -328,7 +328,10 @@ def render(page):
 
 PIN = "f5643c9dc541bb7dd514b6d4b1797d318d90f312"
 E3 = "https://github.com/incyashraj/krate/blob/" + PIN + "/evidence/e3/run-51021979836-replay-"
-CHART = "https://raw.githubusercontent.com/incyashraj/krate/c46d29500f2b894c89285b04e1b5e2f75184e972/evidence/ported/chart.krate"
+# The apps these pages point at. Real ones only: an app built to test one
+# thing (the rainfall chart was) never goes on a page people read.
+LONG_LIGHT = "https://hub.krate.tech/run/v5bb680ba590"
+QUERY = "https://hub.krate.tech/run/vb86eea49e9a"
 EL_SIGN = "https://www.electronjs.org/docs/latest/tutorial/code-signing"
 EL_SANDBOX = "https://www.electronjs.org/docs/latest/tutorial/sandbox"
 EL_DIST = "https://www.electronjs.org/docs/latest/tutorial/distribution-overview"
@@ -384,8 +387,8 @@ PAGES = [
             ("One file, every screen", f"""<p>You build the app once and get one <code>.krate</code> file. Send it as a link and {LINK_OPENS}. On Mac, Windows and Linux, the Krate runtime runs the same file natively, as a real window with no browser or WebView inside. The runtime is installed once and every Krate app after that is just a file.</p>
 <p>There is no build per operating system, no build per processor and no package per platform to sign. Krate does the per-platform work in its runtimes, once, for every app. See <a href="/desktop-app-distribution.html">how that compares with Electron and Tauri</a>.</p>"""),
             ("Try one file on all three systems", f"""<p>Install <a href="/docs/quickstart.html#get-krate">Krate</a> and run this on a Mac, a Windows PC or Linux:</p>
-<pre class="answer-cmd">krate run krate.tech/chart.krate</pre>
-<p>It is a bar chart of a week's rainfall in one 11,455-byte file. You can also <a href="{CHART}">download it</a> and read its <a href="https://github.com/incyashraj/krate/tree/c46d29500f2b894c89285b04e1b5e2f75184e972/apps/krate-chart">source</a>.</p>
+<pre class="answer-cmd">krate run hub.krate.tech/a/v5bb680ba590</pre>
+<p>It is Long Light, a 3D hang gliding game in one file under 1 MB. The same file opens <a href="{LONG_LIGHT}">in your browser</a>, and its <a href="https://github.com/incyashraj/krate/tree/main/apps/krate-longlight">source</a> is there to read.</p>
 {THREE_OS_REPLAY}"""),
             ("What is inside a .krate file?", """<p>It is a ZIP file. <code>manifest.toml</code> names the app and what it asks for, and <code>code.wasm</code> is the app itself. It can also carry pictures, sounds and its own source. Apps made in Studio always carry their source, so you can keep changing them.</p>
 <p>For files, the network and anything else that is yours, the app has to ask Krate, and it gets only what you allowed. <a href="/docs/architecture.html">How the pieces fit</a>. The <a href="https://github.com/incyashraj/krate/tree/main/crates/bundle">code that reads the format</a> is open source.</p>"""),
@@ -417,14 +420,14 @@ PAGES = [
 <p>Developers can do the same from the command line with their own AI agent:</p>
 <pre class="answer-cmd">krate doctor
 krate ai
-krate create "a regex tester with a pattern box and live matches" --agent claude --output regex.krate</pre>
+krate create "a job board for my repair shop: customers, jobs, who is on each one, and what is owed" --agent claude --output repairs.krate</pre>
 <p><code>krate create --help</code> lists every option.</p>"""),
             ("Test before you send it", """<p>Studio checks every build and opens the app for you to try. Click through it, resize the window, type a bad input. From the command line, see what it asks for and run it:</p>
-<pre class="answer-cmd">krate inspect regex.krate
-krate run regex.krate --prompt</pre>
+<pre class="answer-cmd">krate inspect repairs.krate
+krate run repairs.krate --prompt</pre>
 <p>The first command shows the permission request without running anything. The second opens the app after you review it.</p>"""),
             ("Send it as a link or a file", f"""<p><strong>As a link.</strong> Publish the app and you get a link like <code>https://hub.krate.tech/a/v&lt;id&gt;</code>. Paste it into a chat or an email; {LINK_OPENS}. Publish the app again and that same link opens the new version, so nobody has to be sent a second one. Publishing needs a Krate account; opening never does.</p>
-<pre class="answer-cmd">krate publish regex.krate</pre>
+<pre class="answer-cmd">krate publish repairs.krate</pre>
 <p><strong>As a file.</strong> Once you have <a href="#test-before-you-send-it">tried the app</a>, send the <code>.krate</code> itself by email, chat or a shared drive. One file, from 37 KB. On Mac, Windows and Linux, the Krate runtime opens it natively; <a href="/open/">here is what the person receiving it does</a>. They never need your AI account, your source or a Rust toolchain.</p>"""),
             ("What the person you send it to sees", """<p>Before the app opens, they see exactly what it asks for and decide. It starts with no access to their files or the network, hosts it did not declare stay unreachable, and it keeps its data in storage of its own. From a link it can still use its own database, files they open or drop in, live connections, sound, and, once they allow it, the camera, microphone and location. See <a href="/run-ai-generated-code-safely.html">how permissions work</a> and <a href="/portable-desktop-app-format.html">how one file opens on every screen</a>.</p>"""),
         ],
@@ -454,7 +457,7 @@ krate run regex.krate --prompt</pre>
 <p>Say yes or no to each one. If you refuse something the app cannot work without, it does not open. On a computer, double-clicking the file shows the same questions in a window.</p>"""),
             ("Where enforcement happens", """<p>The app has no direct line to your operating system. It has to ask Krate for everything, and Krate checks each request against what you allowed before anything happens. The permission screen is Krate's own, so an app cannot change or fake it.</p>
 <p>All of it is open source. <a href="/security/">How Krate keeps an app inside its limits</a> goes through every permission, and the <a href="/docs/threat-model.html">threat model</a> is there for security teams.</p>"""),
-            ("What to look at before you say yes", """<ol><li>Who made it. Krate shows the publisher of a signed app.</li><li>What it asks for. A tip calculator has no reason to want your camera.</li><li>Which websites it wants to reach. Each one is named.</li></ol>
+            ("What to look at before you say yes", """<ol><li>Who made it. Krate shows the publisher of a signed app.</li><li>What it asks for. An invoice app has no reason to want your camera.</li><li>Which websites it wants to reach. Each one is named.</li></ol>
 <p>Found a problem in Krate itself? The project's <a href="https://github.com/incyashraj/krate/blob/main/SECURITY.md">security reporting policy</a> says how to report it.</p>"""),
         ],
     },
@@ -539,7 +542,7 @@ PAGES += [
 </ol>"""),
             ("What you stop doing", """<p>You stop producing a separate package for each operating system and processor. You stop signing and notarizing each app for each platform, hosting a download per system, and asking people to run an installer that gets their full permissions. You ship one file, or one link, and spend the time on the app.</p>"""),
             ("Smaller, measured", MEASURED),
-            ("Check it yourself", f"""<p>Download <a href="{CHART}">chart.krate</a>, one file of 11,455 bytes, and open it on any of the three systems. <a href="/docs/quickstart.html#open-an-app">The quickstart</a> shows how.</p>
+            ("Check it yourself", f"""<p>Open <a href="{QUERY}">Query</a>, a SQL client with its own database. It is one 24.9 KB file, and it runs from that link or as a native window on any of the three systems. <a href="/docs/quickstart.html#open-an-app">The quickstart</a> shows how.</p>
 {THREE_OS_REPLAY}"""),
         ],
         "faq": [
@@ -781,7 +784,7 @@ PAGES += [
 </ul>
 <p>Every native installer needs signing on macOS and Windows; the <a href="/desktop-app-code-signing.html">code signing page</a> explains what that takes, and the <a href="/how-to-distribute-a-desktop-app.html">distribution guide</a> walks through both routes.</p>"""),
             ("Measured against an Electron editor", MEASURED),
-            ("Try Krate in five minutes", """<p><a href="/download/">Download Krate</a>, then open <a href="https://krate.tech/chart.krate">chart.krate</a>, an 11,455-byte chart app, on any of the three systems. The <a href="/docs/quickstart.html">quickstart</a> shows how to see what it asks for before it runs. Or describe your own app in <a href="/studio/">Krate Studio</a>.</p>"""),
+            ("Try Krate in five minutes", """<p><a href="/download/">Download Krate</a>, then open <a href="https://hub.krate.tech/a/vb86eea49e9a">Query</a>, a SQL client with its own database in one 24.9 KB file, on any of the three systems. The <a href="/docs/quickstart.html">quickstart</a> shows how to see what it asks for before it runs. Or describe your own app in <a href="/studio/">Krate Studio</a>.</p>"""),
         ],
         "faq": [
             ("Which Electron alternatives use the system WebView?", "<p>Tauri, Wails and Neutralinojs. Flutter and Qt draw their own interface, and Krate's runtime draws a native window with no browser or WebView.</p>"),
@@ -874,8 +877,8 @@ PAGES += [
 # hub's /mcp does today, in cloud/worker/src/mcp.js and mcp-oauth.js.
 CONNECTOR_URL = "https://hub.krate.tech/mcp"
 CLAUDE_GUIDE = "/docs/pages/make-an-app-with-claude.html"
-CLAUDE_PROMPT = ("Using the Krate connector, make me a simple habit tracker app that works on my phone "
-                 "and my laptop, and give me the link.")
+CLAUDE_PROMPT = ("Using the Krate connector, make me a job board for my repair shop, with customers, jobs "
+                 "and what each one owes. It should work on my phone and my laptop. Give me the link.")
 ADD_CONNECTOR = f"""<ol>
 <li>On claude.ai, go to <a href="https://claude.ai/customize/connectors">Customize &gt; Connectors</a>, choose <strong>Add</strong>, then <strong>Add custom connector</strong>.</li>
 <li>Name it Krate and enter this server URL, then choose <strong>Sign in when needed</strong> and click <strong>Add</strong>:</li>
@@ -988,7 +991,7 @@ WHY_MEASURED = f"""<p>We ran Krate's Notes app next to MarkText 0.17.1 (ARM64), 
 </ul>
 <p><a href="{BENCH}">Every number from the run</a>, and <a href="/reports/">how we measured</a>.</p>
 {THREE_OS_REPLAY}
-<p>More sizes: the Chart sample is one 11,455-byte file, and Doom, with its game data, source and SDK packed in, is one 2.8 MB <code>.krate</code> (<a href="{SIZES}">build record</a>).</p>"""
+<p>More sizes: Query, a SQL client with its own database, is one 24.9 KB file, and Doom, with its game data, source and SDK packed in, is one 2.8 MB <code>.krate</code> (<a href="{SIZES}">build record</a>).</p>"""
 
 WHY_COMPARE = comparison_table(
     "Krate, Electron, Tauri, a hosted web page and native per-OS builds, reviewed 21 November 2026",
@@ -1063,7 +1066,7 @@ WHY_KRATE = {
         ("Does it need an install?", '<p>Not to open a link: the app runs in any modern browser, phones included, with no account. To run apps natively, the person installs the Krate runtime once from the <a href="/download/">download page</a>, and every <code>.krate</code> opens from its file after that.</p>'),
         ("Is it safe to run an app someone sent me?", "<p>A Krate app starts with no access to your files, devices or the network. Before it opens you see exactly what it asks for and decide; hosts it did not declare stay unreachable, and it keeps its data in storage of its own. <code>krate inspect app.krate</code> prints what an app asks for without running it.</p>"),
         ("Can it use my printer or a serial device?", "<p>Yes, natively on macOS, Windows and Linux, once you allow it. You pick the printer and later jobs print with no dialog: PDF, PNG, or raw ZPL, EPL or ESC/POS for label and receipt printers. You pick the serial or USB device it talks to. In a browser tab, serial and USB work where the browser has Web Serial and WebUSB.</p>"),
-        ("How big is an app?", f'<p>Small. Krate\'s Notes app is one 36.6 KiB file and the Chart sample is 11,455 bytes. An app that carries its source and the SDK so it can be changed later is larger, and so is one with big assets: Doom, with its game data packed in, is one 2.8 MB file. The runtime is installed once and shared by every app. <a href="{SIZES}">Size records</a>.</p>'),
+        ("How big is an app?", f'<p>Small. Krate\'s Notes app is one 36.6 KiB file, and Query, a SQL client with its own database, is 24.9 KB. An app that carries its source and the SDK so it can be changed later is larger, and so is one with big assets: Doom, with its game data packed in, is one 2.8 MB file. The runtime is installed once and shared by every app. <a href="{SIZES}">Size records</a>.</p>'),
         ("Can Claude make a Krate app?", f'<p>Yes. Add the Krate connector, <code>{CONNECTOR_URL}</code>, to Claude and ask for an app; Claude writes it and Krate builds, checks and publishes it with a link. Claude Code has a <a href="{PLUGIN}">Krate plugin</a>, and Krate Studio works with Claude, Codex, Gemini, Copilot or Grok.</p>'),
         ("Is Krate free?", '<p>The runtime, the <code>.krate</code> format and the command line are free and open source under MIT OR Apache-2.0. Studio on your computer is free with the AI you already use; in the browser, the first app is free, and after it you keep making apps in Claude with the Krate connector, or with your own AI key. Opening, sharing and keeping Krate apps costs nothing. <a href="https://github.com/incyashraj/krate#license">Licence details</a>.</p>'),
     ],
@@ -1196,10 +1199,9 @@ class MetadataTests(unittest.TestCase):
     def test_the_format_page_gives_one_command_and_the_records(self):
         page = next(p for p in PAGES if p["slug"] == "portable-desktop-app-format.html")
         result = render(page)
-        self.assertIn("krate run krate.tech/chart.krate", result)
-        self.assertIn(f'href="{CHART}"', result)
+        self.assertIn("krate run hub.krate.tech/a/v5bb680ba590", result)
+        self.assertIn(f'href="{LONG_LIGHT}"', result)
         self.assertIn('href="/docs/quickstart.html#get-krate"', result)
-        self.assertEqual((ROOT / "evidence/ported/chart.krate").stat().st_size, 11455)
         for host in ("macos", "windows", "ubuntu"):
             self.assertIn(f'href="{E3}{host}.tsv"', result)
 

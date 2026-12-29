@@ -24,11 +24,15 @@ Prefer a normal download? [Get it here](https://krate.tech/download/).
 ## Open an app
 
 ```sh
-krate run krate.tech/chart.krate
+krate run hub.krate.tech/a/v5bb680ba590
 ```
 
-A window opens with a rainfall chart in it. That is the whole app: one small
-file, the same one on every system.
+Long Light opens, a 3D hang gliding game. Drag or press an arrow to fly. The
+whole game is one file under 1 MB, the same one on every system, and it opens
+[in a browser](https://hub.krate.tech/run/v5bb680ba590) too.
+
+For something to work with, try [Query](https://hub.krate.tech/run/vb86eea49e9a), a SQL client with its own
+database, or [Trace](https://hub.krate.tech/run/vfa289b2c48e), a log viewer.
 
 Apps from other people open the same way. Double-click the `.krate` file, or
 run it by name:
@@ -53,13 +57,13 @@ for the app there.
 installed and signed in:
 
 ```sh
-krate create "a regex tester with a pattern box and live matches" \
-  --agent claude --output regex.krate
-krate run regex.krate
+krate create "a job board for my repair shop: customers, jobs, who is on each one, and what is owed" \
+  --agent claude --output repairs.krate
+krate run repairs.krate
 ```
 
 The first time, Krate offers to install the build tools it needs. After that a
-build takes a few minutes: it writes the app, compiles it, opens it, clicks
+build takes five to twelve minutes: it writes the app, compiles it, opens it, clicks
 through it, and hands you the file.
 
 **By hand,** with the [Rust SDK](uapi/rust-sdk.md).
@@ -67,7 +71,7 @@ through it, and hands you the file.
 ## Change it
 
 ```sh
-krate revise regex.krate "add a list of common patterns on the left"
+krate revise repairs.krate "add a search box that finds jobs and customers"
 ```
 
 The app carries its own source, so this changes the app you have. It doesn't
@@ -81,7 +85,7 @@ other person double-clicks it.
 Or make it a link that opens in any browser:
 
 ```sh
-krate publish regex.krate
+krate publish repairs.krate
 ```
 
 You sign in once, and you get a link to send. Publish again after a change and
@@ -97,8 +101,8 @@ krate inspect app.krate
 
 ## Next
 
-- [Create and share an app](create-and-share.md), with a checklist app from
-  start to finish
+- [Create and share an app](create-and-share.md), with a repair shop's job
+  board from start to finish
 - [What Krate can do](limits.md)
 - [Porting an app you already have](porting.md)
 - [Set up the Krate source](contributing/setup.md), if you want to work on

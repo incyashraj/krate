@@ -180,11 +180,11 @@ fn tool_definitions() -> Vec<Value> {
                 "properties": {
                     "description": {
                         "type": "string",
-                        "description": "What the app should do, in plain words, e.g. \"a habit tracker that shows a streak calendar\". Be specific: this is what the author works from.",
+                        "description": "What the app should do, in plain words, e.g. \"a job board for a repair shop, with customers, jobs and what is owed\". Be specific: this is what the author works from.",
                     },
                     "name": {
                         "type": "string",
-                        "description": "Kebab-case name for the app, e.g. `habit-tracker`. Becomes the window title and the data folder the permission wall shows. Derived from the description when omitted. Must be dash-separated words that each start with a lowercase letter.",
+                        "description": "Kebab-case name for the app, e.g. `repair-jobs`. Becomes the window title and the data folder the permission wall shows. Derived from the description when omitted. Must be dash-separated words that each start with a lowercase letter.",
                     },
                     "agent": {
                         "type": "string",
@@ -375,7 +375,7 @@ impl KrateTools {
             .filter(|text| !text.is_empty())
             .ok_or_else(|| {
                 "krate_start_build needs `description`: what the app should do, in plain words. \
-                 For example \"a habit tracker that shows a streak calendar\"."
+                 For example \"a job board for a repair shop, with customers, jobs and what is owed\"."
                     .to_string()
             })?;
 
@@ -1069,7 +1069,7 @@ fn validate_name(name: &str) -> Result<(), String> {
     let bad = |reason: &str| {
         Err(format!(
             "the app name `{name}` cannot be used: {reason}. Use dash-separated words that each \
-             start with a lowercase letter, like `habit-tracker`."
+             start with a lowercase letter, like `repair-jobs`."
         ))
     };
     if name.is_empty() {
@@ -1251,7 +1251,7 @@ mod tests {
             .expect_err("must fail");
         // The test is that the message teaches, not that it fails.
         assert!(err.contains("description"));
-        assert!(err.contains("habit tracker"), "no example given: {err}");
+        assert!(err.contains("job board"), "no example given: {err}");
     }
 
     #[test]

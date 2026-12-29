@@ -17,7 +17,7 @@ tell you how to pick.
 
 Then restart the app, and ask it something like:
 
-> Build me a habit tracker that shows a weekly grid and remembers my streaks.
+> Build me a job board for my repair shop, with customers, jobs and what is owed.
 > Package it as a .krate.
 
 That is the whole setup.
