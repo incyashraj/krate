@@ -3426,7 +3426,7 @@
         <div class="kr-lg-btns"><button type="button" class="kr-lg-b dark" data-lg="github">${GH}Continue with GitHub${LAST === "github" ? '<span class="last">Last used</span>' : ""}</button><button type="button" class="kr-lg-b" data-lg="google">${GG}Continue with Google${LAST === "google" ? '<span class="last">Last used</span>' : ""}</button></div>
         <div class="kr-lg-or">or</div>
         <div><form class="kr-lg-mail" novalidate><input type="email" placeholder="Continue with email" autocomplete="email" aria-label="Your email"><button type="submit" aria-label="Email me a link">${ico("arrow")}</button></form><div class="kr-lg-msg">That doesn't look like an email yet.</div></div>
-        <p class="kr-lg-fine">By continuing you agree to the <a href="https://krate.tech/terms/" target="_blank" rel="noopener">terms</a> and the <a href="https://krate.tech/privacy/" target="_blank" rel="noopener">privacy page</a>.</p>
+        <p class="kr-lg-fine">By continuing, you agree to our <a href="https://krate.tech/terms/" target="_blank" rel="noopener">Terms</a> and <a href="https://krate.tech/privacy/" target="_blank" rel="noopener">Privacy Policy</a>.</p>
         <div class="kr-lg-ft">${ico("lock")}<span>Krate never sees your password</span><span class="kr-grow"></span>${web() ? "" : '<button type="button" data-lg="code">Use a code</button>'}</div>`,
       browser: (o) => { const [n, logo] = PROV[o.via];
         return `<div class="kr-lg-hd"><div class="kr-lg-link"><span class="t">${iso(24)}</span><span class="dots"><i></i><i></i><i></i><i></i></span><span class="t">${logo}</span></div><h3 id="krLgH">Finish in your browser</h3><p>${n} opened in your browser. Say yes there, and this moves on by itself.</p></div>

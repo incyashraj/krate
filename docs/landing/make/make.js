@@ -498,10 +498,8 @@ function askToSignIn() {
       <button class="row" type="submit" id="signEmailGo"><b>Continue</b></button>
     </form>
     <p class="note hidden" id="signEmailNote"></p>
-    <p class="note">Krate never sees your password. GitHub or Google ask you
-    directly, and the email link needs no password at all.</p>
-    <p class="note">By continuing you confirm you are 13 or older and agree to
-    the <a href="/terms/">terms</a>.</p>
+    <p class="note">By continuing, you agree to our <a href="/terms/">Terms</a> and
+    <a href="/privacy/">Privacy Policy</a>.</p>
     <button class="close" data-close>Not now</button>`);
   wrap.querySelector("#signGh").onclick = () => signIn("/login/start");
   wrap.querySelector("#signGoogle").onclick = () => signIn("/login/google/start");

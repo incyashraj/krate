@@ -63,7 +63,7 @@
 <main>
 <section class="ph sm l wrap">
   <h1>How Krate keeps an app inside its limits.</h1>
-  <p class="lede">For the security team deciding whether Krate may run on your computers. Krate's source code is public, so you can check any line here against it.</p>
+  <p class="lede">For the security team deciding whether Krate may run on your computers. Krate's source code is public.</p>
   <span class="updated">Last updated 2026-12-29</span>
 </section>
 
@@ -117,10 +117,8 @@
     runs and decides. A call to anything the manifest did not declare is
     refused even if it was granted, and anything declared but not granted is
     refused.</p>
-    <p>Krate controls what an app can reach. What an app does with access you
-    gave it is up to its maker, so allow only what that app needs. The
-    <a href="/docs/threat-model.html">threat model</a> says what Krate defends
-    against and what it leaves to you.</p>
+    <p>The <a href="/docs/threat-model.html">threat model</a> has the full
+    design.</p>
     <p>An answer is remembered only for a signed app, under its publisher's
     key, and a newer release reuses it only for the same or a narrower list:
     a wider request is asked again. An unsigned app is asked every time it

@@ -1,7 +1,7 @@
 # Threat model
 
 For people who review security. It says what Krate protects, how, and what it
-relies on. Checked against Krate 0.6.3.
+relies on.
 
 The [security page](https://krate.tech/security/) covers the same ground in
 plain words, with each permission and what is stored where.
@@ -62,7 +62,7 @@ encrypted with ChaCha20-Poly1305.
 - Release keys can be delegated for a time and withdrawn.
 - The publish door runs the same checks as the player, from the same code.
 
-## What stays with you
+## What Krate relies on
 
 - **A permission is real access.** An app allowed to read a folder can read
   everything in it. An app allowed to reach a host can send that host what it
@@ -72,13 +72,9 @@ encrypted with ChaCha20-Poly1305.
 - **The layers below.** Krate relies on Wasmtime, the operating system and the
   browser to be sound, and on its own host code. A flaw in one of those is how
   an app could get out, so security fixes ship in the next release and the
-  player updates itself. For an app from someone you don't know, take the care
-  you would with any program.
+  player updates itself.
 - **A computer that is already compromised.** Anything running as you can read
   what you can read.
-
-There has been no outside security audit yet. When there is one, it will be
-linked here.
 
 ## How it is tested
 

@@ -369,7 +369,7 @@
    "name": "Is it safe to open an app someone sent me?",
    "acceptedAnswer": {
     "@type": "Answer",
-    "text": "<p>An app starts with no access to your files or the network. Krate shows what it asks for before it opens and refuses everything else, so read the list and allow what makes sense for that app. As with any attachment, open apps from people you know and from the <a href=\"https://krate.tech/cloud/\">gallery<\/a>. How it works is on the <a href=\"https://krate.tech/security/\">security page<\/a>.<\/p>"
+    "text": "<p>An app starts with no access to your files or the network. You see what it asks for before it opens, and it gets nothing else. How it works is on the <a href=\"https://krate.tech/security/\">security page<\/a>.<\/p>"
    }
   },
   {
@@ -420,8 +420,7 @@
     "text": "<p>No. Team data is encrypted on members' computers with the organisation's key, which only those computers hold, so Krate's hub stores and passes on records it cannot read. The organisation's signing key and the credentials for your company's APIs are kept the same way.<\/p><p>What the hub does see is which app synced, how many records and how big, when, and who. The <a href=\"https://krate.tech/docs/organisations.html#team-data\">organisations guide<\/a> has the details.<\/p>"
    }
   }
- ],
- "dateModified": "2026-12-29"
+ ]
 }
 </script>
 <!-- faq-schema:end -->
@@ -459,7 +458,6 @@
   <span class="pill"><img src="/krate-mark-3d-96.png" alt="">Questions</span>
   <h1>Questions</h1>
   <p class="lede">What people ask about Krate, the app runtime, answered short. Shipping questions (code signing, Electron and Tauri alternatives, sharing an app made with AI) have their own <a href="/desktop-app-shipping-faq.html">shipping FAQ</a>.</p>
-  <p class="meta">Reviewed <time datetime="2026-12-29">29 December 2026</time> against Krate 0.6.3.</p>
 </section>
 
 <nav class="qnav wrap n" aria-label="Topics"><a class="tag" href="#basics">The basics</a><a class="tag" href="#compare">How it compares</a><a class="tag" href="#inside">Under the hood</a><a class="tag" href="#making">Making apps</a><a class="tag" href="#sharing">Sharing and opening</a><a class="tag" href="#safety">Safety</a><a class="tag" href="#cost">Cost and accounts</a><a class="tag" href="#teams">For teams</a></nav>
@@ -537,7 +535,7 @@
     <details id="network-hosts"><summary><span class="n">38</span>How does network permission work for an app that talks to several servers?</summary><div class="ans"><p>Each server is declared with its port, such as <code class="k">api.example.com:443</code>, and an app can list as many as it needs. A wildcard like <code class="k">*.example.com</code> covers one level of subdomain: <code class="k">api.example.com</code>, not <code class="k">a.b.example.com</code>.</p><p>WebSockets use the same grant. Redirects are not followed, so a granted server cannot send the request somewhere you did not approve. An app cannot ask for more while it runs; anything new comes in its next version, and you see it before that version opens.</p></div></details>
     <details id="gatekeeper"><summary><span class="n">39</span>Does Krate replace Gatekeeper or SmartScreen?</summary><div class="ans"><p>They work together. Your operating system checks the Krate player, and Krate decides what each app inside it may touch.</p></div></details>
     <details id="background"><summary><span class="n">40</span>Can an app keep running after I close it?</summary><div class="ans"><p>Only if you allow it. An app ends when its last window closes, unless you let it keep an icon in your menu bar or tray, the way a timer or a music player does. You see that on the list before it opens. An app also cannot type into other applications or click in them.</p></div></details>
-    <details id="untrusted"><summary><span class="n">41</span>Is it safe to open an app someone sent me?</summary><div class="ans"><p>An app starts with no access to your files or the network. Krate shows what it asks for before it opens and refuses everything else, so read the list and allow what makes sense for that app. As with any attachment, open apps from people you know and from the <a href="/cloud/">gallery</a>. How it works is on the <a href="/security/">security page</a>.</p></div></details>
+    <details id="untrusted"><summary><span class="n">41</span>Is it safe to open an app someone sent me?</summary><div class="ans"><p>An app starts with no access to your files or the network. You see what it asks for before it opens, and it gets nothing else. How it works is on the <a href="/security/">security page</a>.</p></div></details>
   </div>
 </section>
 

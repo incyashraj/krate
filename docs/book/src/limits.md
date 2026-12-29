@@ -1,7 +1,6 @@
 # What Krate can do
 
-Everything an app can use on Krate, and where each part works. Checked against
-Krate 0.6.3 on 29 December 2026.
+Everything an app can use on Krate, and where each part works.
 
 "Computers" means the Krate player on macOS, Windows and Linux. "From a link"
 means the same app opened in a browser, on a phone or a computer, with nothing

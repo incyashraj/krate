@@ -15,8 +15,9 @@ This reads the code, not a list kept beside it:
 - every field `record_with` writes into the JSON body has its wording on the
   page, and a field this check has no wording for fails until someone writes
   that wording (so a new field cannot ship unnamed);
-- every failure reason `OpenFailure::as_str` sends is named, and the hub's
-  closed list matches;
+- the page says a failure sends a general reason, and the hub's closed list of
+  reasons matches the code's. The page does not list them one by one: a privacy
+  policy reads like one, not like source code (F-327);
 - every environment switch `opted_out` honours, `krate telemetry off|on`, and
   an organisation's `[usage] counting = false` are named;
 - a first run that asks `[Y/n]` is described as asking, never as a notice;
@@ -48,10 +49,10 @@ FIELD_PHRASES = {
     "id": "random id",
     "version": "krate version",
     "os": "operating system",
-    "action": "fixed set of actions",
+    "action": "counts installs, makes, opens and publishes",
     "ai": "whether an ai wrote",
     "ok": "whether it worked",
-    "why": "one word for why",
+    "why": "a general reason",
 }
 
 # The words the first-run question uses for each field. Shorter than the
@@ -194,7 +195,7 @@ def check(page_path=PAGE, usage_path=USAGE, hub_path=HUB):
 
     actions_said = sentence(text, FIELD_PHRASES["action"])
     for word in cli["actions"]:
-        if not named(actions_said, word):
+        if not any(named(actions_said, word + end) for end in ("", "s", "es")):
             problems.append(f"usage.rs sends the action `{word}`, which the page's list of actions does not name")
     for field in cli["fields"]:
         phrase = FIELD_PHRASES.get(field)
@@ -204,10 +205,6 @@ def check(page_path=PAGE, usage_path=USAGE, hub_path=HUB):
                 f"say on the privacy page what it is, then add it to FIELD_PHRASES")
         elif phrase not in text:
             problems.append(f"usage.rs sends `{field}`; the page should say \"{phrase}\"")
-    reasons_said = sentence(text, FIELD_PHRASES["why"])
-    for word in cli["reasons"]:
-        if not named(reasons_said, word):
-            problems.append(f"usage.rs sends the failure reason `{word}`, which the page does not name")
     for name in cli["switches"]:
         if name not in text.upper():
             problems.append(f"usage.rs honours `{name}`, which the page does not name")
@@ -290,7 +287,7 @@ def self_test():
             assert any(needle in p for p in problems), f"{why}: expected `{needle}` in {problems}"
 
         old = run(page_text=old_section)
-        for needle in ("`install`", "`ai`", "`ok`", "`why`", "`refused`", "`DO_NOT_TRACK`",
+        for needle in ("`install`", "`ai`", "`ok`", "`why`", "`DO_NOT_TRACK`",
                        "krate telemetry off", "counting = false", "asks [Y/n]"):
             caught(old, needle, "the pre-K-1093 page")
 
