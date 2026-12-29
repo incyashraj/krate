@@ -23045,7 +23045,11 @@ impl Fleet {
 
     /// `krate`, on this machine.
     fn krate(&self) -> Command {
-        let mut command = krate();
+        self.at(std::path::Path::new(env!("CARGO_BIN_EXE_krate")))
+    }
+
+    fn at(&self, engine: &std::path::Path) -> Command {
+        let mut command = krate_at(engine);
         command
             .env("KRATE_TEST_POLICY", self.path("policy.toml"))
             .env("HOME", self.home.path())
@@ -23928,6 +23932,60 @@ fn a_policy_can_put_every_app_on_the_interpreter() {
     fleet.policy("[runtime]\ninterpreter = true\n");
     let shown = fleet.krate().arg("policy").output().unwrap();
     assert!(String::from_utf8_lossy(&shown.stdout).contains("they may run slower this way"));
+}
+
+/// The second launch opens the build the first one kept, on a Mac also when
+/// Krate is signed as a release is (K-1633). A signed app may not map code
+/// from a file nobody signed, so every launch compiled the app again, and
+/// only an unsigned development build ever looked right.
+#[test]
+fn the_second_launch_opens_what_the_first_one_kept() {
+    let fleet = Fleet::new();
+    fleet.policy("");
+    let app = fleet.app("kept", &[]);
+    #[cfg(target_os = "macos")]
+    let engine = {
+        let copy = fleet.dir.path().join("krate-signed");
+        std::fs::copy(env!("CARGO_BIN_EXE_krate"), &copy).expect("copy krate");
+        let signed = Command::new("codesign")
+            .args(["-f", "-s", "-", "--options", "runtime", "--entitlements"])
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../scripts/krate.entitlements"
+            ))
+            .arg(&copy)
+            .output()
+            .expect("codesign");
+        assert!(
+            signed.status.success(),
+            "{}",
+            String::from_utf8_lossy(&signed.stderr)
+        );
+        copy
+    };
+    #[cfg(not(target_os = "macos"))]
+    let engine = std::path::PathBuf::from(env!("CARGO_BIN_EXE_krate"));
+    let launch = || {
+        let out = fleet
+            .at(&engine)
+            .env("KRATE_STAGE_TIMES", "1")
+            .env_remove("KRATE_PULLEY")
+            .arg("run")
+            .arg(&app)
+            .arg("--headless")
+            .output()
+            .expect("run");
+        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(out.status.success(), "{stderr}");
+        stderr
+    };
+    let first = launch();
+    assert!(first.contains("optimized code compiled"), "{first}");
+    let second = launch();
+    assert!(
+        second.contains("optimized code opened from the cache"),
+        "{second}"
+    );
 }
 
 /// `krate policy check` gives the verdict and the exact words, and runs

@@ -130,9 +130,9 @@ impl Tiered {
             // compile cache rests on. Nothing in it came from the bundle.
             // wasmtime still checks its header against the engine, and a
             // file it refuses is a miss, removed.
-            match unsafe { Component::deserialize_file(engine, &kept) } {
+            match unsafe { open_kept(engine, &kept) } {
                 Ok(component) => {
-                    stage_mark("runtime: optimized code mapped from the cache");
+                    stage_mark("runtime: optimized code opened from the cache");
                     return Ok(component);
                 }
                 Err(error) => {
@@ -213,6 +213,24 @@ impl Tiered {
         if spawned.is_err() {
             pending.finish();
         }
+    }
+}
+
+/// Open a kept build: mapped in place where the system allows it, read into
+/// memory where it does not. A signed Mac app may not run code mapped from a
+/// file nobody signed, so there the mapping is refused every time, and each
+/// launch used to compile the app again (K-1633).
+///
+/// # Safety
+///
+/// As for [`Component::deserialize_file`]: this machine wrote the file, with
+/// this engine, whole or not at all.
+pub(crate) unsafe fn open_kept(engine: &Engine, path: &Path) -> wasmtime::Result<Component> {
+    unsafe {
+        Component::deserialize_file(engine, path).or_else(|refused| {
+            let bytes = std::fs::read(path).map_err(|_| refused)?;
+            Component::deserialize(engine, bytes)
+        })
     }
 }
 
