@@ -194,7 +194,7 @@ def main() -> int:
 
     if not (raw / "energy-index.tsv").exists():
         warnings.append("energy was not measured; make no power or battery-life claim")
-    warnings.append("feature parity is not established; describe this as an equivalent-workload comparison")
+    warnings.append("what each app has is listed in evidence/compare/corpus.json")
 
     integrity_errors, integrity_warnings = integrity(run_dir)
     errors.extend(integrity_errors)
