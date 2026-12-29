@@ -1012,6 +1012,9 @@ export function buildImports(ctx) {
     },
     'krate:ui/screen': {
       facts(w) {
+        // Asking is laying out from the answer: the app's canvases are the
+        // window's own size from here on (K-1579).
+        ui.screen_asked(w.toString());
         const s = ctx.screen(w.toString());
         const cls = (side, compact, large) => (side < compact ? 'compact' : side >= large ? 'large' : 'medium');
         return {

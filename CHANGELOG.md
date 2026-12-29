@@ -15,6 +15,8 @@ Pre-1.0: breaking changes may occur in any minor release.
 
 Contributors: add a line here with your change.
 
+- Apps opened from a link on a phone fill the screen at their real size, upright and turned, and a tap lands where your finger is.
+- One long line of text no longer pushes an app's buttons off the side of a small window.
 ## [0.6.3] - 2026-12-22
 
 - Ask Studio a question, like how Krate works, and it answers you in your own language, then asks what you would like to make.
