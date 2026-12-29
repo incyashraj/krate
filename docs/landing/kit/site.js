@@ -46,6 +46,10 @@
   }
 })();
 
+/* Google Analytics, asked for first and loaded only after a yes. Everything
+   about it, with the list of pages it may run on, is in /kit/measure.js. */
+(() => { const s = document.createElement('script'); s.src = '/kit/measure.js'; s.async = true; document.head.appendChild(s); })();
+
 /* Tools an AI agent in the browser can use on any page (WebMCP, IC-997):
    search the public Krate gallery, open an app from its link, and read the
    facts written for AI readers. Registered only where the browser offers

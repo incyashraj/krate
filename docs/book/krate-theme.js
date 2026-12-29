@@ -4,6 +4,15 @@
  * the copy control inside it. All client-side, all optional -- with scripts
  * off the page is an ordinary mdBook page.
  */
+// Google Analytics, asked for first and loaded only after a yes: the site's
+// own /kit/measure.js. Only on krate.tech, where that file is.
+if (/(^|\.)krate\.tech$/.test(location.hostname)) {
+  var measure = document.createElement("script");
+  measure.src = "/kit/measure.js";
+  measure.async = true;
+  document.head.appendChild(measure);
+}
+
 (function () {
   "use strict";
 

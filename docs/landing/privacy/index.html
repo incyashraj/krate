@@ -64,7 +64,7 @@
   <span class="eye">Privacy</span>
   <h1>What Krate collects, in plain words.</h1>
   <p class="lede">This page is written from the source code, which is public; every claim here can be checked against it.</p>
-  <span class="updated">Last updated 2026-12-23</span>
+  <span class="updated">Last updated 2026-12-29</span>
 </section>
 
 <div class="wrap doc lg">
@@ -163,9 +163,9 @@
     visitor code: a one-way scramble of your connection, your browser and
     the day, mixed with a secret only our server holds. It lets us count
     people instead of page loads, and it changes every day, so it cannot link
-    your visits across days. The address itself is never kept. No cookies
-    and no third-party analytics. Search crawlers and link previews are
-    counted apart from people.</p>
+    your visits across days. The address itself is never kept, and this count
+    sets no cookie. Search crawlers and link previews are counted apart from
+    people.</p>
     <p>Opening a published app, in a browser, on a phone or with the krate
     command, is counted the same way: which app, the daily visitor code,
     which kind of thing asked (a phone, a browser, a tool), the link's source
@@ -177,9 +177,20 @@
     can be told when someone else first opens their app. If you came from one
     of our ads, the app may ask what you would make; what you write is kept
     with the app, the day, your country and the daily visitor code.</p>
+    <p><strong>Cookies.</strong> If you accept cookies, our public pages use
+    Google Analytics to see how people use them. Google then receives the
+    pages you open, the site you came from, clicks and scrolling, your
+    browser, screen and language, and your connection's address, which it
+    uses to work out roughly where you are and does not keep. Its cookies
+    start with _ga and last up to two years, and its advertising features are
+    off. Sign-in, your account, the place where you make apps, a company's
+    pages and the apps you open never use them. A browser that sends Global
+    Privacy Control counts as a decline. You can change your choice here:</p>
+    <p data-measure-choice></p>
     <p>Your browser keeps the light or dark look you pick, your sign-in, and
     what each app you open saves for itself (its data and files, and what you
-    allowed it). Krate Studio in a browser also keeps your conversations, a
+    allowed it), and your choice about cookies. Krate Studio in a
+    browser also keeps your conversations, a
     request you typed before signing in, and a random id for this browser,
     which is sent with each build so free builds can be counted. An AI
     provider key you paste before signing in waits in that tab only, until
@@ -330,6 +341,9 @@
       <strong>Google</strong> sign you in when you pick them, and learn that
       you signed in to Krate. GitHub and Google also serve the profile
       pictures that come from them.</li>
+      <li><strong>Google Analytics</strong> counts visits to our public
+      pages, only if you accepted cookies (see
+      <a href="#website">The website</a>).</li>
       <li><strong>GitHub</strong>, <strong>Hugging Face</strong> and the
       <strong>Rust project</strong> serve Krate's downloads and the tools it
       fetches on a computer (see <a href="#computer">Krate on your
@@ -349,6 +363,8 @@
       happened.</li>
       <li>Visit and usage counts: three months (Cloudflare's limit for
       them).</li>
+      <li>Google Analytics, if you accepted cookies: at most 14 months at
+      Google.</li>
       <li>Reports about an app: kept with the app, so a repeat problem can be
       seen. Your account comes off the reports you sent when you delete
       it.</li>

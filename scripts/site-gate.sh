@@ -45,6 +45,7 @@ run "site seo tests" python3 scripts/test-site-seo.py
 run "landing assets" python3 scripts/test-landing-assets.py
 run "first party" python3 scripts/check-first-party.py
 run "first party self-test" python3 scripts/check-first-party.py --self-test
+run "analytics asks first" node scripts/test-measure.mjs
 run "touch targets self-test" python3 scripts/ensure-touch-targets.py --self-test
 run "site kit self-test" python3 scripts/site_kit.py --self-test
 run "site kit pages" python3 scripts/site_kit.py --check

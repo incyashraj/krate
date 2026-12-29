@@ -13,6 +13,11 @@ diagram library from cdn.jsdelivr.net (now served from the docs).
 Links a person clicks are not loads and are not checked; only what the page
 fetches by itself.
 
+One load is allowed (the founder's decision, 2026-12-29): Google Tag Manager,
+from docs/landing/kit/measure.js and nowhere else. That file asks the reader
+first and loads it only after a yes, so opening a page still contacts nobody.
+scripts/test-measure.mjs proves the asking.
+
     python3 scripts/check-first-party.py            check the site sources
     python3 scripts/check-first-party.py --self-test prove the check bites
 """
@@ -34,6 +39,10 @@ LOAD = re.compile(
 NOT_A_LOAD = re.compile(r"""rel\s*=\s*["']?(canonical|alternate|me|author|license|sitemap)""", re.I)
 
 
+# (file, start of the address) pairs that load only after the reader agrees.
+AFTER_A_YES = {("docs/landing/kit/measure.js", "https://www.googletagmanager.com/gtm.js?id=")}
+
+
 def first_party(host):
     host = host.lower()
     return host == "krate.tech" or host.endswith(".krate.tech")
@@ -45,6 +54,8 @@ def offenders(name, text):
         url = next(g for g in m.groups() if g)
         host = re.match(r"https?://([^/:]+)", url).group(1)
         if first_party(host):
+            continue
+        if any(name == f and url.startswith(u) for f, u in AFTER_A_YES):
             continue
         if text[m.start():m.start() + 5].lower() == "<link":
             tag_end = text.find(">", m.start())
@@ -85,6 +96,10 @@ def self_test():
     ]
     for snippet in good:
         assert not offenders("t", snippet), f"flagged a first-party load or a plain link: {snippet}"
+    tag = "s.src = 'https://www.googletagmanager.com/gtm.js?id=' + ID;"
+    assert not offenders("docs/landing/kit/measure.js", tag), "the asked-for tag is allowed in its own file"
+    assert offenders("docs/landing/index.html", tag), "and in no other"
+    assert offenders("docs/landing/kit/measure.js", 's.src = "https://example.com/a.js"'), "and nothing else in that file"
     print("OK -- third-party loads are caught; links and krate.tech loads pass.")
 
 
@@ -100,7 +115,7 @@ def main():
         print("\n".join("  " + f for f in found))
         print("Serve it from krate.tech (fonts, scripts) or mirror it through hub.krate.tech (API data).")
         return 1
-    print("OK -- every page loads from krate.tech only.")
+    print("OK -- every page loads from krate.tech only, until the reader says yes to Google Analytics.")
     return 0
 
 
