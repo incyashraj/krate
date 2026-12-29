@@ -14,7 +14,7 @@ portable without adapting them to supported Krate APIs.
 
 Apps begin without file or network access. Capabilities are declared in the
 manifest and approved through the runtime, which checks them before many
-host calls; the [limits page](limits.md) lists the gaps. This is not a promise
+host calls; [What Krate can do](limits.md) lists what an app can ask for. This is not a promise
 of bug-free or harmless software. Read the [threat model](phase2/threat-model-v0-2.md)
 and only run apps you trust. You can inspect an app's requests without running it:
 
@@ -26,9 +26,8 @@ krate run app.krate --dump-caps
 
 - **[Quickstart](quickstart.md)** if you want a running app in a few minutes.
 - **[Porting](porting.md)** if you have a project already.
-- **[What Krate cannot do yet](limits.md)** before you spend a weekend. It is
-  written from `krate manifest capabilities` rather than from memory, and it
-  says plainly what is missing.
+- **[What Krate can do](limits.md)** to see everything an app can use, and which
+  systems each part works on.
 
 ## What is real today
 
@@ -41,8 +40,8 @@ Agents can drive the whole thing through `krate run --json` and an MCP server,
 receiving permission decisions as data.
 
 On phones and tablets, the same app opens from its link in the browser.
-Rust is the only language you can ship a window from today. The
-[limits page](limits.md) keeps the honest list.
+Rust is the main language, and C and C++ programs run as Krate apps too.
+[What Krate can do](limits.md) has the full list.
 
 ## The Core Idea
 
@@ -81,7 +80,7 @@ or interface. Check `krate version` and the relevant release notes.
 
 ## Boundaries and measurements
 
-The [limits page](limits.md), [interface coverage](reference/interface-parity.md)
+[What Krate can do](limits.md), [interface coverage](reference/interface-parity.md)
 and [widget coverage](reference/widget-parity.md) describe the supported surface.
 No release carries a phone build yet: on phones and tablets an app opens
 from its link in the browser. Krate is under active development; neither

@@ -1,95 +1,146 @@
-# What Krate cannot do yet
+# What Krate can do
 
-Read this before you spend a weekend. Everything below is current as of
-2026-09-01 and is checked against the shipped capability list rather than
-written from memory.
+Everything an app can use on Krate, and where each part works. Checked against
+the code of Krate 0.6.3 on 29 December 2026.
 
-## Works today
+"Computers" means the Krate player on macOS, Windows and Linux. "From a link"
+means the same app opened in a browser, on a phone or a computer, with nothing
+to install. "In the player" means that part works when the same app is opened in
+the player.
 
-| Area | What you get |
-|---|---|
-| Windows | One window, widgets, canvas, events, resize, DPI |
-| Drawing | 2D canvas, GPU rendering, a 3D scene graph, text measurement |
-| Audio | Playback and microphone capture |
-| Speech | Speech to text, on device, behind the microphone grant; text to speech in the computer's own voices |
-| Camera | Frame capture, behind a permission prompt |
-| Files | A scoped folder the app owns, plus a file picker for anything else |
-| Network | HTTP and WebSockets, granted per host and port |
-| Storage | Key-value, SQL, a secret store, and a shared store across machines |
-| System | Clipboard, dialogs, notifications (macOS, Windows and Linux; Windows says so when the person has switched an app's off), open-a-URL, locale, time, random |
-| Input | Keyboard, pointer, wheel |
-| Devices | A serial device the person picks: an instrument, a sensor, an Arduino; and a USB device the person picks, of a model the app names by its ids: a radio dongle, an instrument with its own protocol (macOS, Windows and Linux) |
-| Printing | The print dialog for what a window shows, and documents and labels (PDF, PNG, ZPL, EPL, ESC/POS) to a printer the person picks once (macOS, Windows and Linux) |
-| Serving | One declared port other devices on the network open, a factory or lab app the floor's tablets use; or this computer only (macOS, Windows and Linux) |
+## Windows and drawing
+
+| An app gets | Computers | From a link |
+|---|---|---|
+| Real native windows, more than one at once | Yes | One window in the tab |
+| Widgets, layouts for phone, tablet and desktop, light and dark | Yes | Yes |
+| 2D drawing, pictures and measured text | Yes | Yes |
+| The graphics card, and 3D scenes | Yes | Yes |
+| Video and sound files, faster or slower, at any volume | Yes | Yes, its own clips and web addresses |
+| PDF pages and the text in them | Yes | In the player |
+| A menu bar and right-click menus | macOS and Windows | In the player |
+| An icon in the menu bar or tray that stays after the window closes | Yes (on Linux, where the desktop shows tray icons) | In the player |
+| A web app you already have, wrapped as it is | macOS and Windows | In the player |
+
+Doom runs as one 2.8 MB `.krate`, and Bevy scenes draw both in a window and in
+a browser tab.
+
+## Files and data
+
+| An app gets | Computers | From a link |
+|---|---|---|
+| A folder of its own | Yes | Yes |
+| Files and folders the person picks or drops in | Yes | Yes |
+| Notice when files in a folder change | Yes | In the player |
+| Sending a file to the Trash or Recycle Bin | Yes | In the player |
+| Key-value storage, an SQL database and a store for secrets | Yes | Yes |
+| Data shared between people, and an organisation's sealed team data | Yes | Yes |
+| Excel, OpenDocument and CSV files | Yes | Yes |
+
+## Network and other programs
+
+| An app gets | Computers | From a link |
+|---|---|---|
+| HTTP and WebSockets, to the hosts the person allows | Yes | Yes |
+| Serving a page or an API to other devices on the local network | Yes | In the player |
+| Running a program on the computer, each one allowed by name | Yes | In the player |
+
+## Sound, voice and camera
+
+| An app gets | Computers | From a link |
+|---|---|---|
+| Playing sound | Yes | Yes |
+| The microphone and the camera | Yes | Yes |
+| Speaking text aloud | Yes (on Linux, with espeak-ng) | Yes |
+| Turning speech into text, on the device | macOS, and Windows and Linux on Intel | In the player |
+
+## Devices and printing
+
+| An app gets | Computers | From a link |
+|---|---|---|
+| The print dialog | Yes | Yes |
+| Straight to a printer the person picked once: PDF, PNG, ZPL, EPL, ESC/POS | Yes | In the player |
+| Serial devices, such as a scale or an Arduino | Yes | Chrome and Edge on a computer |
+| USB devices of a model the app names | Yes | Chrome and Edge on a computer |
+| Game controllers | Yes | In the player |
+| Bluetooth devices the person picks | macOS | In the player |
+
+## The person's system
+
+| An app gets | Computers | From a link |
+|---|---|---|
+| Clipboard, dialogs, opening a web address, language and local time | Yes | Yes |
+| Notifications | Yes | Yes |
+| Reminders that arrive with the app closed | macOS and Windows | In the player |
+| Sharing to other apps | macOS share sheet; save or copy on Windows and Linux | Yes |
+| Where the device is | macOS and Windows | Yes |
+| Touch ID, a password or Windows Hello before something private | macOS and Windows | In the player |
+| The system's own sign-in sheet for other services | macOS | In the player |
+| The computer's spell checker | Yes (on Linux, with a Hunspell dictionary) | In the player |
+
+An app asks before it uses anything of yours. Harmless things, like opening a
+window or playing a sound, need no question.
 
 ## Not yet
 
-| Missing | What it blocks |
+| Part | What it is for |
 |---|---|
-| Multiple windows | A dashboard with a separate controls window |
-| File watching | Folder-driven tools that react to changes |
-| HID devices | Security keys, custom input devices |
-| Bluetooth LE | Heart-rate monitors, scales, beacons |
-| Screen capture | Screenshot and recording tools |
-| Tray and menu bar | Utilities that live at the edge of the screen |
-| Scheduled wake | Reminders that fire with the app closed |
+| Bluetooth on Windows and Linux | Heart-rate straps, sensors and lights |
+| Reminders and location on Linux | A timer that rings with the app closed, a map's dot |
+| Screen capture | Screenshot and recording apps |
+| HID devices | Security keys and custom input devices |
 
-## Deliberately never
+Need something that isn't on this page? [Tell us](https://krate.tech/contact/).
+What people ask for is what gets built next.
 
-Some things are absent by design and will stay absent:
+## What no app can do
 
-- **Sending input to other applications.** A Krate app cannot type into
-  your editor or click your browser.
-- **Ambient full-disk access.** An app reaches the folder it owns and
-  whatever a person picks in a dialog. There is no "read everything".
-- **Processes that outlive their window.** An app is running or it is not.
+These protect the person who opens an app, and they stay this way:
 
-These are the wall. A capability that could be added later is listed under
-"Not yet"; anything here is a decision.
+- **Type or click in other apps.** A Krate app only ever acts in its own
+  windows.
+- **Read your whole disk.** It reaches its own folder and whatever you pick.
+- **Keep running without you knowing.** An app ends when its last window
+  closes, and the programs it started end with it. The one exception is an
+  icon in your menu bar or tray, which you allow first and can always quit.
 
-## The honest state of the sandbox
+If an app asks to run a program on your computer, that program can do what you
+can. Krate says so and asks about each one by name.
 
-The runtime checks capabilities before many host calls, and a few
-capability names only describe what is available rather than gating a call.
-Krate is young,
-and we do not claim production hardening against deliberately hostile
-third-party code today. Run apps from people you know, or from the
-gallery, or ones you built.
+## Safety
 
-## Language and platform
+Krate shows what an app asks for before it opens. The player checks those
+permissions as the app runs, and a protected call that was not granted never
+reaches your system.
 
-- **Rust only** for building a real app. Go and TypeScript SDKs exist in
-  the tree, but they are early CLI-shaped work with no UI bindings, so
-  nothing you can ship a window from. The guest is a WebAssembly
-  component, so other languages are possible; none are finished.
-- **Natively on desktops, from a link everywhere else.** Runtimes are
-  published for macOS, Windows and Linux, on Intel and ARM, and on a phone,
-  a tablet or any other computer the same app opens from its link in the
-  browser. The same ten ported `.krate` files passed automated
-  replay checks on macOS (Apple silicon), Ubuntu (x86_64) and Windows
-  (x86_64) with runtime 0.5.4
-  ([records](https://github.com/incyashraj/krate/tree/59aeeebc8dafa5ec1700e01a44f8fe8fe7ab980e/evidence/e3));
-  the other published targets are not in those checks yet. Native Android
-  and iPhone players exist in the tree and are not in the app stores yet.
-- **Heavy GPU work is early.** The renderer draws real scenes, but a
-  demanding 3D game is not what this runs well today.
+Krate is young. We do not claim it is hardened against code written to attack
+it, so open apps from people you know, from the gallery, or ones you made. The
+[threat model](phase2/threat-model-v0-2.md) says exactly what is covered.
 
-## How to check for yourself
+## Languages
+
+Rust is the main language, and the one Studio's AI writes. C and C++ programs
+run as Krate apps too, exceptions included. An app is a WebAssembly component,
+so other languages can follow. The [Go](uapi/go-sdk.md) and
+[TypeScript](uapi/typescript-sdk.md) SDKs are early and cover command-line
+programs.
+
+## Systems
+
+The Krate player is published for macOS, Windows and Linux, on Intel and ARM.
+On iPhone, Android and any other computer, the same app opens from its link in
+the browser.
+
+The release run of Krate 0.6.3 replayed ten `.krate` files on macOS (Apple
+silicon), Windows (x86_64) and Ubuntu (x86_64), and all ten passed on each. The
+records are public:
+[macOS](https://github.com/incyashraj/krate/blob/f5643c9dc541bb7dd514b6d4b1797d318d90f312/evidence/e3/run-51021979836-replay-macos.tsv),
+[Windows](https://github.com/incyashraj/krate/blob/f5643c9dc541bb7dd514b6d4b1797d318d90f312/evidence/e3/run-51021979836-replay-windows.tsv),
+[Ubuntu](https://github.com/incyashraj/krate/blob/f5643c9dc541bb7dd514b6d4b1797d318d90f312/evidence/e3/run-51021979836-replay-ubuntu.tsv).
+
+## Check for yourself
 
 ```sh
 krate run app.krate --dump-caps     # what one app asks for
-krate manifest capabilities         # every capability this runtime knows
+krate manifest capabilities         # every permission this version knows
 ```
-
-That second command is the authority. This page is written from it, and
-if the two ever disagree, the command is right.
-
-If a capability you need is missing, that is worth telling us: what dies
-weekly is what gets built next.
-
-## Choosing a tool
-
-If a limit here rules Krate out for now, the
-[Electron alternatives](https://krate.tech/electron-alternatives.html) and
-[cross-platform frameworks](https://krate.tech/cross-platform-desktop-app-frameworks.html)
-pages compare the other options fairly, with links to their own docs.

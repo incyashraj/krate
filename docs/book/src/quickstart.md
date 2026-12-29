@@ -157,7 +157,7 @@ You do not need a hosted service to pass the file directly to another person.
 ## Where next
 
 - **[Porting](porting.md)** to bring a project you already have.
-- **[Current capability limits](limits.md)** before choosing APIs for a project.
+- **[What Krate can do](limits.md)** before choosing APIs for a project.
 - **[Distribution models](https://krate.tech/desktop-app-distribution.html)**
   to compare a shared artifact with Electron/Tauri packaging.
 - **[The Rust SDK](uapi/rust-sdk.md)** for writing the code by hand.

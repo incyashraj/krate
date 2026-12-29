@@ -19,7 +19,7 @@ List the behavior users depend on, then map each dependency to a Krate API:
 | User interface | Can you implement its interactions with Krate widgets/canvas rather than DOM, AppKit or Win32 calls? |
 | Files and saved state | Which paths need user approval, and which data belongs in app-scoped storage? |
 | Network | Which hosts/ports are needed, and are HTTP or WebSocket interfaces sufficient? |
-| Native libraries and subprocesses | Is there a portable replacement? A native shared library or shell process does not become a Krate API. |
+| Native libraries and subprocesses | Is there a portable replacement for each native library? A program already on the computer can be run with `process.run:<program>`, which the person allows by name. |
 | OS integration | Is every required feature in the [current capability list](limits.md)? |
 
 For Electron projects, inventory Node and browser/DOM dependencies. For Tauri
@@ -64,9 +64,9 @@ port rewrites it in Rust". One port carries about 120 KB of source text
 (around 3,000 lines). Past that the plan says the size and asks you to
 port it in pieces.
 
-What stays a wall: a dependency with no Krate equivalent (PDF rendering
-today), spawning processes, and anything on the
-["not yet" list](limits.md).
+What stays a wall: a native library with no Krate equivalent, and anything on
+the ["not yet" list](limits.md#not-yet). PDF pages come from `krate:gfx/pdf`,
+and programs on the computer run through `krate:process`.
 
 ## Look first
 
@@ -192,11 +192,11 @@ unchanged. What needs attention is every place the app reaches the
 operating system, because that is what the capability wall governs.
 
 Ambient filesystem access becomes a scoped grant or a file picker.
-Spawning processes has no equivalent and needs a rethink. Anything on the
-["not yet" list](limits.md) is a genuine blocker rather than a
+Running a program on the computer becomes `process.run:<program>`, allowed by
+name. Anything on the ["not yet" list](limits.md#not-yet) is a genuine blocker rather than a
 conversion.
 
-Read [what Krate cannot do yet](limits.md) before you start a port. It is
+Read [What Krate can do](limits.md) before you start a port. It is
 the fastest way to find out if the thing you are porting is a fit.
 
 ## Decide whether the port is ready to share

@@ -195,5 +195,5 @@ size is checked from the file first, so a file past the ceiling is refused
 without being read. Exit code 0 means accepted, 1 means refused.
 
 Related: [Create and Share an App](create-and-share.md) for the small-file
-flow, and [What Krate cannot do yet](limits.md) for everything else about
+flow, and [What Krate can do](limits.md) for everything else about
 where Krate stands today.

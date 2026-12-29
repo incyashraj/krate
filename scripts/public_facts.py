@@ -144,7 +144,7 @@ def render_llms():
               "- [Why Krate, and when to choose it](https://krate.tech/why-krate.html)",
               "- [Developer quickstart](https://krate.tech/docs/quickstart.html)",
               "- [Porting guide](https://krate.tech/docs/porting.html)",
-              "- [Current limits](https://krate.tech/docs/limits.html)",
+              "- [What Krate can do](https://krate.tech/docs/limits.html)",
               "- [Studio](https://krate.tech/studio/)",
               "- [Make an app with Claude: the Krate connector](https://krate.tech/docs/pages/make-an-app-with-claude.html)",
               "- [Organisations: private apps for a team](https://krate.tech/docs/organisations.html)",

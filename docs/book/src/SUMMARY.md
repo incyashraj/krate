@@ -12,7 +12,7 @@
 - [Organisations](organisations.md)
   - [Running Krate in an organisation](running-in-an-organisation.md)
 - [Porting an app you already have](porting.md)
-- [What Krate cannot do yet](limits.md)
+- [What Krate can do](limits.md)
 
 # How it works
 
