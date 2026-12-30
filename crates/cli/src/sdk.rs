@@ -53,38 +53,50 @@ fn cache_root() -> Option<PathBuf> {
 /// half-written SDK behind.
 pub fn ensure_materialized() -> Result<PathBuf> {
     let root = sdk_cache_dir()?;
-    // A marker file records that the full SDK was written; its presence means
-    // the directory is complete.
-    let marker = root.join(".complete");
-    if marker.is_file() {
-        return Ok(root);
-    }
+    materialize_at(&root)?;
+    Ok(root)
+}
 
+/// Whether the copy at `root` is whole. The marker says it was written; the
+/// files are looked for as well, because a copy that lost one would otherwise
+/// be trusted, and break every build, for as long as this version is here.
+fn is_whole(root: &Path) -> bool {
+    root.join(".complete").is_file() && EMBEDDED_SDK.iter().all(|(rel, _)| root.join(rel).is_file())
+}
+
+fn materialize_at(root: &Path) -> Result<()> {
+    if is_whole(root) {
+        return Ok(());
+    }
     let parent = root.parent().context("sdk cache has no parent")?;
     std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
 
-    // Write into a sibling temp dir, then rename into place.
-    let staging = parent.join(format!(".staging-{}", std::process::id()));
+    // Write into a sibling temp dir, then rename into place. The dir is this
+    // call's alone: two calls in one process shared one named by the process,
+    // and each emptied it under the other (K-1667).
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let staging = parent.join(format!(".staging-{}-{call}", std::process::id()));
     let _ = std::fs::remove_dir_all(&staging);
     for (rel, bytes) in EMBEDDED_SDK {
         write_file(&staging.join(rel), bytes)?;
     }
     write_file(&staging.join(".complete"), b"")?;
 
-    // If another process won the race, keep theirs and drop ours.
-    if marker.is_file() {
+    // The rename fails where a copy is already there. A whole one is another
+    // call's and stays; a broken one makes way.
+    let mut renamed = std::fs::rename(&staging, root);
+    if renamed.is_err() && !is_whole(root) {
+        let _ = std::fs::remove_dir_all(root);
+        renamed = std::fs::rename(&staging, root);
+    }
+    if renamed.is_err() {
         let _ = std::fs::remove_dir_all(&staging);
-        return Ok(root);
-    }
-    let _ = std::fs::remove_dir_all(&root);
-    match std::fs::rename(&staging, &root) {
-        Ok(()) => Ok(root),
-        Err(_) if marker.is_file() => {
-            let _ = std::fs::remove_dir_all(&staging);
-            Ok(root)
+        if is_whole(root) {
+            return Ok(());
         }
-        Err(err) => Err(err).with_context(|| format!("install SDK into {}", root.display())),
     }
+    renamed.with_context(|| format!("install SDK into {}", root.display()))
 }
 
 /// Point an app's Cargo.toml at `current` (this binary's SDK copy) where it
@@ -386,5 +398,38 @@ mod tests {
         // A second call returns the same directory without error.
         let again = ensure_materialized().expect("materialize again");
         assert_eq!(root, again);
+    }
+
+    /// Every caller gets a whole copy, however many ask at once (K-1667).
+    #[test]
+    fn many_at_once_each_get_a_whole_copy() {
+        let dir = tempfile::tempdir().expect("dir");
+        for round in 0..10 {
+            let root = dir.path().join(format!("round-{round}"));
+            let start = std::sync::Barrier::new(8);
+            std::thread::scope(|s| {
+                for _ in 0..8 {
+                    s.spawn(|| {
+                        start.wait();
+                        materialize_at(&root).expect("materialize");
+                        assert!(is_whole(&root), "round {round}");
+                    });
+                }
+            });
+        }
+        let left = std::fs::read_dir(dir.path()).expect("list").count();
+        assert_eq!(left, 10, "a staging folder was left behind");
+    }
+
+    /// A copy that lost a file is written again, not trusted (K-1667).
+    #[test]
+    fn a_copy_that_lost_a_file_is_mended() {
+        let dir = tempfile::tempdir().expect("dir");
+        let root = dir.path().join("sdk");
+        materialize_at(&root).expect("materialize");
+        std::fs::remove_dir_all(root.join("wit")).expect("remove");
+        assert!(root.join(".complete").is_file());
+        materialize_at(&root).expect("mend");
+        assert!(root.join("wit/krate/phase2/world.wit").is_file());
     }
 }
