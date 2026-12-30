@@ -440,14 +440,14 @@ dependencies = [
 
 [[package]]
 name = "krate-adapter-common"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "krate-bundle"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "crc32fast",
  "krate-http",
@@ -478,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "krate-http"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "rustls",
  "rustls-platform-verifier",
@@ -491,7 +491,7 @@ dependencies = [
 
 [[package]]
 name = "krate-manifest"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "krate-adapter-common",
  "serde",
@@ -501,7 +501,7 @@ dependencies = [
 
 [[package]]
 name = "krate-policy"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "krate-adapter-common",
  "krate-manifest",

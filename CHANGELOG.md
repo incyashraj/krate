@@ -16,8 +16,23 @@ it is listed here.
 
 Contributors: add a line here with your change.
 
+## [0.6.4] - 2026-12-30
+
+- The first app you open from a link opens on a computer that never ran Krate.
+- Apps on a Mac open faster after the first time.
+- When a double-clicked app cannot open, a window says why and has the button that fixes it.
+- Japanese, Chinese and Korean show each word as you type it, on a computer and in a browser tab.
 - Apps opened from a link on a phone fill the screen at their real size, upright and turned, and a tap lands where your finger is.
 - One long line of text no longer pushes an app's buttons off the side of a small window.
+- An app's optional permissions are offered the first time it opens, and Krate remembers a no.
+- A failed build in Studio says why, how far it got, and offers Try again.
+- Krate checks more carefully that a new app is the one you asked for, and long files no longer stop a build.
+- Apps with more than 256 MB of files open with their source.
+- An app's own clips and sounds play in a browser tab, and a game that draws its whole window uses far less memory there.
+- Signing out ends the sign-in on our server too, in Studio, on the web and in the phone apps.
+- What you asked Krate's AI for is deleted after 30 days.
+- Apps build when Cargo is installed outside your home folder.
+- The Linux tray icon's library carries two published security fixes.
 
 ## [0.6.3] - 2026-12-22
 
