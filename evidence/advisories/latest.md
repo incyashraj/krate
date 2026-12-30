@@ -1,7 +1,7 @@
 # Advisory scan
 
-Scanned: 2026-12-30T05:11:10Z
-Commit:  543c0d14da7a4047787357c102f2c520c2afe1c5
+Scanned: 2026-12-30T13:09:13Z
+Commit:  c0540a24ffd5d881e47b70d43ef5e4bead1648fb
 Scanner: cargo-deny 0.19.4
 Verdict: ok
 
