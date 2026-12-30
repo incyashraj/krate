@@ -874,6 +874,26 @@ mod tests {
             .contains("krate_schema"));
     }
 
+    /// K-1654: an AI finds how an agent and a speaker use an app by asking
+    /// for it, in an answer its client takes whole.
+    #[test]
+    fn the_real_pack_is_read_a_chapter_at_a_time() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let server = server(dir.path());
+        for (words, says) in [
+            ("an agent can do", "needs-confirmation"),
+            ("glances", "record glance"),
+        ] {
+            let told = server
+                .authoring
+                .call("krate_schema", &json!({ "section": words }))
+                .expect("a chapter");
+            let text = told["authoring_pack"].as_str().expect("text");
+            assert!(text.contains(says), "{words}: {text}");
+            assert!(text.len() < 25_000, "{words} is {} long", text.len());
+        }
+    }
+
     #[test]
     fn both_families_of_tool_are_advertised_together() {
         let dir = tempfile::tempdir().expect("tempdir");

@@ -117,7 +117,8 @@ app is rejected. `krate_check` is the oracle that tells you, for code you wrote,
 whether it builds, imports only `krate:*`, runs, and paints a frame.
 
 In a chat (Claude Desktop and the like) you are the author: write the three files \
-yourself, pass them to `krate_check` in `files` until it reports ok, look at the \
+yourself, pass them to `krate_check` in `files`, fix what it says with `dir` and \
+`changes` until it reports ok, look at the \
 frame `krate_run` renders, then `krate_package` with the checked `dir` and \
 `krate_open` with the path it returns. The very first check on a computer may \
 answer `setting_up` while Krate fetches its builder, once: say so to the person \
@@ -135,9 +136,9 @@ fn tool_definitions() -> Vec<Value> {
                 same WIT and SDK sources the runtime is built against, so it is exact for this \
                 version. Call this first and read it before writing any Krate code -- the API is \
                 small and specific, and code written from a guess about it will fail the import \
-                check. The whole pack is large; pass `section` with a heading fragment (e.g. \
-                \"gfx\", \"no_std\", \"capabilities\") to fetch just the matching sections, \
-                and the response's `sections` list names what can be asked for.",
+                check. The whole pack is large. Pass `section` with words from a heading (e.g. \
+                \"an agent can do\", \"glances\", \"capabilities\") to get just that, \
+                and the response's `sections` list names every section and chapter there is.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -221,7 +222,9 @@ fn tool_definitions() -> Vec<Value> {
                 including mapping a leaked `wasi:*` import back to the no_std discipline that \
                 removes it. Use this after every edit and do not stop until it reports ok. \
                 Pass either a directory that already holds the app, or the file contents \
-                directly and it will be written to a scratch directory.",
+                directly and it will be written to a scratch directory. To fix what it found, \
+                pass the `checked_dir` it answered as `dir` with only what changes in \
+                `changes`; do not send the whole app again.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -233,6 +236,20 @@ fn tool_definitions() -> Vec<Value> {
                     "dir": {
                         "type": "string",
                         "description": "An existing app directory to check instead of passing files. Use the `app_dir` a build reported.",
+                    },
+                    "changes": {
+                        "type": "array",
+                        "description": "Small changes to make first in the app at `dir`, a `checked_dir` from an earlier check, in this order. All of them are made or none.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "file": { "type": "string", "description": "The file, e.g. `src/lib.rs`." },
+                                "old": { "type": "string", "description": "The exact text there now. It has to be there once. Leave it out to write the whole file." },
+                                "new": { "type": "string", "description": "What to put in its place." },
+                            },
+                            "required": ["file", "new"],
+                            "additionalProperties": false,
+                        },
                     },
                     "job_id": {
                         "type": "string",
@@ -289,51 +306,87 @@ fn tool_definitions() -> Vec<Value> {
     ]
 }
 
+/// A `# ` section of the pack or a `## ` chapter in one, by its lines.
+struct Chapter<'a> {
+    heading: &'a str,
+    lines: std::ops::Range<usize>,
+}
+
+/// The whole pack is more than many clients take in one answer, and so are
+/// its longest sections, so the chapters in them can be asked for too
+/// (K-1654).
+fn chapters(pack: &str) -> Vec<Chapter<'_>> {
+    let mut found: Vec<(usize, Chapter<'_>)> = Vec::new();
+    let mut code = false;
+    let mut end = 0;
+    for (at, line) in pack.lines().enumerate() {
+        end = at + 1;
+        if line.trim_start().starts_with("```") {
+            code = !code;
+        }
+        let heading = |mark| line.strip_prefix(mark).filter(|_| !code);
+        let (depth, heading) = match (heading("# "), heading("## ")) {
+            (Some(heading), _) => (1, heading),
+            (_, Some(heading)) => (2, heading),
+            _ => continue,
+        };
+        for (open, one) in &mut found {
+            if *open >= depth && one.lines.end == usize::MAX {
+                one.lines.end = at;
+            }
+        }
+        found.push((
+            depth,
+            Chapter {
+                heading: heading.trim(),
+                lines: at..usize::MAX,
+            },
+        ));
+    }
+    found
+        .into_iter()
+        .map(|(_, mut one)| {
+            one.lines.end = one.lines.end.min(end);
+            one
+        })
+        .collect()
+}
+
 impl KrateTools {
     fn schema(&self, arguments: &Value) -> Result<Value, String> {
         let pack = (self.schema)(&self.root);
-        // The pack is a sequence of `# `-headed sections. Splitting on the
-        // headings lets a caller fetch one section instead of the whole wall
-        // -- the full dump overflowed clients' tool-result limits.
-        let mut sections: Vec<(String, String)> = Vec::new();
-        let mut current = ("(preamble)".to_string(), String::new());
-        for line in pack.lines() {
-            if let Some(heading) = line.strip_prefix("# ") {
-                sections.push(current);
-                current = (heading.trim().to_string(), String::new());
-            }
-            current.1.push_str(line);
-            current.1.push('\n');
-        }
-        sections.push(current);
-        let headings: Vec<&str> = sections
-            .iter()
-            .map(|(h, _)| h.as_str())
-            .filter(|h| *h != "(preamble)")
-            .collect();
+        let chapters = chapters(&pack);
+        let headings: Vec<&str> = chapters.iter().map(|one| one.heading).collect();
         let note = "Generated from the WIT and SDK this Krate was built against. If a function \
                     or capability is not in here, it does not exist -- do not invent it.";
-        if let Some(wanted) = arguments.get("section").and_then(Value::as_str) {
-            let needle = wanted.to_lowercase();
-            let matched: String = sections
-                .iter()
-                .filter(|(h, _)| h.to_lowercase().contains(&needle))
-                .map(|(_, body)| body.as_str())
-                .collect();
-            if matched.is_empty() {
-                return Err(format!(
-                    "no section heading contains `{wanted}`. The sections are: {}",
-                    headings.join(" | ")
-                ));
-            }
+        let Some(wanted) = arguments.get("section").and_then(Value::as_str) else {
             return Ok(json!({
-                "authoring_pack": matched,
+                "authoring_pack": pack,
                 "sections": headings,
                 "note": note,
             }));
+        };
+        let needle = wanted.trim().to_lowercase();
+        let mut matched = String::new();
+        // A section comes with the chapters in it, once.
+        let mut told = 0;
+        for one in &chapters {
+            if one.lines.start >= told && one.heading.to_lowercase().contains(&needle) {
+                for line in pack.lines().take(one.lines.end).skip(one.lines.start) {
+                    matched.push_str(line);
+                    matched.push('\n');
+                }
+                told = one.lines.end;
+            }
+        }
+        if matched.is_empty() {
+            return Err(format!(
+                "no section heading contains `{wanted}`. The sections are: {}",
+                headings.join(" | ")
+            ));
         }
         Ok(json!({
-            "authoring_pack": pack,
+            "authoring_pack": matched,
             "sections": headings,
             "note": note,
         }))
@@ -584,6 +637,10 @@ impl KrateTools {
             ));
         }
 
+        if let Some(changes) = arguments.get("changes") {
+            self.change(&dir, changes)?;
+        }
+
         let mut command = Command::new(&self.krate_bin);
         command.arg("check-app").arg(&dir).arg("--json");
         if arguments
@@ -635,8 +692,8 @@ impl KrateTools {
             // buried: a model that only reads `next` still gets pointed at it.
             verdict["next"] = json!(
                 "It failed at the stage named in `stage`. Read `detail` for what went wrong and \
-                 `fix` for what to do about it, make that change, and call krate_check again. \
-                 Do not stop until `ok` is true."
+                 `fix` for what to do about it, and call krate_check again with `dir` set to this \
+                 `checked_dir` and only that change in `changes`. Do not stop until `ok` is true."
             );
         }
         Ok(verdict)
@@ -934,6 +991,79 @@ impl KrateTools {
         Ok((dir.clone(), dir))
     }
 
+    /// Make small changes to an app this server wrote, so that fixing one line
+    /// does not take the whole app again (K-1655). Only there: a model's text
+    /// never changes a folder of the person's own.
+    fn change(&self, dir: &Path, changes: &Value) -> Result<(), String> {
+        let ours = std::fs::canonicalize(self.root.join("checks")).ok();
+        let here = std::fs::canonicalize(dir).ok();
+        let (Some(ours), Some(here)) = (ours, here) else {
+            return Err(NOT_OURS.to_string());
+        };
+        if here == ours || !here.starts_with(&ours) {
+            return Err(NOT_OURS.to_string());
+        }
+        let changes = changes
+            .as_array()
+            .filter(|all| !all.is_empty())
+            .ok_or("`changes` is a list of {file, old, new}")?;
+        let mut files: Vec<(PathBuf, String)> = Vec::new();
+        for change in changes {
+            let (Some(name), Some(new)) = (change["file"].as_str(), change["new"].as_str()) else {
+                return Err("each of `changes` needs `file` and `new`".to_string());
+            };
+            let safe = safe_relative(name).ok_or_else(|| {
+                format!("`{name}` is not a safe relative path. Use one like `src/lib.rs`.")
+            })?;
+            let path = here.join(safe);
+            // A link in there could lead out.
+            let real = path
+                .ancestors()
+                .find_map(|up| std::fs::canonicalize(up).ok());
+            if !real.is_some_and(|real| real.starts_with(&here)) {
+                return Err(format!("`{name}` leads out of the app's folder"));
+            }
+            let at = match files.iter().position(|(known, _)| *known == path) {
+                Some(at) => at,
+                None => {
+                    let text = std::fs::read_to_string(&path).unwrap_or_default();
+                    files.push((path, text));
+                    files.len() - 1
+                }
+            };
+            let text = &mut files[at].1;
+            let Some(old) = change["old"].as_str().filter(|old| !old.is_empty()) else {
+                *text = new.to_string();
+                continue;
+            };
+            match text.matches(old).count() {
+                1 => *text = text.replacen(old, new, 1),
+                0 => {
+                    return Err(format!(
+                        "nothing was changed: {name} does not have this text: {}",
+                        first_line(old)
+                    ))
+                }
+                times => {
+                    return Err(format!(
+                        "nothing was changed: {name} has this text {times} times, so give more \
+                         around it: {}",
+                        first_line(old)
+                    ))
+                }
+            }
+        }
+        for (path, text) in files {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|err| format!("could not create {}: {err}", parent.display()))?;
+            }
+            std::fs::write(&path, text)
+                .map_err(|err| format!("could not write {}: {err}", path.display()))?;
+        }
+        Ok(())
+    }
+
     fn no_such_job(&self, id: &str) -> String {
         let known = self.jobs.ids();
         if known.is_empty() {
@@ -948,6 +1078,19 @@ impl KrateTools {
             )
         }
     }
+}
+
+const NOT_OURS: &str = "`changes` works on a `checked_dir` that krate_check answered. Send \
+                        `files` once, then change the copy it made.";
+
+fn first_line(text: &str) -> String {
+    text.trim()
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(80)
+        .collect()
 }
 
 /// Whether a relative path stays inside the directory it is joined to.
@@ -1224,6 +1367,36 @@ mod tests {
         assert_eq!(result["authoring_pack"], "PACK");
     }
 
+    /// K-1654: a chapter inside a long section is found by its own name.
+    #[test]
+    fn a_chapter_of_the_pack_can_be_asked_for() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pack = |_: &Path| {
+            "intro\n# One\nfirst\n## Actions\nact\n```\n## not a chapter\n```\n## Glances\nlook\n# Two\nlast"
+                .to_string()
+        };
+        let tools = KrateTools::new("krate".into(), dir.path().to_path_buf(), pack);
+        let ask = |section: &str| tools.call("krate_schema", &json!({ "section": section }));
+        let text = |section: &str| ask(section).expect("there")["authoring_pack"].clone();
+        assert_eq!(
+            text("actions"),
+            "## Actions\nact\n```\n## not a chapter\n```\n"
+        );
+        assert_eq!(text("GLANCES"), "## Glances\nlook\n");
+        assert_eq!(text("two"), "# Two\nlast\n");
+        // A section brings its chapters, each once.
+        let one = text("one");
+        assert!(one
+            .as_str()
+            .expect("text")
+            .starts_with("# One\nfirst\n## Actions"));
+        assert_eq!(one.as_str().expect("text").matches("## Glances").count(), 1);
+        // "o" is in One, Actions, Two: nothing is told twice.
+        assert_eq!(text("o").as_str().expect("text").matches("look").count(), 1);
+        let no = ask("not a chapter").expect_err("that was code");
+        assert!(no.contains("One | Actions | Glances | Two"), "{no}");
+    }
+
     #[test]
     fn examples_return_whole_files_not_snippets() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1459,6 +1632,85 @@ mod tests {
             std::fs::read_to_string(written[0].join("src/lib.rs")).expect("lib.rs"),
             "// code"
         );
+    }
+
+    /// K-1655: one line is fixed by sending one line.
+    #[test]
+    fn a_checked_app_is_changed_in_place() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let tools = tools(dir.path());
+        let app = dir.path().join("checks/check-1");
+        std::fs::create_dir_all(app.join("src")).expect("folder");
+        let code = app.join("src/lib.rs");
+        std::fs::write(&code, "one two\ntwo three\n").expect("code");
+        let now = || std::fs::read_to_string(&code).expect("code");
+        // The krate here is not one, so the check after the change fails.
+        let change = |dir: &Path, changes: Value| {
+            let given = json!({ "dir": dir.display().to_string(), "changes": changes });
+            tools.call("krate_check", &given).expect_err("no krate")
+        };
+
+        // Two changes, the second to what the first made, and a new file.
+        change(
+            &app,
+            json!([
+                { "file": "src/lib.rs", "old": "one two", "new": "four" },
+                { "file": "src/lib.rs", "old": "four\ntwo", "new": "five" },
+                { "file": "wit/world.wit", "new": "package a:b;" },
+            ]),
+        );
+        assert_eq!(now(), "five three\n");
+        let wit = std::fs::read_to_string(app.join("wit/world.wit"));
+        assert_eq!(wit.expect("the new file"), "package a:b;");
+
+        // Text that is not there, or there twice, changes nothing at all.
+        let no = change(
+            &app,
+            json!([
+                { "file": "src/lib.rs", "old": "five", "new": "six" },
+                { "file": "src/lib.rs", "old": "seven", "new": "" },
+            ]),
+        );
+        assert!(no.contains("does not have this text: seven"), "{no}");
+        let no = change(
+            &app,
+            json!([{ "file": "src/lib.rs", "old": "e", "new": "" }]),
+        );
+        assert!(no.contains("3 times"), "{no}");
+        assert_eq!(now(), "five three\n");
+    }
+
+    #[test]
+    fn changes_never_reach_a_folder_of_the_persons_own() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let tools = tools(dir.path());
+        let theirs = dir.path().join("theirs");
+        let app = dir.path().join("checks/check-1");
+        for folder in [&theirs, &app] {
+            std::fs::create_dir_all(folder).expect("folder");
+            std::fs::write(folder.join("a.txt"), "theirs").expect("file");
+        }
+        let change = |dir: &Path, file: &str| {
+            let changes = json!([{ "file": file, "new": "mine" }]);
+            let given = json!({ "dir": dir.display().to_string(), "changes": changes });
+            tools.call("krate_check", &given).expect_err("refused")
+        };
+        let around = app.join("../../theirs");
+        for folder in [&theirs, &around, &dir.path().join("checks")] {
+            let no = change(folder, "a.txt");
+            assert!(no.contains("checked_dir"), "{no}");
+        }
+        for file in ["../../theirs/a.txt", "/etc/hosts", ""] {
+            assert!(change(&app, file).contains("safe relative path"));
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&theirs, app.join("out")).expect("link");
+            assert!(change(&app, "out/a.txt").contains("leads out"));
+            assert!(change(&app, "out/new.txt").contains("leads out"));
+        }
+        let kept = std::fs::read_to_string(theirs.join("a.txt"));
+        assert_eq!(kept.expect("still there"), "theirs");
     }
 
     #[test]
