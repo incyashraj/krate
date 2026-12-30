@@ -335,8 +335,8 @@ def render(page):
 """
 
 
-PIN = "f5643c9dc541bb7dd514b6d4b1797d318d90f312"
-E3 = "https://github.com/incyashraj/krate/blob/" + PIN + "/evidence/e3/run-51021979836-replay-"
+PIN = "3f34f270dae35169afd0ca39996a93697235f84c"
+E3 = "https://github.com/incyashraj/krate/blob/" + PIN + "/evidence/e3/run-52736947405-replay-"
 # The apps these pages point at. Real ones only: an app built to test one
 # thing (the rainfall chart was) never goes on a page people read.
 LONG_LIGHT = "https://hub.krate.tech/run/v5bb680ba590"
@@ -379,7 +379,7 @@ WASSETTE = "https://github.com/microsoft/wassette"
 WASMBOX = "https://tangled.org/metaend.eth.xyz/wasmbox-cli"
 WASI_GFX = "https://github.com/wasi-gfx/wasi-gfx-runtime"
 
-THREE_OS_REPLAY = f"""<p>Before each release, the same ten <code>.krate</code> files run on a Mac, a Windows PC and Ubuntu. For 0.6.3, all ten passed on each: <a href="{E3}macos.tsv">Mac</a>, <a href="{E3}windows.tsv">Windows</a>, <a href="{E3}ubuntu.tsv">Ubuntu</a>. Krate itself is published for Apple silicon and Intel Macs, x64 and ARM64 Windows, and x86_64 and arm64 Linux.</p>"""
+THREE_OS_REPLAY = f"""<p>Before each release, the same ten <code>.krate</code> files run on a Mac, a Windows PC and Ubuntu. For 0.6.4, all ten passed on each: <a href="{E3}macos.tsv">Mac</a>, <a href="{E3}windows.tsv">Windows</a>, <a href="{E3}ubuntu.tsv">Ubuntu</a>. Krate itself is published for Apple silicon and Intel Macs, x64 and ARM64 Windows, and x86_64 and arm64 Linux.</p>"""
 
 # The measured comparison, in the exact figures evidence/claims/performance.json
 # vouches for (scripts/check-claims.py holds every page to them), always with
@@ -913,7 +913,7 @@ PAGES += [
                 ["Sandbox and permissions", "Renderers sandboxed; main process not", "Capabilities for the frontend; core unconstrained", "App Sandbox on macOS builds", "OS consent APIs; no Qt sandbox", "Whole app starts with no file or network access"],
                 ["App languages", "JavaScript, HTML, CSS", "Web frontend, Rust core", "Dart", "C++, QML, Python", "Rust, C and C++, or described in plain words to Studio's AI"],
                 ["Phones", "No", "Yes", "Yes", "Yes", "Yes, from a link in the browser"],
-                ["Current release", "Latest three majors supported", "Stable v2; v3 in alpha", "Stable, 3.47", "Qt 6.12, September 2026", "0.6.3, December 2026"],
+                ["Current release", "Latest three majors supported", "Stable v2; v3 in alpha", "Stable, 3.47", "Qt 6.12, September 2026", "0.6.4, December 2026"],
             ]) + f"""
 <!-- Rows for Electron, Tauri, Flutter and Qt read 6 October 2026 from the official docs linked below. -->
 <p>Sources: <a href="{EL_DIST}">Electron distribution</a>, <a href="{EL_SIGN}">signing</a> and <a href="{EL_SANDBOX}">sandbox</a>; <a href="{TA_DIST}">Tauri distribution</a>, <a href="{TA_SEC}">security</a> and <a href="{TA_WEBVIEW}">webviews</a>; <a href="{FL_DESKTOP}">Flutter desktop</a>, <a href="{FL_MAC}">macOS builds</a> and <a href="{FL_PLAT}">platforms</a>; <a href="{QT_DEPLOY}">Qt deployment</a>, <a href="{QT_PERM}">permissions</a> and <a href="{QT_PLAT}">platforms</a>. Wails and Neutralinojs are on the <a href="/electron-alternatives.html">Electron alternatives</a> page.</p>"""),
@@ -1524,7 +1524,7 @@ class MetadataTests(unittest.TestCase):
     def test_distribution_page_links_the_three_os_replay_records(self):
         result = render(next(p for p in PAGES if p["slug"] == "how-to-distribute-a-desktop-app.html"))
         for host in ("macos", "ubuntu", "windows"):
-            path = f"evidence/e3/run-51021979836-replay-{host}.tsv"
+            path = f"evidence/e3/run-52736947405-replay-{host}.tsv"
             self.assertTrue((ROOT / path).is_file(), path)
             self.assertIn(f"/blob/{PIN}/{path}", result)
         self.assertIn("all ten passed on each", result)

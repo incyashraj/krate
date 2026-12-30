@@ -22,7 +22,7 @@ For what Krate itself enforces on every computer, policy or not, see the
 
 Every release on
 [GitHub](https://github.com/incyashraj/krate/releases) carries installers
-for fleets. Below, `$V` is the version, for example `0.6.3`.
+for fleets. Below, `$V` is the version, for example `0.6.4`.
 
 | System | File | Installs |
 |---|---|---|
@@ -88,7 +88,7 @@ with your deployment tool, for example as an Intune Win32 app, running this
 PowerShell as the system:
 
 ```powershell
-$V = "0.6.3"
+$V = "0.6.4"
 $name = "krate-$V-x86_64-pc-windows-msvc"
 $dest = Join-Path $env:ProgramFiles "Krate"
 Expand-Archive -Path ".\$name.zip" -DestinationPath $env:TEMP -Force
