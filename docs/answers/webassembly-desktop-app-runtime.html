@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>WebAssembly desktop app runtimes, compared | Krate</title>
+<meta name="description" content="How to run WebAssembly as a desktop app with a window, one file and permissions: Krate, Wasmtime, Wassette, wasmbox and wasi-gfx compared.">
+<link rel="canonical" href="https://krate.tech/webassembly-desktop-app-runtime.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Krate">
+<meta property="og:title" content="WebAssembly desktop app runtimes, compared | Krate">
+<meta property="og:description" content="How to run WebAssembly as a desktop app with a window, one file and permissions: Krate, Wasmtime, Wassette, wasmbox and wasi-gfx compared.">
+<meta property="og:url" content="https://krate.tech/webassembly-desktop-app-runtime.html">
+<meta property="og:image" content="https://krate.tech/og-v5.png">
+<meta property="og:image:alt" content="Krate: make and send apps like pictures">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="WebAssembly desktop app runtimes, compared | Krate">
+<meta name="twitter:description" content="How to run WebAssembly as a desktop app with a window, one file and permissions: Krate, Wasmtime, Wassette, wasmbox and wasi-gfx compared.">
+<meta name="twitter:image" content="https://krate.tech/og-v5.png">
+<link rel="icon" href="/krate-favicon.png">
+<meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#08080a" media="(prefers-color-scheme: dark)">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "@id": "https://krate.tech/webassembly-desktop-app-runtime.html#webpage", "url": "https://krate.tech/webassembly-desktop-app-runtime.html", "name": "WebAssembly desktop app runtimes, compared | Krate", "description": "How to run WebAssembly as a desktop app with a window, one file and permissions: Krate, Wasmtime, Wassette, wasmbox and wasi-gfx compared.", "inLanguage": "en", "isPartOf": {"@type": "WebSite", "@id": "https://krate.tech/#website", "name": "Krate", "url": "https://krate.tech/"}, "publisher": {"@type": "Organization", "@id": "https://krate.tech/#organization", "name": "Krate Labs", "url": "https://krate.tech/"}, "about": {"@type": "SoftwareApplication", "@id": "https://krate.tech/#runtime", "name": "Krate", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux"}, "dateModified": "2026-12-30", "mainEntity": [{"@type": "Question", "name": "Which WebAssembly engine does Krate use?", "acceptedAnswer": {"@type": "Answer", "text": "Wasmtime, on Mac, Windows and Linux. From a link, the app runs on the browser's own WebAssembly engine."}}, {"@type": "Question", "name": "Does a Krate app use WASI?", "acceptedAnswer": {"@type": "Answer", "text": "It uses Krate's own interfaces, written in WIT, so every call for a file or a website goes through Krate's permission checks. An app that imports wasi:* is refused when it is packed."}}, {"@type": "Question", "name": "Is there a browser or WebView inside?", "acceptedAnswer": {"@type": "Answer", "text": "No. The app draws in a real native window. Every Krate app on the computer shares one runtime, installed once."}}, {"@type": "Question", "name": "Which languages can I write in?", "acceptedAnswer": {"@type": "Answer", "text": "Rust is the main one, and C and C++ programs run too. An app is a WebAssembly component, so other languages can follow. There are early Go and TypeScript SDKs for command line programs. More on languages."}}, {"@type": "Question", "name": "Can it use the graphics card?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, in a window and in a browser tab. Bevy scenes and Doom both run as Krate apps."}}]}</script>
+<script>(() => { const d = document.documentElement; d.classList.add('js'); let t = null; try { t = localStorage.getItem('krate-theme'); } catch (e) {} if (t !== 'light' && t !== 'dark') t = null; d.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); })();</script>
+<link rel="preload" href="/fonts/geist-var-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/kit/site.css">
+<style>
+@media (min-width: 961px) { .ph.art { padding-left: 276px; } }
+.ph.art .lede { max-width: 640px; }
+.ph.art .acts { margin-top: 26px; gap: 10px 12px; }
+.ph.art .ent { margin-top: 18px; max-width: 640px; font-size: 14.5px; line-height: 1.6; color: var(--mute); }
+.ph.art .ent a, .ph.art .lede a { color: var(--accent); }
+.ph.art .ent code, .ph.art .lede code { font: 500 .88em ui-monospace, "SF Mono", Menlo, monospace; padding: 2px 6px; border-radius: 6px; background: var(--s2); color: var(--ink); }
+.art-body { padding-top: 64px; }
+.prose { max-width: 700px; min-width: 0; }
+.prose > :first-child { margin-top: 0; }
+.prose section + section { margin-top: 52px; }
+.prose section > h2 { margin-top: 0; }
+.prose :is(p, li, h2, h3) { overflow-wrap: anywhere; }
+.answer-table :is(td, th) { overflow-wrap: normal; hyphens: manual; }
+.answer-table tbody th { min-width: 150px; }
+.answer-table.wide { min-width: 900px; font-size: 13.5px; }
+.answer-table.wide tbody th { min-width: 130px; }
+.prose em { font-style: italic; }
+.ph.art h1 .nw { white-space: nowrap; }
+.prose section[id] { scroll-margin-top: calc(var(--hd) + 20px); }
+:root[data-theme="dark"] .prose pre { box-shadow: inset 0 0 0 1px var(--line-2); }
+.prose pre.answer-cmd { max-width: 100%; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+/* the comparison table */
+.answer-table-wrap { margin-top: 22px; border-radius: 18px; background: var(--s1); box-shadow: var(--sh-1); overflow-x: auto; }
+.answer-table { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 14.5px; }
+.answer-table caption { caption-side: top; text-align: left; padding: 14px 14px 6px; font-size: 12.5px; color: var(--ink-3); }
+.answer-table thead th { text-align: left; font-weight: 500; font-size: 12.5px; color: var(--ink-3); padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.answer-table tbody th { text-align: left; vertical-align: top; padding: 13px 14px; border-bottom: 1px solid var(--line); font-weight: 500; color: var(--ink); line-height: 1.5; }
+.answer-table td { padding: 13px 14px; border-bottom: 1px solid var(--line); color: var(--ink-2); vertical-align: top; line-height: 1.5; }
+.answer-table tbody tr:last-child > * { border-bottom: 0; }
+.answer-table-wrap + p { margin-top: 22px; }
+/* the two shipping workflows, side by side */
+.prose .shipping-flow { margin-top: 26px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.prose .shipping-flow figcaption { grid-column: 1 / -1; font-size: 13.5px; line-height: 1.55; color: var(--ink-3); }
+.prose .shipping-lane { padding: 20px 20px 8px; border-radius: 18px; background: var(--soft); }
+.prose .shipping-lane-krate { background: var(--accent-soft); }
+.prose .shipping-lane h3 { margin: 0 0 10px; font-size: 16px; }
+.prose .shipping-lane-krate h3 { color: var(--accent); }
+.prose .shipping-lane ol { list-style: none; padding: 0; }
+.prose .shipping-lane li { margin: 0; padding: 11px 0 12px; border-top: 1px solid var(--line-2); font-size: 14.5px; line-height: 1.5; color: var(--ink); }
+.prose .shipping-lane-krate li { border-top-color: color-mix(in srgb, var(--accent) 18%, transparent); }
+.prose .shipping-lane li span { display: block; margin-bottom: 2px; font-size: 12px; font-weight: 500; color: var(--ink-3); }
+/* the closing band: words, then the ways forward */
+.band.st { flex-direction: column; align-items: flex-start; gap: 22px; }
+.band.st p { max-width: 640px; }
+.band.st .acts { margin-top: 0; justify-content: flex-start; gap: 10px 12px; }
+.band p a { color: var(--accent); }
+@media (max-width: 680px) {
+  .art-body { padding-top: 44px; }
+  .answer-table.stack { min-width: 0; }
+  .answer-table.stack thead { display: none; }
+  .answer-table.stack :is(caption, tbody, tr, th, td) { display: block; }
+  .answer-table.stack tr { padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .answer-table.stack tbody tr:last-child { border-bottom: 0; }
+  .answer-table.stack tbody :is(th, td) { padding: 3px 14px; border-bottom: 0; }
+  .answer-table.stack tbody th { font-size: 16px; }
+  .answer-table.stack td::before { content: attr(data-col); display: block; margin-top: 6px; font-size: 12.5px; color: var(--ink-3); }
+  .prose .shipping-flow { grid-template-columns: 1fr; }
+  .prose pre.answer-cmd { font-size: 12.5px; }
+  .ph.art .acts, .band.st .acts { flex-direction: column; align-items: stretch; width: 100%; }
+  .band .acts .btn { white-space: normal; text-align: center; }
+}
+</style>
+</head>
+<body>
+<header class="hd">
+  <a class="brand" href="/"><img src="/krate-mark-3d-96.png" alt="" width="26" height="26">Krate</a>
+  <nav class="menu" id="menu" aria-label="Main">
+    <a class="mi" href="/" data-set="product">Product</a>
+    <a class="mi" href="/studio/" data-set="studio">Studio</a>
+    <a class="mi" href="/cloud/" data-set="apps">Apps</a>
+    <a class="mi" href="/docs/" data-set="docs">Docs</a>
+    <a class="mi" href="/download/">Download</a>
+    <div class="drawer" id="drawer" role="menu">
+      <div class="set" data-set="product"><a href="/">Overview</a><a href="/reports/">Measurements</a><a href="/docs/roadmap.html">Roadmap</a><a href="/faq/">Questions</a><a href="https://github.com/incyashraj/krate/releases" target="_blank" rel="noopener">Changelog <span class="ext">↗</span></a></div>
+      <div class="set" data-set="studio"><a href="/studio/">Krate Studio</a><a href="/app/">Make an app in your browser</a><a href="/download/">Download Studio</a></div>
+      <div class="set" data-set="apps"><a href="/cloud/">Apps</a><a href="/open/">Received an app?</a><a href="/publish/">Publish an app</a><a href="/docs/organisations.html">For teams</a></div>
+      <div class="set" data-set="docs"><a href="/docs/">Docs</a><a href="/docs/quickstart.html">Quickstart</a><a href="/docs/pages/make-an-app-with-ai.html">Make an app with AI</a><a href="https://github.com/incyashraj/krate" target="_blank" rel="noopener">GitHub <span class="ext">↗</span></a><a href="https://discord.gg/XaEegAxDCb" target="_blank" rel="noopener">Discord <span class="ext">↗</span></a></div>
+    </div>
+  </nav>
+  <div class="hr">
+    <button class="thm" id="thm" aria-label="Switch between light and dark"><svg class="sun" width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="9" cy="9" r="3.4"/><path d="M9 1.8v1.6M9 14.6v1.6M1.8 9h1.6M14.6 9h1.6M3.9 3.9l1.1 1.1M13 13l1.1 1.1M3.9 14.1L5 13M13 5l1.1-1.1"/></svg><svg class="moon" width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M15.2 11.2A6.6 6.6 0 0 1 6.8 2.8a6.6 6.6 0 1 0 8.4 8.4z"/></svg></button>
+    <a class="signin" href="/login/">Sign in</a>
+    <a class="cta" href="/app/">Try Krate</a>
+    <button class="burger" id="burger" aria-label="Menu" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 6.5h12M3 11.5h12"/></svg></button>
+  </div>
+</header>
+<nav class="mnav" id="mnav" aria-label="Menu">
+  <h6>Krate</h6><a href="/">Overview</a><a href="/studio/">Studio</a><a href="/app/">Make an app in your browser</a><a href="/cloud/">Apps</a><a href="/docs/organisations.html">For teams</a><a href="/download/">Download</a>
+  <h6>Help</h6><a href="/docs/">Docs</a><a href="/faq/">Questions</a><a href="/open/">Received an app?</a><a href="/contact/">Contact</a><a href="/login/">Sign in</a>
+</nav>
+
+<main id="main">
+<section class="ph sm l art wrap">
+  <h1>WebAssembly desktop app runtimes, compared</h1>
+  <p class="lede">Krate is a WebAssembly runtime for desktop apps with a window. The app is one <code>.krate</code> file that opens with a double-click on Mac, Windows and Linux, and it lists what it wants to touch before it runs. Sent as a link, it opens in any modern browser, phones included, with nothing to install and no account.</p>
+  <p class="meta">Reviewed <time datetime="2026-12-30">30 December 2026</time> against Krate 0.6.3. 2 min read</p>
+  <nav class="acts answer-actions" aria-label="Choose your next step">
+    <a class="btn dark" href="https://github.com/incyashraj/krate-app-template">Start from the app template <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></a>
+    <a class="btn ghost" href="/docs/porting.html">Bring a project over</a>
+  </nav>
+</section>
+
+<section class="art-body wrap">
+  <div class="doc">
+    <nav class="toc" aria-label="On this page">
+      <h6>On this page</h6>
+      <a href="#what-each-runtime-is-for">What each runtime is for</a>
+      <a href="#what-is-inside-a-krate-file">What is inside a .krate file?</a>
+      <a href="#build-one-in-rust">Build one in Rust</a>
+      <a href="#one-component-every-system">One component, every system</a>
+      <a href="#questions">Questions</a>
+      <a href="#more-answers">More answers</a>
+    </nav>
+    <article class="prose">
+      <section id="what-each-runtime-is-for">
+        <h2>What each runtime is for</h2>
+<div class="answer-table-wrap" role="region" aria-label="WebAssembly runtimes for desktop" tabindex="0"><table class="answer-table stack">
+<caption>Ways to run WebAssembly outside a web page, checked on 30 December 2026</caption>
+<thead><tr><th scope="col">Runtime</th><th scope="col">Made for</th><th scope="col">How it handles permissions</th></tr></thead>
+<tbody>
+<tr><th scope="row">Krate</th><td data-col="Made for">Apps with a window, graphics, sound and their own data, on Mac, Windows, Linux and in a browser</td><td data-col="How it handles permissions">The app lists each file, host and device it wants. The person sees the list before it opens and decides</td></tr>
+<tr><th scope="row"><a href="https://docs.wasmtime.dev/">Wasmtime</a></th><td data-col="Made for">Running WebAssembly from the command line, or inside a program you write</td><td data-col="How it handles permissions">A program reaches only <a href="https://docs.wasmtime.dev/security.html">the files and folders it was given</a></td></tr>
+<tr><th scope="row"><a href="https://github.com/microsoft/wassette">Wassette</a>, by Microsoft</th><td data-col="Made for">Giving an AI agent new tools over MCP</td><td data-col="How it handles permissions">Runs each tool in Wasmtime's sandbox</td></tr>
+<tr><th scope="row"><a href="https://tangled.org/metaend.eth.xyz/wasmbox-cli">wasmbox</a></th><td data-col="Made for">Command line tools on Linux and Mac</td><td data-col="How it handles permissions">Each tool starts with nothing and lists the files and hosts it wants. You can take a permission back</td></tr>
+<tr><th scope="row"><a href="https://github.com/wasi-gfx/wasi-gfx-runtime">wasi-gfx</a></th><td data-col="Made for">Adding windows and GPU drawing to a Wasmtime program you write</td><td data-col="How it handles permissions">Your own program decides</td></tr>
+</tbody></table></div>
+<p>Building your own host? Start with Wasmtime, which Krate is built on too. Want to hand someone an app they can open? That is what Krate is for.</p>
+      </section>
+      <section id="what-is-inside-a-krate-file">
+        <h2>What is inside a .krate file?</h2>
+<p>It is a ZIP with two things that matter: <code>code.wasm</code>, a WebAssembly component, and <code>manifest.toml</code>, which names the app and what it asks for. This is part of the real manifest of Query, a SQL client:</p>
+<pre class="answer-cmd" tabindex="0" aria-label="Command example">[[capabilities]]
+cap = "ui.window:create"
+rationale = "Open the query window"
+required = true
+
+[[capabilities]]
+cap = "store.sql"
+rationale = "The database this client reads and writes"
+required = false</pre>
+<p>The reason you write there is the reason the person reads. <a href="/portable-desktop-app-format.html">More on the format</a>, and <a href="/docs/threat-model.html">the threat model</a> for security teams.</p>
+      </section>
+      <section id="build-one-in-rust">
+        <h2>Build one in Rust</h2>
+<p>Press <b>Use this template</b> on <a href="https://github.com/incyashraj/krate-app-template">krate-app-template</a>. It is a small windowed app, and the SDK comes with it. Then, in that folder:</p>
+<pre class="answer-cmd" tabindex="0" aria-label="Command example">rustup target add wasm32-wasip1
+krate check-app .
+krate pack target/wasm32-wasip1/release/tally.wasm --manifest manifest.toml -o tally.krate
+krate run tally.krate</pre>
+<p><code>check-app</code> builds it, confirms it uses only Krate's interfaces, and runs it once. The file you get is the one you send to every system. The <a href="/docs/uapi/rust-sdk.html">Rust SDK guide</a> lists each module.</p>
+      </section>
+      <section id="one-component-every-system">
+        <h2>One component, every system</h2>
+<p>The app only talks to Krate's interfaces, so nothing in it depends on the operating system. Krate has the window, drawing, sound and file code for each system in the runtime. When you publish an app as a link, Krate prepares a browser version of the same component once.</p>
+<p>Before each release, the same ten <code>.krate</code> files run on a Mac, a Windows PC and Ubuntu. For 0.6.3, all ten passed on each: <a href="https://github.com/incyashraj/krate/blob/f5643c9dc541bb7dd514b6d4b1797d318d90f312/evidence/e3/run-51021979836-replay-macos.tsv">Mac</a>, <a href="https://github.com/incyashraj/krate/blob/f5643c9dc541bb7dd514b6d4b1797d318d90f312/evidence/e3/run-51021979836-replay-windows.tsv">Windows</a>, <a href="https://github.com/incyashraj/krate/blob/f5643c9dc541bb7dd514b6d4b1797d318d90f312/evidence/e3/run-51021979836-replay-ubuntu.tsv">Ubuntu</a>. Krate itself is published for Apple silicon and Intel Macs, x64 and ARM64 Windows, and x86_64 and arm64 Linux.</p>
+<p>What we learned building it: <a href="/docs/blog/0006-webassembly-outside-the-browser.html">what works in WebAssembly for desktop apps</a>.</p>
+      </section>
+    <section id="questions">
+      <h2>Questions</h2>
+      <h3>Which WebAssembly engine does Krate use?</h3>
+<p>Wasmtime, on Mac, Windows and Linux. From a link, the app runs on the browser's own WebAssembly engine.</p>
+      <h3>Does a Krate app use WASI?</h3>
+<p>It uses Krate's own interfaces, written in WIT, so every call for a file or a website goes through Krate's permission checks. An app that imports <code>wasi:*</code> is refused when it is packed.</p>
+      <h3>Is there a browser or WebView inside?</h3>
+<p>No. The app draws in a real native window. Every Krate app on the computer shares one runtime, installed once.</p>
+      <h3>Which languages can I write in?</h3>
+<p>Rust is the main one, and C and C++ programs run too. An app is a WebAssembly component, so other languages can follow. There are early Go and TypeScript SDKs for command line programs. <a href="/docs/limits.html#languages">More on languages</a>.</p>
+      <h3>Can it use the graphics card?</h3>
+<p>Yes, in a window and in a browser tab. Bevy scenes and Doom both run as Krate apps.</p>
+    </section>
+    <section id="more-answers">
+      <h2>More answers about making and sending apps</h2>
+      <ul class="answer-related">
+        <li><a href="/why-krate.html">Why Krate, and when to choose it</a></li>
+        <li><a href="/portable-desktop-app-format.html">The .krate format: one app file for Mac, Windows, Linux and the browser</a></li>
+        <li><a href="/share-an-app-made-with-ai.html">How to share an app you made with AI</a></li>
+        <li><a href="/run-ai-generated-code-safely.html">How to run an AI-made app safely</a></li>
+        <li><a href="/desktop-app-distribution.html">Krate vs Electron vs Tauri: what do you ship?</a></li>
+        <li><a href="/how-to-distribute-a-desktop-app.html">How to distribute a desktop app: ship one file</a></li>
+        <li><a href="/krate-vs-electron.html">Krate vs Electron: one small native file with no browser inside</a></li>
+        <li><a href="/krate-vs-tauri.html">Krate vs Tauri: one file for every desktop and every browser</a></li>
+        <li><a href="/desktop-app-or-web-app.html">Desktop app or web app? Ship one file that is both</a></li>
+        <li><a href="/desktop-app-code-signing.html">Ship a desktop app without code signing for every OS</a></li>
+        <li><a href="/desktop-app-shipping-faq.html">Shipping a desktop app in 2026: questions and answers</a></li>
+        <li><a href="/electron-alternatives.html">6 Electron alternatives in 2026, compared side by side</a></li>
+        <li><a href="/tauri-alternatives.html">Tauri alternatives in 2026, compared by what you ship</a></li>
+        <li><a href="/cross-platform-desktop-app-frameworks.html">Cross-platform desktop app frameworks in 2026, compared by what you ship</a></li>
+        <li><a href="/claude-app-phone-and-computer.html">Can Claude build a desktop app from a chat and give me a link to share?</a></li>
+        <li><a href="/share-an-app-claude-made.html">How do I share an app Claude made?</a></li>
+        <li><a href="/make-a-desktop-app-from-a-prompt.html">How to make a desktop app from a prompt, for Mac, Windows and Linux</a></li>
+      </ul>
+    </section>
+    </article>
+  </div>
+</section>
+
+<div class="band st rv">
+  <div><h2>Make your first app</h2><p>Describe it and Krate makes it. Send it as a link that opens in any browser, phones included, and run the same file natively on Mac, Windows and Linux. The runtime, format and CLI are open source under MIT OR Apache-2.0 (<a href="https://github.com/incyashraj/krate#license">licensing details</a>), and the <a href="/docs/limits.html">capability reference</a> lists everything an app can use today.</p></div>
+  <div class="acts">
+    <a class="btn dark" href="/studio/">Make an app in Studio <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></a>
+    <a class="btn ghost" href="/docs/quickstart.html">Developer quickstart</a>
+    <a class="btn ghost" href="/docs/porting.html">Bring your app over</a>
+    <a class="btn link" href="https://github.com/incyashraj/krate">Explore Krate on GitHub</a>
+  </div>
+</div>
+</main>
+
+<footer class="foot">
+  <div class="fm"><img src="/krate-mark-3d-96.png" alt="Krate" width="30" height="30"></div>
+  <div><h5>Krate</h5><a href="/studio/">Studio</a><a href="/app/">Make in your browser</a><a href="/cloud/">Apps</a><a href="/docs/organisations.html">For teams</a><a href="/download/">Download</a><a href="/about/">About</a></div>
+  <div><h5>Developers</h5><a href="/docs/">Docs</a><a href="/docs/quickstart.html">Quickstart</a><a href="https://github.com/incyashraj/krate" target="_blank" rel="noopener">GitHub</a><a href="https://discord.gg/XaEegAxDCb" target="_blank" rel="noopener">Discord</a><a href="https://github.com/incyashraj/krate/releases" target="_blank" rel="noopener">Changelog</a></div>
+  <div><h5>Ship an app</h5><a href="/how-to-distribute-a-desktop-app.html">Ship a desktop app</a><a href="/share-an-app-made-with-ai.html">Share an app made with AI</a><a href="/portable-desktop-app-format.html">One file for every computer</a><a href="/krate-vs-electron.html">Krate vs Electron</a><a href="/krate-vs-tauri.html">Krate vs Tauri</a><a href="/electron-alternatives.html">Electron alternatives</a><a href="/answers/">All answers</a><a href="/facts/">Facts</a></div>
+  <div><h5>Help</h5><a href="/faq/">Questions</a><a href="/open/">Received an app?</a><a href="/contact/">Contact</a><a href="/account/">Account</a></div>
+  <div><h5>Terms &amp; policies</h5><a href="/terms/">Terms</a><a href="/privacy/">Privacy</a><a href="/security/">Security</a><a href="/copyright/">Copyright</a><a href="/reports/">Measurements</a></div>
+  <div class="copy"><span>Krate © 2026 Krate Labs</span><span>Player and .krate format open source, MIT or Apache-2.0 · Studio and hub BSL 1.1</span></div>
+</footer>
+<script src="/kit/site.js"></script>
+</body>
+</html>

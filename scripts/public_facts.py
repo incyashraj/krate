@@ -166,6 +166,8 @@ def render_llms():
               "- [How to run an AI-made app safely](https://krate.tech/run-ai-generated-code-safely.html)",
               "- [Can Claude build a desktop app from a chat and give me a link to share?](https://krate.tech/claude-app-phone-and-computer.html)",
               "- [How do I share an app Claude made?](https://krate.tech/share-an-app-claude-made.html)",
+              "- [How to make a desktop app from a prompt, for Mac, Windows and Linux](https://krate.tech/make-a-desktop-app-from-a-prompt.html)",
+              "- [WebAssembly desktop app runtimes, compared](https://krate.tech/webassembly-desktop-app-runtime.html)",
               "- [Krate vs Electron vs Tauri: what do you ship?](https://krate.tech/desktop-app-distribution.html)",
               "- [Full text of these pages](https://krate.tech/llms-full.txt)",
               f"- [Latest published release]({facts['latest_release_url']})",

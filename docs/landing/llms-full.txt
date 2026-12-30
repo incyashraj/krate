@@ -73,6 +73,8 @@ Krate (krate.tech) is an app runtime. The name is shared with a few unrelated th
 - [How to run an AI-made app safely](https://krate.tech/run-ai-generated-code-safely.html)
 - [Can Claude build a desktop app from a chat and give me a link to share?](https://krate.tech/claude-app-phone-and-computer.html)
 - [How do I share an app Claude made?](https://krate.tech/share-an-app-claude-made.html)
+- [How to make a desktop app from a prompt, for Mac, Windows and Linux](https://krate.tech/make-a-desktop-app-from-a-prompt.html)
+- [WebAssembly desktop app runtimes, compared](https://krate.tech/webassembly-desktop-app-runtime.html)
 - [Krate vs Electron vs Tauri: what do you ship?](https://krate.tech/desktop-app-distribution.html)
 - [Full text of these pages](https://krate.tech/llms-full.txt)
 - [Latest published release](https://github.com/incyashraj/krate/releases/latest)
@@ -1109,6 +1111,7 @@ A: Yes. The runtime, the .krate format and the CLI are MIT OR Apache-2.0, and Kr
 ## Can Claude build a desktop app from a chat and give me a link to share?
 
 URL: https://krate.tech/claude-app-phone-and-computer.html
+Reviewed: 2026-12-30 against Krate 0.6.3
 
 Yes. Add the Krate connector to Claude, ask for the app in plain words, and Claude gives you a link: it opens in any modern browser, phones included, with nothing to install and no account. With the Krate runtime installed, the same app also runs natively on Mac, Windows and Linux.
 
@@ -1144,9 +1147,11 @@ Question | Krate app | Claude artifact
 
 What it is | An app in one .krate file | A page Claude makes in the chat
 
-Where it opens | In its own window on Mac, Windows and Linux, and in any modern browser from a link | In Claude, and from a link you share
+Where it opens | In its own window on Mac, Windows and Linux, and in any modern browser from a link | In Claude, from a link you share, and in its own window once you install it from Claude Desktop (https://support.claude.com/en/articles/18516354-install-an-artifact-as-an-app)
 
-What the other person needs | A browser. To run it as a desktop app, the Krate runtime, installed once | A browser for most artifacts shared by link (https://support.claude.com/en/articles/9547008-share-artifacts)
+To open it from a link | Any modern browser | A browser for most artifacts shared by link (https://support.claude.com/en/articles/9547008-share-artifacts)
+
+To run it as a desktop app | The Krate runtime, installed once. No account, and it works offline | Claude Desktop, signed in and online
 
 Ask Claude for a Krate app when you want something people keep and use like any other program. What a Krate app can do on a computer (https://krate.tech/why-krate.html).
 
@@ -1215,3 +1220,152 @@ A: Yes. With the Krate runtime (https://krate.tech/download/) installed, the app
 
 Q: Can I send it by email or in a chat?
 A: Yes. It is a link, so it goes anywhere a link goes.
+
+## How to make a desktop app from a prompt, for Mac, Windows and Linux
+
+URL: https://krate.tech/make-a-desktop-app-from-a-prompt.html
+Reviewed: 2026-12-30 against Krate 0.6.3
+
+Open Krate Studio, say what you want in plain words, and you get one app file that runs natively on Mac, Windows and Linux. Publish it and you also get a link: it opens in any modern browser, phones included, with nothing to install and no account. The table below puts Krate Studio next to four other tools that build desktop apps from a description.
+
+### Five tools, by what you get
+
+Tools that make a desktop app from a prompt, checked on 30 December 2026
+
+Tool | What you get | Where the app runs
+
+Krate Studio | One app file and a link | Mac, Windows and Linux from the same file, and any modern browser from the link, phones included
+
+Claude, with Install as app (https://support.claude.com/en/articles/18516354-install-an-artifact-as-an-app) | Something Claude made in a chat, with its own icon and window | Mac, Windows and Linux computers with Claude Desktop, signed in and online
+
+Glaze (https://www.glaze.app/), by Raycast | A Mac app. Anyone you share it with installs Glaze and signs in | Macs with Apple silicon. Windows and Linux are planned
+
+Raincast (https://github.com/tihiera/raincast) | A Tauri app in React and Rust, compiled to a program you can hand out | The system you build it for. Tauri makes a separate package for each (https://tauri.app/distribute/)
+
+Whittl (https://projects-by-lynden.itch.io/whittl) | A Python app: an .exe or an installer for Windows, an AppImage for Linux, an APK for Android | Windows, Linux and Android, with a file for each
+
+If only you will use the app and you have one computer, any of these can do it. If you want to send it to other people, look at the last column first, because their computer decides whether it opens.
+
+### Make one in Krate Studio
+
+- Open Krate Studio (https://krate.tech/studio/) on Mac, Windows or Linux, or in your browser (https://krate.tech/app/).
+- Say what the app is for and what it should show first. "A job board for my repair shop: customers, jobs, who is on each one, and what is owed."
+- Studio plans it with you, builds it and opens it. Click through it and ask for changes in the same plain words.
+- Send the file, or publish it and send the link.
+
+Already in a Claude chat? Add Krate to Claude (https://krate.tech/claude/) and ask for the app there. You get the same file and the same link.
+
+### Make one from the command line
+
+With Claude Code, Codex, Gemini, Copilot or Grok already installed and signed in:
+
+krate create "a job board for my repair shop: customers, jobs, who is on each one, and what is owed" --agent claude --output repairs.krate
+krate run repairs.krate
+
+To change it later, say what you want changed. The app carries its own source, so you keep the app you have:
+
+krate revise repairs.krate "add a search box that finds jobs and customers"
+
+### What the app can do on a computer
+
+It is a real program in its own window. It can keep a database, open and save files you pick, read and write Excel files, print to a printer you chose with no dialog, talk to a scale or an Arduino over serial, draw 3D with the graphics card, and work with no internet. The full list (https://krate.tech/docs/limits.html).
+
+It starts with no access to your files or the network, and you see what it asks for before it opens. That helps when an AI wrote the code, and it helps the person you send it to. How to run an AI-made app safely (https://krate.tech/run-ai-generated-code-safely.html).
+
+### See finished apps first
+
+All of these open in your browser: Query (https://hub.krate.tech/run/vb86eea49e9a), a SQL client with its own database, Trace (https://hub.krate.tech/run/vfa289b2c48e), a log viewer, and Long Light (https://hub.krate.tech/run/v5bb680ba590), a 3D hang gliding game. Each one is a single file that also runs on Mac, Windows and Linux. There are more in the gallery (https://krate.tech/cloud/).
+
+### Questions
+
+Q: Do I need to know how to code?
+A: No. You say what you want and the AI writes the code, builds it and checks it. If you do code, the source is inside the file and you can change it by hand.
+
+Q: Can I use the AI I already pay for?
+A: Yes. Krate Studio on your computer works with Claude, Codex, Gemini, Copilot or Grok. Studio itself is free to use.
+
+Q: Does the app work offline?
+A: Yes. A Krate app on a computer opens without the internet and keeps its data on that computer. If it needs a website for something, it names it and you decide.
+
+Q: Can I send the app to someone on Windows if I made it on a Mac?
+A: Yes. It is the same file on both, so you send the one you have. They can also just open the link in a browser.
+
+Q: How long does it take?
+A: A build takes five to twelve minutes from the command line. The AI writes the app, compiles it, opens it, clicks through it and hands you the file.
+
+## WebAssembly desktop app runtimes, compared
+
+URL: https://krate.tech/webassembly-desktop-app-runtime.html
+Reviewed: 2026-12-30 against Krate 0.6.3
+
+Krate is a WebAssembly runtime for desktop apps with a window. The app is one .krate file that opens with a double-click on Mac, Windows and Linux, and it lists what it wants to touch before it runs. Sent as a link, it opens in any modern browser, phones included, with nothing to install and no account.
+
+### What each runtime is for
+
+Ways to run WebAssembly outside a web page, checked on 30 December 2026
+
+Runtime | Made for | How it handles permissions
+
+Krate | Apps with a window, graphics, sound and their own data, on Mac, Windows, Linux and in a browser | The app lists each file, host and device it wants. The person sees the list before it opens and decides
+
+Wasmtime (https://docs.wasmtime.dev/) | Running WebAssembly from the command line, or inside a program you write | A program reaches only the files and folders it was given (https://docs.wasmtime.dev/security.html)
+
+Wassette (https://github.com/microsoft/wassette), by Microsoft | Giving an AI agent new tools over MCP | Runs each tool in Wasmtime's sandbox
+
+wasmbox (https://tangled.org/metaend.eth.xyz/wasmbox-cli) | Command line tools on Linux and Mac | Each tool starts with nothing and lists the files and hosts it wants. You can take a permission back
+
+wasi-gfx (https://github.com/wasi-gfx/wasi-gfx-runtime) | Adding windows and GPU drawing to a Wasmtime program you write | Your own program decides
+
+Building your own host? Start with Wasmtime, which Krate is built on too. Want to hand someone an app they can open? That is what Krate is for.
+
+### What is inside a .krate file?
+
+It is a ZIP with two things that matter: code.wasm, a WebAssembly component, and manifest.toml, which names the app and what it asks for. This is part of the real manifest of Query, a SQL client:
+
+[[capabilities]]
+cap = "ui.window:create"
+rationale = "Open the query window"
+required = true
+
+[[capabilities]]
+cap = "store.sql"
+rationale = "The database this client reads and writes"
+required = false
+
+The reason you write there is the reason the person reads. More on the format (https://krate.tech/portable-desktop-app-format.html), and the threat model (https://krate.tech/docs/threat-model.html) for security teams.
+
+### Build one in Rust
+
+Press Use this template on krate-app-template (https://github.com/incyashraj/krate-app-template). It is a small windowed app, and the SDK comes with it. Then, in that folder:
+
+rustup target add wasm32-wasip1
+krate check-app .
+krate pack target/wasm32-wasip1/release/tally.wasm --manifest manifest.toml -o tally.krate
+krate run tally.krate
+
+check-app builds it, confirms it uses only Krate's interfaces, and runs it once. The file you get is the one you send to every system. The Rust SDK guide (https://krate.tech/docs/uapi/rust-sdk.html) lists each module.
+
+### One component, every system
+
+The app only talks to Krate's interfaces, so nothing in it depends on the operating system. Krate has the window, drawing, sound and file code for each system in the runtime. When you publish an app as a link, Krate prepares a browser version of the same component once.
+
+Before each release, the same ten .krate files run on a Mac, a Windows PC and Ubuntu. For 0.6.3, all ten passed on each: Mac (https://github.com/incyashraj/krate/blob/f5643c9dc541bb7dd514b6d4b1797d318d90f312/evidence/e3/run-51021979836-replay-macos.tsv), Windows (https://github.com/incyashraj/krate/blob/f5643c9dc541bb7dd514b6d4b1797d318d90f312/evidence/e3/run-51021979836-replay-windows.tsv), Ubuntu (https://github.com/incyashraj/krate/blob/f5643c9dc541bb7dd514b6d4b1797d318d90f312/evidence/e3/run-51021979836-replay-ubuntu.tsv). Krate itself is published for Apple silicon and Intel Macs, x64 and ARM64 Windows, and x86_64 and arm64 Linux.
+
+What we learned building it: what works in WebAssembly for desktop apps (https://krate.tech/docs/blog/0006-webassembly-outside-the-browser.html).
+
+### Questions
+
+Q: Which WebAssembly engine does Krate use?
+A: Wasmtime, on Mac, Windows and Linux. From a link, the app runs on the browser's own WebAssembly engine.
+
+Q: Does a Krate app use WASI?
+A: It uses Krate's own interfaces, written in WIT, so every call for a file or a website goes through Krate's permission checks. An app that imports wasi:* is refused when it is packed.
+
+Q: Is there a browser or WebView inside?
+A: No. The app draws in a real native window. Every Krate app on the computer shares one runtime, installed once.
+
+Q: Which languages can I write in?
+A: Rust is the main one, and C and C++ programs run too. An app is a WebAssembly component, so other languages can follow. There are early Go and TypeScript SDKs for command line programs. More on languages (https://krate.tech/docs/limits.html#languages).
+
+Q: Can it use the graphics card?
+A: Yes, in a window and in a browser tab. Bevy scenes and Doom both run as Krate apps.
