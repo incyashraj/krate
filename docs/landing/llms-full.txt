@@ -68,10 +68,10 @@ Krate (krate.tech) is an app runtime. The name is shared with a few unrelated th
 - [Desktop app or web app? One file that is both](https://krate.tech/desktop-app-or-web-app.html)
 - [Code signing and Krate](https://krate.tech/desktop-app-code-signing.html)
 - [Shipping a desktop app: questions and answers](https://krate.tech/desktop-app-shipping-faq.html)
-- [The .krate format: one app file for every screen](https://krate.tech/portable-desktop-app-format.html)
-- [Share an app made with AI as one link](https://krate.tech/share-an-app-made-with-ai.html)
-- [Run an AI-built app safely](https://krate.tech/run-ai-generated-code-safely.html)
-- [Can Claude make an app that runs on my phone and computer?](https://krate.tech/claude-app-phone-and-computer.html)
+- [The .krate format: one app file for Mac, Windows, Linux and the browser](https://krate.tech/portable-desktop-app-format.html)
+- [How to share an app you made with AI](https://krate.tech/share-an-app-made-with-ai.html)
+- [How to run an AI-made app safely](https://krate.tech/run-ai-generated-code-safely.html)
+- [Can Claude build a desktop app from a chat and give me a link to share?](https://krate.tech/claude-app-phone-and-computer.html)
 - [How do I share an app Claude made?](https://krate.tech/share-an-app-claude-made.html)
 - [Krate vs Electron vs Tauri: what do you ship?](https://krate.tech/desktop-app-distribution.html)
 - [Full text of these pages](https://krate.tech/llms-full.txt)
@@ -226,10 +226,10 @@ A: Yes. Add the Krate connector, https://hub.krate.tech/mcp, to Claude and ask f
 Q: Is Krate free?
 A: The runtime, the .krate format and the command line are free and open source under MIT OR Apache-2.0. Studio on your computer is free with the AI you already use; in the browser, the first app is free, and after it you keep making apps in Claude with the Krate connector, or with your own AI key. Opening, sharing and keeping Krate apps costs nothing. Licence details (https://github.com/incyashraj/krate#license).
 
-## The .krate format: one app file for every screen
+## The .krate format: one app file for Mac, Windows, Linux and the browser
 
 URL: https://krate.tech/portable-desktop-app-format.html
-Reviewed: 2026-12-29 against Krate 0.6.3
+Reviewed: 2026-12-30 against Krate 0.6.3
 
 A .krate is one small app file for every screen: the same bytes run natively on macOS, Windows and Linux, and sent as a link, it opens in any modern browser, phones included, with nothing to install and no account. The app starts with no access to your files or the network and asks before it touches either.
 
@@ -238,6 +238,24 @@ A .krate is one small app file for every screen: the same bytes run natively on 
 You build the app once and get one .krate file. Send it as a link and it opens in any modern browser, phones included, with nothing to install and no account. On Mac, Windows and Linux, the Krate runtime runs the same file natively, as a real window with no browser or WebView inside. The runtime is installed once and every Krate app after that is just a file.
 
 There is no build per operating system, no build per processor and no package per platform to sign. Krate does the per-platform work in its runtimes, once, for every app. See how that compares with Electron and Tauri (https://krate.tech/desktop-app-distribution.html).
+
+### Single-file app formats, compared
+
+What one file runs on, checked on 30 December 2026
+
+Format | One file runs on | Made for
+
+.krate | Mac, Windows and Linux in its own window, and any modern browser from a link, phones included | Apps with a window, graphics, sound and their own data. Written in Rust, C or C++, or by AI from a description
+
+Actually Portable Executable, from Cosmopolitan (https://justine.lol/cosmopolitan/) | Linux, Mac, Windows, FreeBSD, OpenBSD and NetBSD | C and C++ programs, mostly command line tools and small servers
+
+A polyglot executable (https://hackaday.com/2026/01/15/windows-linux-browser-same-executable) | Windows, Linux and a browser | A 13K snake game, with a version for each system joined into one file
+
+AppImage (https://docs.appimage.org/introduction/index.html) | Most Linux distributions | Linux desktop apps
+
+One HTML file | Any browser | Small pages and tools
+
+With a .krate, the Krate runtime does the part that differs on each system. That is why the app inside is one program instead of several joined together. How we got one file to behave the same everywhere (https://krate.tech/docs/blog/0008-one-app-file-for-every-computer-and-the-browser.html).
 
 ### Try one file on all three systems
 
@@ -279,12 +297,30 @@ A: No. A crate is a Rust package on crates.io. A .krate file is a packaged appli
 Q: How do I check that two copies are the same file?
 A: Compare SHA-256 hashes: shasum -a 256 on macOS, sha256sum on Linux, Get-FileHash in Windows PowerShell. Matching hashes mean identical bytes.
 
-## Share an app made with AI as one link
+## How to share an app you made with AI
 
 URL: https://krate.tech/share-an-app-made-with-ai.html
-Reviewed: 2026-12-29 against Krate 0.6.3
+Reviewed: 2026-12-30 against Krate 0.6.3
 
-Describe your app in Krate Studio, then send it as a link: it opens in any modern browser, phones included, with nothing to install and no account. On Mac, Windows and Linux the same .krate file also runs natively, and every app shows what it asks for before it opens.
+Send it as a link your friend can tap, with no app store and no installer. Make the app in Krate Studio, publish it, and it opens in any modern browser, phones included, with nothing to install and no account. On Mac, Windows and Linux the same .krate file also runs natively, and every app shows what it asks for before it opens.
+
+### Every way to send someone an app, compared
+
+What each way takes, checked on 30 December 2026
+
+Way | What you need | What your friend does
+
+A Krate link | A free Krate account. Works for an app you describe to the AI or one you bring over. | Taps the link. The app opens in their browser, on a phone or a computer.
+
+A web host | A website or web app, and a host such as Netlify (https://docs.netlify.com/site-deploys/create-deploys/) or Vercel (https://vercel.com/docs/plans/hobby). | Opens the web address.
+
+TestFlight, for iPhone | The Apple Developer Program (https://developer.apple.com/programs/), $99 a year. Apple reviews (https://developer.apple.com/testflight/) the first build you send to people outside your team. | Installs the TestFlight app, then yours.
+
+An APK, for Android | An Android build. A free limited account (https://developer.android.com/developer-verification/guides/limited-distribution) covers up to 50 devices. Android's developer verification (https://developer.android.com/developer-verification) goes worldwide in 2027. | Downloads the APK and installs it by hand.
+
+An installer for each computer | A build for Mac, one for Windows and one for Linux, with the Mac and Windows ones signed. | Runs the installer. If it isn't signed, Windows (https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) says it protected the PC, and on a Mac (https://support.apple.com/en-us/102445) they allow it in System Settings.
+
+If the app is something you made with AI for a friend, a customer or your team, the link is the short way: you publish it once and they tap it. Here's how to do that.
 
 ### Make it by describing it
 
@@ -323,6 +359,12 @@ Before the app opens, they see exactly what it asks for and decide. It starts wi
 
 ### Questions
 
+Q: Can I put my app on someone's iPhone without the App Store?
+A: Yes. Send a Krate link and it opens in the browser on their iPhone. Apple's own way to share an app before it is in the App Store is TestFlight (https://developer.apple.com/testflight/), which comes with the Apple Developer Program at $99 a year (https://developer.apple.com/programs/).
+
+Q: I already made a website with Lovable, Bolt or Claude Code. What now?
+A: You can host it: Netlify Drop (https://docs.netlify.com/site-deploys/create-deploys/) takes a folder and gives you a link. To make it an app that also runs in its own window on Mac, Windows and Linux, open the project in Krate Studio and the AI brings it over.
+
 Q: Can I change the app after I send it?
 A: Yes. Ask Studio for the change and publish the update: the link you already sent opens the new version, with everything people saved in it still there. Each version keeps its own link, and you can make an earlier one current again if a change goes wrong.
 
@@ -341,12 +383,28 @@ A: Yes. A link or a .krate goes anywhere a picture goes: an email, a chat, a sha
 Q: What if my app needs the internet?
 A: It declares each host it talks to, and the person opening it sees that list and approves it before the app runs. Hosts it did not declare stay unreachable.
 
-## Run an AI-built app safely: see what it can touch first
+## How to run an AI-made app safely
 
 URL: https://krate.tech/run-ai-generated-code-safely.html
-Reviewed: 2026-12-29 against Krate 0.6.3
+Reviewed: 2026-12-30 against Krate 0.6.3
 
-A Krate app starts with no access to your files or the network, and before it opens, from a link or from the file, you see exactly what it asks for and decide. An AI-built app reaches only what you allow: hosts it did not declare stay unreachable, and each app keeps its own storage.
+Run it somewhere it can only reach what you allow. A Krate app starts with no access to your files or the network, and before it opens, from a link or from the file, you see exactly what it asks for and decide. An AI-built app reaches only what you allow: hosts it did not declare stay unreachable, and each app keeps its own storage.
+
+### Ways to run an app you don't trust, compared
+
+What keeps the app away from your things, checked on 30 December 2026
+
+Way | What it does | Works for
+
+A Krate app | Starts with no access to your files or the network. You see each thing it asks for and decide before it opens. | Apps made for Krate, on Mac, Windows, Linux and in a browser
+
+A virtual machine | Runs a whole second computer inside yours. UTM (https://getutm.app/) is a free one for the Mac. | Any program that runs on the system you put in it
+
+Windows Sandbox (https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/) | Opens a clean Windows desktop and deletes everything in it when you close it. The network is on unless you turn it off. | Windows programs, on the Pro, Enterprise and Education editions
+
+App Sandbox (https://developer.apple.com/documentation/security/app-sandbox) on a Mac | Limits an app to what it requested. The app's developer turns it on, and the Mac App Store requires it. | Mac apps built with it
+
+For an unknown program that already exists, use a virtual machine or Windows Sandbox. For an app you're about to have AI make, make it a Krate app and that protection comes with it, for you and for anyone you send it to.
 
 ### Read the permission request before it runs
 
@@ -449,7 +507,7 @@ Electron's distribution guide (https://www.electronjs.org/docs/latest/tutorial/d
 
 Yes, with Krate. Build once and send the same .krate file to Mac, Windows and Linux users, or publish it and send one link. There is no separate application build per OS.
 
-Try the Chart example (https://krate.tech/docs/quickstart.html#open-an-app). It opens with one command, and its source is public (https://krate.tech/portable-desktop-app-format.html#try-one-file-on-all-three-systems).
+Try Long Light (https://krate.tech/docs/quickstart.html#open-an-app), a 3D hang gliding game. It opens with one command, and its source is public (https://krate.tech/portable-desktop-app-format.html#try-one-file-on-all-three-systems).
 
 ### Smaller, measured
 
@@ -1048,7 +1106,7 @@ A: Flutter and Qt draw their own interface, and so does Krate's runtime. Electro
 Q: Is Krate open source?
 A: Yes. The runtime, the .krate format and the CLI are MIT OR Apache-2.0, and Krate Studio is under the Business Source License 1.1. The source is on GitHub (https://github.com/incyashraj/krate).
 
-## Can Claude make an app that runs on my phone and computer?
+## Can Claude build a desktop app from a chat and give me a link to share?
 
 URL: https://krate.tech/claude-app-phone-and-computer.html
 
@@ -1077,6 +1135,20 @@ Claude reads Krate's guide and writes the app. Krate compiles it, confirms it us
 A link that opens the app in any modern browser, on your phone and on your laptop, with nothing to install and no account. Claude also gives you the app's own link, which opens it natively in the Krate runtime (https://krate.tech/download/) on Mac, Windows and Linux, as a real window with no browser inside.
 
 The app is unlisted on your Krate account: only people with the link can open it. See how to share it (https://krate.tech/share-an-app-claude-made.html).
+
+### A Krate app next to a Claude artifact
+
+Two things Claude can make in a chat, checked on 30 December 2026
+
+Question | Krate app | Claude artifact
+
+What it is | An app in one .krate file | A page Claude makes in the chat
+
+Where it opens | In its own window on Mac, Windows and Linux, and in any modern browser from a link | In Claude, and from a link you share
+
+What the other person needs | A browser. To run it as a desktop app, the Krate runtime, installed once | A browser for most artifacts shared by link (https://support.claude.com/en/articles/9547008-share-artifacts)
+
+Ask Claude for a Krate app when you want something people keep and use like any other program. What a Krate app can do on a computer (https://krate.tech/why-krate.html).
 
 ### Why one app opens on every screen
 

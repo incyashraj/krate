@@ -58,7 +58,7 @@ class PublicFactsTests(unittest.TestCase):
         # The story of one early experiment names the apps it was about.
         pages = [p for p in pages if p.name != "0004-what-happens-when-an-ai-writes-a-desktop-app.md"]
         self.assertGreater(len(pages), 40)
-        toy = re.compile(r"chart\.krate|krate-chart|Chart sample|rainfall|habit tracker|tip calculator"
+        toy = re.compile(r"chart\.krate|krate-chart|Chart example|Chart sample|rainfall|habit tracker|tip calculator"
                          r"|regex tester|a checklist app|checklist\.krate|pomodoro|todo list|unit converter"
                          r"|calculator with|app-shots/(?:calc|todo|converter|pomodoro|maze|chart)\.")
         found = []

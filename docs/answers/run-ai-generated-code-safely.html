@@ -3,24 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Run an AI-built app safely: see what it can touch | Krate</title>
-<meta name="description" content="A Krate app starts with no access to your files or the network. Before it opens, you see exactly what it asks for and decide.">
+<title>How to run an app you don&#x27;t trust, or one AI made | Krate</title>
+<meta name="description" content="How to run an AI-made or unknown app safely: a virtual machine, Windows Sandbox, App Sandbox, or an app that asks before it touches your files.">
 <link rel="canonical" href="https://krate.tech/run-ai-generated-code-safely.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Krate">
-<meta property="og:title" content="Run an AI-built app safely: see what it can touch | Krate">
-<meta property="og:description" content="A Krate app starts with no access to your files or the network. Before it opens, you see exactly what it asks for and decide.">
+<meta property="og:title" content="How to run an app you don&#x27;t trust, or one AI made | Krate">
+<meta property="og:description" content="How to run an AI-made or unknown app safely: a virtual machine, Windows Sandbox, App Sandbox, or an app that asks before it touches your files.">
 <meta property="og:url" content="https://krate.tech/run-ai-generated-code-safely.html">
 <meta property="og:image" content="https://krate.tech/og-v5.png">
 <meta property="og:image:alt" content="Krate: make and send apps like pictures">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Run an AI-built app safely: see what it can touch | Krate">
-<meta name="twitter:description" content="A Krate app starts with no access to your files or the network. Before it opens, you see exactly what it asks for and decide.">
+<meta name="twitter:title" content="How to run an app you don&#x27;t trust, or one AI made | Krate">
+<meta name="twitter:description" content="How to run an AI-made or unknown app safely: a virtual machine, Windows Sandbox, App Sandbox, or an app that asks before it touches your files.">
 <meta name="twitter:image" content="https://krate.tech/og-v5.png">
 <link rel="icon" href="/krate-favicon.png">
 <meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#08080a" media="(prefers-color-scheme: dark)">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "@id": "https://krate.tech/run-ai-generated-code-safely.html#webpage", "url": "https://krate.tech/run-ai-generated-code-safely.html", "name": "Run an AI-built app safely: see what it can touch | Krate", "description": "A Krate app starts with no access to your files or the network. Before it opens, you see exactly what it asks for and decide.", "inLanguage": "en", "isPartOf": {"@type": "WebSite", "@id": "https://krate.tech/#website", "name": "Krate", "url": "https://krate.tech/"}, "publisher": {"@type": "Organization", "@id": "https://krate.tech/#organization", "name": "Krate Labs", "url": "https://krate.tech/"}, "about": {"@type": "SoftwareApplication", "@id": "https://krate.tech/#runtime", "name": "Krate", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux"}, "dateModified": "2026-12-29", "mainEntity": [{"@type": "Question", "name": "Where does an app keep its data?", "acceptedAnswer": {"@type": "Answer", "text": "In storage of its own, kept per app, which it declares in its permission request. It gets no folder on your disk unless you grant one or pick a file for it."}}, {"@type": "Question", "name": "What can a Krate app do without asking?", "acceptedAnswer": {"@type": "Answer", "text": "Open its window, draw, play sound, read the clock and language settings, and show a dialog. Files, the network, the camera, the microphone and its own storage must be declared and approved."}}, {"@type": "Question", "name": "Is the permission screen enforced?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. The runtime checks protected calls against what you allowed, and hosts the app did not declare stay unreachable."}}, {"@type": "Question", "name": "Can an app ask for more access while it runs?", "acceptedAnswer": {"@type": "Answer", "text": "No. You see everything it can reach before it opens. If a new version wants more, you see that before the new version opens."}}, {"@type": "Question", "name": "Can I see what an app asks for without running it?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. krate inspect app.krate prints the request without granting anything or starting the app."}}, {"@type": "Question", "name": "Does Krate replace my operating system's protections?", "acceptedAnswer": {"@type": "Answer", "text": "It adds to them. Your operating system still checks the Krate runtime itself; Krate then decides what each app inside it may touch."}}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "@id": "https://krate.tech/run-ai-generated-code-safely.html#webpage", "url": "https://krate.tech/run-ai-generated-code-safely.html", "name": "How to run an app you don't trust, or one AI made | Krate", "description": "How to run an AI-made or unknown app safely: a virtual machine, Windows Sandbox, App Sandbox, or an app that asks before it touches your files.", "inLanguage": "en", "isPartOf": {"@type": "WebSite", "@id": "https://krate.tech/#website", "name": "Krate", "url": "https://krate.tech/"}, "publisher": {"@type": "Organization", "@id": "https://krate.tech/#organization", "name": "Krate Labs", "url": "https://krate.tech/"}, "about": {"@type": "SoftwareApplication", "@id": "https://krate.tech/#runtime", "name": "Krate", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux"}, "dateModified": "2026-12-30", "mainEntity": [{"@type": "Question", "name": "Where does an app keep its data?", "acceptedAnswer": {"@type": "Answer", "text": "In storage of its own, kept per app, which it declares in its permission request. It gets no folder on your disk unless you grant one or pick a file for it."}}, {"@type": "Question", "name": "What can a Krate app do without asking?", "acceptedAnswer": {"@type": "Answer", "text": "Open its window, draw, play sound, read the clock and language settings, and show a dialog. Files, the network, the camera, the microphone and its own storage must be declared and approved."}}, {"@type": "Question", "name": "Is the permission screen enforced?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. The runtime checks protected calls against what you allowed, and hosts the app did not declare stay unreachable."}}, {"@type": "Question", "name": "Can an app ask for more access while it runs?", "acceptedAnswer": {"@type": "Answer", "text": "No. You see everything it can reach before it opens. If a new version wants more, you see that before the new version opens."}}, {"@type": "Question", "name": "Can I see what an app asks for without running it?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. krate inspect app.krate prints the request without granting anything or starting the app."}}, {"@type": "Question", "name": "Does Krate replace my operating system's protections?", "acceptedAnswer": {"@type": "Answer", "text": "It adds to them. Your operating system still checks the Krate runtime itself; Krate then decides what each app inside it may touch."}}]}</script>
 <script>(() => { const d = document.documentElement; d.classList.add('js'); let t = null; try { t = localStorage.getItem('krate-theme'); } catch (e) {} if (t !== 'light' && t !== 'dark') t = null; d.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); })();</script>
 <link rel="preload" href="/fonts/geist-var-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/kit/site.css">
@@ -54,6 +54,7 @@
 .answer-table tbody th { text-align: left; vertical-align: top; padding: 13px 14px; border-bottom: 1px solid var(--line); font-weight: 500; color: var(--ink); line-height: 1.5; }
 .answer-table td { padding: 13px 14px; border-bottom: 1px solid var(--line); color: var(--ink-2); vertical-align: top; line-height: 1.5; }
 .answer-table tbody tr:last-child > * { border-bottom: 0; }
+.answer-table-wrap + p { margin-top: 22px; }
 /* the two shipping workflows, side by side */
 .prose .shipping-flow { margin-top: 26px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .prose .shipping-flow figcaption { grid-column: 1 / -1; font-size: 13.5px; line-height: 1.55; color: var(--ink-3); }
@@ -72,6 +73,14 @@
 .band p a { color: var(--accent); }
 @media (max-width: 680px) {
   .art-body { padding-top: 44px; }
+  .answer-table.stack { min-width: 0; }
+  .answer-table.stack thead { display: none; }
+  .answer-table.stack :is(caption, tbody, tr, th, td) { display: block; }
+  .answer-table.stack tr { padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .answer-table.stack tbody tr:last-child { border-bottom: 0; }
+  .answer-table.stack tbody :is(th, td) { padding: 3px 14px; border-bottom: 0; }
+  .answer-table.stack tbody th { font-size: 16px; }
+  .answer-table.stack td::before { content: attr(data-col); display: block; margin-top: 6px; font-size: 12.5px; color: var(--ink-3); }
   .prose .shipping-flow { grid-template-columns: 1fr; }
   .prose pre.answer-cmd { font-size: 12.5px; }
   .ph.art .acts, .band.st .acts { flex-direction: column; align-items: stretch; width: 100%; }
@@ -109,9 +118,9 @@
 
 <main id="main">
 <section class="ph sm l art wrap">
-  <h1>Run an <span class="nw">AI-built</span> app safely: see what it can touch first</h1>
-  <p class="lede">A Krate app starts with no access to your files or the network, and before it opens, from a link or from the file, you see exactly what it asks for and decide. An AI-built app reaches only what you allow: hosts it did not declare stay unreachable, and each app keeps its own storage.</p>
-  <p class="meta">Reviewed <time datetime="2026-12-29">29 December 2026</time> against Krate 0.6.3. 1 min read</p>
+  <h1>How to run an <span class="nw">AI-made</span> app safely</h1>
+  <p class="lede">Run it somewhere it can only reach what you allow. A Krate app starts with no access to your files or the network, and before it opens, from a link or from the file, you see exactly what it asks for and decide. An AI-built app reaches only what you allow: hosts it did not declare stay unreachable, and each app keeps its own storage.</p>
+  <p class="meta">Reviewed <time datetime="2026-12-30">30 December 2026</time> against Krate 0.6.3. 2 min read</p>
   <nav class="acts answer-actions" aria-label="Choose your next step">
     <a class="btn dark" href="#read-the-permission-request-before-it-runs">Inspect an app&#x27;s permissions <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></a>
     <a class="btn ghost" href="/docs/quickstart.html#get-krate">Install the runtime</a>
@@ -122,6 +131,7 @@
   <div class="doc">
     <nav class="toc" aria-label="On this page">
       <h6>On this page</h6>
+      <a href="#ways-to-run-an-app-you-don-t-trust-compared">Ways to run an app you don&#x27;t trust, compared</a>
       <a href="#read-the-permission-request-before-it-runs">Read the permission request before it runs</a>
       <a href="#decide-each-grant-when-it-opens">Decide each grant when it opens</a>
       <a href="#where-enforcement-happens">Where enforcement happens</a>
@@ -130,6 +140,19 @@
       <a href="#more-answers">More answers</a>
     </nav>
     <article class="prose">
+      <section id="ways-to-run-an-app-you-don-t-trust-compared">
+        <h2>Ways to run an app you don&#x27;t trust, compared</h2>
+<div class="answer-table-wrap" role="region" aria-label="Ways to run an app safely" tabindex="0"><table class="answer-table stack">
+<caption>What keeps the app away from your things, checked on 30 December 2026</caption>
+<thead><tr><th scope="col">Way</th><th scope="col">What it does</th><th scope="col">Works for</th></tr></thead>
+<tbody>
+<tr><th scope="row">A Krate app</th><td data-col="What it does">Starts with no access to your files or the network. You see each thing it asks for and decide before it opens.</td><td data-col="Works for">Apps made for Krate, on Mac, Windows, Linux and in a browser</td></tr>
+<tr><th scope="row">A virtual machine</th><td data-col="What it does">Runs a whole second computer inside yours. <a href="https://getutm.app/">UTM</a> is a free one for the Mac.</td><td data-col="Works for">Any program that runs on the system you put in it</td></tr>
+<tr><th scope="row"><a href="https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/">Windows Sandbox</a></th><td data-col="What it does">Opens a clean Windows desktop and deletes everything in it when you close it. The network is on unless you turn it off.</td><td data-col="Works for">Windows programs, on the Pro, Enterprise and Education editions</td></tr>
+<tr><th scope="row"><a href="https://developer.apple.com/documentation/security/app-sandbox">App Sandbox</a> on a Mac</th><td data-col="What it does">Limits an app to what it requested. The app's developer turns it on, and the Mac App Store requires it.</td><td data-col="Works for">Mac apps built with it</td></tr>
+</tbody></table></div>
+<p>For an unknown program that already exists, use a virtual machine or Windows Sandbox. For an app you're about to have AI make, make it a Krate app and that protection comes with it, for you and for anyone you send it to.</p>
+      </section>
       <section id="read-the-permission-request-before-it-runs">
         <h2>Read the permission request before it runs</h2>
 <p>Every Krate app lists what it wants in its manifest. You see that list before the app opens. From the command line you can read it without running anything:</p>
@@ -170,8 +193,8 @@
       <h2>More answers about making and sending apps</h2>
       <ul class="answer-related">
         <li><a href="/why-krate.html">Why Krate, and when to choose it</a></li>
-        <li><a href="/portable-desktop-app-format.html">The .krate format: one app file for every screen</a></li>
-        <li><a href="/share-an-app-made-with-ai.html">Share an app made with AI as one link</a></li>
+        <li><a href="/portable-desktop-app-format.html">The .krate format: one app file for Mac, Windows, Linux and the browser</a></li>
+        <li><a href="/share-an-app-made-with-ai.html">How to share an app you made with AI</a></li>
         <li><a href="/desktop-app-distribution.html">Krate vs Electron vs Tauri: what do you ship?</a></li>
         <li><a href="/how-to-distribute-a-desktop-app.html">How to distribute a desktop app: ship one file</a></li>
         <li><a href="/krate-vs-electron.html">Krate vs Electron: one small native file with no browser inside</a></li>
@@ -182,7 +205,7 @@
         <li><a href="/electron-alternatives.html">6 Electron alternatives in 2026, compared side by side</a></li>
         <li><a href="/tauri-alternatives.html">Tauri alternatives in 2026, compared by what you ship</a></li>
         <li><a href="/cross-platform-desktop-app-frameworks.html">Cross-platform desktop app frameworks in 2026, compared by what you ship</a></li>
-        <li><a href="/claude-app-phone-and-computer.html">Can Claude make an app that runs on my phone and computer?</a></li>
+        <li><a href="/claude-app-phone-and-computer.html">Can Claude build a desktop app from a chat and give me a link to share?</a></li>
         <li><a href="/share-an-app-claude-made.html">How do I share an app Claude made?</a></li>
       </ul>
     </section>
@@ -205,7 +228,7 @@
   <div class="fm"><img src="/krate-mark-3d-96.png" alt="Krate" width="30" height="30"></div>
   <div><h5>Krate</h5><a href="/studio/">Studio</a><a href="/app/">Make in your browser</a><a href="/cloud/">Apps</a><a href="/docs/organisations.html">For teams</a><a href="/download/">Download</a><a href="/about/">About</a></div>
   <div><h5>Developers</h5><a href="/docs/">Docs</a><a href="/docs/quickstart.html">Quickstart</a><a href="https://github.com/incyashraj/krate" target="_blank" rel="noopener">GitHub</a><a href="https://discord.gg/XaEegAxDCb" target="_blank" rel="noopener">Discord</a><a href="https://github.com/incyashraj/krate/releases" target="_blank" rel="noopener">Changelog</a></div>
-  <div><h5>Ship an app</h5><a href="/how-to-distribute-a-desktop-app.html">Ship a desktop app</a><a href="/krate-vs-electron.html">Krate vs Electron</a><a href="/krate-vs-tauri.html">Krate vs Tauri</a><a href="/electron-alternatives.html">Electron alternatives</a><a href="/answers/">All answers</a><a href="/facts/">Facts</a></div>
+  <div><h5>Ship an app</h5><a href="/how-to-distribute-a-desktop-app.html">Ship a desktop app</a><a href="/share-an-app-made-with-ai.html">Share an app made with AI</a><a href="/portable-desktop-app-format.html">One file for every computer</a><a href="/krate-vs-electron.html">Krate vs Electron</a><a href="/krate-vs-tauri.html">Krate vs Tauri</a><a href="/electron-alternatives.html">Electron alternatives</a><a href="/answers/">All answers</a><a href="/facts/">Facts</a></div>
   <div><h5>Help</h5><a href="/faq/">Questions</a><a href="/open/">Received an app?</a><a href="/contact/">Contact</a><a href="/account/">Account</a></div>
   <div><h5>Terms &amp; policies</h5><a href="/terms/">Terms</a><a href="/privacy/">Privacy</a><a href="/security/">Security</a><a href="/copyright/">Copyright</a><a href="/reports/">Measurements</a></div>
   <div class="copy"><span>Krate © 2026 Krate Labs</span><span>Player and .krate format open source, MIT or Apache-2.0 · Studio and hub BSL 1.1</span></div>
