@@ -38,6 +38,7 @@ PRIORITY_PATHS = {"/", "/studio/", "/download/", "/about/", "/faq/", "/docs/", "
                   "/facts/", "/answers/", "/electron-alternatives.html",
                   "/tauri-alternatives.html", "/cross-platform-desktop-app-frameworks.html",
                   "/claude-app-phone-and-computer.html", "/share-an-app-claude-made.html",
+                  "/make-a-desktop-app-from-a-prompt.html", "/webassembly-desktop-app-runtime.html",
                   "/docs/pages/make-an-app-with-claude.html", "/why-krate.html"}
 # Narrow editorial summaries for search entry points whose opening paragraph
 # is setup text, an old size claim or a phase-status snapshot. Summarize the
