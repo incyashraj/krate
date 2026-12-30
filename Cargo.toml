@@ -40,6 +40,7 @@ members = [
     "crates/apksig",
 ]
 exclude = [
+    "third_party/ureq",
     "crates/c-runtime",
     "apps/krate-curl",
     "apps/krate-cat",
@@ -140,3 +141,8 @@ opt-level = 3
 # The video decoder: unoptimised it cannot keep twice the speed (K-1613).
 [profile.dev.package.openh264-sys2]
 opt-level = 3
+
+# ureq with three small changes: a cut connection does not end the program (K-1653).
+# third_party/ureq/KRATE.md says what and why.
+[patch.crates-io]
+ureq = { path = "third_party/ureq" }

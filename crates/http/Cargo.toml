@@ -31,3 +31,7 @@ system-configuration = "0.7"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Networking_WinHttp"] }
+
+[dev-dependencies]
+# A test server that cuts a connection off.
+socket2 = "0.6"

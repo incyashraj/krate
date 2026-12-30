@@ -44,3 +44,8 @@ path = "fuzz_targets/bundle_open.rs"
 test = false
 doc = false
 bench = false
+
+# ureq with three small changes: a cut connection does not end the program (K-1653).
+# third_party/ureq/KRATE.md says what and why.
+[patch.crates-io]
+ureq = { path = "../third_party/ureq" }

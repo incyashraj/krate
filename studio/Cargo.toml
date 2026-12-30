@@ -66,3 +66,8 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_
 [dev-dependencies]
 # Tests only: the updater tests need a throwaway staging directory.
 tempfile = "3"
+
+# ureq with three small changes: a cut connection does not end the program (K-1653).
+# third_party/ureq/KRATE.md says what and why.
+[patch.crates-io]
+ureq = { path = "../third_party/ureq" }
