@@ -24,7 +24,11 @@ KRATE="${KRATE_BIN:-$ROOT/target/debug/krate}"
 }
 rm -rf "$WORK"
 mkdir -p "$WORK/bin" "$WORK/home"
-export HOME="$WORK/home" KRATE_NO_USAGE=1
+# The home is empty but the computer still has its Rust. Rustup looks for it
+# in the home folder unless told, and finds none to start there: this walk only
+# passed while rustup downloaded a second Rust into the empty home (K-1646).
+export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+export HOME="$WORK/home" KRATE_NO_USAGE=1 RUST_BACKTRACE=0
 fail() {
   echo "REVISE TRANSACTION BROKEN: $1" >&2
   exit 1
@@ -71,7 +75,7 @@ echo "walking krate revise with a stubbed agent, in $WORK"
 # ---- 0. an app with its source, made with no AI ------------------------
 "$KRATE" create --kind word-frequency --name wf --yes --no-install \
   --output "$WORK/parent.krate" "count the words in a file" >"$WORK/create.log" 2>&1 \
-  || fail "the template app did not build: $(tail -5 "$WORK/create.log")"
+  || fail "the template app did not build: $(tail -30 "$WORK/create.log")"
 [ "$(field "$WORK/parent.krate" signature)" = "present" ] \
   || fail "a fresh home's first app is not signed with its maker key (IC-983)"
 parent_archive="$(field "$WORK/parent.krate" archive)"

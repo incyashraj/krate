@@ -23053,7 +23053,13 @@ impl Fleet {
         command
             .env("KRATE_TEST_POLICY", self.path("policy.toml"))
             .env("HOME", self.home.path())
-            .env("USERPROFILE", self.home.path());
+            .env("USERPROFILE", self.home.path())
+            // Windows keeps builds and opened apps here, not in the home: a
+            // build another test had kept was found by a "first" launch.
+            .env(
+                "LOCALAPPDATA",
+                self.home.path().join("AppData").join("Local"),
+            );
         command
     }
 
