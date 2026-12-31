@@ -46,6 +46,20 @@ pub trait AgentProvider: Send + Sync {
     /// The arguments for one headless authoring run of `prompt`.
     fn author_args(&self, prompt: &str) -> Vec<String>;
 
+    /// The arguments for changing an app somebody else wrote (IC-1038): the
+    /// tool may read and write `app_dir`, read `sdk`, and run exactly
+    /// `checks`. `None` when the tool has no way to be held to that, and then
+    /// it is not used for such an app.
+    fn limited_args(
+        &self,
+        _prompt: &str,
+        _app_dir: &str,
+        _sdk: &str,
+        _checks: &[String],
+    ) -> Option<Vec<String>> {
+        None
+    }
+
     /// The session id this provider recorded in a finished transcript, if it
     /// exposes one. `None` means the provider cannot resume and every run
     /// cold-starts, which is what every provider did before this existed.
@@ -601,6 +615,14 @@ pub fn claude_access_token() -> Option<String> {
 
 /// Apply [`claude_access_token`] to a command that runs `claude`.
 pub fn with_claude_sign_in(command: &mut ProcessCommand) {
+    // Inside the walls around somebody else's app (IC-1038) the sign-in was
+    // looked up outside and handed in; there is nowhere to look here.
+    if crate::walls::inside() {
+        if let Some(token) = std::env::var_os("CLAUDE_CODE_OAUTH_TOKEN") {
+            command.env("CLAUDE_CODE_OAUTH_TOKEN", token);
+        }
+        return;
+    }
     if let Some(token) = claude_access_token() {
         command.env("CLAUDE_CODE_OAUTH_TOKEN", token);
     }
@@ -1471,13 +1493,66 @@ impl AgentProvider for ClaudeProvider {
             // fell back to writing code blind, the exact failure the loop exists
             // to prevent. The agent works inside a throwaway app dir on the
             // user's own machine, doing precisely what `krate create` was asked
-            // to do, so bypassing prompts here is scoped and safe.
+            // to do, on source that is the person's own. For an app somebody
+            // else wrote that is not so: see `limited_args`.
             "--permission-mode",
             "bypassPermissions",
         ]
         .iter()
         .map(|s| s.to_string())
         .collect()
+    }
+
+    fn limited_args(
+        &self,
+        prompt: &str,
+        app_dir: &str,
+        sdk: &str,
+        checks: &[String],
+    ) -> Option<Vec<String>> {
+        // `//` at the front is Claude's way to write a path from the root.
+        let under = |tool: &str, dir: &str| {
+            let dir = dir.replace('\\', "/");
+            format!("{tool}(//{}/**)", dir.trim_start_matches('/'))
+        };
+        let mut allow = vec![
+            under("Read", app_dir),
+            under("Edit", app_dir),
+            under("Read", sdk),
+        ];
+        allow.extend(checks.iter().map(|check| format!("Bash({check})")));
+        let settings = serde_json::json!({
+            "permissions": { "defaultMode": "dontAsk", "allow": allow },
+        });
+        Some(
+            [
+                "-p",
+                prompt,
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                // No settings, hooks, servers or skills but these: none of
+                // the person's, and none that came in the app's folder. File
+                // tools stay in the working folder and --add-dir.
+                "--restricted",
+                "--setting-sources",
+                "",
+                "--strict-mcp-config",
+                "--disable-slash-commands",
+                "--settings",
+                &settings.to_string(),
+                // What is not allowed is refused, and nobody is asked.
+                "--permission-mode",
+                "dontAsk",
+                "--tools",
+                "Read,Edit,Write,Glob,Grep,Bash",
+                "--add-dir",
+                sdk,
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        )
     }
 
     fn plan_args(&self, prompt: &str) -> Vec<String> {

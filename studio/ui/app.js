@@ -4476,6 +4476,24 @@ async function buildNow(request, files, revising, planSession, starterShape, por
       } else {
         show("idle");
       }
+    } else if (/which somebody else's app needs|built in a way that can't be changed here/.test(text)) {
+      // An answer about an app somebody else made. Either this AI can't
+      // change it, and the line names one that can: pick it below, and try
+      // again. Or it is built in a way nobody but its maker should compile.
+      clearInterval(state.watchdog);
+      clearInterval(state.timer);
+      clearProgress(false);
+      if (state.buildChip) { state.buildChip.remove(); state.buildChip = null; }
+      state.buildSettled = true;
+      const made = state.session && state.session.result && state.session.result.path;
+      unlockComposer("Describe the change you want…");
+      const line = text.split("\n").map((l) => l.replace(/^error:\s*/i, "").trim()).find((l) => /which somebody else's app needs|can't be changed here/.test(l));
+      say("KRATE", line, null, {
+        variant: "ask",
+        actions: /can't be changed here/.test(line) ? [] : [{ label: "Try again", primary: true, run: () => buildNow(request, files, revising, planSession, starterShape, portSource) }],
+      });
+      show(made ? "done" : "idle");
+      if (made) setRevisePlaceholders();
     } else if (refusal) {
       say("KRATE", `This one can't work as a real app: ${refusal[1].trim()}\n\nTell me a different version of the idea and I'll build that.`, null, { variant: "ask" });
       show("idle");

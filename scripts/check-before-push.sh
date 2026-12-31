@@ -155,6 +155,7 @@ done
 if [ -x target/debug/krate ]; then
   run "make path (stubbed agent)" sh scripts/test-cold-make.sh
   run "revise as a transaction (stubbed agent)" sh scripts/test-revise-transaction.sh
+  run "an app that attacks whoever changes it (stubbed agent)" sh scripts/test-remix-hostile.sh
 else
   note "make path (stubbed agent)" "skipped: no target/debug/krate"
 fi

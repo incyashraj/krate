@@ -610,9 +610,14 @@ fn sign_for_going_out_inner(bundle: &Path, may_copy: bool) -> Result<GoingOut> {
     let read_only = std::fs::metadata(bundle)
         .map(|m| m.permissions().readonly())
         .unwrap_or(false);
+    let mine = crate::theirs::is_mine(bundle);
     if !read_only {
         match sign_if_unsigned(bundle) {
             Ok(Signed::Now { public }) => {
+                // The signature says who sent it on, not who wrote it.
+                if !mine {
+                    crate::theirs::note_passed_on(bundle);
+                }
                 eprintln!(
                     "signed {} as you ({}...) before it goes out",
                     bundle.display(),

@@ -52,6 +52,15 @@ fn cache_root() -> Option<PathBuf> {
 /// renamed into place, so a concurrent or interrupted run never leaves a
 /// half-written SDK behind.
 pub fn ensure_materialized() -> Result<PathBuf> {
+    // Inside the walls around somebody else's app the home is an empty one,
+    // and the SDK is the one the app was pointed at outside (IC-1038).
+    if crate::walls::inside() {
+        if let Some(dir) = std::env::var_os("KRATE_SDK_DIR").map(PathBuf::from) {
+            if dir.is_dir() {
+                return Ok(dir);
+            }
+        }
+    }
     let root = sdk_cache_dir()?;
     materialize_at(&root)?;
     Ok(root)

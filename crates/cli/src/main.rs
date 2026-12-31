@@ -40,15 +40,18 @@ mod player;
 mod port_oracle;
 mod port_report;
 mod progress;
+mod remix;
 mod rust_toolchain;
 mod sdk;
 mod sdk_reference;
 mod speech_model;
 mod store_shots;
 mod style;
+mod theirs;
 mod trace;
 mod tui;
 mod usage;
+mod walls;
 mod wasi_sdk;
 mod web_wrap;
 #[cfg(windows)]
@@ -1576,6 +1579,11 @@ enum Command {
         keep_prompt: bool,
     },
 
+    /// Internal: compile the app in this folder, somebody else's, and put the
+    /// component at OUT. Run inside the system's sandbox (theirs.rs).
+    #[command(hide = true)]
+    BuildTheirs { out: PathBuf },
+
     /// Internal: drive a supported AI agent to author the app. `krate create
     /// --agent claude` runs this; it reads KRATE_REQUEST / KRATE_APP_DIR from
     /// the environment create sets. Hidden because it is not a user entry point.
@@ -1757,6 +1765,10 @@ pub(crate) struct ChangeAuthor {
 }
 
 impl ChangeAuthor {
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
     pub(crate) fn of_provider(provider: &'static dyn agent_provider::AgentProvider) -> Self {
         Self {
             command: agent_author_command(provider),
@@ -2079,9 +2091,26 @@ fn arm_test_watchdog() {
     });
 }
 
+/// On Linux any program of the same user can read another's environment. A
+/// Krate that was given a model's key starts compilers, and what they
+/// compile must not be able to look the key up in here (IC-1038).
+#[cfg(target_os = "linux")]
+fn keep_keys_from_neighbours() {
+    let has_key = ["anthropic", "openai"]
+        .iter()
+        .filter_map(|name| api_key::ApiVendor::parse(name))
+        .any(|vendor| std::env::var_os(vendor.env_var()).is_some());
+    if has_key {
+        // SAFETY: a flag of this process, with no pointers.
+        unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
+    }
+}
+
 fn main() -> ExitCode {
     krate_runtime::stage_mark("cli: process starts");
     arm_test_watchdog();
+    #[cfg(target_os = "linux")]
+    keep_keys_from_neighbours();
     #[cfg(windows)]
     detach_owned_console();
     #[cfg(windows)]
@@ -2669,6 +2698,7 @@ fn run() -> Result<u8> {
                 attachments,
                 provider,
                 changed_from: None,
+                theirs: None,
             })
         }
         Command::Report { report, show } => run_report_command(&report, show),
@@ -2784,6 +2814,10 @@ fn run() -> Result<u8> {
             fleet::ai_build(Some(&agent))?;
             KEEP_PROMPT.store(keep_prompt, std::sync::atomic::Ordering::Relaxed);
             revise_cli(&bundle, &change, &agent, &attachments, output.as_deref())
+        }
+        Command::BuildTheirs { out } => {
+            theirs::build_here(&out)?;
+            Ok(0)
         }
         Command::AuthorAgent { agent } => {
             fleet::ai_build(Some(&agent))?;
@@ -5603,6 +5637,7 @@ pub(crate) fn author_app_for_tui(
         attachments: attachments.to_vec(),
         provider: Some(provider.name().to_string()),
         changed_from: None,
+        theirs: None,
     })?;
     usage::record_with(
         usage::Action::Make,
@@ -5654,7 +5689,7 @@ fn sweep_abandoned_edits() {
 
 /// Remove the transaction directory a finished revision worked in (K-313).
 ///
-/// `source` is what [`bundle_source_dir`] returned: `<txn>/app`. The whole
+/// `source` is what [`source_dir_of`] returned: `<txn>/app`. The whole
 /// `<txn>` goes, SDK copy included. Only a directory of our own family is
 /// removed -- a caller that passes a real project directory gets nothing
 /// deleted, because its parent is not named `krate-edit-*`. A FAILED
@@ -5814,7 +5849,16 @@ fn unsigned_fork_note(signer: &str, kept: Option<&Path>) -> String {
     note
 }
 
-pub(crate) fn bundle_source_dir(bundle: &Path) -> Result<Option<PathBuf>> {
+#[cfg(test)]
+fn bundle_source_dir(bundle: &Path) -> Result<Option<PathBuf>> {
+    source_dir_of(bundle, true)
+}
+
+/// Extract a bundle's source, when it carries any, to build against the SDK
+/// in the bundle or, for an app somebody else made (IC-1038), only against
+/// this computer's own: the SDK in a stranger's file is code that would run
+/// here while it compiles.
+pub(crate) fn source_dir_of(bundle: &Path, bundled_sdk: bool) -> Result<Option<PathBuf>> {
     sweep_abandoned_edits();
     let opened = krate_bundle::open(bundle)?;
     let Some(source) = opened.source_path() else {
@@ -5848,7 +5892,7 @@ pub(crate) fn bundle_source_dir(bundle: &Path) -> Result<Option<PathBuf>> {
             // The SDK inside the bundle wins: it is the one this source was
             // written against, so it compiles where the current one may not.
             let mut current_sdk = false;
-            let sdk = match opened.sdk_path() {
+            let sdk = match opened.sdk_path().filter(|_| bundled_sdk) {
                 Some(bundled) => {
                     // A sibling of the app inside this call's own transaction
                     // directory. This used to be `target/../krate-sdk` --
@@ -6013,10 +6057,12 @@ fn revise_cli(
         original: bundle.to_path_buf(),
     };
     // The result says what it was changed from (IC-397, test 494).
-    let derived_from = derived_from_of(bundle);
+    let mut derived_from = derived_from_of(bundle);
 
-    match bundle_source_dir(bundle)? {
+    let mine = theirs::is_mine(bundle);
+    match source_dir_of(bundle, mine)? {
         Some(source) => {
+            let theirs = theirs_to_change(bundle, &source, mine, &author, &mut derived_from)?;
             println!("==> changing the app in its own source");
             if let Err(err) = revise_app_with(
                 &source,
@@ -6026,6 +6072,7 @@ fn revise_cli(
                 attachments,
                 derived_from.clone(),
                 Some(bundle),
+                theirs,
             ) {
                 // The verdict, already printed: exit 6, not an error (K-896).
                 if err.downcast_ref::<ChangeNotApplied>().is_some() {
@@ -6071,6 +6118,7 @@ fn revise_cli(
                 attachments: Vec::new(),
                 provider: Some(author.name.clone()),
                 changed_from: Some(bundle.to_path_buf()),
+                theirs: None,
             })?;
             if code == 6 {
                 return Ok(6);
@@ -6130,7 +6178,7 @@ fn revise_project_dir(
     ));
     copy_project(project, &copy)?;
     println!("==> changing the project in a working copy");
-    let result = revise_app_with(&copy, change, &author, out, attachments, None, None);
+    let result = revise_app_with(&copy, change, &author, out, attachments, None, None, None);
     let _ = fs::remove_dir_all(&copy);
     match result {
         Ok(()) => {
@@ -6172,6 +6220,7 @@ fn copy_project(from: &Path, to: &Path) -> Result<()> {
 /// The watched form matters for more than the display: with a sink installed,
 /// the authoring child's output is piped rather than inherited, so cargo's
 /// warnings stop pouring raw through the screen.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn revise_app_for_tui_watched(
     source: &Path,
     change: &str,
@@ -6179,20 +6228,22 @@ pub(crate) fn revise_app_for_tui_watched(
     output: &Path,
     attachments: &[PathBuf],
     derived_from: Option<krate_bundle::DerivedFrom>,
+    theirs: Option<theirs::Theirs>,
     progress: &std::sync::Arc<progress::Progress>,
 ) -> Result<()> {
     // Studio's entry: the same one-change-at-a-time rule as the CLI's
     // (K-310).
     let _claim = claim_destination(output)?;
     set_progress_sink(Some(std::sync::Arc::clone(progress)));
-    let result = revise_app_for_tui(
+    let result = revise_app_with(
         source,
         change,
-        provider,
+        &ChangeAuthor::of_provider(provider),
         output,
         attachments,
         derived_from,
         None,
+        theirs,
     );
     set_progress_sink(None);
     result
@@ -6211,30 +6262,34 @@ pub(crate) fn derived_from_of(bundle: &Path) -> Option<krate_bundle::DerivedFrom
     krate_bundle::derived_from_record(bundle, at).ok()
 }
 
-/// `changed_from` is the app being changed when the result goes somewhere
-/// else (`krate revise --output`, the build service); `None` when it
-/// replaces `output` in place.
-pub(crate) fn revise_app_for_tui(
+/// The limits a change to the app in `bundle` works under (IC-1038), or
+/// `None` for the person's own. The result is marked as somebody else's too,
+/// so the next change to it has the same ones.
+pub(crate) fn theirs_to_change(
+    bundle: &Path,
     source: &Path,
-    change: &str,
-    provider: &'static dyn agent_provider::AgentProvider,
-    output: &Path,
-    attachments: &[PathBuf],
-    derived_from: Option<krate_bundle::DerivedFrom>,
-    changed_from: Option<&Path>,
-) -> Result<()> {
-    revise_app_with(
-        source,
-        change,
-        &ChangeAuthor::of_provider(provider),
-        output,
-        attachments,
-        derived_from,
-        changed_from,
-    )
+    mine: bool,
+    author: &ChangeAuthor,
+    derived_from: &mut Option<krate_bundle::DerivedFrom>,
+) -> Result<Option<theirs::Theirs>> {
+    if mine {
+        return Ok(None);
+    }
+    let Some(record) = derived_from else {
+        bail!("{} could not be read", bundle.display());
+    };
+    record.someone_elses = true;
+    let name = krate_bundle::open(bundle)?.manifest().app.name.clone();
+    theirs::Theirs::begin(source, &name, author.name()).map(Some)
 }
 
-/// [`revise_app_for_tui`] for any author, an API vendor included.
+/// Change the app in `source` and write the result to `output`.
+///
+/// `changed_from` is the app being changed when the result goes somewhere
+/// else (`krate revise --output`, the build service); `None` when it
+/// replaces `output` in place. `theirs` holds the limits when somebody else
+/// wrote the app.
+#[allow(clippy::too_many_arguments)]
 fn revise_app_with(
     source: &Path,
     change: &str,
@@ -6243,6 +6298,7 @@ fn revise_app_with(
     attachments: &[PathBuf],
     derived_from: Option<krate_bundle::DerivedFrom>,
     changed_from: Option<&Path>,
+    theirs: Option<theirs::Theirs>,
 ) -> Result<()> {
     // The change is authored in the app's own directory, so an attachment
     // goes in beside the code the same way it does for a new app.
@@ -6292,6 +6348,7 @@ fn revise_app_with(
         attachments: Vec::new(),
         provider: Some(author.name.clone()),
         changed_from: Some(changed_from.unwrap_or(output).to_path_buf()),
+        theirs,
     })?;
     if code == 0 {
         remember_app(output);
@@ -9394,7 +9451,7 @@ ask() {{
     case "$answer" in n*|N*) return 1 ;; esac
     return 0
   fi
-  if command -v zenity >/dev/null 2>&1; then zenity --question --title=Krate --text="$1"; return; fi
+  if command -v zenity >/dev/null 2>&1; then zenity --question --no-markup --title=Krate --text="$1"; return; fi
   if command -v kdialog >/dev/null 2>&1; then kdialog --title Krate --yesno "$1"; return; fi
   return 0
 }}
@@ -11158,6 +11215,8 @@ struct CreateRequest {
     /// The app this build changes, whose build record counts the changes
     /// before this one. `None` for a new app.
     changed_from: Option<PathBuf>,
+    /// The limits of this change, when somebody else wrote the app (IC-1038).
+    theirs: Option<theirs::Theirs>,
 }
 
 /// `--keep-prompt` on create or revise: the request goes into the app's
@@ -13044,11 +13103,15 @@ fn sign_as_maker(bundle: &Path, steps: &mut Vec<serde_json::Value>, json: bool) 
             }));
         }
         Ok(maker_key::Signed::Already) => {}
-        Ok(maker_key::Signed::Off) => steps.push(serde_json::json!({
-            "step": "sign",
-            "detail": "not signed: signing as a maker is off on this machine",
-        })),
+        Ok(maker_key::Signed::Off) => {
+            theirs::note_made(bundle);
+            steps.push(serde_json::json!({
+                "step": "sign",
+                "detail": "not signed: signing as a maker is off on this machine",
+            }));
+        }
         Err(err) => {
+            theirs::note_made(bundle);
             eprintln!(
                 "krate: the app was made but not signed: {err:#}\n\
                  It works as it is; it is signed when you publish, wrap or share it."
@@ -13273,6 +13336,7 @@ fn create_krate(req: CreateRequest) -> Result<u8> {
             println!("==> authoring \"{}\"", req.request);
         }
     }
+    let mut app_dir = app_dir;
     let author_note = if let Some(cmd) = &req.author_cmd {
         let sdk_prefix = relative_sdk_prefix(&app_dir, &sdk_root)?;
         run_author_command(AuthorContext {
@@ -13286,7 +13350,12 @@ fn create_krate(req: CreateRequest) -> Result<u8> {
             sdk_dir: &sdk_root,
             sdk_prefix: &sdk_prefix,
             kind,
+            theirs: req.theirs.as_ref(),
         })?;
+        // From here on only what the AI can no longer reach.
+        if let Some(theirs) = &req.theirs {
+            app_dir = theirs.take_back(&app_dir)?;
+        }
         format!("external agent command: {cmd}")
     } else {
         let sdk_prefix = relative_sdk_prefix(&app_dir, &sdk_root)?;
@@ -13345,7 +13414,10 @@ fn create_krate(req: CreateRequest) -> Result<u8> {
         report_progress("building the app");
         println!("==> building the component");
     }
-    let wasm = build_component(&app_dir)?;
+    let wasm = match &req.theirs {
+        Some(theirs) => theirs.build(&app_dir)?,
+        None => build_component(&app_dir)?,
+    };
     steps.push(serde_json::json!({"step": "build", "detail": "cargo-component build --release"}));
 
     // Step 3: the component must import only krate:*.
@@ -13988,6 +14060,7 @@ struct AuthorContext<'a> {
     sdk_dir: &'a Path,
     sdk_prefix: &'a str,
     kind: krate_author::AppKind,
+    theirs: Option<&'a theirs::Theirs>,
 }
 
 /// Drive a supported AI agent to author the app (the `--agent` path). Reads the
@@ -14104,7 +14177,7 @@ fn change_prompt(app_dir: &str, change: &str, krate_bin: &str) -> String {
     {change}\n\
 \n\
 {state}\n\
-\n\
+{note}\n\
 How to work:\n\
 1. Read src/lib.rs and find the one place this change belongs. Most changes\n\
    are a few lines in one function. Search for the label, colour, number or\n\
@@ -14131,7 +14204,8 @@ the change genuinely needs a new capability, or the failure above is in the\n\
 manifest. Changing them otherwise breaks the app's\n\
 identity for somebody who already has it.\n\
 \n\
-Do not explain what you did; make the change until the check passes."
+Do not explain what you did; make the change until the check passes.",
+        note = theirs::prompt_note()
     )
 }
 
@@ -14828,7 +14902,8 @@ fn run_provider_author(
     // The Studio sets this too, but the engine must set it as well: `krate
     // create` in a terminal is its own door, and the Studio delegates the
     // build to this very code.
-    if let Some(home) = home_dir() {
+    // Inside the walls the home is already an empty one of the work's own.
+    if let Some(home) = home_dir().filter(|_| !walls::inside()) {
         let agent_home = agent_home_for(&home);
         // Seed the credential into the confined home, then confine
         // REGARDLESS of whether seeding found one.
@@ -14892,8 +14967,30 @@ fn run_provider_author(
     // are taken, not peeked: a resume that fails leaves nothing behind, so
     // the retry cold-starts instead of resuming into the same failure
     // forever. Fresh creates never resume; a new app deserves a clean slate.
-    let session_files = agent_session_files(app_dir);
-    let resume_args = if request.starts_with(CHANGE_MARKER) {
+    let mut session_files = agent_session_files(app_dir);
+    let limited = if theirs::working() {
+        // Somebody else's app: this change's own rounds continue one
+        // another, and no session of the person's is given to it.
+        session_files.truncate(1);
+        let sdk = walls::sdk_dir().unwrap_or_default();
+        let checks = [
+            format!("{krate_bin} check-app . --no-run"),
+            format!("{krate_bin} check-app ."),
+        ];
+        let args = provider
+            .limited_args(&prompt, app_dir, &sdk.to_string_lossy(), &checks)
+            .with_context(|| format!("{} can't be kept to one app's files", provider.name()))?;
+        Some(args)
+    } else {
+        None
+    };
+    let resume_args = if let Some(mut args) = limited {
+        if let Some(id) = take_agent_session(&session_files, provider.name()) {
+            args.extend(["--resume".to_string(), id]);
+        }
+        command.args(args);
+        None
+    } else if request.starts_with(CHANGE_MARKER) {
         take_agent_session(&session_files, provider.name()).and_then(|id| {
             // A revise's workspace is a fresh unpack; the session was made in
             // the previous build's. Move it within reach first.
@@ -14931,6 +15028,7 @@ fn run_provider_author(
         Some(args) => {
             command.args(args);
         }
+        None if theirs::working() => {}
         None if prompt_via_stdin => {
             command.args(stdin_args.expect("checked by prompt_via_stdin"));
         }
@@ -14941,6 +15039,11 @@ fn run_provider_author(
     // Provider-specific spawn setup: closing stdin so a headless run never
     // blocks on input, plus anything else that provider needs.
     provider.configure(&mut command);
+    if walls::inside() {
+        // Claude keeps its scratch files in one folder under /tmp otherwise.
+        command.env("CLAUDE_CODE_TMPDIR", std::env::temp_dir());
+        command.env("DISABLE_AUTOUPDATER", "1");
+    }
     // Claude signs in with its current access token and nothing that can
     // refresh, so no copy can race the person's own sign-in (K-882). After
     // `configure`, which strips every CLAUDE_CODE_* variable this process
@@ -16871,6 +16974,17 @@ fn seed_reference_example(
 fn run_author_command(ctx: AuthorContext<'_>) -> Result<()> {
     use krate_author::skeleton;
 
+    if let Some(theirs) = ctx.theirs {
+        // An app that already works: nothing to seed it with, and no other
+        // command than this Krate driving an AI that has limits.
+        fs::write(
+            ctx.app_dir.join("KRATE_AUTHORING.md"),
+            authoring_context::generate(ctx.app_dir),
+        )?;
+        let agent = self_author_agent(ctx.cmd).context("no AI was named for this change")?;
+        return drive_author(&ctx, theirs.author(agent, ctx.app_dir)?);
+    }
+
     fs::create_dir_all(ctx.app_dir.join("src"))?;
 
     // Give the agent a minimal compiling skeleton -- a blank that already
@@ -17033,6 +17147,11 @@ fn run_author_command(ctx: AuthorContext<'_>) -> Result<()> {
     // -- and Claude Code needs USER to reach its keychain. Without this the
     // studio could report an AI as working and then fail to author with it.
     agent_provider::with_tool_path(&mut command);
+    drive_author(&ctx, command)
+}
+
+/// Run the author command and follow it to its end.
+fn drive_author(ctx: &AuthorContext<'_>, mut command: ProcessCommand) -> Result<()> {
     command
         .env("KRATE_APP_DIR", ctx.app_dir)
         .env("KRATE_APP_NAME", ctx.name)
@@ -17101,8 +17220,12 @@ fn run_author_command(ctx: AuthorContext<'_>) -> Result<()> {
             // A known environment signature beats any guess: seen live when
             // Codex's own Windows sandbox helper was missing and every
             // command the agent ran failed with orchestrator_helper_launch_failed.
-            let transcript_text =
-                fs::read_to_string(ctx.app_dir.join(".agent-transcript.txt")).unwrap_or_default();
+            let transcript_text = match ctx.theirs {
+                // The AI's to write, so not opened out here.
+                Some(_) => String::new(),
+                None => fs::read_to_string(ctx.app_dir.join(".agent-transcript.txt"))
+                    .unwrap_or_default(),
+            };
             if transcript_text.contains("orchestrator_helper_launch_failed")
                 || tail.contains("orchestrator_helper_launch_failed")
             {
@@ -17464,6 +17587,24 @@ fn repoint_app_sdk(app_dir: &Path) {
     }
 }
 
+/// Leave every key and token in this process's environment out of a build.
+/// The compiler needs none, `env!` puts any of them into the app, and the
+/// source may be somebody else's (IC-1038).
+pub(crate) fn without_secrets(command: &mut ProcessCommand) {
+    for (name, _) in std::env::vars_os() {
+        if looks_like_a_secret(&name.to_string_lossy()) {
+            command.env_remove(name);
+        }
+    }
+}
+
+pub(crate) fn looks_like_a_secret(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    ["KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL"]
+        .iter()
+        .any(|part| name.contains(part))
+}
+
 /// Build the app dir to a wasm component with cargo-component, returning the
 /// path to the produced wasm.
 ///
@@ -17482,6 +17623,7 @@ fn component_build_command(app_dir: &Path) -> ProcessCommand {
     };
     let mut command = ProcessCommand::new(&program);
     command.arg("build").arg("--release").current_dir(app_dir);
+    without_secrets(&mut command);
     // C the app's crates compile (SQLite, ring, zstd) builds with wasi-sdk
     // rather than the host's cc, which has no WASI libc (K-1072).
     if let Some(sdk) = wasi_sdk::find() {
@@ -18113,6 +18255,7 @@ fn app_wants_threads(app_dir: &Path) -> bool {
 /// (`rust-toolchain.toml`); the threads target must be installed for it.
 /// Returns the folded module, beside the build.
 fn build_threaded(app_dir: &Path) -> std::result::Result<PathBuf, String> {
+    theirs::hold(app_dir)?;
     let _lock = build_leaf_lock(app_dir);
     let mut rustflags = String::from(
         "--cfg krate_threads -C link-arg=--export=wasi_thread_start \
@@ -18130,6 +18273,7 @@ fn build_threaded(app_dir: &Path) -> std::result::Result<PathBuf, String> {
         .current_dir(app_dir)
         .env("RUSTFLAGS", rustflags)
         .env_remove("CARGO_TARGET_DIR");
+    without_secrets(&mut command);
     // C the app's crates compile (SQLite, ring) builds with wasi-sdk (K-1072).
     if let Some(sdk) = wasi_sdk::find() {
         wasi_sdk::apply(&mut command, &sdk, "wasm32-wasip1-threads");
@@ -18198,6 +18342,7 @@ fn build_component(app_dir: &Path) -> Result<PathBuf> {
     if app_wants_threads(app_dir) {
         return build_threaded(app_dir).map_err(|why| anyhow::anyhow!(why));
     }
+    theirs::hold(app_dir).map_err(|why| anyhow::anyhow!(why))?;
     // Held through the copy home at the end, not just the compile: the
     // window after cargo-component exits and before find_built_component
     // has copied the artifact is where another build of this leaf spoils
@@ -18292,6 +18437,7 @@ fn build_component_captured(app_dir: &Path) -> std::result::Result<PathBuf, Stri
     if app_wants_threads(app_dir) {
         return build_threaded(app_dir);
     }
+    theirs::hold(app_dir)?;
     let _lock = build_leaf_lock(app_dir);
     let mut command = component_build_command(app_dir);
     let output = command.output().map_err(|error| {
@@ -19510,6 +19656,21 @@ fn profile_name_problem(profile: &str) -> Option<String> {
     None
 }
 
+/// Whether a run under this profile is Krate checking an app or taking its
+/// picture, one of its own `check-<process>-<n>` among them (K-1657).
+fn nobody_asked(profile: &str) -> bool {
+    matches!(profile, "analysis" | "preview") || profile.starts_with("check-")
+}
+
+#[cfg(test)]
+#[test]
+fn what_krate_runs_for_itself_changes_nothing_real() {
+    for ours in ["analysis", "preview", "check-501-2"] {
+        assert!(nobody_asked(ours), "{ours}");
+    }
+    assert!(!nobody_asked("default") && !nobody_asked("test-2"));
+}
+
 fn run_component_inner(request: RunRequest) -> Result<u8> {
     krate_runtime::stage_mark("cli: run starts");
     if let Some(problem) = profile_name_problem(&request.profile) {
@@ -20376,6 +20537,7 @@ fn run_component_inner(request: RunRequest) -> Result<u8> {
         // `[runtime] interpreter = true` (IC-949): every app on the
         // portable interpreter, from the policy rather than an environment.
         interpreter: fleet::interpreter(),
+        hold_changes: nobody_asked(&profile),
         // What the manifest names, so a program it does not name is refused
         // as never asked for (krate:process, IC-977).
         declared_capabilities: declared_set(manifest),
@@ -23917,6 +24079,19 @@ mod principal_folder_tests {
             let _ = fs::remove_dir_all(folder);
         }
     }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_installed_apps_shown_name_stays_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (resources, data) = (dir.path().join("Resources"), dir.path().join("data"));
+        fs::create_dir_all(resources.join("en.lproj")).unwrap();
+        fs::create_dir_all(&data).unwrap();
+        fs::write(resources.join("diary.md"), "mine").unwrap();
+        super::move_app_files_out_of_the_bundle(&resources, &data);
+        assert!(resources.join("en.lproj").exists() && !data.join("en.lproj").exists());
+        assert!(data.join("diary.md").exists());
+    }
 }
 
 /// `<App>.app/Contents/Resources` when `target` is an installed payload,
@@ -23936,7 +24111,13 @@ fn installed_payload_resources(target: &Path) -> Option<&Path> {
 /// What `krate install` itself puts in `Contents/Resources`. Everything
 /// else there was written by the app under an older Krate.
 #[cfg(target_os = "macos")]
-const INSTALLED_BUNDLE_FILES: &[&str] = &["app.krate", "engine.fingerprint", "AppIcon.icns"];
+const INSTALLED_BUNDLE_FILES: &[&str] = &[
+    "app.krate",
+    "engine.fingerprint",
+    "AppIcon.icns",
+    // The name Finder and the Dock show it under.
+    "en.lproj",
+];
 
 /// Move what an older Krate let an installed app write inside its own
 /// bundle out to its data folder, so the next install cannot delete it.
@@ -24553,6 +24734,9 @@ fn linux_graphical_consent(
         let status = ProcessCommand::new("zenity")
             .args([
                 "--question",
+                // An app's reasons are its own words: shown as written, so
+                // none of them can be made small or left out.
+                "--no-markup",
                 "--title",
                 "Krate",
                 "--text",
@@ -30746,6 +30930,31 @@ fn agent_session_files(app_dir: &str) -> Vec<PathBuf> {
     files
 }
 
+#[cfg(test)]
+#[test]
+fn a_session_id_is_never_an_option_or_a_path() {
+    assert!(is_session_id("0198c5e2-aa11-7d4e-9f00-1234567890ab"));
+    for id in [
+        "",
+        "--dangerously-skip-permissions",
+        "../../x",
+        "a b",
+        "a\nb",
+    ] {
+        assert!(!is_session_id(id), "{id}");
+    }
+}
+
+/// An id and nothing more: it goes on the AI tool's command line and into a
+/// file name, and the file it is read from lies in the app's folder.
+fn is_session_id(id: &str) -> bool {
+    !id.is_empty()
+        && !id.starts_with('-')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 /// Read-and-remove the stored session id, if one exists FOR THIS PROVIDER.
 /// One shot by design: a resume that fails must not be retried forever.
 fn take_agent_session(files: &[PathBuf], provider: &str) -> Option<String> {
@@ -30758,7 +30967,7 @@ fn take_agent_session(files: &[PathBuf], provider: &str) -> Option<String> {
                     .trim()
                     .strip_prefix(&format!("{provider}:"))
                     .map(str::to_string)
-                    .filter(|id| !id.is_empty());
+                    .filter(|id| is_session_id(id));
             }
         }
     }
@@ -31994,6 +32203,7 @@ mod build_record_tests {
             attachments: Vec::new(),
             provider: Some("claude".into()),
             changed_from: None,
+            theirs: None,
         };
         let first = dir.path().join("first.krate");
         krate_bundle::pack(&manifest, &code, &first).unwrap();
@@ -33866,6 +34076,7 @@ again: {} -> {}",
             attachments: Vec::new(),
             provider: None,
             changed_from: None,
+            theirs: None,
         };
         let verdict = krate_author::feasibility::screen(&req.request);
         let krate_author::feasibility::Verdict::Refuse(refusal) = verdict else {

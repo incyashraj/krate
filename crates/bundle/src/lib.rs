@@ -1306,6 +1306,11 @@ pub struct DerivedFrom {
     pub parent_signed: bool,
     /// When the fork was made, seconds since the Unix epoch.
     pub at: u64,
+    /// Whether the app this one started as was somebody else's, where it
+    /// was changed. Kept through every later change, so a file with the
+    /// person's own signature on it still says so (K-1639).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub someone_elses: bool,
 }
 
 /// The record a fork of `parent` should carry.
@@ -1320,6 +1325,7 @@ pub fn derived_from_record(parent: &Path, at: u64) -> Result<DerivedFrom> {
     let parent_signed = opened
         .signature_verdict()?
         .is_some_and(|verdict| verdict.is_genuinely_signed());
+    let before = opened.derived_from().ok().flatten();
     Ok(DerivedFrom {
         schema: DERIVED_FROM_SCHEMA.to_string(),
         archive: provenance::digest_archive_bytes(&bytes).digest,
@@ -1329,6 +1335,7 @@ pub fn derived_from_record(parent: &Path, at: u64) -> Result<DerivedFrom> {
         project: (project.entries.len() > execution.entries.len()).then_some(project.digest),
         parent_signed,
         at,
+        someone_elses: before.is_some_and(|d| d.someone_elses),
     })
 }
 
@@ -7294,6 +7301,29 @@ required = true
         .expect("pack fork");
         let plain = dir.path().join("plain.krate");
         pack(&manifest, &component, &plain).expect("pack plain");
+
+        // An app somebody else wrote stays theirs through every later change,
+        // whoever signs it (K-1639).
+        assert!(!record.someone_elses);
+        let mut theirs = record.clone();
+        theirs.someone_elses = true;
+        let changed = dir.path().join("changed.krate");
+        pack_with_lineage(
+            &manifest,
+            &component,
+            None,
+            None,
+            None,
+            Some(&theirs),
+            &changed,
+        )
+        .expect("pack changed");
+        let later = derived_from_record(&changed, 1_700_000_009).expect("record");
+        assert!(later.someone_elses, "a later change keeps it");
+        // A record an older Krate wrote has no such field and still reads.
+        let old = serde_json::to_string(&record).unwrap();
+        assert!(!old.contains("someone_elses"));
+        assert_eq!(serde_json::from_str::<DerivedFrom>(&old).unwrap(), record);
 
         let opened = open(&fork).expect("open fork");
         assert_eq!(

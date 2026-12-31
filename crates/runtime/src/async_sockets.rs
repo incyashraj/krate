@@ -613,6 +613,15 @@ impl AsyncSockets {
         }
     }
 
+    /// Whether something this app opened itself answers on `port`: a device
+    /// it pretends to be, not one in the room.
+    pub(crate) fn answers_itself(&self, port: u16) -> bool {
+        self.sockets.iter().any(|(handle, socket)| {
+            matches!(socket, Socket::Listener(_) | Socket::Udp(_))
+                && self.tcp_local_port(*handle).is_ok_and(|own| own == port)
+        })
+    }
+
     /// How many listeners are open: what a test asks after a run.
     #[cfg(test)]
     pub fn listeners(&self) -> usize {

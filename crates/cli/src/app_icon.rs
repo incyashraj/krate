@@ -475,6 +475,7 @@ pub fn command(
     };
     drop(opened);
     let changes = !matches!(change, Change::Show);
+    let mine = changes && crate::theirs::is_mine(bundle);
     if changes {
         // An icon is its maker's to change. Someone else's signed app keeps
         // the icon they gave it: a new one would need our signature over
@@ -534,6 +535,12 @@ pub fn command(
     }
     if changes {
         crate::maker_key::resign(bundle)?;
+        // New bytes, the same author.
+        if mine {
+            crate::theirs::note_made(bundle);
+        } else {
+            crate::theirs::note_passed_on(bundle);
+        }
     }
     let (wears, own) = icon_or_document(bundle);
     if let Some(path) = export {

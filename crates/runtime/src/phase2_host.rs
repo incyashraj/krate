@@ -117,6 +117,8 @@ pub struct Phase2Host<'a> {
     /// that made it, the same way a chosen-file token cannot.
     async_fetches: crate::async_fetch::AsyncFetches,
     async_ws: crate::async_ws::AsyncWs,
+    /// What stays still while Krate checks this app (K-1657).
+    checking: crate::checking::Checking,
     /// TCP connections, UDP sockets and lookups (`krate:net/sockets`).
     #[cfg(not(target_arch = "wasm32"))]
     async_sockets: crate::async_sockets::AsyncSockets,
@@ -175,6 +177,7 @@ impl<'a> Phase2Host<'a> {
             nobody_to_ask: std::cell::Cell::new(false),
             async_fetches: crate::async_fetch::AsyncFetches::new(),
             async_ws: crate::async_ws::AsyncWs::new(),
+            checking: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             async_sockets: crate::async_sockets::AsyncSockets::new(),
             #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -234,6 +237,28 @@ impl<'a> Phase2Host<'a> {
         if !never_left {
             self.net_log.borrow_mut().push(what);
         }
+    }
+
+    /// Nobody asked for what the app does in this run.
+    pub(crate) fn with_held_changes(mut self, held: bool) -> Self {
+        self.checking = crate::checking::Checking::new(held);
+        self
+    }
+
+    /// What an app hears in place of sending to `host` while it is checked.
+    /// What it says to itself goes: many show a device they only pretend.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn held_from(&self, host: &str, port: u16) -> Option<net::types::NetError> {
+        self.checking
+            .held(|| crate::checking::is_near(host) && !self.async_sockets.answers_itself(port))
+            .map(net::types::NetError::Other)
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    fn held_from_usb(&self) -> Option<usb::devices::UsbError> {
+        self.checking
+            .held(|| true)
+            .map(usb::devices::UsbError::Unavailable)
     }
 
     pub fn with_asset_root(mut self, asset_root: Option<PathBuf>) -> Self {
@@ -1246,6 +1271,9 @@ impl serial::ports::Host for Phase2Host<'_> {
         if let Err(err) = self.admit_serial() {
             return Ok(Err(err));
         }
+        if let Some(words) = self.checking.held(|| true) {
+            return Ok(Err(serial::ports::SerialError::Unavailable(words)));
+        }
         Ok(self.serial.write(port, &bytes).map_err(serial_fault_to_wit))
     }
 
@@ -1454,6 +1482,9 @@ impl usb::devices::Host for Phase2Host<'_> {
         if let Err(err) = self.admit_usb_call(device) {
             return Ok(Err(err));
         }
+        if let Some(held) = self.held_from_usb() {
+            return Ok(Err(held));
+        }
         Ok(self
             .usb
             .write(
@@ -1498,6 +1529,9 @@ impl usb::devices::Host for Phase2Host<'_> {
         if let Err(err) = self.admit_usb_call(device) {
             return Ok(Err(err));
         }
+        if let Some(held) = self.held_from_usb() {
+            return Ok(Err(held));
+        }
         Ok(self
             .usb
             .write(
@@ -1520,6 +1554,13 @@ impl usb::devices::Host for Phase2Host<'_> {
         if let Err(err) = self.admit_usb_call(device) {
             return Ok(Err(err));
         }
+        // What the device's maker put behind a number can be a command, though
+        // its answer comes this way. The USB standard's own only ask.
+        if !matches!(setup.request_type, usb::devices::RequestType::Standard) {
+            if let Some(held) = self.held_from_usb() {
+                return Ok(Err(held));
+            }
+        }
         Ok(self
             .usb
             .control_in(device, usb_setup(setup), length, timeout_ms)
@@ -1535,6 +1576,9 @@ impl usb::devices::Host for Phase2Host<'_> {
     ) -> wasmtime::Result<Result<(), usb::devices::UsbError>> {
         if let Err(err) = self.admit_usb_call(device) {
             return Ok(Err(err));
+        }
+        if let Some(held) = self.held_from_usb() {
+            return Ok(Err(held));
         }
         Ok(self
             .usb
@@ -2823,6 +2867,9 @@ impl net::http_client::Host for Phase2Host<'_> {
         req: net::types::Request,
     ) -> wasmtime::Result<Result<net::types::Response, net::types::NetError>> {
         let req = bridge::request_from_wit(req);
+        if let Some(words) = self.checking.request(&req) {
+            return Ok(Err(net::types::NetError::Other(words)));
+        }
         let what = format!("{:?} {}", req.method, req.url).to_uppercase_method();
         let result = self.dispatcher().net_fetch(req);
         self.note_sent(what, &result);
@@ -2838,6 +2885,9 @@ impl net::http_client::Host for Phase2Host<'_> {
         // The grant is checked here, before any worker exists, so a handle is
         // only ever issued for a host the person allowed.
         let req = bridge::request_from_wit(req);
+        if let Some(words) = self.checking.request(&req) {
+            return Ok(Err(net::types::NetError::Other(words)));
+        }
         let what = format!("{:?} {}", req.method, req.url).to_uppercase_method();
         let job = match self.dispatcher().net_fetch_job(req) {
             Ok(Some(job)) => {
@@ -2892,7 +2942,11 @@ impl net::ws::Host for Phase2Host<'_> {
             return Ok(Err(bridge::net_error_to_wit(err)));
         }
         self.net_log.borrow_mut().push(format!("WS {url}"));
-        Ok(self.async_ws.open(url).map_err(net::types::NetError::Other))
+        let opened = self.async_ws.open(url.clone());
+        if let Ok(ws) = opened {
+            self.checking.opened_ws(ws, &url);
+        }
+        Ok(opened.map_err(net::types::NetError::Other))
     }
 
     fn send(
@@ -2900,6 +2954,9 @@ impl net::ws::Host for Phase2Host<'_> {
         handle: u64,
         message: net::ws::WsMessage,
     ) -> wasmtime::Result<Result<(), net::types::NetError>> {
+        if let Some(words) = self.checking.ws(handle) {
+            return Ok(Err(net::types::NetError::Other(words)));
+        }
         let message = match message {
             net::ws::WsMessage::Text(text) => crate::async_ws::WsMessage::Text(text),
             net::ws::WsMessage::Binary(bytes) => crate::async_ws::WsMessage::Binary(bytes),
@@ -2969,10 +3026,11 @@ impl net::sockets::Host for Phase2Host<'_> {
         if let Err(err) = self.dispatcher().check_socket(&host, port, &names) {
             return Ok(Err(bridge::net_error_to_wit(err)));
         }
-        Ok(self
-            .async_sockets
-            .tcp_connect(host, port)
-            .map_err(net::types::NetError::Other))
+        let opened = self.async_sockets.tcp_connect(host.clone(), port);
+        if let Ok(line) = opened {
+            self.checking.connected(line, &host, port);
+        }
+        Ok(opened.map_err(net::types::NetError::Other))
     }
 
     fn tcp_status(&mut self, handle: u64) -> wasmtime::Result<net::sockets::ConnectStatus> {
@@ -2992,6 +3050,12 @@ impl net::sockets::Host for Phase2Host<'_> {
         handle: u64,
         bytes: Vec<u8>,
     ) -> wasmtime::Result<Result<u32, net::types::NetError>> {
+        if self.checking.is_on() && !crate::checking::reads_registers(&bytes) {
+            let to = self.checking.goes_to(handle);
+            if let Some(held) = to.and_then(|(host, port)| self.held_from(host, port)) {
+                return Ok(Err(held));
+            }
+        }
         Ok(self
             .async_sockets
             .tcp_write(handle, &bytes)
@@ -3041,6 +3105,9 @@ impl net::sockets::Host for Phase2Host<'_> {
         let names = self.async_sockets.names_for(&host);
         if let Err(err) = self.dispatcher().check_socket(&host, port, &names) {
             return Ok(Err(bridge::net_error_to_wit(err)));
+        }
+        if let Some(held) = self.held_from(&host, port) {
+            return Ok(Err(held));
         }
         Ok(self
             .async_sockets
@@ -3798,6 +3865,113 @@ mod tests {
             1,
             "and only that one reached the adapter"
         );
+    }
+
+    /// While Krate checks an app it presses the app's buttons, and a real
+    /// lamp, lock or register behind one stays as it is (K-1657). Reading
+    /// goes, and so does what the app says to itself and to a service far
+    /// away.
+    #[test]
+    fn a_check_changes_nothing_real() {
+        use net::http_client::Host as _;
+        use net::sockets::Host as _;
+        use std::io::Read as _;
+
+        let adapter = RecordingAdapter::default();
+        let host = |checked: bool| {
+            let grants = ["net.connect:127.0.0.1:*", "net.connect:93.184.216.34:80"];
+            let guard = UapiGuard::new(SessionPolicy::from_grants(
+                grants.map(|grant| grant.parse().unwrap()),
+            ));
+            Phase2Host::new_with_http_timeout(guard, Box::new(adapter.clone()), None)
+                .with_held_changes(checked)
+        };
+        let ask = |method, url: &str| net::types::Request {
+            method,
+            url: url.to_string(),
+            headers: Vec::new(),
+            body: Vec::new(),
+            timeout_millis: None,
+        };
+        use net::types::HttpMethod::{Get, Post};
+        let sent = || adapter.calls.borrow().net_fetch;
+        let held =
+            |answer: String| assert!(answer.contains("nothing real was changed"), "{answer}");
+
+        let mut checked = host(true);
+        let lamp = "http://127.0.0.1:8123/api/services/light/turn_off";
+        held(format!(
+            "{:?}",
+            checked.fetch(ask(Post, lamp)).unwrap().unwrap_err()
+        ));
+        held(format!(
+            "{:?}",
+            checked.begin(ask(Post, lamp)).unwrap().unwrap_err()
+        ));
+        assert_eq!(sent(), 0);
+        checked
+            .fetch(ask(Get, "http://127.0.0.1:8123/api/states"))
+            .unwrap()
+            .unwrap();
+        checked
+            .fetch(ask(Post, "http://93.184.216.34/rates"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(sent(), 2);
+        host(false).fetch(ask(Post, lamp)).unwrap().unwrap();
+        assert_eq!(sent(), 3, "a person's own press goes");
+
+        // Down a socket: a machine in the room, and one the app pretends.
+        let connected = |host: &mut Phase2Host<'_>, port: u16| {
+            let line = host
+                .tcp_connect("127.0.0.1".to_string(), port)
+                .unwrap()
+                .unwrap();
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !matches!(
+                host.tcp_status(line).unwrap(),
+                net::sockets::ConnectStatus::Connected(_)
+            ) {
+                assert!(std::time::Instant::now() < until, "never connected");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            line
+        };
+        let write = [0, 1, 0, 0, 0, 6, 1, 6, 0, 12, 0, 65];
+        let machine = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let line = connected(&mut checked, machine.local_addr().unwrap().port());
+        held(format!(
+            "{:?}",
+            checked
+                .tcp_write(line, write.to_vec())
+                .unwrap()
+                .unwrap_err()
+        ));
+        checked.async_sockets.close(line);
+        let mut heard = Vec::new();
+        machine.accept().unwrap().0.read_to_end(&mut heard).unwrap();
+        assert!(heard.is_empty(), "the machine heard {heard:?}");
+
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let own = free.local_addr().unwrap().port();
+        drop(free);
+        checked.async_sockets.tcp_listen(own, true).unwrap();
+        let line = connected(&mut checked, own);
+        checked
+            .tcp_write(line, write.to_vec())
+            .unwrap()
+            .expect("to itself");
+
+        let socket = checked.udp_bind(false).unwrap().unwrap();
+        let lamp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = lamp.local_addr().unwrap().port();
+        let said = checked.udp_send(socket, "127.0.0.1".to_string(), port, b"off".to_vec());
+        held(format!("{:?}", said.unwrap().unwrap_err()));
+        let own = checked.udp_local_port(socket).unwrap().unwrap();
+        checked
+            .udp_send(socket, "127.0.0.1".to_string(), own, b"off".to_vec())
+            .unwrap()
+            .expect("to itself");
     }
 
     #[test]

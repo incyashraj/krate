@@ -964,6 +964,9 @@ async function startBuild({ request, token, account, device, revise = null, shap
   // nothing. This is the single biggest lever on how long a build takes,
   // and the browser was not using it.
   if (shape && /^[a-z0-9-]{1,40}$/i.test(shape)) extra.KRATE_STARTER_SHAPE = shape;
+  // Only a person's own app is changed here, and it is theirs to build as
+  // they like. This service signs nothing, so it says so (K-1639).
+  if (revise) extra.KRATE_OWN_APP = "1";
   const proc = lease.spawn(KRATE, args, { cwd: dir, key: agentKey(theirKey), extra, detached: GROUP });
   job.proc = proc;
   // A child that cannot start emits "error", and an unhandled "error" event

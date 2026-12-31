@@ -583,10 +583,12 @@ fn run_tool(app_dir: &Path, krate_bin: &str, call: &ToolCall) -> String {
         }
         "check_app" => {
             crate::report_progress_note("checking it builds");
-            let out = std::process::Command::new(krate_bin)
-                .args(["check-app", "."])
-                .current_dir(app_dir)
-                .output();
+            let mut check = std::process::Command::new(krate_bin);
+            check.args(["check-app", "."]).current_dir(app_dir);
+            // The check compiles and runs the app. The model's key is this
+            // process's to use, not theirs (IC-1038).
+            crate::without_secrets(&mut check);
+            let out = check.output();
             match out {
                 Ok(out) => {
                     let mut text = String::from_utf8_lossy(&out.stdout).to_string();

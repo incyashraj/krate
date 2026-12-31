@@ -45,6 +45,7 @@ mod async_ws;
 mod audio_capture;
 mod audio_playback;
 pub mod camera_capture;
+mod checking;
 // AVFoundation's capture classes are the same on an iPhone (IC-918).
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod camera_macos;
@@ -326,6 +327,11 @@ pub struct Config {
     /// press it, and watch that it stays open -- and write what was observed to
     /// the plan's report path. Only ever set by `check-app`'s usability stage.
     pub usability_plan: Option<usability::UsabilityPlan>,
+    /// Nobody asked for what the app does in this run: Krate is checking it
+    /// or taking its picture. A change it would make to something on the
+    /// person's own network or plugged into this computer is answered with an
+    /// error and not sent (K-1657).
+    pub hold_changes: bool,
     /// Run every app on wasmtime's portable interpreter (pulley) instead of
     /// compiling it to this machine's code. Set by the CLI from an
     /// organisation's `[runtime] interpreter = true` (IC-949): the same
@@ -397,6 +403,7 @@ impl Default for Config {
             screenshot_path: None,
             screenshot_scale: 2.0,
             usability_plan: None,
+            hold_changes: false,
             interpreter: false,
             declared_capabilities: None,
             printer_memory: None,
@@ -2269,6 +2276,7 @@ impl HostState {
                 ),
                 config.default_http_timeout_millis,
             )
+            .with_held_changes(config.hold_changes)
             .with_asset_root(config.bundle_assets_root.clone())
             .with_chosen_files(chosen.clone())
             .with_net_log(net_log.clone())

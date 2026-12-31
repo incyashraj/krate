@@ -546,8 +546,9 @@ fn change_an_app(bundle: &Path) -> Result<()> {
     // just told us what they wanted.
     // What the change begins from, taken as its source is taken, so the
     // file can be held to it when the change replaces it (IC-397).
-    let parent = crate::derived_from_of(bundle);
-    let source = match crate::bundle_source_dir(bundle)? {
+    let mut parent = crate::derived_from_of(bundle);
+    let mine = crate::theirs::is_mine(bundle);
+    let source = match crate::source_dir_of(bundle, mine)? {
         Some(source) => Some(source),
         None => {
             let original = history()
@@ -592,6 +593,22 @@ fn change_an_app(bundle: &Path) -> Result<()> {
         return Ok(());
     };
 
+    let theirs = match &source {
+        Some(source) => {
+            let author = crate::ChangeAuthor::of_provider(provider);
+            match crate::theirs_to_change(bundle, source, mine, &author, &mut parent) {
+                Ok(theirs) => theirs,
+                Err(why) => {
+                    println!();
+                    println!("  {why:#}");
+                    println!();
+                    return after_build(bundle);
+                }
+            }
+        }
+        None => None,
+    };
+
     println!();
     println!("  Changing your app with {}.", provider.name());
     // Not "usually quicker". A small change measured six minutes: the compile
@@ -617,6 +634,7 @@ fn change_an_app(bundle: &Path) -> Result<()> {
             bundle,
             &attachments,
             parent.clone(),
+            theirs,
             &progress,
         ),
         None => {

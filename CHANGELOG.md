@@ -16,6 +16,16 @@ it is listed here.
 
 Contributors: add a line here with your change.
 
+## [0.6.5] - 2026-12-31
+
+- Changing an app somebody sent you keeps the AI and the build inside that app's own folder. Use Claude Code or your own API key for it.
+- A server that drops the connection as it answers no longer closes the app.
+- When Krate checks an app or takes its picture, nothing real in your home or plugged into your computer moves.
+- Two builds at the same time no longer trip over each other.
+- An AI making an app from a chat fixes one line by sending one line, and finds each chapter of the guide by its name.
+- On Linux, the permission window shows every word an app gives as it is written.
+- An installed app keeps its own name on a Mac after you open it.
+
 ## [0.6.4] - 2026-12-30
 
 - The first app you open from a link opens on a computer that never ran Krate.
