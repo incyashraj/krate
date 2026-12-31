@@ -920,6 +920,7 @@ mod player {
         config.account_sync = crate::run_config::sync_plan(
             data_root,
             verified.as_deref(),
+            stores.hub_tag.as_deref(),
             &stores.kv,
             crate::account::token(data_root),
         )

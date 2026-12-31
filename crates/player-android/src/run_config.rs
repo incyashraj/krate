@@ -114,6 +114,10 @@ pub struct Stores {
     /// an impostor cannot derive the key; the bare id for an unsigned one,
     /// as it always was, so its secrets still open.
     pub secret_label: String,
+    /// The hub's tag for the account that published it, when it is unsigned
+    /// and a hub handed it over: whose app it is to the person's other
+    /// devices too.
+    pub hub_tag: Option<String>,
 }
 
 /// Where the data of `app_id` lives under `data_root` (K-1172).
@@ -135,6 +139,12 @@ pub fn stores(data_root: &Path, app_id: &str, owner: Option<&str>) -> Stores {
     let hub_key = owner
         .and_then(|owner| owner.strip_prefix('~'))
         .and_then(|tag| krate_runtime::storage_key::hub_owner_storage_key(app_id, tag));
+    let hub_tag = hub_key.is_some().then(|| {
+        owner
+            .unwrap_or_default()
+            .trim_start_matches('~')
+            .to_string()
+    });
     let (name, secret_label) = match (hub_key, owner) {
         (Some(key), _) => (key.clone(), key),
         // Never a publisher: a `~` that is not a hub tag keys nothing new,
@@ -155,6 +165,7 @@ pub fn stores(data_root: &Path, app_id: &str, owner: Option<&str>) -> Stores {
         shared: store("shared.json"),
         files: data_root.join("apps").join(&name),
         secret_label,
+        hub_tag,
     }
 }
 
@@ -836,6 +847,7 @@ pub struct SyncPlan {
 pub fn sync_plan(
     data_root: &Path,
     verified_root: Option<&str>,
+    hub_tag: Option<&str>,
     store: &Path,
     token: Option<String>,
 ) -> Option<SyncPlan> {
@@ -846,7 +858,7 @@ pub fn sync_plan(
         token,
         enabled: krate_accountsync::toggles::sync_wanted(store, &device_dir),
         device_dir,
-        publisher: krate_accountsync::publisher_label(verified_root),
+        publisher: krate_accountsync::publisher_label(verified_root, hub_tag),
     })
 }
 
@@ -1164,24 +1176,44 @@ required = true
         let dir = tempfile::tempdir().expect("dir");
         let store = stores(dir.path(), "dev.krate.reminders", None).kv;
         assert_eq!(
-            sync_plan(dir.path(), None, &store, None),
+            sync_plan(dir.path(), None, None, &store, None),
             None,
             "nobody signed in: the store as it always was"
         );
-        assert_eq!(sync_plan(dir.path(), None, &store, Some(" ".into())), None);
-        let on = sync_plan(dir.path(), None, &store, Some("krs_x".into())).expect("signed in");
+        assert_eq!(
+            sync_plan(dir.path(), None, None, &store, Some(" ".into())),
+            None
+        );
+        let on =
+            sync_plan(dir.path(), None, None, &store, Some("krs_x".into())).expect("signed in");
         assert!(on.enabled);
         assert_eq!(on.publisher, "unsigned");
         assert_eq!(on.hub, SHARED_HUB);
         assert_eq!(on.device_dir, dir.path().join("account-sync"));
         krate_accountsync::toggles::set_app_sync(&store, false).expect("off");
-        let off =
-            sync_plan(dir.path(), Some("AB12"), &store, Some("krs_x".into())).expect("signed in");
+        let off = sync_plan(dir.path(), Some("AB12"), None, &store, Some("krs_x".into()))
+            .expect("signed in");
         assert!(!off.enabled, "the toggle stops it");
         assert_eq!(
             off.publisher, "ab12",
             "the publisher the bundle vouches for"
         );
+        // Unsigned, from a hub: the account that published it, so a
+        // stranger's app with this id is another app everywhere.
+        let theirs = stores(
+            dir.path(),
+            "dev.krate.reminders",
+            hub_owner("k0123456789abcdef").as_deref(),
+        );
+        let theirs = sync_plan(
+            dir.path(),
+            None,
+            theirs.hub_tag.as_deref(),
+            &theirs.kv,
+            Some("krs_x".into()),
+        )
+        .expect("signed in");
+        assert_eq!(theirs.publisher, "hub k0123456789abcdef");
     }
 
     fn manifest(caps: &str) -> Manifest {

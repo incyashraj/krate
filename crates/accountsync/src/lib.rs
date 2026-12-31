@@ -33,6 +33,7 @@
 
 pub mod files;
 pub mod json_merge;
+pub mod keys;
 pub mod readable;
 pub mod replica;
 pub mod seal;
@@ -58,13 +59,53 @@ pub fn value_hash(value: &[u8]) -> String {
 }
 
 /// What a sync bucket is keyed by besides the account: the app's verified
-/// publisher (the signing root a signature that held names), or `unsigned`.
-/// The same on every device, because it comes from the bundle: an app that
-/// claims another's id but is not signed by its publisher lands in a
-/// different bucket (IC-736's storage principal).
-pub fn publisher_label(verified_root: Option<&str>) -> String {
-    match verified_root {
-        Some(root) if !root.trim().is_empty() => root.trim().to_ascii_lowercase(),
+/// publisher (the signing root a signature that held names); for an unsigned
+/// app a Krate hub handed over, the hub's tag for the account that published
+/// it (`x-krate-store`, `k` and 16 hex); or `unsigned`, for one from a file.
+/// The same on every device, and the same line its store is kept by on each
+/// (IC-736's storage principal, K-1172), so an app that only claims another's
+/// id lands in a different bucket.
+///
+/// The tag is part of it since IC-1050. Until then every unsigned app was
+/// `unsigned`, so an app a stranger published under an id the person already
+/// used was sent what theirs kept, though its store beside it was its own.
+pub fn publisher_label(verified_root: Option<&str>, hub_tag: Option<&str>) -> String {
+    match (verified_root.map(str::trim), hub_tag) {
+        (Some(root), _) if !root.is_empty() => root.to_ascii_lowercase(),
+        // A signing root is hex, so no root can spell this.
+        (_, Some(tag)) if is_hub_tag(tag) => format!("hub {tag}"),
         _ => "unsigned".to_string(),
+    }
+}
+
+/// `k` and sixteen lower-case hex: what a hub calls a publishing account
+/// (crates/runtime `storage_key::is_hub_owner_tag`).
+fn is_hub_tag(tag: &str) -> bool {
+    tag.strip_prefix('k').is_some_and(vv::valid_device_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_app_that_only_claims_an_id_is_another_publishers() {
+        let (ada, bob) = ("k0123456789abcdef", "kfedcba9876543210");
+        assert_eq!(publisher_label(Some(" AB12 "), None), "ab12");
+        assert_eq!(publisher_label(Some("AB12"), Some(ada)), "ab12", "signed");
+        assert_eq!(publisher_label(None, None), "unsigned", "from a file");
+        assert_eq!(publisher_label(Some(" "), None), "unsigned");
+        let ids: std::collections::BTreeSet<String> = [
+            publisher_label(None, Some(ada)),
+            publisher_label(None, Some(bob)),
+            publisher_label(None, None),
+            publisher_label(Some("ab12"), None),
+        ]
+        .into();
+        assert_eq!(ids.len(), 4, "four publishers of one id: {ids:?}");
+        // Not a hub's tag: it names nobody.
+        for odd in ["", "k", "k0123456789ABCDEF", "x0123456789abcdef", "k0123"] {
+            assert_eq!(publisher_label(None, Some(odd)), "unsigned", "{odd:?}");
+        }
     }
 }

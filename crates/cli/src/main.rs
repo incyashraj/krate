@@ -31166,6 +31166,18 @@ pub(crate) fn account_sync_dir() -> PathBuf {
     krate_home().join("account-sync")
 }
 
+/// Whose app this is, as every device of the person's names it: a verified
+/// root, the account a hub says published it, or `unsigned` (this machine's
+/// development identity is not something another device can check).
+fn sync_publisher(principal: &StoragePrincipal) -> String {
+    let (root, tag) = match principal {
+        StoragePrincipal::Verified { publisher, .. } => (Some(publisher.as_str()), None),
+        StoragePrincipal::HubOwned { tag, .. } => (None, Some(tag.as_str())),
+        StoragePrincipal::Unverified { .. } | StoragePrincipal::Development { .. } => (None, None),
+    };
+    krate_accountsync::publisher_label(root, tag)
+}
+
 /// What a run needs to keep an app's store.kv and store.sql -- and, for an
 /// installed app, its own files -- on every device of the signed-in person
 /// (IC-981), or `None`: nobody signed in, the app granted none, or
@@ -31192,15 +31204,7 @@ fn account_sync_context(
     }
     let identity = github_auth::current()?;
     let device_dir = account_sync_dir();
-    // The publisher every device reads from the bundle: a verified root, or
-    // `unsigned` (this machine's development identity is not something
-    // another device can check).
-    let publisher = match principal {
-        StoragePrincipal::Verified { publisher, .. } => {
-            krate_accountsync::publisher_label(Some(publisher))
-        }
-        _ => krate_accountsync::publisher_label(None),
-    };
+    let publisher = sync_publisher(principal);
     // Without this computer's key the device's account key cannot be
     // opened; the app runs, and only this run does not sync (IC-038).
     let machine = match machine_key() {
@@ -36109,6 +36113,36 @@ mod storage_identity_tests {
         };
         let moved = adopt_id_keyed_data_here(home, &signed, Some(MAKER), &machine).unwrap();
         assert!(matches!(moved, IdDataAdopted::Moved(_)), "{moved:?}");
+    }
+
+    /// The account's copy of an app's data is kept by the same line as its
+    /// store here (IC-1050): apps that keep apart on this computer are never
+    /// one app to the person's other devices.
+    #[test]
+    fn apps_with_stores_of_their_own_are_synced_apart() {
+        let id = || "dev.krate.notes".to_string();
+        let hub = |tag: &str| StoragePrincipal::HubOwned {
+            tag: tag.to_string(),
+            app_id: id(),
+        };
+        let signed = |publisher: &str| StoragePrincipal::Verified {
+            publisher: publisher.to_string(),
+            app_id: id(),
+        };
+        let apart = [
+            hub(TAG),
+            hub("kfedcba9876543210"),
+            signed(MAKER),
+            signed(&"f".repeat(64)),
+            StoragePrincipal::Unverified { app_id: id() },
+        ];
+        let labels: std::collections::BTreeSet<String> = apart.iter().map(sync_publisher).collect();
+        assert_eq!(labels.len(), apart.len(), "{labels:?}");
+        let here = StoragePrincipal::Development {
+            developer: "d".repeat(64),
+            app_id: id(),
+        };
+        assert_eq!(sync_publisher(&here), "unsigned", "as its file elsewhere");
     }
 
     /// What the app id does and does not decide (IC-736).

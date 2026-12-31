@@ -1457,6 +1457,7 @@ mod player {
         config.account_sync = crate::run_config::sync_plan(
             &private,
             verified.as_deref(),
+            stores.hub_tag.as_deref(),
             &store,
             crate::account::token(&private),
         )

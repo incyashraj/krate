@@ -16,16 +16,15 @@
 //! `held.json` (the envelope, which opens only with that key) and, until it
 //! is shown, `recovery-code` (sealed the same way).
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use krate_orgkeys::{
-    device_id, recovery_keypair, KeyError, KeyPair, Keyring, RecoveryCode, RecoveryParams,
-};
+use krate_orgkeys::{KeyError, KeyPair, Keyring, RecoveryCode};
 use serde_json::Value;
 
 use crate::hub::{Hub, HubError};
-use crate::seal::{keyring_label, new_account_key};
+use crate::keys;
+pub use crate::keys::{device_names, pending_in, PendingDevice};
+use crate::seal::keyring_label;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyncError {
@@ -91,14 +90,6 @@ pub enum KeyStatus {
     /// Registered, and waiting for another device to approve it (or for the
     /// recovery code).
     Waiting,
-}
-
-/// A device of the account that does not hold the key yet.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PendingDevice {
-    pub device_id: String,
-    pub name: String,
-    pub added_at: u64,
 }
 
 /// The folder one account's files live in: a hash of its id, so an id is
@@ -257,29 +248,17 @@ impl Account {
         let Some(blob) = view["envelope"]["blob"].as_str() else {
             return Ok((KeyStatus::Waiting, view));
         };
-        let ring = Keyring::open(blob, &self.device, &keyring_label(&self.id))?;
-        check_public(&ring, &view)?;
+        let ring = keys::open_checked(&self.id, &self.device, blob, &view)?;
         self.keep_held(blob)?;
         Ok((KeyStatus::Holds(ring), view))
     }
 
     fn first_key(&self, hub: &Hub) -> Result<Keyring, SyncError> {
-        let ring = new_account_key(&self.id);
-        let code = RecoveryCode::generate()?;
-        let params = RecoveryParams::generate()?;
-        let recovery = recovery_keypair(&code, &params)?;
-        let envelope = ring.seal_to(&self.device.public())?;
-        let recovery_blob = ring.seal_to(&recovery.public())?;
-        hub.init(&serde_json::json!({
-            "device_id": self.device.id(),
-            "version": ring.current().0,
-            "public_key": ring.current().1.public_hex(),
-            "envelope": envelope,
-            "recovery": { "public_key": recovery.public_hex(), "params": params.to_json(), "blob": recovery_blob },
-        }))?;
-        self.keep_held(&envelope)?;
-        self.keep_code(&code)?;
-        Ok(ring)
+        let first = keys::first_key(&self.id, &self.device)?;
+        hub.init(&first.init)?;
+        self.keep_held(&first.envelope)?;
+        self.keep_code(&first.code)?;
+        Ok(first.ring)
     }
 
     /// The devices waiting for the key, for Krate to ask about.
@@ -293,25 +272,13 @@ impl Account {
     /// hand over another's key under its name.
     pub fn approve(&self, hub: &Hub, ring: &Keyring, device: &str) -> Result<(), SyncError> {
         let view = hub.view(Some(&self.device.id()))?;
-        check_public(ring, &view)?;
-        let listed = view["devices"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|d| d["device_id"].as_str() == Some(device))
-            .ok_or(SyncError::Hub(HubError::Refused {
+        keys::check_public(ring, &view)?;
+        let public =
+            keys::listed_public(&view, device).ok_or(SyncError::Hub(HubError::Refused {
                 status: 404,
                 reason: "device-unknown".into(),
                 message: "that device is not one of this account's".into(),
-            }))?;
-        let public = krate_orgkeys::unhex(listed["public_key"].as_str().unwrap_or(""))
-            .and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok())
-            .ok_or(SyncError::Key(KeyError::Malformed("device public key")))?;
-        if device_id(&public) != device {
-            return Err(SyncError::Key(KeyError::Malformed(
-                "the hub listed a public key that is not that device's",
-            )));
-        }
+            }))??;
         let blob = ring.seal_to(&public)?;
         hub.grant(device, ring.current().0, &blob, &self.device.id())?;
         Ok(())
@@ -320,76 +287,21 @@ impl Account {
     /// No other device at hand: the recovery code opens the key for this
     /// one.
     pub fn recover(&self, hub: &Hub, code: &str) -> Result<Keyring, SyncError> {
-        let code = RecoveryCode::parse(code).ok_or(SyncError::Key(KeyError::Malformed(
-            "recovery code: 26 letters and digits",
-        )))?;
+        if RecoveryCode::parse(code).is_none() {
+            return Err(SyncError::Key(KeyError::Malformed(
+                "recovery code: 26 letters and digits",
+            )));
+        }
         let id = self.device.id();
         if hub.view(Some(&id))?["device"].is_null() {
             hub.register(&id, &self.device.public_hex(), &self.name)?;
         }
         let stored = hub.recovery()?;
-        let params = RecoveryParams::from_json(&stored["params"])?;
-        let recovery = recovery_keypair(&code, &params)?;
-        if Some(recovery.public_hex().as_str()) != stored["public_key"].as_str() {
-            return Err(SyncError::Key(KeyError::Open));
-        }
-        let ring = Keyring::open(
-            stored["blob"].as_str().unwrap_or(""),
-            &recovery,
-            &keyring_label(&self.id),
-        )?;
-        let envelope = ring.seal_to(&self.device.public())?;
+        let (ring, envelope) = keys::recovered(&self.id, &self.device, code, &stored)?;
         hub.grant(&id, ring.current().0, &envelope, "recovery")?;
         self.keep_held(&envelope)?;
         Ok(ring)
     }
-}
-
-/// The hub's public key for the current version is the one this device
-/// holds: a hub cannot slip in a key of its own.
-fn check_public(ring: &Keyring, view: &Value) -> Result<(), SyncError> {
-    let version = view["key"]["version"].as_u64().unwrap_or(0) as u32;
-    let public = view["key"]["public_key"].as_str().unwrap_or("");
-    match ring.version(version) {
-        Some(mine) if mine.public_hex() == public => Ok(()),
-        _ => Err(SyncError::Key(KeyError::Malformed(
-            "account key: the hub's differs from the one this device holds",
-        ))),
-    }
-}
-
-/// The devices in `view` that do not hold the current key, except `me`.
-pub fn pending_in(view: &Value, me: &str) -> Vec<PendingDevice> {
-    let current = view["key"]["version"].as_u64();
-    view["devices"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|d| d["device_id"].as_str() != Some(me))
-        .filter(|d| current.is_some() && d["holds"].as_u64() != current)
-        .filter_map(|d| {
-            Some(PendingDevice {
-                device_id: d["device_id"].as_str()?.to_string(),
-                name: d["name"].as_str().unwrap_or("").to_string(),
-                added_at: d["added_at"].as_u64().unwrap_or(0),
-            })
-        })
-        .collect()
-}
-
-/// The account's device names by id, for "keep both".
-pub fn device_names(view: &Value) -> BTreeMap<String, String> {
-    view["devices"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|d| {
-            Some((
-                d["device_id"].as_str()?.to_string(),
-                d["name"].as_str().unwrap_or("").to_string(),
-            ))
-        })
-        .collect()
 }
 
 /// Which account a sign-in is: the hub's id for it.
