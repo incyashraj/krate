@@ -240,6 +240,14 @@ fn readable(walls: &Walls) -> Vec<PathBuf> {
         // be Downloads, so the folder is not opened up.
         out.push(exe.with_file_name(format!("cargo-component{}", std::env::consts::EXE_SUFFIX)));
     }
+    // The tools a build starts, wherever this person's are. PATH may name a
+    // folder of theirs that is none of the above, and then nothing here could
+    // be built (0.6.5's own Linux check).
+    for tool in ["cargo-component", "cargo", "rustc", "rustup"] {
+        if let Some(program) = crate::resolve_tool(tool) {
+            out.extend(program_paths(&program));
+        }
+    }
     out.extend(walls.read.iter().cloned());
     out
 }
@@ -494,6 +502,22 @@ fn around(program: &Path, _walls: &Walls) -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tools_a_build_starts_can_be_read_wherever_they_are() {
+        let room = tempfile::tempdir().expect("tempdir");
+        let walls = Walls {
+            room: room.path().to_path_buf(),
+            read: Vec::new(),
+            network: false,
+        };
+        let args = bwrap_args(Path::new("/bin/sh"), &walls);
+        let cargo = crate::resolve_tool("cargo").expect("this test was built with cargo");
+        for tool in [Some(cargo), crate::resolve_tool("cargo-component")] {
+            let Some(tool) = tool else { continue };
+            assert!(args.contains(&tool.clone().into()), "{}", tool.display());
+        }
+    }
 
     #[test]
     fn no_key_of_the_persons_goes_in() {
