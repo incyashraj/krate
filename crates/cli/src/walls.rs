@@ -10,6 +10,7 @@
 //! Everything is refused that is not named here: the programs a build needs
 //! can be read, one private folder can be written, and nothing else of the
 //! person's can be opened, their home folder included.
+#![cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 
 #[cfg(any(target_os = "linux", test))]
 use std::ffi::OsString;
