@@ -603,23 +603,16 @@ jobs:
     # A stuck runner (a hung evidence step, a stalled GUI proof) must fail the
     # lane, not sit at GitHub's 6-hour default.
     #
-    # This number must stay UNDER GitHub's hard 2-hour job ceiling, which is
-    # separate from timeout-minutes and cannot be raised. Setting it to 120
-    # meant the two were equal, so the platform always won: a hung Windows
-    # Phase 1 step burned to the ceiling and the whole run concluded
-    # "cancelled" rather than the lane failing "timed out". A cancelled run
-    # names no cause and blocks a release for a reason that is neither a
-    # failure nor anyone's decision -- which is exactly what it did on
-    # run 34094426007.
+    # A lane that runs out of this reads "cancelled", not "timed out", and
+    # holds a release for a build that was passing. There is no lower ceiling
+    # from GitHub: "the maximum execution time of 2h0m0s" on run 34094426007
+    # was this very line, set to 120.
     #
-    # Measured on that run: macOS 37 min, ubuntu 46 min. Windows reaches the
-    # Phase 1 step at 33 min.
-    #
-    # By run 41797544618 (2026-11-04) Windows had grown to 89 minutes of
-    # steps, every one green, and the 90-minute cap fired during the cache
-    # save -- a cancelled lane that held rc9 for a passing build. 110 keeps
-    # ten minutes under the ceiling and twenty over the slowest lane.
-    timeout-minutes: 110
+    # Windows is the slow one and grows: 89 minutes in November, 84 to 108 in
+    # late December, and run 52918868977 was cut off at 110 with every
+    # finished step green. 150 is the slowest finished lane and about forty
+    # percent.
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -877,7 +870,7 @@ jobs:
         # the clicks land, this line comes off.
         continue-on-error: true
         # A hung window proof must fail this step in minutes, not burn to
-        # GitHub's 2-hour job ceiling and take the whole run down as
+        # the job's own limit and take the whole run down as
         # "cancelled" (which reads like a decision and blocks the release
         # gate). The macOS and headless paths finish the same bounded run in
         # seconds; a winit X11 loop under xvfb-run that does not is a real
@@ -1120,15 +1113,14 @@ jobs:
         # A bound on the step, because the in-process watchdog is not enough
         # on its own. The watchdog kills a hung krate.exe CHILD; it cannot
         # help if cargo itself, or the runner, is what stops. Without this a
-        # hang runs to GitHub's two-hour job ceiling and the run reports
-        # "cancelled" naming no cause -- measured three times, and on
-        # 2026-09-20 it held the v0.5.1 tag for 85 minutes on a lane whose
+        # hang runs to the job's own limit and the run reports "cancelled"
+        # naming no cause -- measured three times, and on 2026-09-20 it held the v0.5.1 tag for 85 minutes on a lane whose
         # other two hosts finished in 38 and 48 (K-240).
         #
-        # 50 is roughly twice the slowest honest full run of this step and
-        # well under the ceiling, so a real slowdown still passes and a hang
-        # fails in a way that says which step it was.
-        timeout-minutes: 50
+        # The slowest finished run of this step took 43 minutes (Windows, run
+        # 52918868977), so a real slowdown still passes and a hang fails in a
+        # way that says which step it was.
+        timeout-minutes: 75
         env:
           KRATE_HELLO_WASM: krate-fixture/hello_world.wasm
           KRATE_HELLO_SHA256: ${{ needs.hello-fixture.outputs.sha256 }}
@@ -1208,18 +1200,16 @@ jobs:
           path: krate-evidence/sample-evidence-${{ matrix.os }}.md
           if-no-files-found: error
       # Only when every step passed and the key missed, as the post step did,
-      # and only when the save fits: 85 minutes of steps plus a 15-minute
-      # save stays under timeout-minutes: 110. A cold Windows lane (96
-      # minutes on run 44019251332) skips it -- the next run is cold again,
-      # as it already was when the save was cancelled -- but the lane keeps
-      # its verdict.
+      # and only when the save fits: 125 minutes of steps and a 15-minute save
+      # stay under timeout-minutes: 150. At 85 the Windows lane was nearly always
+      # too late to save, so the next one started cold, and was late again.
       - name: Decide whether the cache save fits
         id: cache-fits
         if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' }}
         shell: bash
         run: |
           elapsed=$(( ($(date +%s) - JOB_STARTED_AT) / 60 ))
-          if [ "$elapsed" -le 85 ]; then
+          if [ "$elapsed" -le 125 ]; then
             echo "save=true" >> "$GITHUB_OUTPUT"
           else
             echo "skipping the cache save: $elapsed minutes in, it would not fit before the lane's limit"
@@ -1264,7 +1254,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Measured on a Mac: the sixteen take about three and a half minutes in
     # parallel. Windows runs them one at a time; 60 leaves room for that and
-    # the build while still failing well before GitHub's two-hour ceiling.
+    # the build while a hang still fails within the hour.
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -1338,7 +1328,8 @@ jobs:
     if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-ci]')) }}
     runs-on: ${{ matrix.os }}
     needs: full-test
-    timeout-minutes: 25
+    # Windows took 24 of the 25 minutes this used to allow.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
