@@ -16,6 +16,9 @@ it is listed here.
 
 Contributors: add a line here with your change.
 
+### Changed
+- An app larger than this Krate opens is refused in plain words: "This app is 380 MB; this version of Krate opens apps up to 256 MB. Update Krate to open it." (`krate run` prints it; the double-click dialog already asks for an update).
+
 ## [0.6.5] - 2027-01-01
 
 - Changing an app somebody sent you keeps the AI and the build inside that app's own folder. Use Claude Code or your own API key for it.
