@@ -3962,7 +3962,9 @@ fn complete_port(run: PortRun<'_>, progress: &mut PortProgress) -> Result<PortEn
             }
         };
         let (requirement, error, log_name) = failed;
-        if progress.repairs_used >= repair_attempts {
+        // Nothing an AI edits gives this computer a newer Rust (K-1592).
+        let repairable = !rust_too_old_for_krate(&error);
+        if progress.repairs_used >= repair_attempts || !repairable {
             let what = if requirement == "build" {
                 "the port candidate did not pass validation"
             } else {
@@ -4561,7 +4563,8 @@ fn validate_port_candidate(
         }
     }
 
-    let wasm = build_component_captured(candidate)?;
+    let wasm =
+        build_component_captured(candidate).map_err(|why| with_machine_fix(why, candidate))?;
     let wasm_bytes =
         fs::read(&wasm).map_err(|error| format!("could not read {}: {error}", wasm.display()))?;
     let bad = krate_bundle::imports::non_krate_imports(&wasm_bytes)
@@ -17713,7 +17716,7 @@ fn component_build_command(app_dir: &Path) -> ProcessCommand {
     // No Rust of the person's own that can build an app, and Krate's own is
     // set up: build with Krate's (IC-1005). Theirs, when it works, is never
     // replaced.
-    if let Some(toolchain) = rust_toolchain::for_builds() {
+    if let Some(toolchain) = rust_toolchain::for_builds(app_dir) {
         rust_toolchain::apply(&mut command, &toolchain);
         if let Some(dir) = resolved.as_deref().and_then(Path::parent) {
             let current = std::env::var_os("PATH").unwrap_or_default();
@@ -18353,9 +18356,19 @@ fn build_threaded(app_dir: &Path) -> std::result::Result<PathBuf, String> {
     Ok(out)
 }
 
+/// A failed build's words, with the fix after them when this computer is what
+/// stopped it. For the doors that hand the words on as they are.
+fn with_machine_fix(why: String, app_dir: &Path) -> String {
+    if !build_refused_by_machine(&why) {
+        return why;
+    }
+    format!("{why}\n\n{}", build_fix(&why, app_dir))
+}
+
 fn build_component(app_dir: &Path) -> Result<PathBuf> {
     if app_wants_threads(app_dir) {
-        return build_threaded(app_dir).map_err(|why| anyhow::anyhow!(why));
+        return build_threaded(app_dir)
+            .map_err(|why| anyhow::anyhow!(with_machine_fix(why, app_dir)));
     }
     theirs::hold(app_dir).map_err(|why| anyhow::anyhow!(why))?;
     // Held through the copy home at the end, not just the compile: the
@@ -18391,7 +18404,7 @@ fn build_component(app_dir: &Path) -> Result<PathBuf> {
             anyhow::bail!(
                 "{}\n\n{}",
                 FailureKind::Environment.headline(),
-                build_fix(&text)
+                build_fix(&text, app_dir)
             );
         }
         if text.contains("wasm32-wasip1") {
@@ -25395,12 +25408,13 @@ fn setup(what: &str, from: Option<&Path>, sha256: Option<&str>) -> Result<u8> {
 /// what `krate setup rust` fetches to fix it.
 fn builder_status() -> serde_json::Value {
     let own = rust_toolchain::find();
-    let person = rust_toolchain::person_rust_ready();
+    let here = Path::new(".");
+    let person = rust_toolchain::person_rust_builds(here, SDK_MIN_RUST);
     let cargo_component = resolve_tool("cargo-component");
-    let rust = if person {
-        "yours"
-    } else if own.is_some() {
+    let rust = if rust_toolchain::for_builds(here).is_some() {
         "krate"
+    } else if person {
+        "yours"
     } else {
         "none"
     };
@@ -25671,6 +25685,11 @@ fn print_rust_toolchain_status() {
 /// way a copied number did -- 1.91 here while builds needed 1.94 (K-1073).
 const MIN_RUST: (u32, u32) = major_minor(env!("CARGO_PKG_RUST_VERSION"));
 
+/// The minimum the SDK inside this binary says, which an installed Krate's
+/// apps build against. It can be lower than [`MIN_RUST`] (see build.rs), so
+/// it is the one that says "this cannot build"; `MIN_RUST` is the advice.
+const SDK_MIN_RUST: (u32, u32) = major_minor(env!("KRATE_SDK_RUST_VERSION"));
+
 /// "1.94" or "1.94.1" as (1, 94), at compile time.
 const fn major_minor(version: &str) -> (u32, u32) {
     let bytes = version.as_bytes();
@@ -25712,8 +25731,10 @@ fn print_rust_version_fit(cargo: &Path) {
     match rust_version_fits(&reported, MIN_RUST) {
         Some(true) => {}
         Some(false) => println!(
-            "  warning: Krate needs Rust {}.{} or newer to build apps. Update with: rustup update",
-            MIN_RUST.0, MIN_RUST.1
+            "  warning: Krate needs Rust {}.{} or newer to build apps. Update with: {}",
+            MIN_RUST.0,
+            MIN_RUST.1,
+            newer_rust_command_here(Path::new("."), MIN_RUST)
         ),
         // Unparseable is reported, not guessed at.
         None => println!("  note: could not read a version number out of that line"),
@@ -26008,7 +26029,9 @@ fn build_refused_by_machine(detail: &str) -> bool {
     if detail.contains("error[E") {
         return false;
     }
-    SIGNS.iter().any(|sign| detail.contains(sign)) || wasi_sdk::explain_c_failure(detail).is_some()
+    SIGNS.iter().any(|sign| detail.contains(sign))
+        || wasi_sdk::explain_c_failure(detail).is_some()
+        || rust_too_old_for_krate(detail)
 }
 
 /// The path a refused write named, when the error says which.
@@ -26220,7 +26243,119 @@ fn starter_cargo_toml(skeleton_cargo: &str, starter_lib: &str) -> String {
     }
 }
 
-fn build_fix(detail: &str) -> String {
+/// The Rust a failed build ran with, when cargo said, and the one it needs:
+/// the build stopped because this computer's Rust is too old, and nothing in
+/// the app's code will change that (K-1592). Cargo says it three ways:
+///
+///   rustc 1.91.1 is not supported by the following package:
+///     krate@0.6.5 requires rustc 1.94
+///   ... cannot be built because it requires rustc 1.94 or newer, while the
+///     currently active rustc version is 1.91.1
+///   ... is not stabilized in this version of Cargo (1.84.0 (66221abde ...))
+fn rust_too_old(detail: &str) -> Option<(Option<String>, String)> {
+    // A rustc error code means the compiler ran and judged the code.
+    if detail.contains("error[E") {
+        return None;
+    }
+    let version = |text: &str| -> Option<String> {
+        let number: String = text
+            .trim_start()
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '.')
+            .collect();
+        let number = number.trim_end_matches('.').to_string();
+        (number.contains('.')).then_some(number)
+    };
+    let (before, after) = [
+        ("is not supported by the following package", ""),
+        ("", "currently active rustc version is "),
+        ("", "not stabilized in this version of Cargo ("),
+        (
+            "",
+            "this version of Cargo does not understand this lock file",
+        ),
+    ]
+    .into_iter()
+    .find(|(before, after)| detail.contains(if before.is_empty() { after } else { before }))?;
+    let have = if before.is_empty() {
+        detail.split(after).nth(1).and_then(version)
+    } else {
+        detail
+            .split(before)
+            .next()
+            .and_then(|text| text.rsplit("rustc ").next())
+            .and_then(version)
+    };
+    let need = detail
+        .split("requires rustc ")
+        .skip(1)
+        .filter_map(version)
+        .max_by_key(|v| major_minor(v))
+        .unwrap_or_else(|| format!("{}.{}", MIN_RUST.0, MIN_RUST.1));
+    Some((have, need))
+}
+
+/// Whether that old Rust cannot build any Krate app. One that can, stopped by
+/// a package the app picked, is still the app's to fix: an older version of
+/// the package builds too.
+fn rust_too_old_for_krate(detail: &str) -> bool {
+    rust_too_old(detail).is_some_and(|(have, _)| have.is_none_or(|v| major_minor(&v) < MIN_RUST))
+}
+
+const RUSTUP_UPDATE: &str = if cfg!(windows) {
+    "rustup update"
+} else {
+    "rustup update stable"
+};
+
+/// The one command that gives this computer a Rust new enough to build apps.
+///
+/// It depends on the Rust in use. `rustup update stable` is right for a
+/// person on stable and does nothing for one whose default is pinned to a
+/// version, or who has no rustup: for them it is Krate's own Rust, which
+/// builds apps and leaves theirs alone. On Windows the toolchain that builds
+/// may be a second one beside the default, so everything is updated.
+fn newer_rust_command(active: Option<&str>, need: (u32, u32), krate_rust_can: bool) -> String {
+    match active {
+        Some(name) if name.starts_with("stable") => RUSTUP_UPDATE.to_string(),
+        _ if krate_rust_can && need <= major_minor(rust_toolchain::VERSION) => {
+            "krate setup rust".to_string()
+        }
+        _ => format!("rustup default {}.{}", need.0, need.1),
+    }
+}
+
+/// [`newer_rust_command`] for an app on this computer.
+fn newer_rust_command_here(app_dir: &Path, need: (u32, u32)) -> String {
+    let rustup = resolve_tool("rustup").unwrap_or_else(|| PathBuf::from("rustup"));
+    let active = ProcessCommand::new(rustup)
+        .args(["show", "active-toolchain"])
+        .current_dir(app_dir)
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string());
+    // An app with threads builds with rustup's Rust only.
+    let krate_rust_can = rust_toolchain::host().is_some() && !app_wants_threads(app_dir);
+    newer_rust_command(active.as_deref(), need, krate_rust_can)
+}
+
+fn build_fix(detail: &str, app_dir: &Path) -> String {
+    if let Some((have, need)) = rust_too_old(detail) {
+        let command = newer_rust_command_here(app_dir, major_minor(&need));
+        let have = have.map(|v| format!(" ({v})")).unwrap_or_default();
+        if !rust_too_old_for_krate(detail) {
+            return format!(
+                "A package this app uses needs Rust {need} or newer, and this computer has an \
+                 older one{have}. Use an older version of that package, or run this and try \
+                 again:\n\n    {command}"
+            );
+        }
+        return format!(
+            "The Rust on this computer{have} is too old: this app needs {need} or newer. Run \
+             this, then try again:\n\n    {command}"
+        );
+    }
     // The app's crates compile C and there is no WASI C compiler: nothing in
     // the app to fix (K-1072).
     if let Some(missing) = wasi_sdk::explain_c_failure(detail) {
@@ -27104,7 +27239,7 @@ fn run_check_app(
     let build_started = std::time::Instant::now();
     let wasm = build_component_captured(dir).map_err(|detail| CheckFailure {
         stage: CheckStage::Build,
-        fix: build_fix(&detail),
+        fix: build_fix(&detail, dir),
         detail,
     })?;
     stage_took("build", build_started);
@@ -29064,6 +29199,23 @@ fn missing_create_tools() -> Vec<MissingTool> {
         });
     }
 
+    // A Rust that is there and too old fails every build, after the AI has
+    // been paid for the code (K-1592).
+    let here = Path::new(".");
+    if have_cargo
+        && rust_toolchain::person_rust_too_old(here, SDK_MIN_RUST)
+        && rust_toolchain::for_builds(here).is_none()
+    {
+        missing.push(MissingTool {
+            what: "a newer Rust",
+            install_cmd: newer_rust_command_here(here, SDK_MIN_RUST)
+                .split(' ')
+                .map(str::to_string)
+                .collect(),
+            note: "the Rust on this computer is too old to build apps",
+        });
+    }
+
     // Windows needs a linker for host build scripts -- `wit-bindgen-rt` carries
     // one, so every app build links something for the host even though the app
     // itself targets wasm.
@@ -29406,6 +29558,9 @@ fn run_install_command_quiet(cmd: &[String]) -> Result<std::process::Output> {
             .filter(|path| path.exists())
             .or_else(|| resolve_tool(program))
             .unwrap_or_else(|| PathBuf::from(program))
+    } else if program == "krate" {
+        // This Krate, not an older one that may be first on PATH.
+        std::env::current_exe().context("find this krate")?
     } else {
         // Same staleness for every other tool in the chain: rustup itself,
         // winget-installed binaries. resolve_tool knows ~/.cargo/bin and the
@@ -29456,6 +29611,12 @@ fn run_install_command(cmd: &[String]) -> Result<()> {
             None => ProcessCommand::new(program),
         };
         command
+            .args(args)
+            .status()
+            .with_context(|| format!("run {program}"))?
+    } else if program == "krate" {
+        // This Krate, not an older one that may be first on PATH.
+        ProcessCommand::new(std::env::current_exe().context("find this krate")?)
             .args(args)
             .status()
             .with_context(|| format!("run {program}"))?
@@ -32474,12 +32635,69 @@ mod failure_kind_tests {
         }
     }
 
+    /// K-1592: a Rust that is too old is this computer's, in each way cargo
+    /// says it, and the fix names both versions and one command.
+    #[test]
+    fn a_rust_that_is_too_old_is_named_with_the_command_that_fixes_it() {
+        let now = "error: rustc 1.91.1 is not supported by the following package:\n  \
+                   krate@0.6.5 requires rustc 1.94\n  zip@9.0.0 requires rustc 1.95.1\n";
+        let older = "error: package `krate v0.6.5` cannot be built because it requires rustc \
+                     1.94 or newer, while the currently active rustc version is 1.89.0";
+        let edition = "feature `edition2024` is required\n  The package requires the Cargo \
+                       feature called `edition2024`, but that feature is not stabilized in \
+                       this version of Cargo (1.84.0 (66221abde 2024-11-19)).";
+        let min = format!("{}.{}", super::MIN_RUST.0, super::MIN_RUST.1);
+        for (said, have, need) in [
+            (now, "1.91.1", "1.95.1"),
+            (older, "1.89.0", "1.94"),
+            (edition, "1.84.0", min.as_str()),
+        ] {
+            assert_eq!(
+                super::rust_too_old(said),
+                Some((Some(have.to_string()), need.to_string())),
+                "{said}"
+            );
+            assert_eq!(
+                failure_kind(CheckStage::Build, said),
+                FailureKind::Environment,
+                "the AI is not asked to edit for it: {said}"
+            );
+            let fix = build_fix(said, Path::new("."));
+            assert!(fix.contains(have) && fix.contains(need), "{fix}");
+            assert!(!fix.contains("compiler error"), "{fix}");
+        }
+        // A Rust new enough for Krate, and a package that wants a newer one:
+        // an older version of the package is the AI's to pick.
+        let package = "error: rustc 1.96.0 is not supported by the following package:\n  \
+                       zip@9.0.0 requires rustc 1.97\n";
+        assert_eq!(
+            failure_kind(CheckStage::Build, package),
+            FailureKind::Compile
+        );
+        let fix = build_fix(package, Path::new("."));
+        assert!(fix.contains("older version of that package"), "{fix}");
+
+        // The compiler ran and judged the code, whatever the code says.
+        let code = format!("error[E0308]: mismatched types\n{now}");
+        assert_eq!(super::rust_too_old(&code), None);
+
+        let command = super::newer_rust_command;
+        let pinned = Some("1.91.1-aarch64-apple-darwin (default)");
+        let stable = Some("stable-x86_64-pc-windows-msvc (default)");
+        assert_eq!(command(stable, (1, 94), true), super::RUSTUP_UPDATE);
+        assert_eq!(command(pinned, (1, 94), true), "krate setup rust");
+        assert_eq!(command(None, (1, 94), true), "krate setup rust");
+        // Newer than Krate's own Rust, or a computer Krate has none for.
+        assert_eq!(command(pinned, (1, 999), true), "rustup default 1.999");
+        assert_eq!(command(pinned, (1, 94), false), "rustup default 1.94");
+    }
+
     /// A refusal by the machine is never sent as "fix the compiler errors",
     /// and the agent is not asked to edit anything for it.
     #[test]
     fn a_refused_build_is_not_sent_to_the_agent_as_compiler_errors() {
         let denied = "error: Permission denied (os error 13) at path \"/tmp/ro/target/t\"";
-        let fix = build_fix(denied);
+        let fix = build_fix(denied, Path::new("."));
         assert!(!fix.contains("Fix the compiler errors"), "{fix}");
         assert!(fix.contains("/tmp/ro/target/t"), "the path is named: {fix}");
         assert!(FailureKind::Environment.agent_instruction().is_none());
@@ -34309,7 +34527,7 @@ mod check_app_tests {
             "error: no global memory allocator found but one is required",
             "rust-lld: error: undefined symbol: memcpy",
         ] {
-            let fix = build_fix(error);
+            let fix = build_fix(error, Path::new("."));
             assert!(
                 fix.contains("krate = { path"),
                 "must name the dependency to add for {error}:\n{fix}"
@@ -34322,7 +34540,10 @@ mod check_app_tests {
 
         // The other cryptic one: a std guest against bindings gated on
         // std_feature. Different cause, different cure.
-        let fix = build_fix("error: failed to load bitcode of module std");
+        let fix = build_fix(
+            "error: failed to load bitcode of module std",
+            Path::new("."),
+        );
         assert!(
             fix.contains("features = [\"std\"]"),
             "a std guest needs the std feature, not the no_std treatment:\n{fix}"
@@ -34334,13 +34555,13 @@ mod check_app_tests {
         let floor =
             "error[E0599]: no method named `floor` found for type `f32` in the current scope\n\
                      --> src/lib.rs:356:51\n";
-        let fix = build_fix(floor);
+        let fix = build_fix(floor, Path::new("."));
         assert!(
             fix.contains("use krate::prelude::*;") && fix.contains("`floor`"),
             "a missing float method names the import that provides it:\n{fix}"
         );
         assert!(
-            build_fix("error[E0599]: no method named `sqrt` found for type `{float}` in the current scope")
+            build_fix("error[E0599]: no method named `sqrt` found for type `{float}` in the current scope", Path::new("."))
                 .contains("use krate::prelude::*;"),
             "an untyped float literal is the same case"
         );
@@ -34348,6 +34569,7 @@ mod check_app_tests {
         // the import would not help, and saying it would send the author round.
         let fix = build_fix(
             "error[E0599]: no method named `to_bits_le` found for type `f32` in the current scope",
+            Path::new("."),
         );
         assert!(
             fix.contains("Fix the compiler errors above"),
@@ -34355,6 +34577,7 @@ mod check_app_tests {
         );
         let fix = build_fix(
             "error[E0599]: no method named `floor` found for struct `Grid` in the current scope",
+            Path::new("."),
         );
         assert!(
             fix.contains("Fix the compiler errors above"),
@@ -34362,7 +34585,7 @@ mod check_app_tests {
         );
 
         // An ordinary compile error keeps the general advice.
-        let fix = build_fix("error[E0308]: mismatched types");
+        let fix = build_fix("error[E0308]: mismatched types", Path::new("."));
         assert!(
             fix.contains("Fix the compiler errors above"),
             "an ordinary error is not diagnosed as something it is not:\n{fix}"
@@ -35449,7 +35672,7 @@ mod url_cache_tests {
         // The exact string the failing build printed.
         let eperm = "error: Operation not permitted (os error 1) at path \
                      \"/Users/x/.cache/krate/build/7964b5b5\"";
-        let said = super::build_fix(eperm);
+        let said = super::build_fix(eperm, std::path::Path::new("."));
         assert!(
             !said.contains("Fix the compiler errors"),
             "a permission failure must not be blamed on the code: {said}"
@@ -35474,14 +35697,14 @@ mod url_cache_tests {
         // this arm has made the common case worse.
         let real = "error[E0425]: cannot find value `foo` in this scope";
         assert!(
-            super::build_fix(real).contains("Fix the compiler errors"),
+            super::build_fix(real, std::path::Path::new(".")).contains("Fix the compiler errors"),
             "an actual compiler error still gets the compiler advice"
         );
         // And the no_std arm, which sits after this one, still wins for its
         // own case.
         let nostd = "error: `#[panic_handler]` function required, but not found";
         assert!(
-            super::build_fix(nostd).contains("no_std"),
+            super::build_fix(nostd, std::path::Path::new(".")).contains("no_std"),
             "the no_std guest advice must not be shadowed"
         );
     }

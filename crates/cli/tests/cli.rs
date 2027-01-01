@@ -30609,3 +30609,112 @@ fn a_switched_off_openai_model_is_replaced_or_named() {
         "the call and the list"
     );
 }
+
+/// K-1592: a developer whose Rust is too old was told "Fix the compiler errors
+/// above" about code with no errors in it. Every door that compiles now names
+/// the two versions and one command, `create` says so before an AI is paid,
+/// and the command really is the fix: with Krate's own Rust set up, the build
+/// uses it in place of the old one.
+#[cfg(unix)]
+#[test]
+fn an_old_rust_is_named_with_the_one_command_that_fixes_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let script = |path: &std::path::Path, body: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    // A rustup whose default is pinned to an old Rust that has the wasm
+    // target, and a cargo-component that refuses it in cargo's own words.
+    let (cargo_home, sysroot) = (dir.path().join("cargo"), dir.path().join("old"));
+    std::fs::create_dir_all(sysroot.join("lib/rustlib/wasm32-wasip1")).unwrap();
+    let bin = cargo_home.join("bin");
+    script(
+        &bin.join("rustc"),
+        &format!(
+            "[ \"$1\" = --print ] && echo '{}' || echo 'rustc 1.89.0 (29483883e 2025-08-04)'",
+            sysroot.display()
+        ),
+    );
+    script(
+        &bin.join("cargo"),
+        "echo 'cargo 1.89.0 (c24e10642 2025-06-23)'",
+    );
+    script(
+        &bin.join("rustup"),
+        "case \"$1\" in show) echo '1.89.0-test (default)';; target) echo wasm32-wasip1;; esac",
+    );
+    script(
+        &bin.join("cargo-component"),
+        "[ \"$1\" = --version ] && { echo 'cargo-component 0.21.1'; exit; }\n\
+         case \"$(rustc --version)\" in\n\
+         *1.89*) printf 'error: rustc 1.89.0 is not supported by the following package:\\n  \
+         krate@0.6.5 requires rustc 1.94\\n' >&2;;\n\
+         *) echo 'error: built with the newer Rust' >&2;;\n\
+         esac\nexit 101",
+    );
+    let toolchains = dir.path().join("toolchains");
+    let run = |args: &[&str]| {
+        let out = krate()
+            .args(args)
+            .current_dir(dir.path())
+            .env("HOME", dir.path())
+            .env("CARGO_HOME", &cargo_home)
+            .env("KRATE_TOOLCHAINS_DIR", &toolchains)
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env_remove("RUSTUP_TOOLCHAIN")
+            .env_remove("CARGO_TARGET_DIR")
+            .output()
+            .expect("run krate");
+        let said = [out.stdout, out.stderr].concat();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&said).into_owned(),
+        )
+    };
+    let app = dir.path().join("dice");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    for file in ["Cargo.toml", "manifest.toml", "src/lib.rs"] {
+        let from = workspace_path(PathBuf::from("apps/krate-diceroll"));
+        std::fs::copy(from.join(file), app.join(file)).expect("copy the app");
+    }
+    let app = app.to_str().unwrap();
+
+    let (code, said) = run(&["check-app", app, "--no-run"]);
+    assert_ne!(code, Some(0), "{said}");
+    assert!(!said.contains("Fix the compiler errors"), "{said}");
+    for part in ["(1.89.0) is too old", "1.94 or newer", "krate setup rust"] {
+        assert!(said.contains(part), "no {part:?} in: {said}");
+    }
+
+    let (code, said) = run(&[
+        "create",
+        "--author-cmd",
+        "touch author-ran",
+        "--no-install",
+        "--output",
+        "timer.krate",
+        "--",
+        "a kitchen timer",
+    ]);
+    assert_ne!(code, Some(0), "{said}");
+    assert!(said.contains("a newer Rust"), "{said}");
+    assert!(said.contains("  krate setup rust"), "{said}");
+
+    // What that command leaves behind, and the same app again.
+    let host = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", arch) => format!("{arch}-apple-darwin"),
+        (_, arch) => format!("{arch}-unknown-linux-gnu"),
+    };
+    let own = toolchains.join(format!("rust-1.95.0-{host}"));
+    std::fs::create_dir_all(own.join("lib/rustlib/wasm32-wasip1/lib")).unwrap();
+    script(
+        &own.join("bin/rustc"),
+        "echo 'rustc 1.95.0 (59807616e 2026-04-14)'",
+    );
+    script(&own.join("bin/cargo"), "echo 'cargo 1.95.0'");
+    std::fs::write(own.join("krate-toolchain.json"), "{}").unwrap();
+    let (_, said) = run(&["check-app", app, "--no-run"]);
+    assert!(said.contains("built with the newer Rust"), "{said}");
+}

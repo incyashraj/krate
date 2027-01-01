@@ -284,39 +284,70 @@ pub fn find() -> Option<Toolchain> {
     Toolchain::at(root()?, host()?)
 }
 
-/// Whether the person's own Rust can build an app: a rustc reachable the way
-/// app builds reach it (rustup's shims, else rustup's active toolchain), with
-/// the wasm target installed.
-pub fn person_rust_ready() -> bool {
+/// The person's own rustc, reached the way app builds reach it: rustup's
+/// shims, else rustup's active toolchain.
+fn person_rustc() -> Option<PathBuf> {
     let rustc_name = format!("rustc{}", std::env::consts::EXE_SUFFIX);
     let shim = crate::rustup_shims().map(|bin| bin.join(&rustc_name));
-    let rustc = shim.or_else(|| {
+    shim.or_else(|| {
         crate::rustup_toolchain_bin()
             .map(|bin| bin.join(&rustc_name))
             .filter(|path| path.is_file())
-    });
-    let Some(rustc) = rustc else {
-        return false;
-    };
-    let Ok(output) = Command::new(&rustc)
-        .args(["--print", "sysroot"])
+    })
+}
+
+/// What `rustc <args>` prints in `dir`, where a folder can pin its own
+/// toolchain.
+fn ask_rustc(rustc: &Path, args: &[&str], dir: &Path) -> Option<String> {
+    let output = Command::new(rustc)
+        .args(args)
+        .current_dir(dir)
         .stdin(std::process::Stdio::null())
         .output()
-    else {
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// Whether the person's own Rust is older than `min`. Not when there is none,
+/// and not when it will not say: that is a different problem.
+pub fn person_rust_too_old(dir: &Path, min: (u32, u32)) -> bool {
+    let old = |rustc: &Path| {
+        ask_rustc(rustc, &["--version"], dir).and_then(|line| crate::rust_version_fits(&line, min))
+            == Some(false)
+    };
+    // On Windows a build picks the installed toolchain that links here,
+    // which need not be the default one (K-130). Finding it compiles
+    // something, so it is asked only when the default is too old.
+    person_rustc().is_some_and(|rustc| old(&rustc))
+        && (!cfg!(windows)
+            || crate::rustup_toolchain_bin().is_none_or(|bin| old(&bin.join("rustc.exe"))))
+}
+
+/// Whether the person's own Rust can build the app in `dir`: it has the wasm
+/// target and is not older than `min`.
+pub fn person_rust_builds(dir: &Path, min: (u32, u32)) -> bool {
+    let Some(rustc) = person_rustc() else {
         return false;
     };
-    if !output.status.success() {
+    let Some(sysroot) = ask_rustc(&rustc, &["--print", "sysroot"], dir) else {
         return false;
-    }
-    let sysroot = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
-    sysroot.join("lib/rustlib").join(WASM_TARGET).is_dir()
+    };
+    PathBuf::from(sysroot)
+        .join("lib/rustlib")
+        .join(WASM_TARGET)
+        .is_dir()
+        && !person_rust_too_old(dir, min)
 }
 
 /// The toolchain an app build should use instead of the person's own, if
-/// any: Krate's, when it is set up and theirs cannot build an app.
-pub fn for_builds() -> Option<Toolchain> {
+/// any: Krate's, when it is set up and theirs cannot build an app or is
+/// older than Krate asks for (K-1592).
+pub fn for_builds(app_dir: &Path) -> Option<Toolchain> {
     let own = find()?;
-    (!person_rust_ready()).then_some(own)
+    (!person_rust_builds(app_dir, crate::MIN_RUST)).then_some(own)
 }
 
 /// Give a cargo / cargo-component build this toolchain: its tools first on
@@ -375,11 +406,11 @@ pub fn variables(toolchain: &Toolchain) -> Vec<(String, String)> {
 pub fn doctor_line() -> String {
     match find() {
         Some(toolchain) => format!(
-            "Krate's Rust   {VERSION} ({}), used when yours cannot build an app",
+            "Krate's Rust   {VERSION} ({}), used when yours cannot build an app or is too old",
             toolchain.root.display()
         ),
         None => "Krate's Rust   not set up -- `krate setup rust` gives this machine an app \
-                 builder of its own (only needed without rustup)"
+                 builder of its own (only needed without rustup, or with an old Rust)"
             .to_string(),
     }
 }

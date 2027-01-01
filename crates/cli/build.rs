@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
+    println!("cargo:rustc-env=KRATE_SDK_RUST_VERSION={SDK_RUST_VERSION}");
     watch_git_head();
 
     let rustc = command_output("rustc", &["-V"]).unwrap_or_else(|| "unknown".to_owned());
