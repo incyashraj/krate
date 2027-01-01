@@ -16,7 +16,7 @@ it is listed here.
 
 Contributors: add a line here with your change.
 
-## [0.6.5] - 2026-12-31
+## [0.6.5] - 2027-01-01
 
 - Changing an app somebody sent you keeps the AI and the build inside that app's own folder. Use Claude Code or your own API key for it.
 - A server that drops the connection as it answers no longer closes the app.
@@ -25,6 +25,7 @@ Contributors: add a line here with your change.
 - An AI making an app from a chat fixes one line by sending one line, and finds each chapter of the guide by its name.
 - On Linux, the permission window shows every word an app gives as it is written.
 - An installed app keeps its own name on a Mac after you open it.
+- On Linux, the tray icon keeps answering: the library behind it is updated with a published fix.
 
 ## [0.6.4] - 2026-12-30
 
