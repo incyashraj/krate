@@ -16,6 +16,9 @@ it is listed here.
 
 Contributors: add a line here with your change.
 
+### Changed
+- An app larger than this Krate opens is refused in plain words: "This app is 380 MB; this version of Krate opens apps up to 256 MB. Update Krate to open it." (`krate run` prints it; the double-click dialog already asks for an update).
+
 ## [0.6.5] - 2026-12-31
 
 - Changing an app somebody sent you keeps the AI and the build inside that app's own folder. Use Claude Code or your own API key for it.
@@ -107,7 +110,6 @@ The first stable release since 0.5.4: everything in the 0.5.5 pre-releases below
 
 ### Changed
 - The guide an AI reads opens with the first-build failures and their one-line fixes, and a failed build names the import a missing float method needs (`use krate::prelude::*;`).
-- An app larger than this Krate opens is refused in plain words: "This app is 380 MB; this version of Krate opens apps up to 256 MB. Update Krate to open it." (`krate run` prints it; the double-click dialog already asks for an update).
 
 ### Fixed
 - "Open with Krate" starts every permission the app asks for ticked and names each in plain words ("Save a file where you choose"); an optional one that started unticked left the app's export failing with nothing asking again.

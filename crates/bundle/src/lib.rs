@@ -1784,10 +1784,14 @@ impl BundleError {
                  try getting a fresh copy, or rebuild it with `krate create`."
                     .to_string(),
             ),
-            // Over the size this Krate opens: say what to do, not two byte
-            // counts. Rounded up to whole MB so a limit never reads as larger
-            // than it is.
-            BundleError::TooLarge { size, limit } => {
+            // Over the size a computer opens: say what to do, not two byte
+            // counts. The hub and `open_bytes` use the smaller limit, and the
+            // #[error] text already explains the desktop route for those, so
+            // they keep it. Sizes are rounded up to whole MB so an app just
+            // over the limit never reads as equal to it.
+            BundleError::TooLarge { size, limit }
+                if *size > LOCAL_LIMITS.bundle_bytes || *limit >= LOCAL_LIMITS.bundle_bytes =>
+            {
                 const MB: u64 = 1024 * 1024;
                 Some(format!(
                     "This app is {} MB; this version of Krate opens apps up to {} MB. \
