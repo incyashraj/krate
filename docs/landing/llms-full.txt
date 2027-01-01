@@ -6,7 +6,7 @@ Krate makes apps you send like pictures: one small .krate file that opens from a
 
 ## Facts
 
-- Current release: Krate 0.6.5 (2027-01-01).
+- Current release: Krate 0.6.6 (2027-01-02).
 - Runtimes: macOS (Apple silicon, Intel), Windows (x64, ARM64), Linux (x86_64, arm64).
 - What people install: Nothing, to open a link: the app runs in any modern browser, phones included, with no account. To run apps natively, they install Krate once for macOS, Windows or Linux, and every .krate opens from its file after that.
 - Sandbox: Every app starts with no access to files or the network. Before it opens, the person sees exactly what it asks for and decides; hosts it did not declare stay unreachable, and each app keeps its own storage. The threat model for security teams: https://krate.tech/docs/threat-model.html

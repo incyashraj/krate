@@ -16,6 +16,8 @@ it is listed here.
 
 Contributors: add a line here with your change.
 
+## [0.6.6] - 2027-01-02
+
 - Making an app with an OpenAI key uses a current model, GPT-6.2 Sol, and moves to one OpenAI still has when that one is switched off.
 - When your Rust is too old to build an app, Krate says so and gives the one command that fixes it.
 - Data that follows you between computers stays with the app it came from, also when somebody else's app uses the same id.
