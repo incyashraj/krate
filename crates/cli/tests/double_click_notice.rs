@@ -107,7 +107,7 @@ fn a_launcher_whose_app_is_too_large_says_update_krate() {
         .expect("launch");
     exited_with(&out, 1);
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("byte limit"),
+        String::from_utf8_lossy(&out.stderr).contains("Update Krate to open it"),
         "{}",
         said(&out)
     );
