@@ -7433,17 +7433,13 @@ fn an_app_talks_only_to_the_serial_device_the_person_picks() {
     }
 }
 
-/// An app's "today" is the person's day, not the UTC day (IC-991, K-1300).
-///
-/// `local-time-probe.wasm` is apps/krate-local-time-probe built: it prints
+/// apps/krate-local-time-probe, built and packed: its first line is
 /// `krate::locale::local_now()` -- the offset, the local date and time, the
-/// weekday and the local day number -- through the binary a person runs.
-#[test]
-fn an_app_reads_the_persons_local_time_daylight_saving_included() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let wasm = dir.path().join("code.wasm");
+/// weekday and the local day number -- and its second the person's language.
+fn local_time_probe(dir: &std::path::Path) -> PathBuf {
+    let wasm = dir.join("code.wasm");
     std::fs::write(&wasm, include_bytes!("fixtures/local-time-probe.wasm")).expect("probe");
-    let manifest = dir.path().join("manifest.toml");
+    let manifest = dir.join("manifest.toml");
     std::fs::write(
         &manifest,
         "[app]\nid = \"com.acme.local-time-probe\"\nname = \"local-time-probe\"\n\
@@ -7453,7 +7449,7 @@ fn an_app_reads_the_persons_local_time_daylight_saving_included() {
          [[capabilities]]\ncap = \"locale.info\"\nrationale = \"zone\"\nrequired = true\n",
     )
     .expect("manifest");
-    let bundle = dir.path().join("local-time-probe.krate");
+    let bundle = dir.join("local-time-probe.krate");
     assert!(krate()
         .arg("pack")
         .arg(&wasm)
@@ -7464,6 +7460,14 @@ fn an_app_reads_the_persons_local_time_daylight_saving_included() {
         .status()
         .expect("pack")
         .success());
+    bundle
+}
+
+/// An app's "today" is the person's day, not the UTC day (IC-991, K-1300).
+#[test]
+fn an_app_reads_the_persons_local_time_daylight_saving_included() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bundle = local_time_probe(dir.path());
     let at = |zone: &str, millis: u64| {
         let out = krate()
             .current_dir(dir.path())
@@ -7478,7 +7482,8 @@ fn an_app_reads_the_persons_local_time_daylight_saving_included() {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
+        let said = String::from_utf8_lossy(&out.stdout);
+        said.lines().next().unwrap_or_default().to_string()
     };
 
     // 2026-03-29 01:00 UTC: Zurich springs from +01:00 to +02:00, so one
@@ -30717,4 +30722,48 @@ fn an_old_rust_is_named_with_the_one_command_that_fixes_it() {
     std::fs::write(own.join("krate-toolchain.json"), "{}").unwrap();
     let (_, said) = run(&["check-app", app, "--no-run"]);
     assert!(said.contains("built with the newer Rust"), "{said}");
+}
+
+/// K-1589: an app opened by a double-click has no `LANG`, and was told its
+/// person reads American English whatever the computer is set to. The system
+/// answers now, through the binary a person runs.
+#[test]
+fn an_app_is_told_the_language_this_computer_is_set_to() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bundle = local_time_probe(dir.path());
+    let config = dir.path().join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("locale.conf"), "LANG=de_CH.UTF-8\n").unwrap();
+    let lang = |set: &[(&str, &str)]| {
+        let mut command = krate();
+        command
+            .current_dir(dir.path())
+            .arg("run")
+            .arg(&bundle)
+            .args(["--auto-grant", "--"])
+            // How a Mac sets the language of one program.
+            .args(["-AppleLanguages", "(de-CH)"])
+            .env("XDG_CONFIG_HOME", &config);
+        for (name, _) in std::env::vars_os() {
+            let name = name.to_string_lossy().into_owned();
+            if name.starts_with("LC_") || name.starts_with("LANG") || name == "AppleLocale" {
+                command.env_remove(name);
+            }
+        }
+        let out = command.envs(set.iter().copied()).output().expect("run");
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        said.lines()
+            .find_map(|line| line.strip_prefix("lang="))
+            .unwrap_or_else(|| panic!("{said}{}", String::from_utf8_lossy(&out.stderr)))
+            .to_string()
+    };
+    if cfg!(windows) {
+        // Windows has no LANG of its own; a Git Bash's does not count.
+        assert_ne!(lang(&[("LANG", "fy_NL.UTF-8")]), "fy-NL");
+    } else {
+        assert_eq!(lang(&[]), "de-CH");
+        // What a Mac's Terminal sets when the language has no POSIX name.
+        assert_eq!(lang(&[("LC_CTYPE", "UTF-8")]), "de-CH");
+        assert_eq!(lang(&[("LANG", "fr_FR.UTF-8")]), "fr-FR");
+    }
 }

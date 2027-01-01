@@ -18,6 +18,7 @@ Contributors: add a line here with your change.
 
 - Making an app with an OpenAI key uses a current model, GPT-6.2 Sol, and moves to one OpenAI still has when that one is switched off.
 - When your Rust is too old to build an app, Krate says so and gives the one command that fixes it.
+- An app opened with a double-click knows the language your computer is set to, on macOS, Windows and Linux.
 
 ## [0.6.5] - 2027-01-01
 

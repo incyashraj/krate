@@ -49,6 +49,7 @@ windows = { version = "0.62", features = [
     "Security_Credentials_UI",
     "UI_Notifications",
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Security",
     "Win32_Storage_EnhancedStorage",
     "Win32_System_Com_StructuredStorage",

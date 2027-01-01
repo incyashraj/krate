@@ -843,7 +843,35 @@ pub fn discover_locale(
     locale_override: Option<&str>,
     timezone_override: Option<&str>,
 ) -> HostLocale {
-    HostLocale::from_env_with_overrides(locale_override, timezone_override)
+    HostLocale::from_host(locale_override, timezone_override, system_language)
+}
+
+/// The language the person reads Windows in, `de-DE`. Windows sets no
+/// `LANG`, so the environment never said (K-1589).
+fn system_language() -> Option<String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+        let (mut count, mut length) = (0, 0);
+        // SAFETY: with no buffer the call only writes the two counts.
+        unsafe {
+            GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, None, &mut length).ok()?;
+        }
+        let mut names = vec![0u16; length as usize];
+        let buffer = windows::core::PWSTR(names.as_mut_ptr());
+        // SAFETY: the buffer holds the `length` characters the call was told.
+        unsafe {
+            GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, Some(buffer), &mut length)
+                .ok()?;
+        }
+        // Names one after another, each ended by a zero, the first preferred.
+        let first = names.split(|unit| *unit == 0).next()?;
+        String::from_utf16(first)
+            .ok()
+            .filter(|name| !name.is_empty())
+    }
+    #[cfg(not(windows))]
+    None
 }
 
 /// Build the Windows host clock surface.

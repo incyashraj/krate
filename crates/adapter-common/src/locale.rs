@@ -46,6 +46,29 @@ impl HostLocale {
         Self::from_env_pairs_with_overrides(std::env::vars(), locale_override, timezone_override)
     }
 
+    /// This computer's locale: what the person set in the environment, else
+    /// what `system` says -- the operating system's own answer, which each
+    /// adapter knows how to ask for (K-1589).
+    ///
+    /// An app opened by a double-click has no `LANG` on a Mac or on Windows,
+    /// so the environment alone told every such app the person reads
+    /// American English. `LANG` overrides the system where that is the
+    /// convention; on Windows it is not, and a Git Bash that exports one
+    /// does not speak for the person.
+    pub fn from_host(
+        locale_override: Option<&str>,
+        timezone_override: Option<&str>,
+        system: impl FnOnce() -> Option<String>,
+    ) -> Self {
+        Self::from_pairs_and_system(
+            std::env::vars(),
+            locale_override,
+            timezone_override,
+            system,
+            cfg!(windows),
+        )
+    }
+
     pub fn from_env_pairs(
         pairs: impl IntoIterator<Item = (impl AsRef<str>, impl AsRef<str>)>,
     ) -> Self {
@@ -56,6 +79,16 @@ impl HostLocale {
         pairs: impl IntoIterator<Item = (impl AsRef<str>, impl AsRef<str>)>,
         locale_override: Option<&str>,
         timezone_override: Option<&str>,
+    ) -> Self {
+        Self::from_pairs_and_system(pairs, locale_override, timezone_override, || None, false)
+    }
+
+    fn from_pairs_and_system(
+        pairs: impl IntoIterator<Item = (impl AsRef<str>, impl AsRef<str>)>,
+        locale_override: Option<&str>,
+        timezone_override: Option<&str>,
+        system: impl FnOnce() -> Option<String>,
+        system_first: bool,
     ) -> Self {
         let mut lc_all = None;
         let mut lang = None;
@@ -89,37 +122,46 @@ impl HostLocale {
         let language_first = language
             .as_deref()
             .and_then(|value| value.split(':').find(|part| !part.trim().is_empty()));
-        let locale_raw = lc_all
-            .as_deref()
-            .filter(|value| !value.trim().is_empty())
-            .or(lang.as_deref().filter(|value| !value.trim().is_empty()))
-            .or(lc_time.as_deref().filter(|value| !value.trim().is_empty()))
-            .or(lc_numeric
-                .as_deref()
-                .filter(|value| !value.trim().is_empty()))
-            .or(lc_monetary
-                .as_deref()
-                .filter(|value| !value.trim().is_empty()))
-            .or(lc_ctype.as_deref().filter(|value| !value.trim().is_empty()))
-            .or(lc_collate
-                .as_deref()
-                .filter(|value| !value.trim().is_empty()))
-            .or(lc_messages
-                .as_deref()
-                .filter(|value| !value.trim().is_empty()))
-            .or(language_first)
-            .or(apple_locale
-                .as_deref()
-                .filter(|value| !value.trim().is_empty()));
+        // A variable that names no language is not an answer: a Mac's
+        // Terminal sets LC_CTYPE=UTF-8 alone for a person whose language and
+        // region have no POSIX name, and apps were told the language "utf-8".
+        // `C` is an answer only from the two that set everything.
+        let from_env = || {
+            [(&lc_all, true), (&lang, true)]
+                .into_iter()
+                .chain(
+                    [
+                        &lc_time,
+                        &lc_numeric,
+                        &lc_monetary,
+                        &lc_ctype,
+                        &lc_collate,
+                        &lc_messages,
+                    ]
+                    .map(|value| (value, false)),
+                )
+                .filter_map(|(value, sets_all)| value.as_deref().map(|v| (v, sets_all)))
+                .chain(language_first.map(|value| (value, false)))
+                .chain(apple_locale.as_deref().map(|value| (value, false)))
+                .find(|(value, sets_all)| {
+                    names_a_language(value) || (*sets_all && is_posix_locale(value))
+                })
+                .map(|(value, _)| value.to_string())
+        };
+        let from_system = || system().filter(|value| names_a_language(value));
+        let locale_raw = match locale_override {
+            Some(value) => Some(value.to_string()),
+            None if system_first => from_system().or_else(from_env),
+            None => from_env().or_else(from_system),
+        };
         let timezone_raw = timezone_override
             .map(str::to_string)
             .or(timezone)
             .or_else(system_timezone_fallback);
-        let locale_raw = locale_override.or(locale_raw);
 
         Self {
             locale: LocaleId {
-                bcp47: normalize_locale_tag(locale_raw),
+                bcp47: normalize_locale_tag(locale_raw.as_deref()),
             },
             timezone: normalize_timezone(timezone_raw.as_deref()),
         }
@@ -438,20 +480,54 @@ pub fn normalize_locale_tag(raw: Option<&str>) -> String {
         return "en-US".to_string();
     };
 
-    let tag = raw
-        .split('.')
-        .next()
-        .unwrap_or(raw)
-        .split('@')
-        .next()
-        .unwrap_or(raw)
-        .trim();
-
-    if tag.is_empty() || tag == "C" || tag == "POSIX" {
+    if !names_a_language(raw) {
         return "en-US".to_string();
     }
+    canonicalize_locale_tag(bare_locale_tag(raw)).unwrap_or_else(|| "en-US".to_string())
+}
 
-    canonicalize_locale_tag(tag).unwrap_or_else(|| "en-US".to_string())
+/// `de_CH` out of `de_CH.UTF-8@euro`.
+fn bare_locale_tag(raw: &str) -> &str {
+    let end = raw.find(['.', '@']).unwrap_or(raw.len());
+    raw[..end].trim()
+}
+
+/// `C` and `POSIX`: the plain locale, asked for by name.
+fn is_posix_locale(raw: &str) -> bool {
+    matches!(bare_locale_tag(raw), "C" | "POSIX")
+}
+
+/// Whether a locale value says a language, rather than only how text is
+/// encoded (`UTF-8`), the plain locale, or nothing that reads as either.
+fn names_a_language(raw: &str) -> bool {
+    let tag = bare_locale_tag(raw);
+    !is_posix_locale(tag)
+        && !tag.eq_ignore_ascii_case("utf-8")
+        && canonicalize_locale_tag(tag).is_some()
+}
+
+/// The language a `locale.conf` (or Debian's `/etc/default/locale`) sets:
+/// shell-style `LANG=de_CH.UTF-8` lines, read the way the environment is.
+pub fn language_in_locale_conf(text: &str) -> Option<String> {
+    let pairs = text.lines().filter_map(|line| {
+        let line = line.trim();
+        let line = line.strip_prefix("export ").unwrap_or(line);
+        let (key, value) = line.split_once('=')?;
+        (!key.starts_with('#')).then(|| (key.trim(), value.trim().trim_matches(['"', '\''])))
+    });
+    let mut found = None;
+    let locale = HostLocale::from_pairs_and_system(
+        pairs,
+        None,
+        Some("UTC"),
+        || {
+            found = Some(());
+            None
+        },
+        false,
+    );
+    // The system was asked only if no line gave an answer.
+    found.is_none().then(|| locale.current().bcp47)
 }
 
 pub fn normalize_timezone(raw: Option<&str>) -> String {
@@ -1033,6 +1109,61 @@ mod tests {
             ("LC_MESSAGES", "es_ES.UTF-8"),
         ]);
         assert_eq!(locale.current().bcp47, "nl-NL");
+    }
+
+    /// K-1589: with nothing in the environment -- an app opened by a
+    /// double-click -- the person's language is the system's. `LANG` still
+    /// wins where that is the convention, and not on Windows.
+    #[test]
+    fn the_systems_language_answers_when_the_environment_does_not() {
+        let ask = |pairs: &[(&str, &str)], system: Option<&str>, system_first: bool| {
+            HostLocale::from_pairs_and_system(
+                pairs.iter().copied(),
+                None,
+                Some("UTC"),
+                || system.map(str::to_string),
+                system_first,
+            )
+            .current()
+            .bcp47
+        };
+        assert_eq!(ask(&[], Some("de-CH"), false), "de-CH");
+        assert_eq!(ask(&[], Some("zh-Hans-CN"), false), "zh-Hans-CN");
+        assert_eq!(ask(&[], None, false), "en-US");
+        assert_eq!(ask(&[], Some(""), false), "en-US");
+        // An encoding is not a language.
+        assert_eq!(ask(&[("LC_CTYPE", "UTF-8")], Some("en-NL"), false), "en-NL");
+        assert_eq!(ask(&[("LC_CTYPE", "UTF-8")], None, false), "en-US");
+        assert_eq!(
+            ask(&[("LC_CTYPE", "C.UTF-8")], Some("de-CH"), false),
+            "de-CH"
+        );
+        // What the person set wins, the plain locale included.
+        let french = [("LANG", "fr_FR.UTF-8")];
+        assert_eq!(ask(&french, Some("de-CH"), false), "fr-FR");
+        assert_eq!(ask(&[("LC_ALL", "C")], Some("de-CH"), false), "en-US");
+        // On Windows a Git Bash exports LANG; the system speaks first.
+        assert_eq!(ask(&french, Some("de-CH"), true), "de-CH");
+        assert_eq!(ask(&french, None, true), "fr-FR");
+
+        let overridden = HostLocale::from_host(Some("ja-JP"), Some("UTC"), || {
+            panic!("--test-locale answers; the system is not asked")
+        });
+        assert_eq!(overridden.current().bcp47, "ja-JP");
+    }
+
+    #[test]
+    fn a_locale_conf_says_the_computers_language() {
+        let said = |text: &str| language_in_locale_conf(text);
+        assert_eq!(
+            said("# made by setup\nLANG=de_CH.UTF-8\n").as_deref(),
+            Some("de-CH")
+        );
+        assert_eq!(said("LANG=\"pt_BR.UTF-8\"\n").as_deref(), Some("pt-BR"));
+        assert_eq!(said("export LANG='sv_SE'\n").as_deref(), Some("sv-SE"));
+        assert_eq!(said("#LANG=de_CH.UTF-8\n"), None);
+        assert_eq!(said("KEYMAP=de\n"), None);
+        assert_eq!(said(""), None);
     }
 
     // These two exercise timezone_from_localtime_link_target, which is

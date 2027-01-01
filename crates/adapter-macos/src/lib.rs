@@ -1256,7 +1256,19 @@ pub fn discover_locale(
     locale_override: Option<&str>,
     timezone_override: Option<&str>,
 ) -> HostLocale {
-    HostLocale::from_env_with_overrides(locale_override, timezone_override)
+    HostLocale::from_host(locale_override, timezone_override, system_language)
+}
+
+/// The first of the person's languages in System Settings, `en-NL` or
+/// `zh-Hans-CN`. An app opened from Finder has no `LANG` (K-1589).
+fn system_language() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    return objc2::rc::autoreleasepool(|_| {
+        let languages = objc2_foundation::NSLocale::preferredLanguages();
+        languages.firstObject().map(|first| first.to_string())
+    });
+    #[cfg(not(target_os = "macos"))]
+    None
 }
 
 /// Build the macOS host clock surface.

@@ -8,6 +8,9 @@
 //   tz=Europe/Zurich offset=120 local=2026-03-29 03:00:00 weekday=7 day=20541
 //
 // `day` is the local day number an app stores for "done today" and streaks.
+// A second line is the person's language as the host tells it (K-1589):
+//
+//   lang=de-CH
 #![no_std]
 extern crate alloc;
 
@@ -35,8 +38,9 @@ impl Guest for Component {
             now.weekday,
             now.day_number,
         );
+        let lang = format!("lang={}", locale::current().bcp47);
         let out = stdio::stdout();
-        if out.write_line(&line).is_ok() && out.flush().is_ok() {
+        if out.write_line(&line).is_ok() && out.write_line(&lang).is_ok() && out.flush().is_ok() {
             0
         } else {
             20

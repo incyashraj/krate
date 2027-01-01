@@ -4,7 +4,7 @@
 //! `krate-adapter-common`, while Linux-specific host wiring will land here.
 
 use krate_adapter_common::{
-    locale::{DateStyle, HostLocale, LocaleId, NumberStyle},
+    locale::{language_in_locale_conf, DateStyle, HostLocale, LocaleId, NumberStyle},
     time::HostClock,
     ui::{
         DraftUiAdapter, KeyEvent, NativeWindowHandle, PointerEvent, RawPointerSample,
@@ -782,7 +782,22 @@ pub fn discover_locale(
     locale_override: Option<&str>,
     timezone_override: Option<&str>,
 ) -> HostLocale {
-    HostLocale::from_env_with_overrides(locale_override, timezone_override)
+    HostLocale::from_host(locale_override, timezone_override, system_language)
+}
+
+/// The language this computer was set up in. A desktop session exports `LANG`
+/// to what it opens; where none does, it is in the file that session reads it
+/// from: the person's own, then the system's, then Debian's (K-1589).
+fn system_language() -> Option<String> {
+    let own = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".config")))
+        .map(|dir| dir.join("locale.conf"));
+    own.into_iter()
+        .chain(["/etc/locale.conf", "/etc/default/locale"].map(Into::into))
+        .filter_map(|file| std::fs::read_to_string(file).ok())
+        .find_map(|text| language_in_locale_conf(&text))
 }
 
 /// Build the Linux host clock surface.
