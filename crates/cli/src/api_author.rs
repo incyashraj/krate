@@ -56,6 +56,15 @@ const MAX_REPLY_TOKENS: u64 = 16_000;
 /// times what an honest plan needs and a fortieth of that bill.
 const PLAN_REPLY_TOKENS: u64 = 2_000;
 
+/// Room for thinking on top of a reply, for an OpenAI model that thinks.
+///
+/// OpenAI counts a model's thinking against the same ceiling as its answer,
+/// and a reply that spends the whole ceiling thinking comes back empty. Its
+/// reasoning guide asks for at least 25,000 tokens for both; a build gets
+/// 32,000. A plan thinks at the low setting and needs far less.
+const THINKING_TOKENS: u64 = 16_000;
+const PLAN_THINKING_TOKENS: u64 = 8_000;
+
 /// The most one app may cost before the loop stops, in US dollars.
 ///
 /// Rounds alone were never a spending limit, only a proxy for one, and a bad
@@ -113,22 +122,30 @@ const RATE_CARD: &[(&str, &str, f64, f64, f64, f64)] = &[
     // understatement IC-636 records.
     ("sonnet-5", "2026-09-01", 3.00, 15.00, 3.75, 0.30),
     ("sonnet", "2025-05-01", 3.00, 15.00, 3.75, 0.30),
+    // OpenAI's rows were read on its own model pages on the date given.
+    ("gpt-6.3-astra", "2027-01-01", 8.00, 40.00, 10.00, 0.40),
+    ("gpt-6.2-sol", "2027-01-01", 2.00, 10.00, 2.50, 0.10),
+    ("gpt-6.1-terra", "2027-01-01", 1.00, 5.00, 1.25, 0.05),
+    ("gpt-6-luna", "2027-01-01", 0.10, 0.50, 0.125, 0.01),
     ("gpt-4o", "2024-08-01", 2.50, 10.00, 2.50, 1.25),
     ("opus", "2025-05-01", 5.00, 25.00, 6.25, 0.50),
 ];
 
 /// A model's rates, and whether they came from its own row.
 ///
-/// An unknown model gets Opus's prices -- the most expensive of the family --
-/// because guessing low on a model we do not recognise would quietly raise
-/// the ceiling on exactly the runs we understand least. The caller is told it
-/// is a guess, so the evidence can say "priced as unknown" rather than
-/// presenting the guess as the vendor's rate.
+/// An unknown model gets its family's dearest prices -- Opus's, or Astra's for
+/// an OpenAI name -- because guessing low on a model we do not recognise would
+/// quietly raise the ceiling on exactly the runs we understand least. The
+/// caller is told it is a guess, so the evidence can say "priced as unknown"
+/// rather than presenting the guess as the vendor's rate.
 fn prices(model: &str) -> ((f64, f64, f64, f64), bool) {
     for (fragment, _, inp, out, cw, cr) in RATE_CARD {
         if model.contains(fragment) {
             return ((*inp, *out, *cw, *cr), true);
         }
+    }
+    if model.starts_with("gpt-") {
+        return ((8.00, 40.00, 10.00, 0.40), false);
     }
     ((5.00, 25.00, 6.25, 0.50), false)
 }
@@ -204,9 +221,20 @@ impl Spend {
                 usage.get("input_tokens").is_some() || usage.get("output_tokens").is_some()
             }
             ApiVendor::OpenAi => {
-                self.input += n("prompt_tokens");
-                self.output += n("completion_tokens");
-                usage.get("prompt_tokens").is_some() || usage.get("completion_tokens").is_some()
+                // OpenAI's input count includes what the cache read and
+                // wrote; each token is billed at one of the three rates.
+                let detail = |key: &str| {
+                    usage["input_tokens_details"]
+                        .get(key)
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0)
+                };
+                let (read, written) = (detail("cached_tokens"), detail("cache_write_tokens"));
+                self.input += n("input_tokens").saturating_sub(read + written);
+                self.output += n("output_tokens");
+                self.cache_write += written;
+                self.cache_read += read;
+                usage.get("input_tokens").is_some() || usage.get("output_tokens").is_some()
             }
         }
     }
@@ -270,7 +298,10 @@ const MODEL_DEFAULTS: &[(ApiVendor, &str, &str)] = &[
         "claude-opus-5",
         "validated 2026-09-06",
     ),
-    (ApiVendor::OpenAi, "gpt-4o", "validated 2026-09-06"),
+    // OpenAI switches gpt-4o off on 2027-01-14 (K-1628). Sol is the one its
+    // models page gives for everyday coding. Read there, not run: no key was
+    // spent on it.
+    (ApiVendor::OpenAi, "gpt-6.2-sol", "validated 2027-01-01"),
 ];
 
 /// The catalog default for a vendor, before any env override.
@@ -282,27 +313,167 @@ fn default_model(vendor: ApiVendor) -> &'static str {
         .unwrap_or("")
 }
 
-pub(crate) fn model_for(vendor: ApiVendor) -> String {
-    let env = match vendor {
+/// The variable a person names a model with.
+fn model_env(vendor: ApiVendor) -> &'static str {
+    match vendor {
         ApiVendor::Anthropic => "KRATE_ANTHROPIC_MODEL",
         ApiVendor::OpenAi => "KRATE_OPENAI_MODEL",
-    };
-    if let Ok(name) = std::env::var(env) {
-        if !name.trim().is_empty() {
-            return name.trim().to_string();
-        }
     }
-    default_model(vendor).to_string()
 }
 
-/// Is this API error the model itself not existing -- retired, or misspelled?
+/// The model the person named, if they named one.
+fn named_model(vendor: ApiVendor) -> Option<String> {
+    std::env::var(model_env(vendor))
+        .ok()
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+}
+
+/// The model this process moved to when the vendor no longer had the default.
+static MOVED_TO: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub(crate) fn model_for(vendor: ApiVendor) -> String {
+    named_model(vendor)
+        .or_else(|| MOVED_TO.lock().ok().and_then(|moved| moved.clone()))
+        .unwrap_or_else(|| default_model(vendor).to_string())
+}
+
+/// The file the authoring process leaves in the app's folder when it had to
+/// move to another model, so the process that packs the app records the model
+/// that really wrote it.
+const MOVED_FILE: &str = ".krate-model";
+
+/// Leave word of a move for the process that started this one.
+pub(crate) fn leave_moved_model(app_dir: &Path) {
+    if let Some(model) = MOVED_TO.lock().ok().and_then(|moved| moved.clone()) {
+        let _ = write_in_app(&app_dir.join(MOVED_FILE), &model);
+    }
+}
+
+/// Take that word, and the file with it. Only a model's name is believed: the
+/// folder is one an AI writes in.
+pub(crate) fn take_moved_model(app_dir: &Path) {
+    if let Some(said) = moved_model_in(app_dir) {
+        if let Ok(mut moved) = MOVED_TO.lock() {
+            *moved = Some(said);
+        }
+    }
+}
+
+fn moved_model_in(app_dir: &Path) -> Option<String> {
+    let path = app_dir.join(MOVED_FILE);
+    let said = read_in_app(&path).unwrap_or_default();
+    let _ = std::fs::remove_file(&path);
+    [ApiVendor::Anthropic, ApiVendor::OpenAi]
+        .iter()
+        .any(|vendor| coding_rank(*vendor, &said).is_some())
+        .then_some(said)
+}
+
+/// Is this API error the model itself not existing -- retired, misspelled, or
+/// not open to this key?
 ///
-/// A 404 from either vendor's messages endpoint means the model, not the
-/// route: the URL is fixed and correct. A 400 whose body names the model is
-/// the other spelling of the same fact (Anthropic uses it for some invalid
-/// model strings).
+/// A 404 from either vendor's endpoint means the model, not the route: the
+/// URL is fixed and correct. OpenAI also answers 403 with the code
+/// `model_not_found`. A 400 that names the model AND says it is not there is
+/// the other spelling of the same fact; a 400 that only names it is about
+/// something else we sent ("tools are not supported for gpt-..."), and
+/// blaming the model for that hides the real fault.
 fn looks_like_unknown_model(code: u16, detail: &str, model: &str) -> bool {
-    code == 404 || (code == 400 && detail.contains(model))
+    if code == 404 || detail.contains("model_not_found") {
+        return true;
+    }
+    code == 400
+        && detail.contains(model)
+        && [
+            "not a valid model",
+            "does not exist",
+            "not found",
+            "deprecated",
+            "retired",
+            "shut down",
+        ]
+        .iter()
+        .any(|sign| detail.contains(sign))
+}
+
+/// How well a model suits writing an app: lower is better, and `None` is a
+/// model that does something else, or one this file does not know.
+///
+/// The name carries the kind and the version: `gpt-6.2-sol`,
+/// `claude-opus-5-6`, `claude-opus-4-5-20251101`. The kind comes first,
+/// because it also sets the price -- a person whose default is gone is not
+/// moved to a model four times dearer while a nearer one is there -- and the
+/// newest of a kind wins.
+fn coding_rank(vendor: ApiVendor, id: &str) -> Option<(usize, std::cmp::Reverse<(u32, u32)>)> {
+    let number = |text: &str| text.parse::<u32>().ok().filter(|n| *n < 1_000);
+    let (kind, version) = match vendor {
+        ApiVendor::OpenAi => {
+            let (version, kind) = id.strip_prefix("gpt-")?.split_once('-')?;
+            let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
+            (kind, (number(major)?, number(minor)?))
+        }
+        ApiVendor::Anthropic => {
+            let mut parts = id.strip_prefix("claude-")?.split('-');
+            let kind = parts.next()?;
+            let major = number(parts.next()?)?;
+            let minor = parts.next().and_then(number).unwrap_or(0);
+            (kind, (major, minor))
+        }
+    };
+    let kinds: &[&str] = match vendor {
+        ApiVendor::OpenAi => &["sol", "terra", "astra", "luna"],
+        ApiVendor::Anthropic => &["opus", "sonnet", "haiku"],
+    };
+    let place = kinds.iter().position(|k| *k == kind)?;
+    Some((place, std::cmp::Reverse(version)))
+}
+
+/// The best model for writing an app in a vendor's own list, leaving out the
+/// ones already refused and the ones past their last day.
+fn best_listed(
+    vendor: ApiVendor,
+    list: &serde_json::Value,
+    refused: &[String],
+    today: &str,
+) -> Option<String> {
+    list["data"]
+        .as_array()?
+        .iter()
+        // OpenAI says when a model ends: "2027-01-14", or null.
+        .filter(|m| m["shutdown_date"].as_str().is_none_or(|last| last > today))
+        .filter_map(|m| m["id"].as_str())
+        .filter(|id| !refused.iter().any(|r| r == id))
+        .filter_map(|id| coding_rank(vendor, id).map(|rank| (rank, id)))
+        .min()
+        .map(|(_, id)| id.to_string())
+}
+
+/// Whether an OpenAI model thinks before it answers, which decides what it may
+/// be sent: an older one refuses the settings for it.
+fn openai_thinks(model: &str) -> bool {
+    let major = |rest: &str| {
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        digits.parse::<u32>().ok()
+    };
+    match model.strip_prefix("gpt-") {
+        Some(rest) => major(rest).is_some_and(|n| n >= 5),
+        None => model.strip_prefix('o').and_then(major).is_some(),
+    }
+}
+
+/// The ceiling sent for one reply, thinking included. The budget guard
+/// reserves this same number.
+fn reply_ceiling(vendor: ApiVendor, model: &str, reply: u64) -> u64 {
+    if vendor != ApiVendor::OpenAi || !openai_thinks(model) {
+        return reply;
+    }
+    reply
+        + if reply <= PLAN_REPLY_TOKENS {
+            PLAN_THINKING_TOKENS
+        } else {
+            THINKING_TOKENS
+        }
 }
 
 /// Did this batch of tool calls end in a state the check has verified?
@@ -670,7 +841,8 @@ fn tool_schema(vendor: ApiVendor) -> serde_json::Value {
     ]);
     match vendor {
         ApiVendor::Anthropic => tools,
-        // OpenAI wraps each tool and calls the schema `parameters`.
+        // OpenAI calls the schema `parameters`. `strict` is said out loud:
+        // left out, OpenAI tries to rewrite the schema into its strict form.
         ApiVendor::OpenAi => serde_json::Value::Array(
             tools
                 .as_array()
@@ -679,11 +851,10 @@ fn tool_schema(vendor: ApiVendor) -> serde_json::Value {
                 .map(|t| {
                     serde_json::json!({
                         "type": "function",
-                        "function": {
-                            "name": t["name"],
-                            "description": t["description"],
-                            "parameters": t["input_schema"],
-                        }
+                        "name": t["name"],
+                        "description": t["description"],
+                        "parameters": t["input_schema"],
+                        "strict": false,
                     })
                 })
                 .collect(),
@@ -705,19 +876,12 @@ fn tool_schema(vendor: ApiVendor) -> serde_json::Value {
 pub fn ask_once(vendor: ApiVendor, prompt: &str) -> Result<String> {
     let (key, _source) = api_key::load(vendor)
         .ok_or_else(|| anyhow::anyhow!("no {} API key is set", vendor.label()))?;
-    let model = model_for(vendor);
+    let mut api = Api::new(vendor, key);
     let messages = vec![serde_json::json!({"role": "user", "content": prompt})];
     // A short answer and no tools: the plan never calls one, and the schema
     // alone is input paid for on every plan (K-862).
-    let reply = call_api_with(
-        vendor,
-        &key,
-        &model,
-        &messages,
-        "",
-        PLAN_REPLY_TOKENS,
-        false,
-    )?;
+    let reply = api.call_with(&messages, "", PLAN_REPLY_TOKENS, false)?;
+    let model = api.model;
     // Priced like a build, on the same `krate-spend:` line, so the build
     // service can hold planning to a daily ceiling and a person on their own
     // key can see what a plan cost. A reply with no usage block is still
@@ -787,21 +951,30 @@ fn request_body(
             body
         }
         ApiVendor::OpenAi => {
-            // OpenAI carries the system prompt as the first message.
-            let mut full = Vec::new();
-            if !system.is_empty() {
-                full.push(serde_json::json!({"role": "system", "content": system}));
-            }
-            full.extend_from_slice(messages);
+            // The Responses API, not Chat Completions: from GPT-5.4 on, Chat
+            // Completions refuses tools unless thinking is off, and the
+            // default model refuses to have it off (K-1628).
             let mut body = serde_json::json!({
                 "model": model,
-                "messages": full,
+                "input": messages,
+                "max_output_tokens": reply_ceiling(vendor, model, max_tokens),
+                // OpenAI keeps every response unless told not to. The whole
+                // conversation is sent each round, so nothing needs keeping.
+                "store": false,
             });
+            if !system.is_empty() {
+                body["instructions"] = serde_json::json!(system);
+            }
+            if openai_thinks(model) {
+                // With nothing kept at OpenAI, the thinking behind a tool
+                // call travels with the conversation, encrypted.
+                body["include"] = serde_json::json!(["reasoning.encrypted_content"]);
+                if !with_tools {
+                    body["reasoning"] = serde_json::json!({ "effort": "low" });
+                }
+            }
             if with_tools {
                 body["tools"] = tool_schema(vendor);
-            } else {
-                // The build loop never capped OpenAI replies; a plan does.
-                body["max_completion_tokens"] = serde_json::json!(max_tokens);
             }
             body
         }
@@ -852,101 +1025,206 @@ fn cached_tail(messages: &[serde_json::Value]) -> Vec<serde_json::Value> {
     out
 }
 
-/// One HTTP round trip to the vendor, as the build loop makes it: the full
-/// reply allowance and the tool schema.
-fn call_api(
-    vendor: ApiVendor,
-    key: &str,
-    model: &str,
-    messages: &[serde_json::Value],
-    system: &str,
-) -> Result<serde_json::Value> {
-    call_api_with(vendor, key, model, messages, system, MAX_REPLY_TOKENS, true)
+/// Why a call failed: the model is not there, which another model may fix, or
+/// anything else, which is the answer.
+enum CallError {
+    NoSuchModel,
+    Other(anyhow::Error),
 }
 
-/// One HTTP round trip to the vendor, with the reply allowance and tools
-/// chosen by the caller.
-fn call_api_with(
+/// A vendor's API, the key for it, and the model in use.
+struct Api {
     vendor: ApiVendor,
-    key: &str,
-    model: &str,
-    messages: &[serde_json::Value],
-    system: &str,
-    max_tokens: u64,
-    with_tools: bool,
-) -> Result<serde_json::Value> {
-    let body = request_body(vendor, model, messages, system, max_tokens, with_tools);
-    let (url, auth_header, auth_value) = match vendor {
-        ApiVendor::Anthropic => (
-            "https://api.anthropic.com/v1/messages",
-            "x-api-key",
-            key.to_string(),
-        ),
-        ApiVendor::OpenAi => (
-            "https://api.openai.com/v1/chat/completions",
-            "Authorization",
-            format!("Bearer {key}"),
-        ),
-    };
+    key: String,
+    base: String,
+    model: String,
+    /// The person named the model, so it is theirs to change.
+    named: bool,
+}
 
-    let mut request = krate_http::post(url)
-        .set("Content-Type", "application/json")
-        .set(auth_header, &auth_value);
-    if vendor == ApiVendor::Anthropic {
-        request = request.set("anthropic-version", "2023-06-01");
+impl Api {
+    fn new(vendor: ApiVendor, key: String) -> Self {
+        let base = match vendor {
+            ApiVendor::Anthropic => "https://api.anthropic.com",
+            ApiVendor::OpenAi => "https://api.openai.com",
+        };
+        // A debug build's tests talk to a server of their own on this
+        // computer. A release build never reads this: a key goes to its
+        // vendor and nowhere else.
+        let base = std::env::var("KRATE_TEST_AI_URL")
+            .ok()
+            .filter(|url| cfg!(debug_assertions) && url.starts_with("http://127.0.0.1:"))
+            .unwrap_or_else(|| base.to_string());
+        Api {
+            vendor,
+            key,
+            base,
+            model: model_for(vendor),
+            named: named_model(vendor).is_some(),
+        }
     }
 
-    // ureq is built here without its json feature, so the body is serialized
-    // and the reply parsed with serde_json directly.
-    let payload = serde_json::to_string(&body).context("could not encode the request")?;
-    match request.send_string(&payload) {
-        Ok(response) => {
-            let text = response
-                .into_string()
-                .context("could not read the model's reply")?;
-            serde_json::from_str::<serde_json::Value>(&text)
-                .context("the model's reply was not JSON")
-        }
-        Err(ureq::Error::Status(code, response)) => {
-            let detail = response
-                .into_string()
-                .unwrap_or_else(|_| "no detail".to_string());
-            // 401 is nearly always a bad or expired key, and saying so beats
-            // handing back a raw API error body.
-            if code == 401 || code == 403 {
-                anyhow::bail!(
-                    "{} rejected the API key. Check it in Settings, or set {}.",
-                    vendor.label(),
-                    vendor.env_var()
-                );
-            }
-            if code == 429 {
-                anyhow::bail!("{} is rate limiting this key right now.", vendor.label());
-            }
-            // A model that no longer exists -- retired, or misspelled in the
-            // env var -- comes back as a 404 (or a 400 naming the model), and
-            // the raw body reads like the request was malformed. This exact
-            // failure shipped: the old default model was retired on
-            // 2026-06-15 and every run without the env var died here with an
-            // unexplained JSON blob (IC-762). Say what happened and what to
-            // do. Never substitute a different model silently: which model
-            // wrote an app is part of the app's evidence.
-            let model = model_for(vendor);
-            if looks_like_unknown_model(code, &detail, &model) {
-                anyhow::bail!(
-                    "{} does not serve the model `{model}` (it may have been \
-                     retired). Set {} to a current model and try again, or \
-                     update Krate for a newer default.",
-                    vendor.label(),
-                    match vendor {
-                        ApiVendor::Anthropic => "KRATE_ANTHROPIC_MODEL",
-                        ApiVendor::OpenAi => "KRATE_OPENAI_MODEL",
+    /// One round trip as the build loop makes it: the full reply allowance
+    /// and the tool schema.
+    fn call(&mut self, messages: &[serde_json::Value], system: &str) -> Result<serde_json::Value> {
+        self.call_with(messages, system, MAX_REPLY_TOKENS, true)
+    }
+
+    /// One round trip, with the reply allowance and tools chosen by the
+    /// caller. When the vendor no longer has our default model, it is asked
+    /// which models it has and the call goes to the nearest one, said out
+    /// loud. A model the person named is never swapped for another.
+    fn call_with(
+        &mut self,
+        messages: &[serde_json::Value],
+        system: &str,
+        max_tokens: u64,
+        with_tools: bool,
+    ) -> Result<serde_json::Value> {
+        let mut refused = Vec::new();
+        loop {
+            let body = request_body(
+                self.vendor,
+                &self.model,
+                messages,
+                system,
+                max_tokens,
+                with_tools,
+            );
+            match self.post(&body) {
+                Ok(reply) => return Ok(reply),
+                Err(CallError::Other(err)) => return Err(err),
+                Err(CallError::NoSuchModel) => {
+                    refused.push(self.model.clone());
+                    let other = self.best_model(&refused);
+                    // A list can name models this key may not use, so three
+                    // refusals is enough asking.
+                    let Some(other) = other.clone().filter(|_| !self.named && refused.len() < 3)
+                    else {
+                        return Err(self.no_such_model(&refused[0], other.as_deref()));
+                    };
+                    let said = format!(
+                        "{} no longer has {}, so this uses {other}",
+                        self.vendor.label(),
+                        self.model
+                    );
+                    if !crate::report_progress_note(&said) {
+                        eprintln!("note: {said}");
                     }
-                );
+                    if let Ok(mut moved) = MOVED_TO.lock() {
+                        *moved = Some(other.clone());
+                    }
+                    self.model = other;
+                }
             }
-            anyhow::bail!("{} returned {code}: {detail}", vendor.label())
         }
-        Err(err) => Err(anyhow::anyhow!("could not reach {}: {err}", vendor.label())),
+    }
+
+    /// What to say when the model is not there and we do not move on.
+    fn no_such_model(&self, model: &str, other: Option<&str>) -> anyhow::Error {
+        let (label, env) = (self.vendor.label(), model_env(self.vendor));
+        let fix = match other {
+            Some(other) if self.named => {
+                format!("Set {env}={other}, or remove {env} and Krate picks one.")
+            }
+            Some(other) => format!("Set {env}={other} and try again."),
+            None => format!(
+                "Set {env} to a model your {label} account has and try again, or update Krate."
+            ),
+        };
+        anyhow::anyhow!(
+            "{label} does not serve the model `{model}` (it may have been retired). {fix}"
+        )
+    }
+
+    /// The best model the vendor says it has, or `None` when it will not say.
+    fn best_model(&self, refused: &[String]) -> Option<String> {
+        let list = self
+            .authorized(krate_http::get(&format!("{}/v1/models", self.base)))
+            .timeout(std::time::Duration::from_secs(30));
+        let list = match self.vendor {
+            ApiVendor::Anthropic => list.query("limit", "1000"),
+            ApiVendor::OpenAi => list,
+        };
+        let text = list.call().ok()?.into_string().ok()?;
+        let list = serde_json::from_str(&text).ok()?;
+        let today = crate::current_date_string();
+        best_listed(self.vendor, &list, refused, &today)
+    }
+
+    fn authorized(&self, request: ureq::Request) -> ureq::Request {
+        match self.vendor {
+            ApiVendor::Anthropic => request
+                .set("x-api-key", &self.key)
+                .set("anthropic-version", "2023-06-01"),
+            ApiVendor::OpenAi => request.set("Authorization", &format!("Bearer {}", self.key)),
+        }
+    }
+
+    fn post(&self, body: &serde_json::Value) -> Result<serde_json::Value, CallError> {
+        let vendor = self.vendor;
+        let path = match vendor {
+            ApiVendor::Anthropic => "v1/messages",
+            ApiVendor::OpenAi => "v1/responses",
+        };
+        let request = self
+            .authorized(krate_http::post(&format!("{}/{path}", self.base)))
+            .set("Content-Type", "application/json");
+        // ureq is built here without its json feature, so the body is
+        // serialized and the reply parsed with serde_json directly.
+        let payload = serde_json::to_string(body)
+            .context("could not encode the request")
+            .map_err(CallError::Other)?;
+        let other = |message: String| Err(CallError::Other(anyhow::anyhow!(message)));
+        match request.send_string(&payload) {
+            Ok(response) => {
+                let reply = response
+                    .into_string()
+                    .context("could not read the model's reply")
+                    .and_then(|text| {
+                        serde_json::from_str::<serde_json::Value>(&text)
+                            .context("the model's reply was not JSON")
+                    })
+                    .map_err(CallError::Other)?;
+                // OpenAI can answer 200 and say inside that it failed.
+                if vendor == ApiVendor::OpenAi && reply["status"] == "failed" {
+                    let why = reply["error"]["message"].as_str().unwrap_or("no detail");
+                    return other(format!("{} returned an error: {why}", vendor.label()));
+                }
+                Ok(reply)
+            }
+            Err(ureq::Error::Status(code, response)) => {
+                let detail = response
+                    .into_string()
+                    .unwrap_or_else(|_| "no detail".to_string());
+                // Asked first: OpenAI answers 403 for a model a key may not
+                // use, and "rejected the API key" would send the person to
+                // the wrong place. The old default here was retired on
+                // 2026-06-15 and every run died with an unexplained JSON
+                // blob (IC-762), so a missing model is its own answer.
+                let model = body["model"].as_str().unwrap_or_default();
+                if looks_like_unknown_model(code, &detail, model) {
+                    return Err(CallError::NoSuchModel);
+                }
+                // 401 is nearly always a bad or expired key, and saying so
+                // beats handing back a raw API error body.
+                if code == 401 || code == 403 {
+                    return other(format!(
+                        "{} rejected the API key. Check it in Settings, or set {}.",
+                        vendor.label(),
+                        vendor.env_var()
+                    ));
+                }
+                if code == 429 {
+                    return other(format!(
+                        "{} is rate limiting this key right now.",
+                        vendor.label()
+                    ));
+                }
+                other(format!("{} returned {code}: {detail}", vendor.label()))
+            }
+            Err(err) => other(format!("could not reach {}: {err}", vendor.label())),
+        }
     }
 }
 
@@ -973,18 +1251,31 @@ fn parse_reply(vendor: ApiVendor, reply: &serde_json::Value) -> (String, Vec<Too
             }
         }
         ApiVendor::OpenAi => {
-            let choice = &reply["choices"][0];
-            stop = choice["finish_reason"].as_str().unwrap_or("").to_string();
-            text.push_str(choice["message"]["content"].as_str().unwrap_or(""));
-            if let Some(tool_calls) = choice["message"]["tool_calls"].as_array() {
-                for call in tool_calls {
-                    // OpenAI sends arguments as a JSON *string*.
-                    let raw = call["function"]["arguments"].as_str().unwrap_or("{}");
-                    calls.push(ToolCall {
-                        id: call["id"].as_str().unwrap_or("").to_string(),
-                        name: call["function"]["name"].as_str().unwrap_or("").to_string(),
-                        input: serde_json::from_str(raw).unwrap_or(serde_json::json!({})),
-                    });
+            // A reply cut off at the ceiling says so in `incomplete_details`.
+            // Given the name Anthropic uses, so the loop handles one word.
+            stop = match reply["incomplete_details"]["reason"].as_str() {
+                Some("max_output_tokens") => "max_tokens".to_string(),
+                Some(other) => other.to_string(),
+                None => reply["status"].as_str().unwrap_or("").to_string(),
+            };
+            for item in reply["output"].as_array().into_iter().flatten() {
+                match item["type"].as_str() {
+                    Some("message") => {
+                        for part in item["content"].as_array().into_iter().flatten() {
+                            let said = part["text"].as_str().or(part["refusal"].as_str());
+                            text.push_str(said.unwrap_or(""));
+                        }
+                    }
+                    Some("function_call") => {
+                        // OpenAI sends arguments as a JSON *string*.
+                        let raw = item["arguments"].as_str().unwrap_or("{}");
+                        calls.push(ToolCall {
+                            id: item["call_id"].as_str().unwrap_or("").to_string(),
+                            name: item["name"].as_str().unwrap_or("").to_string(),
+                            input: serde_json::from_str(raw).unwrap_or(serde_json::json!({})),
+                        });
+                    }
+                    _ => {}
                 }
             }
         }
@@ -1004,20 +1295,26 @@ pub fn run(vendor: ApiVendor, app_dir: &str, request: &str) -> Result<u8> {
             vendor.env_var()
         )
     })?;
-    let model = model_for(vendor);
-    crate::report_progress_note(&format!("using {} ({})", model, source.describe()));
+    let api = Api::new(vendor, key);
+    crate::report_progress_note(&format!("using {} ({})", api.model, source.describe()));
 
     let krate_bin = std::env::current_exe()
         .ok()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|| "krate".to_string());
+    author_with(api, &krate_bin, app_dir, request)
+}
+
+/// The loop itself, with the API and the `krate` that checks the app given.
+fn author_with(mut api: Api, krate_bin: &str, app_dir: &str, request: &str) -> Result<u8> {
+    let vendor = api.vendor;
     let app_path = PathBuf::from(app_dir);
 
     // The same authoring prompt every CLI provider gets, so an app built
     // through the API is built to the same instructions as one built through
     // claude or codex. Inlined, because this path has no file-reading agent
     // to go and fetch the pack itself.
-    let system = crate::claude_author_prompt_with(app_dir, request, &krate_bin, true);
+    let system = crate::claude_author_prompt_with(app_dir, request, krate_bin, true);
 
     let mut messages: Vec<serde_json::Value> = vec![serde_json::json!({
         "role": "user",
@@ -1047,8 +1344,12 @@ pub fn run(vendor: ApiVendor, app_dir: &str, request: &str) -> Result<u8> {
             .map(|body| body.len())
             .unwrap_or(0)
             + system.len();
-        let worst = spend.worst_next_call(&model, request_bytes, MAX_REPLY_TOKENS);
-        let so_far = spend.dollars(&model);
+        let worst = spend.worst_next_call(
+            &api.model,
+            request_bytes,
+            reply_ceiling(vendor, &api.model, MAX_REPLY_TOKENS),
+        );
+        let so_far = spend.dollars(&api.model);
         if so_far + worst > budget {
             anyhow::bail!(
                 "the next round could cost up to ${worst:.2} on top of the \
@@ -1058,7 +1359,8 @@ pub fn run(vendor: ApiVendor, app_dir: &str, request: &str) -> Result<u8> {
             );
         }
 
-        let reply = call_api(vendor, &key, &model, &messages, &system)?;
+        let reply = api.call(&messages, &system)?;
+        let model = api.model.clone();
         if !spend.add(vendor, &reply) {
             // A reply with no usage numbers cannot be priced, and pricing is
             // the only guard on the money. Stop before the next call rather
@@ -1124,7 +1426,7 @@ pub fn run(vendor: ApiVendor, app_dir: &str, request: &str) -> Result<u8> {
             // check-app rather than the model's word.
             let verdict = run_tool(
                 &app_path,
-                &krate_bin,
+                krate_bin,
                 &ToolCall {
                     id: String::new(),
                     name: "check_app".to_string(),
@@ -1146,7 +1448,14 @@ pub fn run(vendor: ApiVendor, app_dir: &str, request: &str) -> Result<u8> {
             if round + 1 >= MAX_ROUNDS {
                 anyhow::bail!("the model stopped before the app passed check-app");
             }
-            messages.push(serde_json::json!({"role": "assistant", "content": text}));
+            match vendor {
+                ApiVendor::Anthropic => {
+                    messages.push(serde_json::json!({"role": "assistant", "content": text}));
+                }
+                ApiVendor::OpenAi => {
+                    messages.extend(reply["output"].as_array().cloned().unwrap_or_default());
+                }
+            }
             messages.push(serde_json::json!({
                 "role": "user",
                 "content": format!("Not finished. {verdict}\n\nKeep going."),
@@ -1163,14 +1472,16 @@ pub fn run(vendor: ApiVendor, app_dir: &str, request: &str) -> Result<u8> {
                 }));
             }
             ApiVendor::OpenAi => {
-                messages.push(reply["choices"][0]["message"].clone());
+                // Every item as it came, the thinking included: OpenAI
+                // wants the thinking behind a tool call back with its result.
+                messages.extend(reply["output"].as_array().cloned().unwrap_or_default());
             }
         }
 
         let mut results = Vec::new();
         let mut events = Vec::new();
         for call in &calls {
-            let output = run_tool(&app_path, &krate_bin, call);
+            let output = run_tool(&app_path, krate_bin, call);
             events.push((
                 call.name.clone(),
                 call.name == "check_app" && output.starts_with("check-app PASSED"),
@@ -1215,9 +1526,9 @@ pub fn run(vendor: ApiVendor, app_dir: &str, request: &str) -> Result<u8> {
             ApiVendor::OpenAi => {
                 for (id, out) in &results {
                     messages.push(serde_json::json!({
-                        "role": "tool",
-                        "tool_call_id": id,
-                        "content": out,
+                        "type": "function_call_output",
+                        "call_id": id,
+                        "output": out,
                     }));
                 }
             }
@@ -1358,7 +1669,7 @@ mod tests {
             );
             let cap = plan
                 .get("max_tokens")
-                .or_else(|| plan.get("max_completion_tokens"))
+                .or_else(|| plan.get("max_output_tokens"))
                 .and_then(|v| v.as_u64());
             assert_eq!(cap, Some(PLAN_REPLY_TOKENS), "{vendor:?}: capped");
             assert!(
@@ -1579,6 +1890,11 @@ mod tests {
             );
         }
         assert_eq!(default_model(ApiVendor::Anthropic), "claude-opus-5");
+        // OpenAI switches gpt-4o off on 2027-01-14 (K-1628).
+        assert_eq!(default_model(ApiVendor::OpenAi), "gpt-6.2-sol");
+        let (rates, known) = prices(default_model(ApiVendor::OpenAi));
+        assert!(known, "OpenAI's default has its own rate-card row");
+        assert_eq!(rates, (2.00, 10.00, 2.50, 0.10));
         // The default is priced from its own rate-card row, not through the
         // unknown-model fallback: a default whose price is a guess would mean
         // the budget ceiling runs on guessed numbers for every ordinary run.
@@ -1601,6 +1917,20 @@ mod tests {
             400,
             r#"{"error":{"message":"model: claude-opus-5 is not a valid model"}}"#,
             "claude-opus-5"
+        ));
+        // OpenAI's own words for it, and its 403 for a key without access.
+        assert!(looks_like_unknown_model(
+            403,
+            r#"{"error":{"code":"model_not_found","message":"no access"}}"#,
+            "gpt-6.2-sol"
+        ));
+        assert!(!looks_like_unknown_model(403, "bad key", "gpt-6.2-sol"));
+        // A 400 that names the model but blames a setting is ours to see.
+        assert!(!looks_like_unknown_model(
+            400,
+            "Function tools with reasoning_effort are not supported for gpt-6.2-sol in \
+             /v1/chat/completions.",
+            "gpt-6.2-sol"
         ));
         // A 400 about something else entirely is not a retirement.
         assert!(!looks_like_unknown_model(
@@ -1650,6 +1980,150 @@ mod tests {
         assert!(!batch_ends_verified(&[]));
     }
 
+    /// K-1628: the request for OpenAI's default model holds only what its
+    /// documentation says that model takes, and the ceiling has room for the
+    /// thinking that counts against it. An older model is not sent the
+    /// settings it refuses.
+    #[test]
+    fn openai_is_sent_what_the_model_takes() {
+        let messages = vec![serde_json::json!({"role": "user", "content": "a timer"})];
+        let model = default_model(ApiVendor::OpenAi);
+        let build = request_body(
+            ApiVendor::OpenAi,
+            model,
+            &messages,
+            "pack",
+            MAX_REPLY_TOKENS,
+            true,
+        );
+        assert_eq!(build["instructions"], "pack");
+        assert_eq!(build["store"], false, "OpenAI keeps nothing");
+        assert!(build["max_output_tokens"].as_u64().unwrap() >= 25_000);
+        assert_eq!(build["include"][0], "reasoning.encrypted_content");
+        for old in [
+            "messages",
+            "max_tokens",
+            "max_completion_tokens",
+            "temperature",
+        ] {
+            assert!(build.get(old).is_none(), "{old} is not for this model");
+        }
+        let plan = request_body(
+            ApiVendor::OpenAi,
+            model,
+            &messages,
+            "",
+            PLAN_REPLY_TOKENS,
+            false,
+        );
+        assert_eq!(plan["reasoning"]["effort"], "low");
+        assert!(plan["max_output_tokens"].as_u64().unwrap() > PLAN_REPLY_TOKENS);
+
+        let older = request_body(
+            ApiVendor::OpenAi,
+            "gpt-4o",
+            &messages,
+            "",
+            PLAN_REPLY_TOKENS,
+            false,
+        );
+        assert!(older.get("reasoning").is_none() && older.get("include").is_none());
+        assert_eq!(older["max_output_tokens"], PLAN_REPLY_TOKENS);
+        for (name, thinks) in [
+            ("gpt-5.4", true),
+            ("gpt-6-luna", true),
+            ("o4-mini", true),
+            ("gpt-4.1-mini", false),
+            ("omni", false),
+        ] {
+            assert_eq!(openai_thinks(name), thinks, "{name}");
+        }
+    }
+
+    /// K-1628: from a vendor's own list, the newest model of the kind that
+    /// suits writing an app -- never one that does something else, one past
+    /// its last day, or one that already said no.
+    #[test]
+    fn the_best_listed_model_is_one_that_writes_apps() {
+        let list = serde_json::json!({"data": [
+            {"id": "gpt-realtime-2.1", "shutdown_date": null},
+            {"id": "gpt-6.3-astra", "shutdown_date": null},
+            {"id": "gpt-5.6-sol", "shutdown_date": null},
+            {"id": "gpt-6.4-sol", "shutdown_date": "2028-03-01"},
+            {"id": "gpt-6.10-terra", "shutdown_date": null},
+            {"id": "gpt-7-sol", "shutdown_date": "2028-01-31"},
+            {"id": "gpt-6-luna"},
+            {"id": "text-embedding-3-large"}
+        ]});
+        let best = |refused: &[&str]| {
+            let refused: Vec<String> = refused.iter().map(|r| r.to_string()).collect();
+            best_listed(ApiVendor::OpenAi, &list, &refused, "2028-02-01")
+        };
+        assert_eq!(best(&[]).as_deref(), Some("gpt-6.4-sol"));
+        assert_eq!(best(&["gpt-6.4-sol"]).as_deref(), Some("gpt-5.6-sol"));
+        assert_eq!(
+            best(&["gpt-6.4-sol", "gpt-5.6-sol"]).as_deref(),
+            Some("gpt-6.10-terra")
+        );
+        let claude = serde_json::json!({"data": [
+            {"id": "claude-haiku-5-5"}, {"id": "claude-opus-4-5-20251101"},
+            {"id": "claude-opus-5-5"}, {"id": "claude-opus-5"}, {"id": "claude-sonnet-5-6"}
+        ]});
+        assert_eq!(
+            best_listed(ApiVendor::Anthropic, &claude, &[], "2028-02-01").as_deref(),
+            Some("claude-opus-5-5")
+        );
+        let none = serde_json::json!({"data": [{"id": "whisper-1"}]});
+        assert_eq!(
+            best_listed(ApiVendor::OpenAi, &none, &[], "2028-02-01"),
+            None
+        );
+    }
+
+    /// The word a moved build leaves is a model's name or nothing, is read
+    /// once, and is not read through a link.
+    #[test]
+    fn only_a_models_name_is_taken_from_the_apps_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join(MOVED_FILE);
+        std::fs::write(&note, "gpt-6.1-terra").unwrap();
+        assert_eq!(moved_model_in(dir.path()).as_deref(), Some("gpt-6.1-terra"));
+        assert!(!note.exists());
+        assert_eq!(moved_model_in(dir.path()), None);
+        std::fs::write(&note, "sk-something-private").unwrap();
+        assert_eq!(moved_model_in(dir.path()), None);
+        #[cfg(unix)]
+        {
+            let real = dir.path().join("elsewhere");
+            std::fs::write(&real, "gpt-6.1-terra").unwrap();
+            std::os::unix::fs::symlink(&real, &note).unwrap();
+            assert_eq!(moved_model_in(dir.path()), None);
+        }
+    }
+
+    /// OpenAI's input count includes the cached tokens, which cost a
+    /// twentieth: each token is counted once, at its own rate. A reply cut
+    /// off at the ceiling is read as one.
+    #[test]
+    fn openai_usage_and_a_cut_off_reply_are_read() {
+        let reply = serde_json::json!({
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "output": [{"type": "message", "role": "assistant",
+                "content": [{"type": "output_text", "text": "I was"}]}],
+            "usage": {
+                "input_tokens": 12_000, "output_tokens": 1_000,
+                "input_tokens_details": {"cached_tokens": 4_000, "cache_write_tokens": 7_000}
+            }
+        });
+        let mut spend = Spend::default();
+        assert!(spend.add(ApiVendor::OpenAi, &reply));
+        // 1,000 x $2 + 4,000 x $0.10 + 7,000 x $2.50 + 1,000 x $10, per million.
+        assert!((spend.dollars("gpt-6.2-sol") - 0.0299).abs() < 1e-9);
+        let (text, _, stop) = parse_reply(ApiVendor::OpenAi, &reply);
+        assert_eq!((text.as_str(), stop.as_str()), ("I was", "max_tokens"));
+    }
+
     /// Each vendor wants a different tool envelope; sending Anthropic's
     /// shape to OpenAI is a 400 that reads as "the model refused".
     #[test]
@@ -1660,8 +2134,8 @@ mod tests {
 
         let openai = tool_schema(ApiVendor::OpenAi);
         assert_eq!(openai[0]["type"], "function");
-        assert_eq!(openai[0]["function"]["name"], "write_file");
-        assert!(openai[0]["function"]["parameters"].is_object());
+        assert_eq!(openai[0]["name"], "write_file");
+        assert!(openai[0]["parameters"].is_object());
     }
 
     /// An OpenAI tool call carries its arguments as a JSON string, and a
@@ -1670,24 +2144,22 @@ mod tests {
     #[test]
     fn openai_tool_arguments_arrive_as_a_string_and_are_parsed() {
         let reply = serde_json::json!({
-            "choices": [{
-                "finish_reason": "tool_calls",
-                "message": {
-                    "role": "assistant",
-                    "content": null,
-                    "tool_calls": [{
-                        "id": "call_1",
-                        "function": {
-                            "name": "write_file",
-                            "arguments": "{\"path\":\"src/lib.rs\",\"contents\":\"fn main() {}\"}"
-                        }
-                    }]
+            "status": "completed",
+            "output": [
+                {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "x"},
+                {
+                    "type": "function_call",
+                    "id": "fc_1",
+                    "call_id": "call_1",
+                    "name": "write_file",
+                    "arguments": "{\"path\":\"src/lib.rs\",\"contents\":\"fn main() {}\"}"
                 }
-            }]
+            ]
         });
         let (_, calls, stop) = parse_reply(ApiVendor::OpenAi, &reply);
-        assert_eq!(stop, "tool_calls");
+        assert_eq!(stop, "completed");
         assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].id, "call_1", "the result goes back under call_id");
         assert_eq!(calls[0].input["path"], "src/lib.rs");
         assert_eq!(calls[0].input["contents"], "fn main() {}");
     }

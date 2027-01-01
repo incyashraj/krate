@@ -16,6 +16,8 @@ it is listed here.
 
 Contributors: add a line here with your change.
 
+- Making an app with an OpenAI key uses a current model, GPT-6.2 Sol, and moves to one OpenAI still has when that one is switched off.
+
 ## [0.6.5] - 2027-01-01
 
 - Changing an app somebody sent you keeps the AI and the build inside that app's own folder. Use Claude Code or your own API key for it.

@@ -30341,3 +30341,271 @@ fn signing_in_over_a_sign_in_ends_the_old_one_on_the_hub() {
         serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(kept["token"], "krs_k1560_third");
 }
+
+/// A stand-in for OpenAI that refuses what OpenAI's documentation says it
+/// refuses (K-1628): a model it no longer has (404, `model_not_found`), tools
+/// on Chat Completions with a model that thinks, a setting the endpoint does
+/// not know, and a tool result whose thinking was left behind. It answers
+/// each call in turn from `answers` and keeps every request it was sent.
+struct FakeOpenAi {
+    url: String,
+    asked: std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
+}
+
+fn fake_openai(models: &[(&str, Option<&str>)], answers: Vec<serde_json::Value>) -> FakeOpenAi {
+    use std::io::{BufRead, BufReader};
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let models: Vec<(String, Option<String>)> = models
+        .iter()
+        .map(|(id, last)| (id.to_string(), last.map(str::to_string)))
+        .collect();
+    thread::spawn(move || {
+        let mut answers = answers.into_iter();
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            let _ = reader.read_line(&mut line);
+            let mut length = 0;
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap_or(0) < 3 {
+                    break;
+                }
+                let header = header.to_ascii_lowercase();
+                if let Some(n) = header.strip_prefix("content-length:") {
+                    length = n.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0; length];
+            let _ = reader.read_exact(&mut body);
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+            let path = line.split(' ').nth(1).unwrap_or("").to_string();
+            seen.lock().unwrap().push((path.clone(), body.clone()));
+
+            let refuse = |code: u16, kind: &str, why: String| {
+                let error = serde_json::json!({"error": {"code": kind, "message": why}});
+                (code, error)
+            };
+            let model = body["model"].as_str().unwrap_or("").to_string();
+            let served = models.iter().any(|(id, _)| *id == model);
+            let input = body["input"].as_array().cloned().unwrap_or_default();
+            let has = |kind: &str| input.iter().any(|item| item["type"] == kind);
+            let known = [
+                "model",
+                "input",
+                "instructions",
+                "tools",
+                "store",
+                "include",
+                "reasoning",
+                "max_output_tokens",
+            ];
+            let stray = body
+                .as_object()
+                .and_then(|o| o.keys().find(|k| !known.contains(&k.as_str())))
+                .cloned();
+            let (code, reply) = if path == "/v1/models" {
+                let data: Vec<_> = models
+                    .iter()
+                    .map(|(id, last)| {
+                        serde_json::json!({"id": id, "object": "model", "shutdown_date": last})
+                    })
+                    .collect();
+                (200, serde_json::json!({"object": "list", "data": data}))
+            } else if !served {
+                let why =
+                    format!("The model `{model}` does not exist or you do not have access to it.");
+                refuse(404, "model_not_found", why)
+            } else if path == "/v1/chat/completions" {
+                let why = format!(
+                    "Function tools are not supported for {model} here. Use /v1/responses."
+                );
+                refuse(400, "unsupported", why)
+            } else if let Some(stray) = stray {
+                refuse(
+                    400,
+                    "unknown_parameter",
+                    format!("Unknown parameter: '{stray}'."),
+                )
+            } else if has("function_call_output") && !has("reasoning") {
+                refuse(
+                    400,
+                    "invalid",
+                    "function_call was provided without its reasoning item.".into(),
+                )
+            } else if let Some(answer) = answers.next() {
+                (200, answer)
+            } else {
+                refuse(500, "done", "the test has no more answers".into())
+            };
+            let reply = reply.to_string();
+            let _ = reader.get_mut().write_all(
+                format!(
+                    "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
+                     connection: close\r\n\r\n{reply}",
+                    reply.len()
+                )
+                .as_bytes(),
+            );
+        }
+    });
+    FakeOpenAi { url, asked }
+}
+
+fn openai_answer(items: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "status": "completed", "incomplete_details": null, "output": items,
+        "usage": {"input_tokens": 1000, "output_tokens": 100,
+            "input_tokens_details": {"cached_tokens": 0}}
+    })
+}
+
+fn with_openai(server: &FakeOpenAi, home: &std::path::Path) -> Command {
+    let mut command = krate();
+    command
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("KRATE_TEST_AI_URL", &server.url)
+        .env("KRATE_TEST_POLICY", "none")
+        .env("OPENAI_API_KEY", "not-a-real-key")
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("KRATE_OPENAI_MODEL")
+        .current_dir(home);
+    command
+}
+
+/// K-1628: with only an OpenAI key an app was made with gpt-4o, which OpenAI
+/// switches off on 2027-01-14. The default is a current model, asked the way
+/// that model answers, for a plan and for a build with tools.
+#[test]
+fn an_openai_key_makes_apps_with_a_current_model() {
+    let home = tempfile::tempdir().expect("home");
+    let thinking = serde_json::json!({"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "x"});
+    let write = serde_json::json!({
+        "type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "write_file",
+        "arguments": "{\"path\":\"src/lib.rs\",\"contents\":\"// hello\\n\"}"
+    });
+    let server = fake_openai(
+        &[("gpt-6.2-sol", None), ("gpt-6-luna", None)],
+        vec![openai_answer(serde_json::json!([thinking, write]))],
+    );
+    let app = home.path().join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let out = with_openai(&server, home.path())
+        .args(["author-agent", "openai"])
+        .env("KRATE_APP_DIR", &app)
+        .env("KRATE_REQUEST", "a tip calculator")
+        .output()
+        .expect("author");
+    let said = String::from_utf8_lossy(&out.stderr).to_string();
+    let asked = server.asked.lock().unwrap().clone();
+    assert_eq!(
+        std::fs::read_to_string(app.join("src/lib.rs")).unwrap_or_default(),
+        "// hello\n",
+        "{said}"
+    );
+    // The second call carries the first one's thinking and the tool's result
+    // (the stand-in refuses it otherwise), then the stand-in has no more to say.
+    assert!(said.contains("the test has no more answers"), "{said}");
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(asked.iter().all(|(path, _)| path == "/v1/responses"));
+    assert_eq!(asked[0].1["model"], "gpt-6.2-sol");
+    let last = asked[1].1["input"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(last["call_id"], "call_1");
+    assert!(last["output"]
+        .as_str()
+        .unwrap()
+        .starts_with("wrote src/lib.rs"));
+    assert!(
+        !app.join(".krate-model").exists(),
+        "nothing moved, nothing left"
+    );
+}
+
+/// K-1628: the day the default is switched off too, Krate asks OpenAI which
+/// models it has and carries on with a suitable one, and says so. A model the
+/// person named is never swapped: they are told what to set.
+#[test]
+fn a_switched_off_openai_model_is_replaced_or_named() {
+    let home = tempfile::tempdir().expect("home");
+    let plan = serde_json::json!([{"type": "message", "role": "assistant", "content": [
+        {"type": "output_text", "text": "{\"plan\": \"A tip calculator.\", \"questions\": []}"}
+    ]}]);
+    let models = [
+        ("gpt-realtime-9", None),
+        ("gpt-7-sol", Some("2026-12-31")),
+        ("gpt-6.9-sol", None),
+        ("gpt-6.3-astra", None),
+    ];
+    let ask = ["plan", "a tip calculator", "--agent", "openai"];
+    let server = fake_openai(&models, vec![openai_answer(plan.clone())]);
+    let out = with_openai(&server, home.path())
+        .args(ask)
+        .output()
+        .expect("plan");
+    let said = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(out.status.success(), "{said}");
+    assert!(
+        said.contains("OpenAI no longer has gpt-6.2-sol, so this uses gpt-6.9-sol"),
+        "{said}"
+    );
+    assert!(
+        said.contains("\"model\": \"gpt-6.9-sol\""),
+        "the cost names it: {said}"
+    );
+
+    // A build leaves the name for the process that writes the build record.
+    let server = fake_openai(&models, vec![]);
+    let app = home.path().join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let _ = with_openai(&server, home.path())
+        .args(["author-agent", "openai"])
+        .env("KRATE_APP_DIR", &app)
+        .output()
+        .expect("author");
+    assert_eq!(
+        std::fs::read_to_string(app.join(".krate-model")).unwrap_or_default(),
+        "gpt-6.9-sol"
+    );
+
+    // Named by the person: told, not swapped.
+    let server = fake_openai(&models, vec![openai_answer(plan)]);
+    let out = with_openai(&server, home.path())
+        .env("KRATE_OPENAI_MODEL", "gpt-4o")
+        .args(ask)
+        .output()
+        .expect("plan");
+    let said = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(!out.status.success());
+    assert!(
+        said.contains("OpenAI does not serve the model `gpt-4o`")
+            && said.contains("Set KRATE_OPENAI_MODEL=gpt-6.9-sol, or remove KRATE_OPENAI_MODEL"),
+        "{said}"
+    );
+
+    // Nothing suitable: what to set, and no second try.
+    let server = fake_openai(&[("whisper-9", None)], vec![]);
+    let out = with_openai(&server, home.path())
+        .args(ask)
+        .output()
+        .expect("plan");
+    let said = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(!out.status.success());
+    assert!(
+        said.contains("Set KRATE_OPENAI_MODEL to a model your OpenAI account has"),
+        "{said}"
+    );
+    assert_eq!(
+        server.asked.lock().unwrap().len(),
+        2,
+        "the call and the list"
+    );
+}

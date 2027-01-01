@@ -14078,7 +14078,9 @@ fn run_author_agent(agent: &str) -> Result<u8> {
     // the same authoring prompt over HTTP. Everything downstream (the
     // workspace, check-app, packing) is identical.
     if let Some(vendor) = api_key::ApiVendor::parse(agent) {
-        return api_author::run(vendor, &app_dir, &request);
+        let outcome = api_author::run(vendor, &app_dir, &request);
+        api_author::leave_moved_model(Path::new(&app_dir));
+        return outcome;
     }
 
     run_provider_author(resolve_agent(agent)?, &app_dir, &request)
@@ -17151,7 +17153,20 @@ fn run_author_command(ctx: AuthorContext<'_>) -> Result<()> {
 }
 
 /// Run the author command and follow it to its end.
-fn drive_author(ctx: &AuthorContext<'_>, mut command: ProcessCommand) -> Result<()> {
+fn drive_author(ctx: &AuthorContext<'_>, command: ProcessCommand) -> Result<()> {
+    let outcome = follow_author(ctx, command);
+    // A model API whose default model is gone moves to another one in the
+    // child; the build record is written here (K-1628).
+    if self_author_agent(ctx.cmd)
+        .and_then(api_key::ApiVendor::parse)
+        .is_some()
+    {
+        api_author::take_moved_model(ctx.app_dir);
+    }
+    outcome
+}
+
+fn follow_author(ctx: &AuthorContext<'_>, mut command: ProcessCommand) -> Result<()> {
     command
         .env("KRATE_APP_DIR", ctx.app_dir)
         .env("KRATE_APP_NAME", ctx.name)
