@@ -1,7 +1,7 @@
 # Advisory scan
 
-Scanned: 2026-12-30T13:09:13Z
-Commit:  c0540a24ffd5d881e47b70d43ef5e4bead1648fb
+Scanned: 2027-01-01T17:50:05Z
+Commit:  63b7d007795fef7c53e820737ef7c920b75e5b73
 Scanner: cargo-deny 0.19.4
 Verdict: ok
 
@@ -49,15 +49,15 @@ Dependency path (`cargo tree -i <crate> --target all`):
 ```
     paste v1.0.15 (proc-macro)
     └── nokhwa v0.10.11
-        └── krate-runtime v0.6.4 (/crates/runtime)
-            ├── krate-cli v0.6.4 (/crates/cli)
-            ├── krate-orgaccess v0.6.4 (/crates/orgaccess)
-            │   ├── krate-cli v0.6.4 (/crates/cli)
-            │   ├── krate-player-android v0.6.4 (/crates/player-android)
-            │   └── krate-player-ios v0.6.4 (/crates/player-ios)
-            ├── krate-player-android v0.6.4 (/crates/player-android)
-            ├── krate-player-ios v0.6.4 (/crates/player-ios)
-            └── krate-tools v0.6.4 (/crates/tools)
+        └── krate-runtime v0.6.5 (/crates/runtime)
+            ├── krate-cli v0.6.5 (/crates/cli)
+            ├── krate-orgaccess v0.6.5 (/crates/orgaccess)
+            │   ├── krate-cli v0.6.5 (/crates/cli)
+            │   ├── krate-player-android v0.6.5 (/crates/player-android)
+            │   └── krate-player-ios v0.6.5 (/crates/player-ios)
+            ├── krate-player-android v0.6.5 (/crates/player-android)
+            ├── krate-player-ios v0.6.5 (/crates/player-ios)
+            └── krate-tools v0.6.5 (/crates/tools)
 ```
 
 ### RUSTSEC-2026-0370

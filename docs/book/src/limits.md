@@ -125,11 +125,11 @@ The Krate player is published for macOS, Windows and Linux, on Intel and ARM.
 On iPhone, Android and any other computer, the same app opens from its link in
 the browser.
 
-For the 0.6.4 release we ran the same ten `.krate` files on a Mac, a Windows PC
+For the 0.6.5 release we ran the same ten `.krate` files on a Mac, a Windows PC
 and Ubuntu, and all ten passed on each. The results are public:
-[macOS](https://github.com/incyashraj/krate/blob/3f34f270dae35169afd0ca39996a93697235f84c/evidence/e3/run-52736947405-replay-macos.tsv),
-[Windows](https://github.com/incyashraj/krate/blob/3f34f270dae35169afd0ca39996a93697235f84c/evidence/e3/run-52736947405-replay-windows.tsv),
-[Ubuntu](https://github.com/incyashraj/krate/blob/3f34f270dae35169afd0ca39996a93697235f84c/evidence/e3/run-52736947405-replay-ubuntu.tsv).
+[macOS](https://github.com/incyashraj/krate/blob/ce720b5f1ef03c2da9127fa8891bd292326da581/evidence/e3/run-53160133246-replay-macos.tsv),
+[Windows](https://github.com/incyashraj/krate/blob/ce720b5f1ef03c2da9127fa8891bd292326da581/evidence/e3/run-53160133246-replay-windows.tsv),
+[Ubuntu](https://github.com/incyashraj/krate/blob/ce720b5f1ef03c2da9127fa8891bd292326da581/evidence/e3/run-53160133246-replay-ubuntu.tsv).
 
 ## Check for yourself
 
