@@ -1,6 +1,6 @@
 # Krate status
 
-The current version is Krate 0.6.5, released 1 January 2027. Get it from
+The current version is Krate 0.6.6, released 2 January 2027. Get it from
 [krate.tech/download](https://krate.tech/download/) or the
 [releases page](https://github.com/incyashraj/krate/releases/latest).
 

@@ -1,6 +1,6 @@
 # Where Krate is
 
-Krate 0.6.5, released 1 January 2027, is the current version. Each version's
+Krate 0.6.6, released 2 January 2027, is the current version. Each version's
 changes are in the
 [changelog](https://github.com/incyashraj/krate/blob/main/CHANGELOG.md).
 

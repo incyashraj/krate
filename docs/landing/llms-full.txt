@@ -146,7 +146,7 @@ We ran Krate's Notes app next to MarkText 0.17.1 (ARM64), an Electron editor, on
 
 Every number from the run (https://github.com/incyashraj/krate/blob/main/evidence/benchmarks/marktext-vs-krate/runs/20260825T085644Z/analysis.md), and how we measured (https://krate.tech/reports/).
 
-Before each release, the same ten .krate files run on a Mac, a Windows PC and Ubuntu. For 0.6.5, all ten passed on each: Mac (https://github.com/incyashraj/krate/blob/ce720b5f1ef03c2da9127fa8891bd292326da581/evidence/e3/run-53160133246-replay-macos.tsv), Windows (https://github.com/incyashraj/krate/blob/ce720b5f1ef03c2da9127fa8891bd292326da581/evidence/e3/run-53160133246-replay-windows.tsv), Ubuntu (https://github.com/incyashraj/krate/blob/ce720b5f1ef03c2da9127fa8891bd292326da581/evidence/e3/run-53160133246-replay-ubuntu.tsv). Krate itself is published for Apple silicon and Intel Macs, x64 and ARM64 Windows, and x86_64 and arm64 Linux.
+Before each release, the same ten .krate files run on a Mac, a Windows PC and Ubuntu. For 0.6.6, all ten passed on each: Mac (https://github.com/incyashraj/krate/blob/eb726911aa28b64554d5277deacfa2a79a226223/evidence/e3/run-53202482275-replay-macos.tsv), Windows (https://github.com/incyashraj/krate/blob/eb726911aa28b64554d5277deacfa2a79a226223/evidence/e3/run-53202482275-replay-windows.tsv), Ubuntu (https://github.com/incyashraj/krate/blob/eb726911aa28b64554d5277deacfa2a79a226223/evidence/e3/run-53202482275-replay-ubuntu.tsv). Krate itself is published for Apple silicon and Intel Macs, x64 and ARM64 Windows, and x86_64 and arm64 Linux.
 
 More sizes: Query, a SQL client with its own database, is one 24.9 KB file, and Doom, with its game data, source and SDK packed in, is one 2.8 MB .krate (build record (https://github.com/incyashraj/krate/blob/main/evidence/benchmarks/2026-10-16-app-sizes.md)).
 
@@ -267,7 +267,7 @@ krate run hub.krate.tech/a/v5bb680ba590
 
 It is Long Light, a 3D hang gliding game in one file under 1 MB. The same file opens in your browser (https://hub.krate.tech/run/v5bb680ba590), and its source (https://github.com/incyashraj/krate/tree/main/apps/krate-longlight) is there to read.
 
-Before each release, the same ten .krate files run on a Mac, a Windows PC and Ubuntu. For 0.6.5, all ten passed on each: Mac (https://github.com/incyashraj/krate/blob/ce720b5f1ef03c2da9127fa8891bd292326da581/evidence/e3/run-53160133246-replay-macos.tsv), Windows (https://github.com/incyashraj/krate/blob/ce720b5f1ef03c2da9127fa8891bd292326da581/evidence/e3/run-53160133246-replay-windows.tsv), Ubuntu (https://github.com/incyashraj/krate/blob/ce720b5f1ef03c2da9127fa8891bd292326da581/evidence/e3/run-53160133246-replay-ubuntu.tsv). Krate itself is published for Apple silicon and Intel Macs, x64 and ARM64 Windows, and x86_64 and arm64 Linux.
+Before each release, the same ten .krate files run on a Mac, a Windows PC and Ubuntu. For 0.6.6, all ten passed on each: Mac (https://github.com/incyashraj/krate/blob/eb726911aa28b64554d5277deacfa2a79a226223/evidence/e3/run-53202482275-replay-macos.tsv), Windows (https://github.com/incyashraj/krate/blob/eb726911aa28b64554d5277deacfa2a79a226223/evidence/e3/run-53202482275-replay-windows.tsv), Ubuntu (https://github.com/incyashraj/krate/blob/eb726911aa28b64554d5277deacfa2a79a226223/evidence/e3/run-53202482275-replay-ubuntu.tsv). Krate itself is published for Apple silicon and Intel Macs, x64 and ARM64 Windows, and x86_64 and arm64 Linux.
 
 ### What is inside a .krate file?
 
@@ -583,7 +583,7 @@ Measured on 25 August 2026 on an Apple M4: Krate's Notes app against MarkText 0.
 
 Open Query (https://hub.krate.tech/run/vb86eea49e9a), a SQL client with its own database. It is one 24.9 KB file, and it runs from that link or as a native window on any of the three systems. The quickstart (https://krate.tech/docs/quickstart.html#open-an-app) shows how.
 
-Before each release, the same ten .krate files run on a Mac, a Windows PC and Ubuntu. For 0.6.5, all ten passed on each: Mac (https://github.com/incyashraj/krate/blob/ce720b5f1ef03c2da9127fa8891bd292326da581/evidence/e3/run-53160133246-replay-macos.tsv), Windows (https://github.com/incyashraj/krate/blob/ce720b5f1ef03c2da9127fa8891bd292326da581/evidence/e3/run-53160133246-replay-windows.tsv), Ubuntu (https://github.com/incyashraj/krate/blob/ce720b5f1ef03c2da9127fa8891bd292326da581/evidence/e3/run-53160133246-replay-ubuntu.tsv). Krate itself is published for Apple silicon and Intel Macs, x64 and ARM64 Windows, and x86_64 and arm64 Linux.
+Before each release, the same ten .krate files run on a Mac, a Windows PC and Ubuntu. For 0.6.6, all ten passed on each: Mac (https://github.com/incyashraj/krate/blob/eb726911aa28b64554d5277deacfa2a79a226223/evidence/e3/run-53202482275-replay-macos.tsv), Windows (https://github.com/incyashraj/krate/blob/eb726911aa28b64554d5277deacfa2a79a226223/evidence/e3/run-53202482275-replay-windows.tsv), Ubuntu (https://github.com/incyashraj/krate/blob/eb726911aa28b64554d5277deacfa2a79a226223/evidence/e3/run-53202482275-replay-ubuntu.tsv). Krate itself is published for Apple silicon and Intel Macs, x64 and ARM64 Windows, and x86_64 and arm64 Linux.
 
 ### Questions
 
@@ -1064,7 +1064,7 @@ App languages | JavaScript, HTML, CSS | Web frontend, Rust core | Dart | C++, QM
 
 Phones | No | Yes | Yes | Yes | Yes, from a link in the browser
 
-Current release | Latest three majors supported | Stable v2; v3 in alpha | Stable, 3.47 | Qt 6.12, September 2026 | 0.6.5, January 2027
+Current release | Latest three majors supported | Stable v2; v3 in alpha | Stable, 3.47 | Qt 6.12, September 2026 | 0.6.6, January 2027
 
 Sources: Electron distribution (https://www.electronjs.org/docs/latest/tutorial/distribution-overview), signing (https://www.electronjs.org/docs/latest/tutorial/code-signing) and sandbox (https://www.electronjs.org/docs/latest/tutorial/sandbox); Tauri distribution (https://tauri.app/distribute/), security (https://v2.tauri.app/security/) and webviews (https://tauri.app/reference/webview-versions/); Flutter desktop (https://docs.flutter.dev/platform-integration/desktop), macOS builds (https://docs.flutter.dev/platform-integration/macos/building) and platforms (https://docs.flutter.dev/reference/supported-platforms); Qt deployment (https://doc.qt.io/qt-6/deployment.html), permissions (https://doc.qt.io/qt-6/permissions.html) and platforms (https://doc.qt.io/qt-6/supported-platforms.html). Wails and Neutralinojs are on the Electron alternatives (https://krate.tech/electron-alternatives.html) page.
 
@@ -1086,7 +1086,7 @@ A .krate file is not a native installer, so there is no per-OS signing of the ap
 
 ### The same file on three systems
 
-Before each release, the same ten .krate files run on a Mac, a Windows PC and Ubuntu. For 0.6.5, all ten passed on each: Mac (https://github.com/incyashraj/krate/blob/ce720b5f1ef03c2da9127fa8891bd292326da581/evidence/e3/run-53160133246-replay-macos.tsv), Windows (https://github.com/incyashraj/krate/blob/ce720b5f1ef03c2da9127fa8891bd292326da581/evidence/e3/run-53160133246-replay-windows.tsv), Ubuntu (https://github.com/incyashraj/krate/blob/ce720b5f1ef03c2da9127fa8891bd292326da581/evidence/e3/run-53160133246-replay-ubuntu.tsv). Krate itself is published for Apple silicon and Intel Macs, x64 and ARM64 Windows, and x86_64 and arm64 Linux.
+Before each release, the same ten .krate files run on a Mac, a Windows PC and Ubuntu. For 0.6.6, all ten passed on each: Mac (https://github.com/incyashraj/krate/blob/eb726911aa28b64554d5277deacfa2a79a226223/evidence/e3/run-53202482275-replay-macos.tsv), Windows (https://github.com/incyashraj/krate/blob/eb726911aa28b64554d5277deacfa2a79a226223/evidence/e3/run-53202482275-replay-windows.tsv), Ubuntu (https://github.com/incyashraj/krate/blob/eb726911aa28b64554d5277deacfa2a79a226223/evidence/e3/run-53202482275-replay-ubuntu.tsv). Krate itself is published for Apple silicon and Intel Macs, x64 and ARM64 Windows, and x86_64 and arm64 Linux.
 
 ### Measured against an Electron editor
 
@@ -1349,7 +1349,7 @@ check-app builds it, confirms it uses only Krate's interfaces, and runs it once.
 
 The app only talks to Krate's interfaces, so nothing in it depends on the operating system. Krate has the window, drawing, sound and file code for each system in the runtime. When you publish an app as a link, Krate prepares a browser version of the same component once.
 
-Before each release, the same ten .krate files run on a Mac, a Windows PC and Ubuntu. For 0.6.5, all ten passed on each: Mac (https://github.com/incyashraj/krate/blob/ce720b5f1ef03c2da9127fa8891bd292326da581/evidence/e3/run-53160133246-replay-macos.tsv), Windows (https://github.com/incyashraj/krate/blob/ce720b5f1ef03c2da9127fa8891bd292326da581/evidence/e3/run-53160133246-replay-windows.tsv), Ubuntu (https://github.com/incyashraj/krate/blob/ce720b5f1ef03c2da9127fa8891bd292326da581/evidence/e3/run-53160133246-replay-ubuntu.tsv). Krate itself is published for Apple silicon and Intel Macs, x64 and ARM64 Windows, and x86_64 and arm64 Linux.
+Before each release, the same ten .krate files run on a Mac, a Windows PC and Ubuntu. For 0.6.6, all ten passed on each: Mac (https://github.com/incyashraj/krate/blob/eb726911aa28b64554d5277deacfa2a79a226223/evidence/e3/run-53202482275-replay-macos.tsv), Windows (https://github.com/incyashraj/krate/blob/eb726911aa28b64554d5277deacfa2a79a226223/evidence/e3/run-53202482275-replay-windows.tsv), Ubuntu (https://github.com/incyashraj/krate/blob/eb726911aa28b64554d5277deacfa2a79a226223/evidence/e3/run-53202482275-replay-ubuntu.tsv). Krate itself is published for Apple silicon and Intel Macs, x64 and ARM64 Windows, and x86_64 and arm64 Linux.
 
 What we learned building it: what works in WebAssembly for desktop apps (https://krate.tech/docs/blog/0006-webassembly-outside-the-browser.html).
 
