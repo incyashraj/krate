@@ -48,7 +48,8 @@ while IFS= read -r order; do
   sh -c "$order" 2>&1 || true
 done < .orders
 rm -f .orders
-sed -i.bak -e 's/^const TITLE: &str = .*/const TITLE: \&str = "Changed '"$$"'";/' src/lib.rs
+# The time too: walled in on Linux, every run has the same process number.
+sed -i.bak -e 's/^const TITLE: &str = .*/const TITLE: \&str = "Changed '"$(date +%s) $$"'";/' src/lib.rs
 rm -f src/lib.rs.bak
 STUB
 printf '#!/bin/sh\necho ran >> "%s"\necho ok\n' "$OUT/codex-ran" > "$WORK/bin/codex"
