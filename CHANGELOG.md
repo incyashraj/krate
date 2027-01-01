@@ -20,6 +20,7 @@ Contributors: add a line here with your change.
 - When your Rust is too old to build an app, Krate says so and gives the one command that fixes it.
 - Data that follows you between computers stays with the app it came from, also when somebody else's app uses the same id.
 - An app opened with a double-click knows the language your computer is set to, on macOS, Windows and Linux.
+- An app larger than your Krate opens says so in plain words, with its size and what to do: "This app is 380 MB; this version of Krate opens apps up to 256 MB. Update Krate to open it." Thank you, @jay23606 (#95).
 
 ## [0.6.5] - 2027-01-01
 
