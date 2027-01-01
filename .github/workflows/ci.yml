@@ -1478,8 +1478,10 @@ jobs:
     # that dies AT its limit dies inside the cache-save step, so the cache
     # is never rebuilt and every later push is cold and cancelled too. That
     # loop ran three pushes deep on 2026-09-14 (K-350). The limit has to
-    # clear the cold path with room for the save.
-    timeout-minutes: 35
+    # clear the cold path with room for the save. 60 since 2027-01-01: cold
+    # had grown to 32 minutes on Windows, and a slow machine at GitHub was
+    # still compiling a contributor's change at 35 (K-1700).
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
