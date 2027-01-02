@@ -354,6 +354,18 @@ test("another owner's same app id is a separate app, and an open-it-here publish
   assert.equal(mine.body.versions, 1);
 });
 
+test("opening a published app in a tab changes nothing about it", async () => {
+  const env = hubEnv();
+  const a = await publish(env, "alice", "0.1.0");
+  const before = row(env, a.body.id);
+  const opened = await publish(env, "alice", "0.1.0", { "x-krate-unlisted": "1", "x-krate-quiet": "1" });
+  assert.equal(opened.status, 200, JSON.stringify(opened.body));
+  assert.equal(opened.body.full_url, `https://hub.example/a/${a.body.id}`);
+  assert.deepEqual(row(env, a.body.id), before);
+  const shelf = (await call(env, null, "GET", "/apps")).body.apps;
+  assert.equal(shelf.filter((x) => x.meta.name === "Notes").length, 1, "it is still in the gallery");
+});
+
 test("an app published before versions existed becomes the earlier version, and a shelf pick follows the app", async () => {
   const env = hubEnv();
   const old = await publish(env, "alice", "0.1.0");

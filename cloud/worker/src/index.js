@@ -1586,6 +1586,13 @@ async function admitJudged(env, { identity, judgement, hash, size, fields, store
         "and its author stand",
     });
   }
+  // Their own app, already published, opened in a tab: there is nothing to
+  // write. It rewrote the listing as a link-only one outside the app's
+  // versions, and the app left the gallery.
+  if (fields.quiet && (await env.APPS.get(`app:${hash}`).catch(() => null))) {
+    const here = `${(env.PUBLIC_BASE || "").replace(/\/$/, "")}/a/${hash}`;
+    return json({ url: here, full_url: here, id: hash });
+  }
 
   // An update keeps the app's publisher (K-1286): the data people hold is
   // under the current version's signing key. Asked before anything is

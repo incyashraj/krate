@@ -17,6 +17,7 @@ it is listed here.
 Contributors: add a line here with your change.
 
 - In a browser tab, an app is shown as signed by a company or made on krate.tech only when Krate has checked that it is.
+- Opening your own published app in a tab from Studio no longer takes it out of the gallery.
 
 ## [0.6.6] - 2027-01-02
 
