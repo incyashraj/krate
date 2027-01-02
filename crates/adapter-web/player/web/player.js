@@ -21,7 +21,7 @@ import { makeAudioMemory, pageAudio } from './audio.js';
 import { TeamData } from './org-data.js';
 import { SharedStore, SharedFail } from './shared-store.js';
 import { SecretStore, SecretFail } from './secret-store.js';
-import { pageSenses, primeSpeech } from './senses.js';
+import { madeHere, pageSenses, primeSpeech, signedLine } from './senses.js';
 import { pageDevices, pagePrint, browserHas } from './devices.js';
 import { pageVideo } from './media.js';
 import { startFiles, folderPicker, sizeWords } from './folders.js';
@@ -799,16 +799,6 @@ $('signinMail').onsubmit = async (e) => {
 const hex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
 const sha256 = async (bytes) => hex(await crypto.subtle.digest('SHA-256', bytes));
 
-/// Who signed an app, in words, from its signature's namespace (IC-983):
-/// `krate.tech/<account>/<id>` was made on krate.tech (the account's login
-/// follows, from the hub); `<org>/<id>` is an organisation's; a bare app id
-/// is the key on the computer it was made on.
-function signedLine(namespace) {
-  if (/^krate\.tech\//.test(namespace)) return 'Made on krate.tech';
-  if (namespace.includes('/')) return `Signed by ${namespace.split('/')[0]}`;
-  return 'Signed by its maker';
-}
-
 /// [u32 bundle length][bundle][u32 header length][header JSON][files...]
 function unpack(buf) {
   const dv = new DataView(buf);
@@ -1368,12 +1358,11 @@ async function openChecked(buf, { told, validatorModule, playerModule, me }) {
   $('whoIcon').hidden = false;
   const release = sig === 'valid' && j.release;
   const from = FILE ? ', from a file' : '';
-  $('whoSig').textContent = (release ? signedLine(release.namespace) : 'Not signed') + from;
-  // A krate.tech build names its account by id; the hub knows its login.
-  const account = release && /^krate\.tech\/([0-9a-f-]{36})\//.exec(release.namespace);
-  if (account) {
-    fetch(`/made-for/${account[1]}`).then((r) => (r.ok ? r.json() : null)).then((who) => {
-      if (who && who.login) $('whoSig').textContent = `Made on krate.tech for ${who.login}${from}`;
+  $('whoSig').textContent = (release ? signedLine(release.namespace, ORG_APP && ORG_APP.slug) : 'Not signed') + from;
+  const ask = release && madeHere(release.namespace, j.signature.public_key);
+  if (ask) {
+    fetch(ask).then((r) => (r.ok ? r.json() : null)).then((who) => {
+      if (who) $('whoSig').textContent = (who.login ? `Made on krate.tech for ${who.login}` : 'Made on krate.tech') + from;
     }).catch(() => {});
   }
   $('who').hidden = false;

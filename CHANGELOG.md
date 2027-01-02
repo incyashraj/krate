@@ -16,6 +16,8 @@ it is listed here.
 
 Contributors: add a line here with your change.
 
+- In a browser tab, an app is shown as signed by a company or made on krate.tech only when Krate has checked that it is.
+
 ## [0.6.6] - 2027-01-02
 
 - Making an app with an OpenAI key uses a current model, GPT-6.2 Sol, and moves to one OpenAI still has when that one is switched off.

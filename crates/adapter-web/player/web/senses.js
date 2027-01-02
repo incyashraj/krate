@@ -66,6 +66,24 @@ export function primeSpeech() {
   for (const type of ['pointerup', 'keydown', 'click']) document.addEventListener(type, prime, { capture: true, once: true, passive: true });
 }
 
+/// Who signed an app, in words. The name inside a signature is whatever its
+/// signer typed (`krate sign --namespace acme-bank/vault`), so it is said only
+/// once the hub stands behind it (K-1705): on a company's own page, where the
+/// hub let this copy in, and for an app made on krate.tech, whose line comes
+/// from the hub after it has seen the key (`madeHere`).
+export function signedLine(namespace, company) {
+  if (company && String(namespace).startsWith(`${company}/`)) return `Signed by ${company}`;
+  return 'Signed by its maker';
+}
+
+/// Where to ask whether an app was made on krate.tech: the account its
+/// signature names, with the key that made the signature. Null when it names
+/// none (IC-983).
+export function madeHere(namespace, key) {
+  const account = /^krate\.tech\/([0-9a-f-]{36})\//.exec(namespace);
+  return account && /^[0-9a-f]{64}$/.test(key || '') ? `/made-for/${account[1]}?key=${key}` : null;
+}
+
 /// ctx: { name, report, probe, phone, sheet(title, body, yes, no) -> Promise<bool>,
 ///        withTap(go(how), ask()) }
 export function pageSenses({ name, report, probe, phone, sheet, withTap }) {

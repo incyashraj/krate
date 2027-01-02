@@ -956,7 +956,7 @@ export default {
         );
       }
       if (request.method === "GET" && /^\/made-for\/[0-9a-f-]{36}$/.test(pathname)) {
-        return cors(await madeFor(pathname.slice("/made-for/".length), env));
+        return cors(await madeFor(pathname.slice("/made-for/".length), new URL(request.url).searchParams.get("key"), env));
       }
       if (request.method === "POST" && pathname === "/keys/use") {
         // NOT cors(): only the build service calls this, server to server.
@@ -8287,22 +8287,39 @@ async function accountSigningSeed(env, userId) {
   return seed;
 }
 
-/// GET /made-for/<account id>: whose app a krate.tech-signed bundle is, by
-/// name, for the line that says "Made on krate.tech for <login>" (IC-983).
-/// The signature names the account by its id (`krate.tech/<id>/<app id>`),
-/// which is random and means nothing to a person.
+/// The public half of a signing seed, in hex. WebCrypto derives it.
+async function publicHalf(seed) {
+  const pkcs8 = new Uint8Array([...ED25519_PKCS8_PREFIX, ...seed]);
+  const imported = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"]);
+  pkcs8.fill(0);
+  const { x } = await crypto.subtle.exportKey("jwk", imported);
+  const bytes = atob(x.replace(/-/g, "+").replace(/_/g, "/"));
+  return Array.from(bytes, (c) => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+}
+
+/// GET /made-for/<account id>?key=<public key>: whether the hub signed this
+/// app for that account, and the account's login, for the line that says
+/// "Made on krate.tech for <login>" (IC-983). The signature names the account
+/// by its id (`krate.tech/<id>/<app id>`), which is random and means nothing
+/// to a person.
 ///
-/// Answers only for an account the hub signs web builds for, and only with
-/// a GitHub login that this account signed in as: an email sign-in's
-/// "login" is the start of its address, which is not for every app's
-/// opener to read. Anything else is 404, and the line names no one.
-async function madeFor(account, env) {
+/// Anybody can write that name into a signature of their own, so the key that
+/// made it has to be the one the hub keeps for the account (K-1705). Any other
+/// answers 404, and the page says "Signed by its maker".
+///
+/// `login` is a GitHub login that this account signed in as, or absent: an
+/// email sign-in's "login" is the start of its address, which is not for
+/// every app's opener to read.
+async function madeFor(account, key, env) {
   const notFound = () => json({ error: "not-found" }, 404);
+  if (!/^[0-9a-f]{64}$/.test(key || "")) return notFound();
   if (!(await env.APPS.get(`signkey:${account}`))) return notFound();
+  const seed = await accountSigningSeed(env, account);
+  if (!seed || (await publicHalf(seed)) !== key) return notFound();
   const user = JSON.parse((await env.APPS.get(`user:${account}`)) || "null");
   const login = user && typeof user.login === "string" ? user.login : "";
-  if (!login || (await env.APPS.get(`ghlogin:${login.toLowerCase()}`)) !== account) return notFound();
-  const res = json({ login });
+  const theirs = login && (await env.APPS.get(`ghlogin:${login.toLowerCase()}`)) === account;
+  const res = json(theirs ? { login } : {});
   res.headers.set("cache-control", "public, max-age=3600");
   return res;
 }
@@ -8339,20 +8356,14 @@ async function signAsAccount(env, userId, bundle) {
   const seed = await accountSigningSeed(env, userId);
   if (!seed) return refuse(503, "this account's signing key is not available");
   const user = { id: userId };
-  // The validator takes the seed with its public half (ring checks the
-  // pair); WebCrypto derives that half from the seed.
+  // The validator takes the seed with its public half (ring checks the pair).
   const toHex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
-  const pkcs8 = new Uint8Array([...ED25519_PKCS8_PREFIX, ...seed]);
-  const imported = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"]);
-  pkcs8.fill(0);
-  const { x } = await crypto.subtle.exportKey("jwk", imported);
-  const publicKey = Uint8Array.from(atob(x.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
   const header = new TextEncoder().encode(
     JSON.stringify({
       account: user.id,
       signed_at: Math.floor(Date.now() / 1000),
       seed: toHex(seed),
-      public: toHex(publicKey),
+      public: await publicHalf(seed),
     }),
   );
   seed.fill(0);
